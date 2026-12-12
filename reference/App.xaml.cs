@@ -4006,7 +4006,6 @@ public partial class App : Application
         var bounceSw = System.Diagnostics.Stopwatch.StartNew();
         bounceOwner.Sw = bounceSw;
         bounceOwner.Recording = true;
-        bounceOwner.Samples.Add((0.0, 2000.0));
         tracker.TryUpdatePositionWithAdditionalVelocity(new System.Numerics.Vector3(0f, (float)bounceFlickVel, 0f));
         await Task.Delay(800);
         bounceOwner.Recording = false;
