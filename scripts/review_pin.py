@@ -13,8 +13,8 @@ beyond the pin's conventional place beside this file's folder, so a project can 
     python3 scripts/review_pin.py --caps [--pin <path>]             pass_cap, at_cap and the other caps
 
 The pin (`schema_version = 1`) holds `[reviewers.<name>]` (`cli`, `model`, optional `effort`), `[routes]` (one reviewer
-per writer, never of the writer's own model family; the writers are `claude`, `codex` and `agy`, with `gemini` as
-another name for `agy`) and an optional `[schedule]` in one of two shapes.
+per writer, never of the writer's own model family except GPT Astra for `codex`; the writers are `claude`, `codex`
+and `agy`, with `gemini` as another name for `agy`) and an optional `[schedule]` in one of two shapes.
 
 Rotation (no `policy` key): `plan`, `completion`, `rounds`, `rotation`, `escalation` and `severity_stop_after`. Fixed
 rounds, then one lens per round in rotation, until a round has no P1 or P2 finding.
@@ -60,6 +60,24 @@ CLIS = ("codex", "agy", "claude")
 # A reviewer is never of the writer's own model family: its CLI names the family, and so does the writer.
 FAMILY = {"codex": "openai", "agy": "google", "claude": "anthropic"}
 WRITER_FAMILY = {"claude": "anthropic", "codex": "openai", "agy": "google", "gemini": "google"}
+# The one exception: Codex's work may be reviewed by Astra, of its own family (owner, 2026-12-12, as in Impossible
+# OS, whose Codex lanes 5 and 14 Astra reviews). The Codex runner (scripts/codex-runner.sh) writes, Astra reviews it.
+# The exception names the model line, so no other model of the writer's family counts: writer -> the model names
+# it accepts (GPT Astra, any version: gpt-6.3-astra).
+OWN_FAMILY_REVIEW = {"codex": re.compile(r"gpt-\d+(?:\.\d+)*-astra")}
+
+
+def counts_as_review(writer, cli, model):
+    """True when `model`, run through `cli`, can review `writer`'s work: a known writer, a known CLI, and another
+    model family, or for a writer in OWN_FAMILY_REVIEW the one model line it names (GPT Astra, say
+    `gpt-6.3-astra`). The route check, the dispatcher's recorded passes and the todo kit's stamp all ask this."""
+    family = FAMILY.get(cli)
+    if writer not in WRITER_FAMILY or family is None:
+        return False
+    if family != WRITER_FAMILY[writer]:
+        return True
+    accepted = OWN_FAMILY_REVIEW.get(writer)
+    return accepted is not None and isinstance(model, str) and accepted.fullmatch(model) is not None
 # Antigravity carries the effort in its model name, so it takes none.
 EFFORTS = {"codex": ("low", "medium", "high", "xhigh"), "claude": ("low", "medium", "high", "xhigh", "max")}
 MODEL = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
@@ -185,9 +203,10 @@ def check_route(writer, chain, reviewers):
         raise Refused(f"route {writer!r} must list exactly one reviewer")
     if chain[0] not in reviewers:
         raise Refused(f"route {writer!r} must list a defined reviewer")
-    if FAMILY[reviewers[chain[0]]["cli"]] == WRITER_FAMILY[writer]:
+    if not counts_as_review(writer, reviewers[chain[0]]["cli"], reviewers[chain[0]]["model"]):
+        exception = f" (or for {writer!r}, GPT Astra)" if writer in OWN_FAMILY_REVIEW else ""
         raise Refused(f"route {writer!r} names {chain[0]}, of the writer's own family; "
-                      f"a review comes from a different family")
+                      f"a review comes from a different family{exception}")
 
 
 def load_pin(path=PIN, data=None):
@@ -867,13 +886,14 @@ def declared_highest(review):
 
 
 def returned_review(entry):
-    """A recorded round that is a review: a reviewer of another model family than the writer ran and replied with the
+    """A recorded round that is a review: a reviewer of another model family than the writer (or GPT Astra, for
+    Codex: counts_as_review) ran and replied with the
     prompt's final `OVERALL: approve` or `OVERALL: needs-attention` line. An outage, a self-review (a reviewer of the
     writer's own family, or of no known family) and a reply without that line are recorded rounds, not reviews. The
     todo kit's stamp uses this same predicate, so the schedule and the receipt count the same rounds."""
     lines = [x.strip() for x in (entry.get("review") or "").splitlines() if x.strip()]
-    return bool(entry.get("reviewer")) and entry.get("writer") in WRITER_FAMILY \
-        and FAMILY.get(entry.get("cli")) not in (None, WRITER_FAMILY[entry["writer"]]) \
+    return bool(entry.get("reviewer")) \
+        and counts_as_review(entry.get("writer"), entry.get("cli"), entry.get("model")) \
         and bool(lines) and lines[-1] in ("OVERALL: approve", "OVERALL: needs-attention")
 
 

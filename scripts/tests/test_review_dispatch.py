@@ -463,8 +463,6 @@ class Dispatch(Harness):
                      "route 'claude' must list exactly one reviewer",
                  good.replace('claude = ["sol"]', 'claude = []'): "route 'claude' must list exactly one reviewer",
                  good + 'opus = ["sol"]\n': "[routes] may only name the writers " + ", ".join(module.WRITERS),
-                 good + 'codex = ["sol"]\n':
-                     "route 'codex' names sol, of the writer's own family; a review comes from a different family",
                  good.replace('effort = "xhigh"', 'effort = "xhigh"\nsandbox = "workspace-write"'):
                      "reviewer 'sol' has unknown keys: sandbox"}
         for text, message in cases.items():
@@ -483,6 +481,37 @@ class Dispatch(Harness):
         self.assertEqual(str(refused.exception),
                          "route 'claude' names sol, of the writer's own family; a review comes from a different family")
         module.load_pin(self.repo / ".conclave/reviewers.toml")
+
+    def test_codex_alone_may_be_reviewed_by_astra(self):
+        # Owner, 2026-12-12: the Codex runner's work is reviewed by Astra, as in Impossible OS. The exception is Codex's
+        # and Astra's alone: the route loads and its recorded passes count, while another model of the same family
+        # (Sol) and every other writer's own family still refuse.
+        module, pin = self.module(), self.repo / ".conclave/reviewers.toml"
+        astra = FIXTURE_PIN.replace("[routes]", '[reviewers.astra]\ncli = "codex"\nmodel = "gpt-6.2-astra"\n'
+                                    'effort = "medium"\n\n[routes]')
+        pin.write_text(astra + 'codex = ["astra"]\n', encoding="utf-8")
+        self.assertEqual(module.load_pin(pin)["routes"]["codex"], ["astra"])
+        self.assertTrue(module.returned_one_pass({"reviewer": "astra", "writer": "codex", "cli": "codex",
+                                                  "model": "gpt-6.2-astra", "review": "x\nCOMPLETION: complete"},
+                                                 "completion"))
+        self.assertFalse(module.returned_one_pass({"reviewer": "sol", "writer": "codex", "cli": "codex",
+                                                   "model": "gpt-6.1-sol", "review": "x\nCOMPLETION: complete"},
+                                                  "completion"))
+        refused_cases = (("claude", "claude", "claude-opus-5-5"), ("agy", "agy", "gemini-4-neon-high"),
+                         ("gemini", "agy", "gemini-4-neon-high"), ("codex", "bash", "gpt-6.2-astra"),
+                         ("opus", "codex", "gpt-6.2-astra"), ("codex", "codex", "gpt-6.1-sol"),
+                         ("codex", "codex", "gpt-6.2-astral"), ("codex", "codex", "not-astra-at-all"),
+                         ("codex", "codex", "gpt-6.2-astra-mini"), ("codex", "codex", None))
+        for writer, cli, model in refused_cases:
+            with self.subTest(writer=writer, cli=cli, model=model):
+                self.assertFalse(module.review_pin.counts_as_review(writer, cli, model))
+        for model in ("gpt-6.2-astra", "gpt-7-astra"):
+            self.assertTrue(module.review_pin.counts_as_review("codex", "codex", model))
+        pin.write_text(astra + 'codex = ["sol"]\n', encoding="utf-8")
+        with self.assertRaises(module.Refused) as refused:
+            module.load_pin(pin)
+        self.assertEqual(str(refused.exception), "route 'codex' names sol, of the writer's own family; a review comes "
+                                                 "from a different family (or for 'codex', GPT Astra)")
 
     def test_a_pin_that_cannot_be_read_is_refused_not_a_crash(self):
         pin = self.repo / ".conclave/reviewers.toml"
@@ -1166,12 +1195,13 @@ def bad_pins(good):
             good + '\n[extra]\nkey = 1\n',
             good.replace('claude = ["sol"]', 'claude = [["sol"]]'),
             good.replace('effort = "xhigh"', 'effort = "xhigh"\nsandbox = "workspace-write"'),
-            # A fallback, an empty route, a name outside a list, an unknown writer and a same-family route.
+            # A fallback, an empty route, a name outside a list and an unknown writer. Codex routed to its own family
+            # is the owner's exception (test_codex_alone_may_be_reviewed_by_its_own_family); the same-family refusal
+            # is the cli = "claude" case above.
             good.replace('claude = ["sol"]', 'claude = ["sol", "mini"]') + mini,
             good.replace('claude = ["sol"]', 'claude = []'),
             good.replace('claude = ["sol"]', 'claude = "sol"'),
-            good + 'opus = ["sol"]\n',
-            good + 'codex = ["sol"]\n')
+            good + 'opus = ["sol"]\n')
 
 
 SCHEDULED_PIN = FIXTURE_PIN + textwrap.dedent('''

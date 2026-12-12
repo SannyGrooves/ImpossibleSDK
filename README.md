@@ -245,7 +245,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md). Report a security problem private
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Values from WinUI keep [their notice](licenses/WinUI.txt).
+MIT. See [LICENSE](LICENSE). Values from WinUI keep [their notice](licenses/WinUI.txt). The launcher icons' number pill draws Inter Bold digit outlines ([Inter](https://github.com/rsms/inter), SIL OFL 1.1, [notice](licenses/Inter.txt)).
 
 <div align="center">
 <sub>Made in the open by <a href="https://rizonetech.com">Rizonetech (Pty) Ltd</a> · part of <a href="https://impossibleos.co/">Impossible OS</a></sub>

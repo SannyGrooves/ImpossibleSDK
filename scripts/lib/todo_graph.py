@@ -634,7 +634,7 @@ def capped_lines(dispatch, found, final):
 
 def completion_record(root, completion, ref, stamp_sha, commits=None):
     """The receipt's record of the section's completion review, from `--completion <findings file>:<verdict>`: the
-    findings file holds exactly one completion review returned by a reviewer of another model family, its last line
+    findings file holds exactly one completion review returned by a reviewer of another model family (or GPT Astra, for Codex), its last line
     `COMPLETION: complete` (verdict complete) or `COMPLETION: gaps` (completed or filed), its candidate a commit at or
     before the stamped one, and, for filed, the `- Filed: DNN TNN §N` lines the writer added under it. Whether each
     filed section resolves is checked against the whole graph by the caller."""
@@ -653,7 +653,7 @@ def completion_record(root, completion, ref, stamp_sha, commits=None):
     require(bool(found), f"{report} holds no ## Completion review; run review-dispatch.py --kind completion: {ref}")
     returned = [e for e in found if dispatch.returned_one_pass(e, "completion")]
     require(len(returned) == 1, f"{report} must hold exactly one completion review returned by another model family "
-                                f"and ending COMPLETION: complete or COMPLETION: gaps, not {len(returned)}: {ref}")
+                                f"(or Astra, for Codex) and ending COMPLETION: complete or COMPLETION: gaps, not {len(returned)}: {ref}")
     (entry,) = returned
 
     def ending(e):
@@ -710,9 +710,10 @@ def completion_record(root, completion, ref, stamp_sha, commits=None):
 
 
 def _other_family(dispatch, entry):
-    """A review returned by a reviewer of another model family than the writer: not an outage, not a self-review."""
-    return bool(entry["reviewer"]) and entry["writer"] in dispatch.WRITER_FAMILY \
-        and dispatch.FAMILY.get(entry["cli"]) not in (None, dispatch.WRITER_FAMILY[entry["writer"]])
+    """A review returned by a reviewer of another model family than the writer (or Astra for Codex, the one exception
+    `review_pin.OWN_FAMILY_REVIEW` holds): not an outage, not a self-review."""
+    return bool(entry["reviewer"]) \
+        and dispatch.review_pin.counts_as_review(entry["writer"], entry["cli"], entry["model"])
 
 
 def section_text(text, number):
@@ -767,7 +768,7 @@ def section_findings(root, ref):
 def plan_record(root, report, ref, commits=None, start=None):
     """The receipt's record of the section's one-pass plan review, from `--plan <findings file>`: the file is the
     section's own findings file (so another section's plan review cannot stand in for it), holds exactly one plan
-    review returned by a reviewer of another model family, ending in the plan prompt's `PLAN:` and `OVERALL:` verdict
+    review returned by a reviewer of another model family (or GPT Astra, for Codex), ending in the plan prompt's `PLAN:` and `OVERALL:` verdict
     lines, and its candidate is the commit the build began at (`start`) or an ancestor of it, except when the section has
     a kept chain from `replan` (`kept_chain_files`), where its candidate must equal `start` (the correction commit)."""
     require(isinstance(report, str), f"receipt plan is malformed: {ref}")
@@ -787,8 +788,8 @@ def plan_record(root, report, ref, commits=None, start=None):
         return len(lines) >= 2 and lines[-2] in ("PLAN: complete", "PLAN: gaps") \
             and lines[-1] in ("OVERALL: approve", "OVERALL: needs-attention")
     returned = [e for e in found if _other_family(dispatch, e) and verdict(e)]
-    require(len(returned) == 1, f"{report} must hold exactly one plan review returned by another model family and "
-                                f"ending PLAN: complete or gaps, then OVERALL: approve or needs-attention, not "
+    require(len(returned) == 1, f"{report} must hold exactly one plan review returned by another model family (or "
+                                f"Astra, for Codex) and ending PLAN: complete or gaps, then OVERALL: approve or needs-attention, not "
                                 f"{len(returned)}: {ref}")
     (entry,) = returned
     candidate = entry["candidate"]
@@ -1168,11 +1169,10 @@ def receipt_data_ok(data, ref, stamp_sha, root=None, building=False, commits=Non
                 for r in claimed:
                     e = reviewed.get(r["round"])
                     last = ([x.strip() for x in e["review"].splitlines() if x.strip()] or [""])[-1] if e else ""
-                    require(e is not None and e["writer"] in dispatch.WRITER_FAMILY
-                            and dispatch.FAMILY.get(e["cli"]) not in (None, dispatch.WRITER_FAMILY[e["writer"]])
+                    require(e is not None and dispatch.review_pin.counts_as_review(e["writer"], e["cli"], e["model"])
                             and last == ("OVERALL: approve" if r["verdict"] == "clean" else "OVERALL: needs-attention"),
-                            f"round {r['round']} is not a review returned by another model family with a verdict "
-                            f"matching {r['verdict']} (clean needs OVERALL: approve, any other needs-attention) in "
+                            f"round {r['round']} is not a review returned by another model family (or Astra, for "
+                            f"Codex) with a verdict matching {r['verdict']} (clean needs OVERALL: approve, any other needs-attention) in "
                             f"{report}: {ref}")
                     # A severity stop is for a round whose findings are all P3 or advisory. The reviewer, who tags each
                     # finding (an untagged one counts as P1), declares the highest on the line before OVERALL; reading

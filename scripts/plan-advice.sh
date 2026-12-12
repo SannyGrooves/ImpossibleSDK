@@ -10,7 +10,8 @@ set -u
 TODO=${1:?todo path}; N=${2:?section number}
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 0
 SECS=${PLAN_ADVICE_SECS:-1800}
-if [ -n "${CLAUDECODE:-}" ] && [ "${RUN_ENGINE:-claude}" = claude ]; then
+# The Codex runner (RUN_ENGINE=codex from scripts/codex-runner.sh) gets Gemini too, as Impossible OS's Codex lanes.
+if { [ -n "${CLAUDECODE:-}" ] && [ "${RUN_ENGINE:-claude}" = claude ]; } || [ "${RUN_ENGINE:-}" = codex ]; then
     MODEL=gemini-4-neon POOL='Gemini Models'
 else
     MODEL=claude-opus-5-5 POOL='Claude and GPT models'

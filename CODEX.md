@@ -9,4 +9,7 @@ Follow [AGENTS.md](./AGENTS.md). This file holds only what is specific to OpenAI
 
 ## Role
 
-Claude Code and Antigravity are the writers. Codex is a read-only reviewer: inspect, test and report findings, but do not implement changes or launch writer campaigns unless the owner explicitly authorizes a role change.
+Codex has two roles here, never in one session.
+
+- **Reviewer** (Astra through `scripts/review-dispatch.py`, read-only): inspect, test and report findings; never implement.
+- **Writer, as the Codex runner only** (owner, 2026-12-12): the session `bash scripts/codex-runner.sh start` launches in its own worktree `../SDK-codex`, working as [docs/codex-runner-prompt.md](./docs/codex-runner-prompt.md) says. Astra reviews its sections too, the owner's one exception to the other-family rule. Any other Codex session stays a reviewer unless the owner says otherwise.

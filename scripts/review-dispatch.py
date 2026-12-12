@@ -146,9 +146,9 @@ def valid_one_pass_footer(text, kind):
 
 def returned_one_pass(entry, kind):
     """A recorded completion, reconciliation or plan pass that is a review: returned by a reviewer of another model
-    family than the writer and ending in that kind's verdict lines. The todo kit's stamp uses this same predicate."""
-    return bool(entry.get("reviewer")) and entry.get("writer") in WRITER_FAMILY \
-        and FAMILY.get(entry.get("cli")) not in (None, WRITER_FAMILY[entry["writer"]]) \
+    family than the writer (or GPT Astra, for Codex: review_pin.counts_as_review) and ending in that kind's verdict lines. The todo kit's stamp uses this same predicate."""
+    return bool(entry.get("reviewer")) \
+        and review_pin.counts_as_review(entry.get("writer"), entry.get("cli"), entry.get("model")) \
         and valid_one_pass_footer(entry.get("review"), kind)
 
 
