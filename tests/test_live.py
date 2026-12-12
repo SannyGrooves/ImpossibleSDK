@@ -3826,11 +3826,13 @@ class LiveReference(unittest.TestCase):
                         f"free[{idx}] t={rel_free[idx]}ms sdk={s_free[idx]:.3f} win={w_free[idx]:.3f} "
                         f"(vel={free_vel} sdk={s_free} win={w_free})",
                     )
-                # Unclamped boundary bounce: must overshoot max_h within bounded rubber-band excursion
+                # Unclamped boundary bounce: must overshoot max_h within the critically-damped
+                # spring's velocity-bounded rubber-band excursion (v / (e * omega), omega=12 rad/s)
                 # and settle back to WinUI's final boundary offset within 2.0 DIPs (never hard-clamped).
                 peak = max(s_bounce)
+                max_overshoot = max(10.0, bounce_vel / 30.0)
                 self.assertGreater(peak, max_h + 1.0, f"bounce failed to overshoot max_h={max_h}: {s_bounce}")
-                self.assertLessEqual(peak, max_h + 75.0, f"bounce overshoot excessive (peak={peak} > {max_h + 75.0}): {s_bounce}")
+                self.assertLessEqual(peak, max_h + max_overshoot, f"bounce overshoot excessive (peak={peak} > {max_h + max_overshoot:.1f}): {s_bounce}")
                 self.assertLessEqual(
                     abs(s_bounce[-1] - w_bounce[-1]), 2.0,
                     f"bounce settle mismatch sdk={s_bounce[-1]:.3f} win={w_bounce[-1]:.3f} (sdk={s_bounce} win={w_bounce})",
@@ -3844,6 +3846,6 @@ class LiveReference(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 verify_inertia(sdk_free, win_free, [max_h] * 10, win_bounce)
             with self.assertRaises(AssertionError):
-                verify_inertia(sdk_free, win_free, [max_h + 100.0] * 10, win_bounce)
+                verify_inertia(sdk_free, win_free, [max_h + max(10.0, bounce_vel / 30.0) + 40.0] * 10, win_bounce)
             with self.assertRaises(AssertionError):
                 verify_inertia(sdk_free, win_free, [win_bounce[0] - 50.0] * 10, win_bounce)
