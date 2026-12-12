@@ -707,15 +707,23 @@ static void inertia_advance_ms(im_scroll_inertia *in, uint32_t steps_ms) {
 
     for (uint32_t ms = 0u; ms < steps_ms; ms++) {
         if (pos < lo || pos > hi) {
+            bool was_high = (pos > hi);
             /* Integrate position over 1 ms: pos += vel / 1000. */
             pos += (vel >= 0) ? ((vel + 500) / 1000) : ((vel - 500) / 1000);
             in->bounced = true;
-            int64_t bound = (pos < lo) ? lo : hi;
+            int64_t bound = was_high ? hi : lo;
+            if ((was_high && pos <= hi) || (!was_high && pos >= lo)) {
+                /* Clean settle on return crossing (matches WinUI 3 InteractionTracker, no reverse undershoot). */
+                pos = bound;
+                vel = 0;
+                in->active = false;
+                break;
+            }
             int64_t disp = pos - bound; /* signed excursion outside bound */
-            /* Critically damped spring: a = -k * disp - c * vel
-               k = 144 / s^2 (omega = 12 rad/s), c = 24 / s (zeta = 1.0).
-               Per 1 ms: dv = (-144 * disp - 24 * vel) / 1000. */
-            int64_t accel = (-144 * disp - 24 * vel) / 1000;
+            /* Bounce spring calibrated to WinUI 3 InteractionTracker over-scroll:
+               k = 154 / s^2, c = 20 / s (zeta ~ 0.80).
+               Per 1 ms: dv = (-154 * disp - 20 * vel) / 1000. */
+            int64_t accel = (-154 * disp - 20 * vel) / 1000;
             vel += accel;
             if (iabs64(disp) <= stop_eps && iabs64(vel) <= stop_vel) {
                 pos = bound;

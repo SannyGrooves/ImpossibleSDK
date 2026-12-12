@@ -3517,7 +3517,13 @@ public partial class App : Application
         public bool Recording;
         public void CustomAnimationStateEntered(Microsoft.UI.Composition.Interactions.InteractionTracker sender, Microsoft.UI.Composition.Interactions.InteractionTrackerCustomAnimationStateEnteredArgs args) { }
         public void IdleStateEntered(Microsoft.UI.Composition.Interactions.InteractionTracker sender, Microsoft.UI.Composition.Interactions.InteractionTrackerIdleStateEnteredArgs args) { }
-        public void InertiaStateEntered(Microsoft.UI.Composition.Interactions.InteractionTracker sender, Microsoft.UI.Composition.Interactions.InteractionTrackerInertiaStateEnteredArgs args) { }
+        public void InertiaStateEntered(Microsoft.UI.Composition.Interactions.InteractionTracker sender, Microsoft.UI.Composition.Interactions.InteractionTrackerInertiaStateEnteredArgs args)
+        {
+            if (Recording && Sw != null)
+            {
+                Sw.Restart();
+            }
+        }
         public void InteractingStateEntered(Microsoft.UI.Composition.Interactions.InteractionTracker sender, Microsoft.UI.Composition.Interactions.InteractionTrackerInteractingStateEnteredArgs args) { }
         public void RequestIgnored(Microsoft.UI.Composition.Interactions.InteractionTracker sender, Microsoft.UI.Composition.Interactions.InteractionTrackerRequestIgnoredArgs args) { }
         public void ValuesChanged(Microsoft.UI.Composition.Interactions.InteractionTracker sender, Microsoft.UI.Composition.Interactions.InteractionTrackerValuesChangedArgs args)
