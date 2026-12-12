@@ -3841,7 +3841,76 @@ public partial class App : Application
         popup.IsOpen = false;
         bool popupTwoFingerOk = popPressed.Count >= 2 && popReleased.Count >= 2;
 
-        // 8. Real WinUI 3 ScrollViewer inertia & boundary settle sampled at 10 instants
+        // 8. Real WinUI 3 ManipulationInertiaStarting/ManipulationDelta free inertia (exact velocity & 10 instants)
+        var inertiaPad = new Border
+        {
+            Width = 260,
+            Height = 200,
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x28, 0x28, 0x28)),
+            ManipulationMode = Microsoft.UI.Xaml.Input.ManipulationModes.TranslateY |
+                               Microsoft.UI.Xaml.Input.ManipulationModes.TranslateInertia,
+        };
+        var rawFree = new List<(double t, double y)>();
+        double freeFlickVel = 0.0;
+        bool inertiaStarted = false;
+        var inertiaSw = new System.Diagnostics.Stopwatch();
+        inertiaPad.ManipulationInertiaStarting += (s, e) =>
+        {
+            e.TranslationBehavior.DesiredDeceleration = 0.002; // 2000 DIP/s^2
+            freeFlickVel = Math.Max(0.0, -e.Velocities.Linear.Y * 1000.0);
+            inertiaStarted = true;
+            inertiaSw.Restart();
+            rawFree.Add((0.0, Math.Max(0.0, -e.Cumulative.Translation.Y)));
+        };
+        inertiaPad.ManipulationDelta += (s, e) =>
+        {
+            if (e.IsInertial && inertiaStarted)
+            {
+                rawFree.Add((inertiaSw.Elapsed.TotalMilliseconds, Math.Max(0.0, -e.Cumulative.Translation.Y)));
+            }
+        };
+        host.Children.Clear();
+        host.Children.Add(inertiaPad);
+        inertiaPad.UpdateLayout();
+        await Task.Delay(80);
+
+        var freeTimes = new List<int>();
+        var freeOffsets = new List<double>();
+        var fi0 = ToScreen(inertiaPad, 130, 175);
+        InjectTouchInput(1, new[] { MakeTouchContact(1, fi0.X, fi0.Y, PF_DOWN | PF_INRANGE | PF_INCONTACT) });
+        for (int s = 1; s <= 5; s++)
+        {
+            await Task.Delay(8);
+            var fp = ToScreen(inertiaPad, 130, 175 - s * 24);
+            InjectTouchInput(1, new[] { MakeTouchContact(1, fp.X, fp.Y, PF_UPDATE | PF_INRANGE | PF_INCONTACT) });
+        }
+        var fiEnd = ToScreen(inertiaPad, 130, 55);
+        InjectTouchInput(1, new[] { MakeTouchContact(1, fiEnd.X, fiEnd.Y, PF_UP) });
+        await Task.Delay(950);
+        if (rawFree.Count == 0) rawFree.Add((0.0, 0.0));
+        for (int i = 0; i < 10; i++)
+        {
+            if (rawFree.Count >= 10)
+            {
+                int pick = (int)Math.Round(i * (rawFree.Count - 1) / 9.0);
+                freeTimes.Add((int)Math.Round(rawFree[pick].t));
+                freeOffsets.Add(Math.Round(rawFree[pick].y, 3));
+            }
+            else if (i < rawFree.Count)
+            {
+                freeTimes.Add((int)Math.Round(rawFree[i].t));
+                freeOffsets.Add(Math.Round(rawFree[i].y, 3));
+            }
+            else
+            {
+                int lastT = freeTimes[freeTimes.Count - 1];
+                double lastY = freeOffsets[freeOffsets.Count - 1];
+                freeTimes.Add(lastT + 50);
+                freeOffsets.Add(lastY);
+            }
+        }
+
+        // 9. Real WinUI 3 ScrollViewer over-scroll boundary flick near ScrollableHeight (2000)
         var sv = new ScrollViewer
         {
             Width = 260,
@@ -3858,94 +3927,22 @@ public partial class App : Application
                 Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x28, 0x28, 0x28)),
             },
         };
+        var rawBounce = new List<(double t, double y)>();
+        bool recBounce = false;
+        var bounceSw = new System.Diagnostics.Stopwatch();
+        sv.ViewChanged += (s, e) =>
+        {
+            if (recBounce) rawBounce.Add((bounceSw.Elapsed.TotalMilliseconds, sv.VerticalOffset));
+        };
         host.Children.Clear();
         host.Children.Add(sv);
         sv.UpdateLayout();
         await Task.Delay(80);
-
-        var rawFree = new List<(double t, double y)>();
-        var rawBounce = new List<(double t, double y)>();
-        bool recFree = false;
-        bool recBounce = false;
-        var inertiaSw = new System.Diagnostics.Stopwatch();
-        var bounceSw = new System.Diagnostics.Stopwatch();
-        sv.ViewChanged += (s, e) =>
-        {
-            if (recFree) rawFree.Add((inertiaSw.Elapsed.TotalMilliseconds, sv.VerticalOffset));
-            if (recBounce) rawBounce.Add((bounceSw.Elapsed.TotalMilliseconds, sv.VerticalOffset));
-        };
-
-        var freeTimes = new List<int>();
-        var freeOffsets = new List<double>();
-        var f0 = ToScreen(sv, 130, 175);
-        var flickSw = System.Diagnostics.Stopwatch.StartNew();
-        InjectTouchInput(1, new[] { MakeTouchContact(1, f0.X, f0.Y, PF_DOWN | PF_INRANGE | PF_INCONTACT) });
-        for (int s = 1; s <= 5; s++)
-        {
-            await Task.Delay(8);
-            var fp = ToScreen(sv, 130, 175 - s * 24);
-            InjectTouchInput(1, new[] { MakeTouchContact(1, fp.X, fp.Y, PF_UPDATE | PF_INRANGE | PF_INCONTACT) });
-        }
-        var fEnd = ToScreen(sv, 130, 55);
-        InjectTouchInput(1, new[] { MakeTouchContact(1, fEnd.X, fEnd.Y, PF_UP) });
-        double freeFlickVel = 120.0 / Math.Max(1.0, flickSw.Elapsed.TotalMilliseconds) * 1000.0;
-        inertiaSw.Restart();
-        recFree = true;
-        await Task.Delay(950);
-        recFree = false;
-
-        // Pick inertia start after the drag finishes flushing (~80 ms) and measure entering velocity
-        // via least-squares over the preceding 6-frame window (disjoint from the 10 comparison instants).
-        int startIdx = 0;
-        for (int i = 6; i < rawFree.Count; i++)
-        {
-            if (rawFree[i].t >= 180.0) { startIdx = i; break; }
-        }
-        if (startIdx >= 6 && rawFree[startIdx].t - rawFree[startIdx - 6].t > 20.0)
-        {
-            double tK = rawFree[startIdx].t;
-            double yK = rawFree[startIdx].y;
-            double dtFull = (tK - rawFree[startIdx - 6].t) / 1000.0;
-            double vGuess = (yK - rawFree[startIdx - 6].y) / dtFull;
-            double aGuess = 0.775 * Math.Abs(vGuess) + 1575.0;
-            // Least-squares estimate of v(tK) from y(t) - yK + 0.5*a*(t - tK)^2 = v(tK)*(t - tK) for t <= tK.
-            double num = 0.0, den = 0.0;
-            for (int j = startIdx - 6; j < startIdx; j++)
-            {
-                double dt = (rawFree[j].t - tK) / 1000.0;
-                double adj = (rawFree[j].y - yK) + 0.5 * aGuess * dt * dt;
-                num += dt * adj;
-                den += dt * dt;
-            }
-            if (den > 1e-9) freeFlickVel = Math.Max(0.0, num / den);
-        }
-        var freePool = rawFree.Skip(startIdx).ToList();
-        if (freePool.Count == 0) freePool.Add((0.0, sv.VerticalOffset));
-        for (int i = 0; i < 10; i++)
-        {
-            if (freePool.Count >= 10)
-            {
-                int pick = (int)Math.Round(i * (freePool.Count - 1) / 9.0);
-                freeTimes.Add((int)Math.Round(freePool[pick].t));
-                freeOffsets.Add(Math.Round(freePool[pick].y, 3));
-            }
-            else if (i < freePool.Count)
-            {
-                freeTimes.Add((int)Math.Round(freePool[i].t));
-                freeOffsets.Add(Math.Round(freePool[i].y, 3));
-            }
-            else
-            {
-                int lastT = freeTimes[freeTimes.Count - 1];
-                freeTimes.Add(lastT + 50);
-                freeOffsets.Add(Math.Round(sv.VerticalOffset, 3));
-            }
-        }
-
-        // Over-scroll boundary flick near ScrollableHeight (2000)
         sv.ChangeView(null, 1950.0, null, true);
         sv.UpdateLayout();
         await Task.Delay(80);
+        var f0 = ToScreen(sv, 130, 175);
+        var fEnd = ToScreen(sv, 130, 55);
         var bounceTimes = new List<int>();
         var bounceOffsets = new List<double>();
         var bFlickSw = System.Diagnostics.Stopwatch.StartNew();
