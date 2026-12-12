@@ -484,6 +484,25 @@ static int run_probe_two_finger(void) {
         put_s(" "); put_s(k); put_s(":"); put_i64(prec.events[i].pointer_id == 101u ? 0 : 1);
     }
     put_s("\nPOPUP_MOUSE "); put_i64(prec.mouse_events); put_s("\n");
+
+    /* Pop-up two-finger cancellation script: down 0, down 1, cancel 0, move 1, up 1 */
+    prec.count = 0;
+    prec.mouse_events = 0;
+    dispatch_msg(pop_hwnd, WM_POINTERDOWN_T, MAKEWPARAM(101, 0), MAKELPARAM(60, 70));
+    dispatch_msg(pop_hwnd, WM_POINTERDOWN_T, MAKEWPARAM(102, 0), MAKELPARAM(120, 70));
+    dispatch_msg(pop_hwnd, WM_POINTERUP_T, MAKEWPARAM(101, 0x8000u), MAKELPARAM(60, 70));
+    dispatch_msg(pop_hwnd, WM_POINTERUPDATE_T, MAKEWPARAM(102, 0), MAKELPARAM(120, 70));
+    dispatch_msg(pop_hwnd, WM_POINTERUP_T, MAKEWPARAM(102, 0), MAKELPARAM(120, 70));
+    put_s("POPUP_CANCEL_SEQ");
+    for (int i = 0; i < prec.count; i++) {
+        const char *k = (prec.events[i].kind == IM_TOUCH_DOWN) ? "DOWN"
+                      : (prec.events[i].kind == IM_TOUCH_MOVE) ? "MOVE"
+                      : (prec.events[i].kind == IM_TOUCH_UP) ? "UP"
+                      : (prec.events[i].kind == IM_TOUCH_CANCEL) ? "CANCEL" : NULL;
+        if (!k) continue;
+        put_s(" "); put_s(k); put_s(":"); put_i64(prec.events[i].pointer_id == 101u ? 0 : 1);
+    }
+    put_s("\n");
     if (first_wcount == 0 || prec.count == 0) {
         put_s("DIAG wcount="); put_i64(first_wcount);
         put_s(" wkind="); put_i64(first_wkind);
@@ -599,6 +618,16 @@ static int run_replay_script(void) {
         else if (k == IM_GESTURE_PINCH_START) put_s(" PINCH_START");
         else if (k == IM_GESTURE_PINCH_DELTA) { if (gl.items[i].scale > max_scale) max_scale = gl.items[i].scale; }
         else if (k == IM_GESTURE_PINCH_END) put_s(" PINCH_END");
+    }
+    put_s("\nGESTURE_TIMES");
+    for (int i = 0; i < gl.count; i++) {
+        im_gesture_kind k = gl.items[i].kind;
+        if (k == IM_GESTURE_TAP || k == IM_GESTURE_DOUBLE_TAP || k == IM_GESTURE_HOLD_START ||
+            k == IM_GESTURE_HOLD_END || k == IM_GESTURE_DRAG_START || k == IM_GESTURE_DRAG_END ||
+            k == IM_GESTURE_PINCH_START || k == IM_GESTURE_PINCH_END) {
+            int64_t rel = have_down ? (int64_t)(gl.items[i].timestamp_ms - first_down_ms) : 0;
+            put_s(" "); put_i64(rel);
+        }
     }
     put_s("\nHOLD_MS "); put_i64(hold_ms);
     put_s("\nDRAG_DX "); put_i64(drag_dx);

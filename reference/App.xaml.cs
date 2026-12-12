@@ -3570,15 +3570,16 @@ public partial class App : Application
         }
 
         var gestSeq = new List<string>();
+        var gestTimes = new List<int>();
         int tapCount = 0, doubleTapCount = 0, holdStartCount = 0, holdEndCount = 0;
         int manipStartCount = 0, manipEndCount = 0;
         double maxDragX = 0.0, maxPinchScale = 1.0;
-        long pressTick = 0, holdStartMs = -1;
+        long pressTick = 0, gestBaseTick = 0, holdStartMs = -1;
+        int manipStartIdx = -1;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var pressedIds = new HashSet<uint>();
         var canceledIds = new HashSet<uint>();
         var releasedIds = new HashSet<uint>();
-        var activeGestMode = "";
 
         pad.PointerPressed += (s, e) =>
         {
@@ -3611,17 +3612,20 @@ public partial class App : Application
             if (recordWinSeq) winSeq.Add(tok);
             if (recordCancelSeq) cancelSeq.Add(tok);
         };
-        pad.Tapped += (s, e) => { tapCount++; gestSeq.Add("TAP"); };
-        pad.DoubleTapped += (s, e) => { doubleTapCount++; gestSeq.Add("DOUBLE_TAP"); };
+        pad.Tapped += (s, e) => { tapCount++; gestSeq.Add("TAP"); gestTimes.Add((int)(sw.ElapsedMilliseconds - gestBaseTick)); };
+        pad.DoubleTapped += (s, e) => { doubleTapCount++; gestSeq.Add("DOUBLE_TAP"); gestTimes.Add((int)(sw.ElapsedMilliseconds - gestBaseTick)); };
         pad.Holding += (s, e) =>
         {
-            if (e.HoldingState == Microsoft.UI.Input.HoldingState.Started) { holdStartCount++; holdStartMs = sw.ElapsedMilliseconds - pressTick; gestSeq.Add("HOLD_START"); }
-            else if (e.HoldingState == Microsoft.UI.Input.HoldingState.Completed) { holdEndCount++; gestSeq.Add("HOLD_END"); }
+            int rel = (int)(sw.ElapsedMilliseconds - gestBaseTick);
+            if (e.HoldingState == Microsoft.UI.Input.HoldingState.Started) { holdStartCount++; holdStartMs = sw.ElapsedMilliseconds - pressTick; gestSeq.Add("HOLD_START"); gestTimes.Add(rel); }
+            else if (e.HoldingState == Microsoft.UI.Input.HoldingState.Completed) { holdEndCount++; gestSeq.Add("HOLD_END"); gestTimes.Add(rel); }
         };
         pad.ManipulationStarted += (s, e) =>
         {
             manipStartCount++;
-            gestSeq.Add(activeGestMode == "pinch" ? "PINCH_START" : "DRAG_START");
+            manipStartIdx = gestSeq.Count;
+            gestSeq.Add("MANIP_START");
+            gestTimes.Add((int)(sw.ElapsedMilliseconds - gestBaseTick));
         };
         pad.ManipulationDelta += (s, e) =>
         {
@@ -3631,7 +3635,15 @@ public partial class App : Application
         pad.ManipulationCompleted += (s, e) =>
         {
             manipEndCount++;
-            gestSeq.Add(activeGestMode == "pinch" ? "PINCH_END" : "DRAG_END");
+            // Classify independently from actual WinUI cumulative scale vs translation, never from test-mode flags.
+            bool isPinch = Math.Abs(e.Cumulative.Scale - 1.0) > 0.15;
+            if (manipStartIdx >= 0 && manipStartIdx < gestSeq.Count && gestSeq[manipStartIdx] == "MANIP_START")
+            {
+                gestSeq[manipStartIdx] = isPinch ? "PINCH_START" : "DRAG_START";
+            }
+            gestSeq.Add(isPinch ? "PINCH_END" : "DRAG_END");
+            gestTimes.Add((int)(sw.ElapsedMilliseconds - gestBaseTick));
+            manipStartIdx = -1;
         };
 
         var recordings = new Dictionary<string, object?>();
@@ -3641,9 +3653,9 @@ public partial class App : Application
         }
 
         // 1. Single tap
-        gestSeq.Clear();
+        gestSeq.Clear(); gestTimes.Clear();
         var tapRec = new List<Dictionary<string, object>>();
-        long baseT = sw.ElapsedMilliseconds;
+        long baseT = sw.ElapsedMilliseconds; gestBaseTick = baseT;
         var c0 = ToScreen(pad, 130, 100);
         InjectTouchInput(1, new[] { MakeTouchContact(1, c0.X, c0.Y, PF_DOWN | PF_INRANGE | PF_INCONTACT) });
         AddRecEvent(tapRec, "D", 1, 130, 100, sw.ElapsedMilliseconds - baseT + 100);
@@ -3652,13 +3664,13 @@ public partial class App : Application
         AddRecEvent(tapRec, "U", 1, 130, 100, sw.ElapsedMilliseconds - baseT + 100);
         await Task.Delay(120);
         bool tapOk = tapCount >= 1;
-        recordings["tap"] = new Dictionary<string, object?> { ["events"] = tapRec, ["gestures"] = gestSeq.ToList() };
+        recordings["tap"] = new Dictionary<string, object?> { ["events"] = tapRec, ["gestures"] = gestSeq.ToList(), ["gesture_times"] = gestTimes.ToList() };
 
         // 2. Double tap
         await Task.Delay(600);
-        doubleTapCount = 0; gestSeq.Clear();
+        doubleTapCount = 0; gestSeq.Clear(); gestTimes.Clear();
         var dtRec = new List<Dictionary<string, object>>();
-        baseT = sw.ElapsedMilliseconds;
+        baseT = sw.ElapsedMilliseconds; gestBaseTick = baseT;
         InjectTouchInput(1, new[] { MakeTouchContact(1, c0.X, c0.Y, PF_DOWN | PF_INRANGE | PF_INCONTACT) });
         AddRecEvent(dtRec, "D", 1, 130, 100, sw.ElapsedMilliseconds - baseT + 100);
         await Task.Delay(25);
@@ -3672,13 +3684,13 @@ public partial class App : Application
         AddRecEvent(dtRec, "U", 1, 130, 100, sw.ElapsedMilliseconds - baseT + 100);
         await Task.Delay(150);
         bool doubleTapOk = doubleTapCount >= 1;
-        recordings["double_tap"] = new Dictionary<string, object?> { ["events"] = dtRec, ["gestures"] = gestSeq.ToList() };
+        recordings["double_tap"] = new Dictionary<string, object?> { ["events"] = dtRec, ["gestures"] = gestSeq.ToList(), ["gesture_times"] = gestTimes.ToList() };
 
         // 3. Stationary hold (950 ms with 50 ms InjectTouchInput keep-alive updates so Windows holds the contact)
         await Task.Delay(100);
-        tapCount = 0; holdStartCount = 0; holdEndCount = 0; holdStartMs = -1; gestSeq.Clear();
+        tapCount = 0; holdStartCount = 0; holdEndCount = 0; holdStartMs = -1; gestSeq.Clear(); gestTimes.Clear();
         var holdRec = new List<Dictionary<string, object>>();
-        baseT = sw.ElapsedMilliseconds;
+        baseT = sw.ElapsedMilliseconds; gestBaseTick = baseT;
         InjectTouchInput(1, new[] { MakeTouchContact(1, c0.X, c0.Y, PF_DOWN | PF_INRANGE | PF_INCONTACT) });
         AddRecEvent(holdRec, "D", 1, 130, 100, sw.ElapsedMilliseconds - baseT + 100);
         for (int h = 0; h < 19; h++)
@@ -3691,12 +3703,12 @@ public partial class App : Application
         AddRecEvent(holdRec, "U", 1, 130, 100, sw.ElapsedMilliseconds - baseT + 100);
         await Task.Delay(120);
         bool holdOk = holdStartCount >= 1 && holdEndCount >= 1 && tapCount == 0;
-        recordings["hold"] = new Dictionary<string, object?> { ["events"] = holdRec, ["gestures"] = gestSeq.ToList(), ["hold_ms"] = holdStartMs };
+        recordings["hold"] = new Dictionary<string, object?> { ["events"] = holdRec, ["gestures"] = gestSeq.ToList(), ["gesture_times"] = gestTimes.ToList(), ["hold_ms"] = holdStartMs };
 
         // 4. Drag (+60 DIP right)
-        tapCount = 0; manipStartCount = 0; manipEndCount = 0; maxDragX = 0.0; gestSeq.Clear(); activeGestMode = "drag";
+        tapCount = 0; manipStartCount = 0; manipEndCount = 0; maxDragX = 0.0; gestSeq.Clear(); gestTimes.Clear();
         var dragRec = new List<Dictionary<string, object>>();
-        baseT = sw.ElapsedMilliseconds;
+        baseT = sw.ElapsedMilliseconds; gestBaseTick = baseT;
         var dStart = ToScreen(pad, 80, 100);
         InjectTouchInput(1, new[] { MakeTouchContact(1, dStart.X, dStart.Y, PF_DOWN | PF_INRANGE | PF_INCONTACT) });
         AddRecEvent(dragRec, "D", 1, 80, 100, sw.ElapsedMilliseconds - baseT + 100);
@@ -3714,13 +3726,12 @@ public partial class App : Application
         AddRecEvent(dragRec, "U", 1, 140, 100, sw.ElapsedMilliseconds - baseT + 100);
         await Task.Delay(150);
         bool dragOk = manipStartCount >= 1 && manipEndCount >= 1 && maxDragX >= 40.0 && tapCount == 0;
-        recordings["drag"] = new Dictionary<string, object?> { ["events"] = dragRec, ["gestures"] = gestSeq.ToList(), ["drag_dx"] = Math.Round(maxDragX, 2) };
+        recordings["drag"] = new Dictionary<string, object?> { ["events"] = dragRec, ["gestures"] = gestSeq.ToList(), ["gesture_times"] = gestTimes.ToList(), ["drag_dx"] = Math.Round(maxDragX, 2) };
 
-        // 5. Two-finger pinch (60 DIP -> 180 DIP => scale 3.0) + main-window two-finger ordered sequence
-        pressedIds.Clear(); manipEndCount = 0; maxPinchScale = 1.0; gestSeq.Clear(); activeGestMode = "pinch";
-        idMap.Clear(); winSeq.Clear(); winMouseEvents = 0; recordWinSeq = true;
+        // 5. Two-finger pinch (60 DIP -> 180 DIP => scale 3.0)
+        pressedIds.Clear(); manipEndCount = 0; maxPinchScale = 1.0; gestSeq.Clear(); gestTimes.Clear();
         var pinchRec = new List<Dictionary<string, object>>();
-        baseT = sw.ElapsedMilliseconds;
+        baseT = sw.ElapsedMilliseconds; gestBaseTick = baseT;
         var pa0 = ToScreen(pad, 100, 100);
         var pb0 = ToScreen(pad, 160, 100);
         if (!InjectTouchInput(2, new[] {
@@ -3755,9 +3766,27 @@ public partial class App : Application
         AddRecEvent(pinchRec, "U", 1, 40, 100, pte);
         AddRecEvent(pinchRec, "U", 2, 220, 100, pte);
         await Task.Delay(200);
-        recordWinSeq = false;
         bool pinchOk = pressedIds.Count >= 2 && maxPinchScale >= 1.8 && manipEndCount >= 1;
-        recordings["pinch"] = new Dictionary<string, object?> { ["events"] = pinchRec, ["gestures"] = gestSeq.ToList(), ["pinch_scale"] = Math.Round(maxPinchScale, 3) };
+        recordings["pinch"] = new Dictionary<string, object?> { ["events"] = pinchRec, ["gestures"] = gestSeq.ToList(), ["gesture_times"] = gestTimes.ToList(), ["pinch_scale"] = Math.Round(maxPinchScale, 3) };
+
+        // 5b. Dedicated main-window two-finger ordered sequence (DOWN:0, DOWN:1, MOVE:0, MOVE:1, UP:0, UP:1)
+        idMap.Clear(); winSeq.Clear(); winMouseEvents = 0; recordWinSeq = true;
+        InjectTouchInput(2, new[] {
+            MakeTouchContact(1, pa0.X, pa0.Y, PF_DOWN | PF_INRANGE | PF_INCONTACT),
+            MakeTouchContact(2, pb0.X, pb0.Y, PF_DOWN | PF_INRANGE | PF_INCONTACT),
+        });
+        await Task.Delay(30);
+        InjectTouchInput(2, new[] {
+            MakeTouchContact(1, pa0.X + 4, pa0.Y, PF_UPDATE | PF_INRANGE | PF_INCONTACT),
+            MakeTouchContact(2, pb0.X + 4, pb0.Y, PF_UPDATE | PF_INRANGE | PF_INCONTACT),
+        });
+        await Task.Delay(30);
+        InjectTouchInput(2, new[] {
+            MakeTouchContact(1, pa0.X + 4, pa0.Y, PF_UP),
+            MakeTouchContact(2, pb0.X + 4, pb0.Y, PF_UP),
+        });
+        await Task.Delay(120);
+        recordWinSeq = false;
 
         // 6. Two-finger cancellation: cancel finger 1 while finger 2 stays active and releases cleanly
         canceledIds.Clear(); releasedIds.Clear(); idMap.Clear(); cancelSeq.Clear(); recordCancelSeq = true;
@@ -3776,10 +3805,12 @@ public partial class App : Application
         recordCancelSeq = false;
         bool cancelOk = canceledIds.Count >= 1 && releasedIds.Count >= 1;
 
-        // 7. Pop-up two-finger delivery (ordered contact sequence + zero duplicate mouse events)
+        // 7. Pop-up two-finger delivery + pop-up two-finger cancellation (ordered sequence + zero duplicate mouse events)
         var popPressed = new HashSet<uint>();
         var popReleased = new HashSet<uint>();
         var popSeq = new List<string>();
+        var popCancelSeq = new List<string>();
+        bool recordPopCancel = false;
         var popIdMap = new Dictionary<uint, int>();
         int popMouseEvents = 0;
         string PopNormId(uint rawId)
@@ -3797,19 +3828,28 @@ public partial class App : Application
         {
             if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse) popMouseEvents++;
             popPressed.Add(e.Pointer.PointerId);
-            popSeq.Add("DOWN:" + PopNormId(e.Pointer.PointerId));
+            string tok = "DOWN:" + PopNormId(e.Pointer.PointerId);
+            if (recordPopCancel) popCancelSeq.Add(tok); else popSeq.Add(tok);
         };
         popBorder.PointerMoved += (s, e) =>
         {
             if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse) popMouseEvents++;
             string tok = "MOVE:" + PopNormId(e.Pointer.PointerId);
-            if (popSeq.Count == 0 || popSeq[popSeq.Count - 1] != tok) popSeq.Add(tok);
+            var target = recordPopCancel ? popCancelSeq : popSeq;
+            if (target.Count == 0 || target[target.Count - 1] != tok) target.Add(tok);
+        };
+        popBorder.PointerCanceled += (s, e) =>
+        {
+            if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse) popMouseEvents++;
+            string tok = "CANCEL:" + PopNormId(e.Pointer.PointerId);
+            if (recordPopCancel) popCancelSeq.Add(tok);
         };
         popBorder.PointerReleased += (s, e) =>
         {
             if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse) popMouseEvents++;
             popReleased.Add(e.Pointer.PointerId);
-            popSeq.Add("UP:" + PopNormId(e.Pointer.PointerId));
+            string tok = "UP:" + PopNormId(e.Pointer.PointerId);
+            if (recordPopCancel) popCancelSeq.Add(tok); else popSeq.Add(tok);
         };
         var popup = new Microsoft.UI.Xaml.Controls.Primitives.Popup
         {
@@ -3838,6 +3878,21 @@ public partial class App : Application
             MakeTouchContact(2, pp2.X + 4, pp2.Y, PF_UP),
         });
         await Task.Delay(120);
+        // Pop-up two-finger cancellation: cancel finger 1 while finger 2 stays active and releases cleanly
+        popIdMap.Clear(); popCancelSeq.Clear(); recordPopCancel = true;
+        InjectTouchInput(2, new[] {
+            MakeTouchContact(1, pp1.X, pp1.Y, PF_DOWN | PF_INRANGE | PF_INCONTACT),
+            MakeTouchContact(2, pp2.X, pp2.Y, PF_DOWN | PF_INRANGE | PF_INCONTACT),
+        });
+        await Task.Delay(30);
+        InjectTouchInput(2, new[] {
+            MakeTouchContact(1, pp1.X, pp1.Y, PF_UP | PF_CANCELED),
+            MakeTouchContact(2, pp2.X + 8, pp2.Y, PF_UPDATE | PF_INRANGE | PF_INCONTACT),
+        });
+        await Task.Delay(30);
+        InjectTouchInput(1, new[] { MakeTouchContact(2, pp2.X + 8, pp2.Y, PF_UP) });
+        await Task.Delay(120);
+        recordPopCancel = false;
         popup.IsOpen = false;
         bool popupTwoFingerOk = popPressed.Count >= 2 && popReleased.Count >= 2;
 
@@ -3937,10 +3992,11 @@ public partial class App : Application
         var rawBounce = new List<(double t, double y)>();
         bool recBounce = false;
         var bounceSw = new System.Diagnostics.Stopwatch();
-        sv.ViewChanged += (s, e) =>
+        EventHandler<object> onBounceRender = (s, e) =>
         {
             if (recBounce) rawBounce.Add((bounceSw.Elapsed.TotalMilliseconds, sv.VerticalOffset));
         };
+        CompositionTarget.Rendering += onBounceRender;
         host.Children.Clear();
         host.Children.Add(sv);
         sv.UpdateLayout();
@@ -3966,32 +4022,13 @@ public partial class App : Application
         recBounce = true;
         await Task.Delay(600);
         recBounce = false;
-        int bStart = 0;
-        for (int i = 0; i < rawBounce.Count; i++)
+        CompositionTarget.Rendering -= onBounceRender;
+        // Sample 10 real CompositionTarget.Rendering observations (never synthetic/padded timestamps).
+        for (int i = 0; i < 10 && rawBounce.Count >= 10; i++)
         {
-            if (rawBounce[i].t >= 40.0) { bStart = i; break; }
-        }
-        var bouncePool = rawBounce.Skip(bStart).ToList();
-        if (bouncePool.Count == 0) bouncePool.Add((0.0, sv.VerticalOffset));
-        for (int i = 0; i < 10; i++)
-        {
-            if (bouncePool.Count >= 10)
-            {
-                int pick = (int)Math.Round(i * (bouncePool.Count - 1) / 9.0);
-                bounceTimes.Add((int)Math.Round(bouncePool[pick].t));
-                bounceOffsets.Add(Math.Round(bouncePool[pick].y, 3));
-            }
-            else if (i < bouncePool.Count)
-            {
-                bounceTimes.Add((int)Math.Round(bouncePool[i].t));
-                bounceOffsets.Add(Math.Round(bouncePool[i].y, 3));
-            }
-            else
-            {
-                int lastT = bounceTimes[bounceTimes.Count - 1];
-                bounceTimes.Add(lastT + 50);
-                bounceOffsets.Add(Math.Round(sv.VerticalOffset, 3));
-            }
+            int pick = (int)Math.Round(i * (rawBounce.Count - 1) / 9.0);
+            bounceTimes.Add((int)Math.Round(rawBounce[pick].t));
+            bounceOffsets.Add(Math.Round(rawBounce[pick].y, 3));
         }
 
         innerFrame.Children.Clear();
@@ -4012,6 +4049,7 @@ public partial class App : Application
             ["win_two_finger_seq"] = winSeq,
             ["win_mouse_events"] = winMouseEvents,
             ["popup_two_finger_seq"] = popSeq,
+            ["popup_cancel_seq"] = popCancelSeq,
             ["popup_mouse_events"] = popMouseEvents,
             ["cancel_seq"] = cancelSeq,
             ["recordings"] = recordings,
