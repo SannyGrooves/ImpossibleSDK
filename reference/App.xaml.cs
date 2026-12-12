@@ -3857,16 +3857,23 @@ public partial class App : Application
         inertiaPad.ManipulationInertiaStarting += (s, e) =>
         {
             e.TranslationBehavior.DesiredDeceleration = 0.002; // 2000 DIP/s^2
-            freeFlickVel = Math.Max(0.0, -e.Velocities.Linear.Y * 1000.0);
             inertiaStarted = true;
-            inertiaSw.Restart();
-            rawFree.Add((0.0, Math.Max(0.0, -e.Cumulative.Translation.Y)));
         };
         inertiaPad.ManipulationDelta += (s, e) =>
         {
             if (e.IsInertial && inertiaStarted)
             {
-                rawFree.Add((inertiaSw.Elapsed.TotalMilliseconds, Math.Max(0.0, -e.Cumulative.Translation.Y)));
+                double y = Math.Max(0.0, -e.Cumulative.Translation.Y);
+                if (rawFree.Count == 0)
+                {
+                    freeFlickVel = Math.Max(0.0, -e.Velocities.Linear.Y * 1000.0);
+                    inertiaSw.Restart();
+                    rawFree.Add((0.0, y));
+                }
+                else
+                {
+                    rawFree.Add((inertiaSw.Elapsed.TotalMilliseconds, y));
+                }
             }
         };
         host.Children.Clear();
