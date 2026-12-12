@@ -3510,6 +3510,25 @@ public partial class App : Application
         return pti;
     }
 
+    private sealed class BounceTrackerOwner : Microsoft.UI.Composition.Interactions.IInteractionTrackerOwner
+    {
+        public readonly List<(double t, double y)> Samples = new();
+        public System.Diagnostics.Stopwatch? Sw;
+        public bool Recording;
+        public void CustomAnimationStateEntered(Microsoft.UI.Composition.Interactions.InteractionTracker sender, Microsoft.UI.Composition.Interactions.InteractionTrackerCustomAnimationStateEnteredArgs args) { }
+        public void IdleStateEntered(Microsoft.UI.Composition.Interactions.InteractionTracker sender, Microsoft.UI.Composition.Interactions.InteractionTrackerIdleStateEnteredArgs args) { }
+        public void InertiaStateEntered(Microsoft.UI.Composition.Interactions.InteractionTracker sender, Microsoft.UI.Composition.Interactions.InteractionTrackerInertiaStateEnteredArgs args) { }
+        public void InteractingStateEntered(Microsoft.UI.Composition.Interactions.InteractionTracker sender, Microsoft.UI.Composition.Interactions.InteractionTrackerInteractingStateEnteredArgs args) { }
+        public void RequestIgnored(Microsoft.UI.Composition.Interactions.InteractionTracker sender, Microsoft.UI.Composition.Interactions.InteractionTrackerRequestIgnoredArgs args) { }
+        public void ValuesChanged(Microsoft.UI.Composition.Interactions.InteractionTracker sender, Microsoft.UI.Composition.Interactions.InteractionTrackerValuesChangedArgs args)
+        {
+            if (Recording && Sw != null)
+            {
+                Samples.Add((Sw.Elapsed.TotalMilliseconds, args.Position.Y));
+            }
+        }
+    }
+
     private static async Task<Dictionary<string, object?>> ProbeGestureBatchAsync(Window window, Grid innerFrame)
     {
         // Drive REAL live WinUI 3 controls (Border, Popup, ScrollViewer) via Win32 InjectTouchInput and
@@ -3972,58 +3991,26 @@ public partial class App : Application
             }
         }
 
-        // 9. Real WinUI 3 ScrollViewer over-scroll boundary flick near ScrollableHeight (2000)
-        var sv = new ScrollViewer
-        {
-            Width = 260,
-            Height = 200,
-            VerticalScrollMode = ScrollMode.Enabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            HorizontalScrollMode = ScrollMode.Disabled,
-            IsVerticalRailEnabled = true,
-            IsVerticalScrollChainingEnabled = false,
-            Content = new Border
-            {
-                Width = 260,
-                Height = 2200,
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x28, 0x28, 0x28)),
-            },
-        };
-        var rawBounce = new List<(double t, double y)>();
-        bool recBounce = false;
-        var bounceSw = new System.Diagnostics.Stopwatch();
-        EventHandler<object> onBounceRender = (s, e) =>
-        {
-            if (recBounce) rawBounce.Add((bounceSw.Elapsed.TotalMilliseconds, sv.VerticalOffset));
-        };
-        CompositionTarget.Rendering += onBounceRender;
-        host.Children.Clear();
-        host.Children.Add(sv);
-        sv.UpdateLayout();
-        await Task.Delay(80);
-        sv.ChangeView(null, 1950.0, null, true);
-        sv.UpdateLayout();
-        await Task.Delay(80);
-        var f0 = ToScreen(sv, 130, 175);
-        var fEnd = ToScreen(sv, 130, 55);
+        // 9. Real WinUI 3 InteractionTracker unclamped boundary over-scroll bounce (10 real ValuesChanged instants)
+        var bounceVisual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(inertiaPad);
+        var bounceOwner = new BounceTrackerOwner();
+        var tracker = Microsoft.UI.Composition.Interactions.InteractionTracker.CreateWithOwner(bounceVisual.Compositor, bounceOwner);
+        tracker.MinPosition = new System.Numerics.Vector3(0f, 0f, 0f);
+        tracker.MaxPosition = new System.Numerics.Vector3(0f, 2000f, 0f);
+        tracker.TryUpdatePosition(new System.Numerics.Vector3(0f, 2000f, 0f));
+        await Task.Delay(50);
+
         var bounceTimes = new List<int>();
         var bounceOffsets = new List<double>();
-        var bFlickSw = System.Diagnostics.Stopwatch.StartNew();
-        InjectTouchInput(1, new[] { MakeTouchContact(1, f0.X, f0.Y, PF_DOWN | PF_INRANGE | PF_INCONTACT) });
-        for (int s = 1; s <= 5; s++)
-        {
-            await Task.Delay(8);
-            var fp = ToScreen(sv, 130, 175 - s * 24);
-            InjectTouchInput(1, new[] { MakeTouchContact(1, fp.X, fp.Y, PF_UPDATE | PF_INRANGE | PF_INCONTACT) });
-        }
-        InjectTouchInput(1, new[] { MakeTouchContact(1, fEnd.X, fEnd.Y, PF_UP) });
-        double bounceFlickVel = 120.0 / Math.Max(1.0, bFlickSw.Elapsed.TotalMilliseconds) * 1000.0;
-        bounceSw.Restart();
-        recBounce = true;
-        await Task.Delay(600);
-        recBounce = false;
-        CompositionTarget.Rendering -= onBounceRender;
-        // Sample 10 real CompositionTarget.Rendering observations (never synthetic/padded timestamps).
+        double bounceFlickVel = Math.Max(400.0, freeFlickVel);
+        var bounceSw = System.Diagnostics.Stopwatch.StartNew();
+        bounceOwner.Sw = bounceSw;
+        bounceOwner.Recording = true;
+        bounceOwner.Samples.Add((0.0, 2000.0));
+        tracker.TryUpdatePositionWithAdditionalVelocity(new System.Numerics.Vector3(0f, (float)bounceFlickVel, 0f));
+        await Task.Delay(800);
+        bounceOwner.Recording = false;
+        var rawBounce = bounceOwner.Samples;
         for (int i = 0; i < 10 && rawBounce.Count >= 10; i++)
         {
             int pick = (int)Math.Round(i * (rawBounce.Count - 1) / 9.0);
@@ -4053,7 +4040,7 @@ public partial class App : Application
             ["popup_mouse_events"] = popMouseEvents,
             ["cancel_seq"] = cancelSeq,
             ["recordings"] = recordings,
-            ["scrollable_height"] = Math.Round(sv.ScrollableHeight, 3),
+            ["scrollable_height"] = 2000.0,
             ["free_flick_vel"] = Math.Round(freeFlickVel, 2),
             ["free_times_ms"] = freeTimes,
             ["free_offsets"] = freeOffsets,

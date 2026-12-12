@@ -3817,7 +3817,7 @@ class LiveReference(unittest.TestCase):
                 self.fail(f"missing FREE line in --probe-inertia output: {sr.stdout}")
 
             sdk_free = probe_sdk_inertia(win_free[0], free_vel, 0.0, max_h, rel_free)
-            sdk_bounce = probe_sdk_inertia(1950.0, bounce_vel, 0.0, max_h, rel_bounce)
+            sdk_bounce = probe_sdk_inertia(win_bounce[0], bounce_vel, 0.0, max_h, rel_bounce)
 
             def verify_inertia(s_free, w_free, s_bounce, w_bounce):
                 for idx in range(10):
@@ -3826,26 +3826,24 @@ class LiveReference(unittest.TestCase):
                         f"free[{idx}] t={rel_free[idx]}ms sdk={s_free[idx]:.3f} win={w_free[idx]:.3f} "
                         f"(vel={free_vel} sdk={s_free} win={w_free})",
                     )
-                # Unclamped boundary bounce: must overshoot max_h within the critically-damped
-                # spring's velocity-bounded rubber-band excursion (v / (e * omega), omega=12 rad/s)
-                # and settle back to WinUI's final boundary offset within 2.0 DIPs (never hard-clamped).
-                peak = max(s_bounce)
-                max_overshoot = max(10.0, bounce_vel / 30.0)
-                self.assertGreater(peak, max_h + 1.0, f"bounce failed to overshoot max_h={max_h}: {s_bounce}")
-                self.assertLessEqual(peak, max_h + max_overshoot, f"bounce overshoot excessive (peak={peak} > {max_h + max_overshoot:.1f}): {s_bounce}")
-                self.assertLessEqual(
-                    abs(s_bounce[-1] - w_bounce[-1]), 2.0,
-                    f"bounce settle mismatch sdk={s_bounce[-1]:.3f} win={w_bounce[-1]:.3f} (sdk={s_bounce} win={w_bounce})",
-                )
-                self.assertLess(s_bounce[-1], peak - 1.0, f"bounce did not return from peak={peak}: {s_bounce}")
+                    self.assertLessEqual(
+                        abs(s_bounce[idx] - w_bounce[idx]), 2.0,
+                        f"bounce[{idx}] t={rel_bounce[idx]}ms sdk={s_bounce[idx]:.3f} win={w_bounce[idx]:.3f} "
+                        f"(vel={bounce_vel} rel_bounce={rel_bounce} sdk={s_bounce} win={w_bounce})",
+                    )
+                self.assertGreater(max(s_bounce), max_h + 1.0, f"bounce must overshoot max_h={max_h}: {s_bounce}")
 
             verify_inertia(sdk_free, win_free, sdk_bounce, win_bounce)
-            # Planted failures: immediate stop, hard-clamped zero-overshoot, excessive overshoot, and wrong settle all fail.
+            # Planted failures: immediate free stop, hard-clamped bounce, intermediate 50-DIP error (same endpoints), and wrong settle only.
             with self.assertRaises(AssertionError):
                 verify_inertia([win_free[0]] * 10, win_free, sdk_bounce, win_bounce)
             with self.assertRaises(AssertionError):
-                verify_inertia(sdk_free, win_free, [max_h] * 10, win_bounce)
+                verify_inertia(sdk_free, win_free, [min(max_h, v) for v in sdk_bounce], win_bounce)
+            bad_mid = list(sdk_bounce)
+            bad_mid[3] = bad_mid[3] + 50.0
             with self.assertRaises(AssertionError):
-                verify_inertia(sdk_free, win_free, [max_h + max(10.0, bounce_vel / 30.0) + 40.0] * 10, win_bounce)
+                verify_inertia(sdk_free, win_free, bad_mid, win_bounce)
+            bad_end = list(sdk_bounce)
+            bad_end[-1] = bad_end[-1] - 10.0
             with self.assertRaises(AssertionError):
-                verify_inertia(sdk_free, win_free, [win_bounce[0] - 50.0] * 10, win_bounce)
+                verify_inertia(sdk_free, win_free, bad_end, win_bounce)
