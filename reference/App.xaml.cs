@@ -3938,15 +3938,15 @@ public partial class App : Application
 
         var freeTimes = new List<int>();
         var freeOffsets = new List<double>();
-        var fi0 = ToScreen(inertiaPad, 130, 175);
+        var fi0 = ToScreen(inertiaPad, 130, 160);
         InjectTouchInput(1, new[] { MakeTouchContact(1, fi0.X, fi0.Y, PF_DOWN | PF_INRANGE | PF_INCONTACT) });
         for (int s = 1; s <= 5; s++)
         {
-            await Task.Delay(8);
-            var fp = ToScreen(inertiaPad, 130, 175 - s * 24);
+            await Task.Delay(16);
+            var fp = ToScreen(inertiaPad, 130, 160 - s * 12);
             InjectTouchInput(1, new[] { MakeTouchContact(1, fp.X, fp.Y, PF_UPDATE | PF_INRANGE | PF_INCONTACT) });
         }
-        var fiEnd = ToScreen(inertiaPad, 130, 55);
+        var fiEnd = ToScreen(inertiaPad, 130, 100);
         InjectTouchInput(1, new[] { MakeTouchContact(1, fiEnd.X, fiEnd.Y, PF_UP) });
         await Task.Delay(950);
         if (rawFree.Count == 0) rawFree.Add((0.0, 0.0));
