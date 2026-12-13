@@ -180,10 +180,14 @@ case "${1:-}" in
       flock -n 9 || { echo "Another writer launch is in progress in $ROOT" >&2; exit 1; }
       check_writers && prepare_main || exit 1
       [ -f "$ROOT/$BRIEF" ] || { echo "no brief in the main checkout: $ROOT/$BRIEF" >&2; exit 2; }
+      # --no-daemon: without it Codex runs this session's commands through a shared app-server started by whichever
+      # Codex session came first, in that session's environment, so they see no TMUX_PANE, no CODEX_RUNNER_SESSION and
+      # the first session's HELIO_AS (2026-12-13: a runner halted on its own session, and commands carried another
+      # project's helio identity).
       SID=$(T new-session -d -P -F '#{session_id}' -s "$SESSION" -x 200 -y 50 -c "$ROOT" \
         -e RUN_ENGINE=codex -e "CODEX_RUNNER_ROOT=$ROOT" -e "CODEX_RUNNER_SESSION=$SESSION" \
         -e HELIO_AS=impossible/apps -e "HELIO_SESSION=$SESSION" \
-        "unset HELIO_STORE; exec codex 'Read $BRIEF and work as it says.'" 9>&-) || exit 1
+        "unset HELIO_STORE; exec codex --no-daemon 'Read $BRIEF and work as it says.'" 9>&-) || exit 1
       exec 9>&-
       [[ $SID =~ ^\$[0-9]+$ ]] || { echo "tmux returned no session id" >&2; exit 1; }
     fi

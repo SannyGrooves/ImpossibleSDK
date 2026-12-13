@@ -233,6 +233,8 @@ esac
         self.assertEqual(self.git("branch", "--show-current", cwd=self.repo).stdout, b"main\n")
         self.assertIn(f"-c {self.repo} ", self.calls())
         self.assertIn(f"-e CODEX_RUNNER_ROOT={self.repo}", self.calls())
+        # The runner's commands run in its own session, not a shared app-server's environment (2026-12-13).
+        self.assertIn("exec codex --no-daemon ", self.calls())
         self.assertIn("-e CODEX_RUNNER_SESSION=runner-test", self.calls())
         self.assertIn("-e HELIO_AS=impossible/apps", self.calls())
         self.assertNotIn(str(self.dir / "stale"), self.calls())
