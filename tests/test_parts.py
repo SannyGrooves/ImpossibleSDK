@@ -4495,9 +4495,9 @@ class ExportedHeaderCheck(unittest.TestCase):
             node, header_check._norm_path(header), rel, ROOT, header_check._norm_path(ROOT), (), set()
         )
         self.assertIn("VarDecl:later@7:18:int", names)
-        # Bracket inner with both child forms so walking it last unconditionally also fails.
+        # Put a child after inner that sorts before it to catch both sorting and fixed traversal orders.
         trailing = {"kind": "IntegerLiteral", "loc": {"col": 25}}
-        self.assertEqual(list(header_check._child_nodes({**node, "value": trailing})), [filler, later, trailing])
+        self.assertEqual(list(header_check._child_nodes({**node, "base": trailing})), [filler, later, trailing])
 
     def test_30_declarations_table_exact_file_and_line(self):
         import header_check
