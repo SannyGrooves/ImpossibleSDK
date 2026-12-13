@@ -431,6 +431,8 @@ The site documents the checks and the test-only path.
 
 Filed from `D09 T02 §11` reconciliation finding 3 (P3, `docs/reviews/09-platform/D09-T02-s11.md`). Clang's JSON locations are delta-encoded in dump order, and `_child_nodes` in `tools/header_check.py` visits `inner` and other child keys (such as an InitListExpr's `array_filler`) in that order. No test pins the order itself: today's real fixtures cannot show it, because the init list's closing location re-emits the line after its filler. A synthetic node can.
 
+**Corrected 2026-12-13:** The original fixture left the parent line unspecified. Set it to a different line from the filler and verify that visiting `inner` first fails the inherited-line assertion itself.
+
 **Phase:** 7
 **Needs:** none
 **Surface:** no
