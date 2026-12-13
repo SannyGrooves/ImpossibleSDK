@@ -427,6 +427,8 @@ The site documents the checks and the test-only path.
 
 ## 16. Header-check walk order regression
 
+> **Started:** 2026-12-13T00:23Z
+
 Filed from `D09 T02 §11` reconciliation finding 3 (P3, `docs/reviews/09-platform/D09-T02-s11.md`). Clang's JSON locations are delta-encoded in dump order, and `_child_nodes` in `tools/header_check.py` visits `inner` and other child keys (such as an InitListExpr's `array_filler`) in that order. No test pins the order itself: today's real fixtures cannot show it, because the init list's closing location re-emits the line after its filler. A synthetic node can.
 
 **Phase:** 7
