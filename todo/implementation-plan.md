@@ -247,7 +247,7 @@ Sections: 12 | Checklist items: 70
 
 ### Phase 7: Platform for outside toolkits
 
-Sections: 50 | Checklist items: 260
+Sections: 50 | Checklist items: 261
 
 | Status | Reference   | Deliverable                                     | Needs                         | Items |
 | ------ | ----------- | ----------------------------------------------- | ----------------------------- | ----- |
@@ -276,7 +276,7 @@ Sections: 50 | Checklist items: 260
 | [ ]    | D09 T02 §14 | Planted cases and accepted controls             | windows-host                  | 9     |
 | [ ]    | D09 T02 §15 | Boundary checks on the site                     | none                          | 4     |
 | [x]    | D09 T02 §16 | Header-check walk order regression              | none                          | 4     |
-| [ ]    | D09 T02 §17 | Skip foreign-repo bosun jobs in heartbeat-still | none                          | 3     |
+| [ ]    | D09 T02 §17 | Skip foreign-repo bosun jobs in heartbeat-still | none                          | 4     |
 | [x]    | D09 T03 §1  | The GPU tier entry in the tier list             | windows-host                  | 6     |
 | [x]    | D09 T03 §2  | Method list set by the two workloads            | none                          | 5     |
 | [x]    | D09 T03 §3  | Shader bytecode format and its compiler         | windows-host                  | 5     |
@@ -315,4 +315,4 @@ Sections: 4 | Checklist items: 12
 
 Progress: 63/251 verified sections, 35 ready to run now.
 
-Checklist: 359/1877 items completed (includes Commit items).
+Checklist: 359/1878 items completed (includes Commit items).
