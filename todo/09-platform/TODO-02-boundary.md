@@ -456,6 +456,8 @@ Filed from `D09 T02 §11` reconciliation finding 3 (P3, `docs/reviews/09-platfor
 
 ## 17. Skip foreign-repo bosun jobs in heartbeat-still
 
+> **Started:** 2026-12-13T04:53Z
+
 Filed from `D07 T01 §20` reconciliation finding 8 (P3, `docs/reviews/07-windows/D07-T01-s20.md`). In `scripts/campaign_guard.py`, `_live_background_work` checks `bosun acquire --repo <repo>` against the guarded checkout, but when `--repo` names another checkout it falls through to the generic `return f"background task (pid {pid})"` line instead of continuing to the next process.
 
 **Phase:** 7
