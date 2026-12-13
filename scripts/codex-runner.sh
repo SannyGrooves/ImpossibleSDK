@@ -1,19 +1,12 @@
 #!/usr/bin/env bash
-# codex-runner.sh start|attach|stop|status|install -- the Codex runner: a Codex session (the model and effort in
-# ~/.codex/config.toml) that builds this repository's ready TODO rows beside Claude, in its own worktree
-# ../SDK-codex on a detached HEAD, with the brief docs/codex-runner-prompt.md. It commits there and pushes to main
-# itself; Astra reviews its sections (owner, 2026-12-12; the same shape as Impossible OS's Codex lanes 5 and 14).
-# Only the operator starts it; nothing restarts it.
-#
-#   bash scripts/codex-runner.sh start      # worktree + tmux session, then attach (detach: Ctrl-b d)
+# The Codex runner works in the main checkout on main. Only the operator starts it.
+#   bash scripts/codex-runner.sh start      # fast-forward main, start or attach
 #   bash scripts/codex-runner.sh attach     # attach to the live session
-#   bash scripts/codex-runner.sh stop       # end the session (the worktree and its work stay)
+#   bash scripts/codex-runner.sh stop       # end the session and preserve its work
 #   bash scripts/codex-runner.sh status
-#   bash scripts/codex-runner.sh install    # the "Impossible SDK Codex runner" desktop shortcut
+#   bash scripts/codex-runner.sh install    # install the Windows shortcut
 set -uo pipefail
-# The shortcut starts this script from the runner's own worktree, which start moves to origin/main, so each start runs
-# the launcher of main as of the start before it. bash reads a script as it runs, so it runs from a copy, never the
-# file the checkout replaces.
+# Run from a copy because the fast-forward can replace this script.
 if [ -z "${CODEX_RUNNER_COPY:-}" ]; then
   copy=$(mktemp) && cp "${BASH_SOURCE[0]}" "$copy" || exit 1
   CODEX_RUNNER_COPY=$copy CODEX_RUNNER_HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) exec bash "$copy" "$@"
@@ -22,13 +15,12 @@ trap 'rm -f "$CODEX_RUNNER_COPY"' EXIT
 HERE=$CODEX_RUNNER_HERE
 ROOT=$(cd "$HERE" && git rev-parse --path-format=absolute --git-common-dir) || exit 1; ROOT=${ROOT%/.git}
 BRIEF=docs/codex-runner-prompt.md
-WT=${CODEX_RUNNER_WORKTREE:-$(cd "$ROOT/.." && pwd -P)/SDK-codex}
 SESSION=${CODEX_RUNNER_SESSION:-impossible-sdk-codex}
 NAME="Impossible SDK Codex runner"
 LANE=15  # the number on the shortcut's icon, as Impossible OS's lanes carry theirs
 T() { tmux -S "/tmp/tmux-$(id -u)/default" "$@"; }
 # 0 the session is alive, 1 it is not, 2 tmux could not be asked (missing, or its socket refused) or a session of
-# that name is not this runner's (it carries no CODEX_RUNNER_WORKTREE of this worktree). Targets are exact (`=name`):
+# that name is not this runner's (it carries no CODEX_RUNNER_ROOT of this checkout). Targets are exact (`=name`):
 # tmux would otherwise match a sibling session whose name starts with this one.
 # On 0 it sets SID, the session's tmux id ($N), which later commands target, so a session that replaced this one
 # under the same name between the check and the act is never the one attached to or killed.
@@ -37,9 +29,9 @@ session() {
   local err
   if err=$(T has-session -t "=$SESSION" 2>&1 >/dev/null); then
     SID=$(T display-message -p -t "=$SESSION:" '#{session_id}' 2>/dev/null)
-    [ -n "$SID" ] && [ "$(T show-environment -t "$SID" CODEX_RUNNER_WORKTREE 2>/dev/null)" = "CODEX_RUNNER_WORKTREE=$WT" ] \
+    [ -n "$SID" ] && [ "$(T show-environment -t "$SID" CODEX_RUNNER_ROOT 2>/dev/null)" = "CODEX_RUNNER_ROOT=$ROOT" ] \
       && return 0
-    echo "a tmux session named $SESSION is not this runner's (worktree $WT), left alone" >&2; return 2
+    echo "a tmux session named $SESSION is not this runner's (checkout $ROOT), left alone" >&2; return 2
   fi
   case $err in
     *"can't find session"* | *"no server running"* | *"error connecting to"*"No such file or directory"*) return 1 ;;
@@ -47,50 +39,85 @@ session() {
   echo "could not ask tmux about $SESSION: ${err:-no answer}" >&2; return 2
 }
 
-# The worktree is kept between sessions. One with nothing of its own (no uncommitted change, no commit main lacks) is
-# moved to origin/main at start; one with work in it is left as it is and reported, never reset. `create` only makes a
-# missing one, so install never moves a live runner. Only a worktree this launcher made is the runner's: it carries
-# the marker `codex-runner-owner` in its own git directory, and any other path is refused.
-worktree() {
-  git -C "$ROOT" fetch -q origin main || { echo "could not fetch origin/main" >&2; return 1; }
-  if [ ! -e "$WT" ]; then
-    # Made under a temporary name and moved into place only once marked, so an interrupted start leaves no unmarked
-    # worktree at $WT for the next start to refuse.
-    local part="$WT.partial-$$"
-    git -C "$ROOT" worktree add -q --detach "$part" origin/main || return 1
-    if ! { echo "$SESSION" > "$(git -C "$part" rev-parse --path-format=absolute --git-dir)/codex-runner-owner" \
-           && git -C "$ROOT" worktree move "$part" "$WT"; }; then
-      git -C "$ROOT" worktree remove --force "$part"; return 1
-    fi
-    return 0
-  fi
-  local common top
-  common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
-  top=$(git -C "$WT" rev-parse --show-toplevel 2>/dev/null)
-  if [ "${common%/.git}" != "$ROOT" ] || [ "$top" != "$(cd "$WT" && pwd -P)" ] || [ "$top" = "$ROOT" ]; then
-    echo "not a worktree of $ROOT beside its main tree, left alone: $WT" >&2; return 1
-  fi
-  if git -C "$WT" symbolic-ref -q HEAD >/dev/null; then
-    echo "a worktree on a branch is another writer's, left alone: $WT ($(git -C "$WT" symbolic-ref --short HEAD))" >&2
+main_checkout() {
+  if [ "$HERE" != "$ROOT/scripts" ] || [ "$(git -C "$ROOT" symbolic-ref -q HEAD)" != refs/heads/main ]; then
+    echo "Run this launcher in the main checkout on branch main: $ROOT" >&2
     return 1
   fi
-  local gitdir owner
-  gitdir=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
-  owner=$(cat "$gitdir/codex-runner-owner" 2>/dev/null) \
-    || { echo "a worktree the Codex runner did not make, left alone: $WT" >&2; return 1; }
-  [ "$owner" = "$SESSION" ] || { echo "the worktree belongs to session $owner, not $SESSION, left alone: $WT" >&2; return 1; }
-  [ "${1:-}" = create ] && return 0
-  # A row on file is unfinished even when everything is pushed (between a candidate's push and its review).
-  local dirty ahead
-  if ! dirty=$(git -C "$WT" status --porcelain) || ! ahead=$(git -C "$WT" rev-list -1 HEAD --not origin/main); then
-    echo "could not read the worktree's state, left as it is: $WT" >&2; return 1
+}
+
+# Map tmux writers to session names, including panes below the repository root.
+# The unattended kit uses its own tmux server. Interactive writers may run outside tmux.
+check_writers() {
+  local panes
+  if ! panes=$(T list-panes -a -F $'#{session_name}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_pid}\t#{CODEX_RUNNER_ROOT}' 2>&1); then
+    case $panes in
+      *"no server running"* | *"error connecting to"*"No such file or directory"*) panes= ;;
+      *) echo "could not list tmux writers: $panes" >&2; return 1 ;;
+    esac
   fi
-  if [ -n "$dirty" ] || [ -n "$ahead" ] || [ -s "$gitdir/codex-runner-row" ]; then
-    echo "the Codex runner's worktree has work in it; left as it is:"
-    [ -s "$gitdir/codex-runner-row" ] && echo "row in progress: $(cat "$gitdir/codex-runner-row")"
-    git -C "$WT" status --short | head -10; git -C "$WT" log --oneline HEAD --not origin/main | head -10
+  python3 -B - "$ROOT" 3<<<"$panes" <<'PY'
+import os
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "scripts"))
+from lib.unattended import read_claim
+
+# Include both the CLI wrapper and its engine, even through intermediate shells.
+ancestors = set()
+pid = os.getpid()
+while pid > 1 and str(pid) not in ancestors:
+    ancestors.add(str(pid))
+    status = Path(f"/proc/{pid}/status").read_text().splitlines()
+    pid = int(next(line.split()[1] for line in status if line.startswith("PPid:")))
+
+with os.fdopen(3) as panes:
+    for line in panes:
+        if not line.strip():
+            continue
+        name, command, cwd, pane_pid, marked = line.rstrip("\n").split("\t", 4)
+        if pane_pid in ancestors:
+            continue
+        writer = command.startswith(("claude", "codex", "antigravity")) or command == "agy"
+        if marked == str(root) or (writer and Path(cwd).is_relative_to(root)):
+            sys.exit(f"Writer session {name} is live in {root}")
+
+_, live, reason = read_claim(root)
+if live is not False:
+    sys.exit(reason)
+for proc in Path("/proc").glob("[0-9]*"):
+    if proc.name in ancestors:
+        continue
+    try:
+        command = (proc / "comm").read_text(errors="replace").strip()
+        if command in ("claude", "codex", "agy", "antigravity") and (proc / "cwd").resolve(strict=True).is_relative_to(root):
+            sys.exit(f"Writer session {command} (PID {proc.name}) is live in {root}")
+    except (FileNotFoundError, PermissionError, ProcessLookupError):
+        continue
+PY
+}
+
+prepare_main() {
+  local dirty
+  dirty=$(git -C "$ROOT" status --porcelain --untracked-files=normal) || return 1
+  if [ -n "$dirty" ]; then
+    echo "Refusing a dirty main checkout. Local work left in place at $ROOT" >&2
+    return 1
+  fi
+  git -C "$ROOT" fetch -q origin main || return 1
+  if git -C "$ROOT" merge-base --is-ancestor HEAD origin/main; then
+    git -C "$ROOT" merge --ff-only --no-overwrite-ignore origin/main
+  elif git -C "$ROOT" merge-base --is-ancestor origin/main HEAD; then
+    # An interrupted row may have local commits. Its marker tells the runner to resume.
+    if [ ! -s "$ROOT/.git/codex-runner-row" ]; then
+      echo "Local main is ahead of origin/main without a runner row. Local commits left in place." >&2
+      return 1
+    fi
   else
-    git -C "$WT" checkout -q --no-overwrite-ignore --detach origin/main || return 1
+    echo "Local main and origin/main have diverged. Local commits left in place." >&2
+    return 1
   fi
 }
 
@@ -102,7 +129,7 @@ install() {
   desktop=$(powershell.exe -NoProfile -Command '[Environment]::GetFolderPath("Desktop")' | tr -d '\r')
   appdata=$(powershell.exe -NoProfile -Command '[Environment]::GetFolderPath("LocalApplicationData")' | tr -d '\r')
   [ -n "$wtexe" ] && [ -n "$desktop" ] && [ -n "$appdata" ] || { echo "Windows Terminal, Desktop or AppData not found" >&2; return 1; }
-  worktree create || return 1
+  main_checkout || return 1
   # The SDK icon with Codex's corner mark and its lane number 15 (operator, 2026-12-12: Impossible OS's lanes run to
   # 14, the SDK is 15 and Impossible Brand 16), beside the project's other campaign icons.
   # A failed icon fails the install: a shortcut without its number is not the shortcut. The old icon is removed only
@@ -125,7 +152,7 @@ install() {
   # shellcheck disable=SC2016  # PowerShell source: its $env: names are PowerShell's
   SC_PATH="$desktop\\$NAME.lnk" SC_TARGET="$wtexe" SC_ICON="$icon" \
   SC_TIP="Start or attach the Codex runner (detach: Ctrl-b d)" \
-  SC_ARGS="--title \"$NAME\" wsl.exe -d $distro --cd \"$WT\" -- env \"CODEX_RUNNER_WORKTREE=$WT\" \"CODEX_RUNNER_SESSION=$SESSION\" bash -l scripts/codex-runner.sh start" \
+  SC_ARGS="--title \"$NAME\" wsl.exe -d $distro --cd \"$ROOT\" -- env \"CODEX_RUNNER_SESSION=$SESSION\" bash -l scripts/codex-runner.sh start" \
   WSLENV="SC_PATH/w:SC_TARGET/w:SC_ARGS/w:SC_TIP/w:SC_ICON/w" \
     powershell.exe -NoProfile -Command '
       $s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SC_PATH)
@@ -143,12 +170,19 @@ case "${1:-}" in
     session; alive=$?
     [ "$alive" = 2 ] && exit 1
     if [ "$alive" = 1 ]; then
-      worktree || exit 1
-      [ -f "$WT/$BRIEF" ] || { echo "no brief in the worktree: $WT/$BRIEF" >&2; exit 2; }
-      # The new session's own id, so the attach below reaches it and never whichever session tmux would pick.
-      SID=$(T new-session -d -P -F '#{session_id}' -s "$SESSION" -x 200 -y 50 -c "$WT" -e RUN_ENGINE=codex \
-        -e "CODEX_RUNNER_WORKTREE=$WT" -e "CODEX_RUNNER_SESSION=$SESSION" \
-        "codex 'Read $BRIEF and work as it says.'") && [ -n "$SID" ] || { echo "could not start $SESSION" >&2; exit 1; }
+      main_checkout || exit 1
+      # Serialize admission with other starts until the new session is visible.
+      mkdir -p "$ROOT/build" || exit 1
+      exec 9>>"$ROOT/build/unattended-launch.lock" || exit 1
+      flock -n 9 || { echo "Another writer launch is in progress in $ROOT" >&2; exit 1; }
+      check_writers && prepare_main || exit 1
+      [ -f "$ROOT/$BRIEF" ] || { echo "no brief in the main checkout: $ROOT/$BRIEF" >&2; exit 2; }
+      SID=$(T new-session -d -P -F '#{session_id}' -s "$SESSION" -x 200 -y 50 -c "$ROOT" \
+        -e RUN_ENGINE=codex -e "CODEX_RUNNER_ROOT=$ROOT" -e "CODEX_RUNNER_SESSION=$SESSION" \
+        -e HELIO_AS=impossible/apps -e "HELIO_SESSION=$SESSION" \
+        "unset HELIO_STORE; exec codex 'Read $BRIEF and work as it says.'" 9>&-) || exit 1
+      exec 9>&-
+      [[ $SID =~ ^\$[0-9]+$ ]] || { echo "tmux returned no session id" >&2; exit 1; }
     fi
     T attach -t "$SID" ;;
   attach)
@@ -159,12 +193,12 @@ case "${1:-}" in
   stop)
     session; alive=$?
     if [ "$alive" = 1 ]; then echo "the Codex runner is not running ($SESSION)"
-    elif [ "$alive" = 0 ] && T kill-session -t "$SID"; then echo "the Codex runner stopped (its worktree stays: $WT)"
+    elif [ "$alive" = 0 ] && T kill-session -t "$SID"; then echo "the Codex runner stopped (checkout: $ROOT)"
     else echo "could not stop the Codex runner ($SESSION)" >&2; exit 1; fi ;;
   status)
     session; alive=$?
     case $alive in 0) echo "session: alive ($SESSION)" ;; 1) echo "session: dead ($SESSION)" ;; *) exit 1 ;; esac
-    if [ -e "$WT/.git" ]; then echo "worktree: $WT at $(git -C "$WT" log --oneline -1 2>/dev/null)"; else echo "worktree: none ($WT)"; fi ;;
+    echo "checkout: $ROOT at $(git -C "$ROOT" log --oneline -1)" ;;
   install) install ;;
-  *) sed -n 2,12p "$CODEX_RUNNER_HERE/codex-runner.sh"; exit 2 ;;
+  *) sed -n 2,7p "$CODEX_RUNNER_HERE/codex-runner.sh"; exit 2 ;;
 esac
