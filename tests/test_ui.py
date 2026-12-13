@@ -2974,12 +2974,13 @@ class BenchmarkStability(unittest.TestCase):
                     self.assertEqual(measure.call_args_list, calls)
                     self.assertRegex(output.getvalue(), r"fill\s+13\.000 cyc/px  \(spread 5\.00%\)")
 
-        with (patch.object(sys, "argv", ["bench.py", "--check-stability", "--help"]),
+        with (patch.dict(os.environ, COLUMNS="160"),
+              patch.object(sys, "argv", ["bench.py", "--check-stability", "--help"]),
               redirect_stdout(StringIO()) as help_text, self.assertRaises(SystemExit) as exit_code):
             bench.main()
         self.assertEqual(exit_code.exception.code, 0)
         self.assertIn("half-to-half drift or the 5th-largest trial deviation from median exceeds 5 percent",
-                      " ".join(help_text.getvalue().split()))
+                      help_text.getvalue())
 
 
 @unittest.skipUnless(os.name == "nt" or "microsoft" in platform.release().lower(), "needs Windows, directly or through WSL")

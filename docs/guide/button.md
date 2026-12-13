@@ -17,7 +17,7 @@ The `live` job of `build.yml` holds fresh WinUI captures against the stored ones
 | Corners of the accent button | 14 of 255 |
 | White-on-black radius probes | 40 of 255 |
 
-The limits are in the test itself:
+The `test_buttons_match_real_winui` test in `tests/test_ui.py` checks these limits. The fixture draws each button with this call.
 
 ```c from=tests/fixtures/control_shots.c
                 im_draw_button(&surface, (im_rect){20 * pad, 16 * pad, 140 * pad, 48 * pad}, (im_button_style)style, (im_button_state)state);

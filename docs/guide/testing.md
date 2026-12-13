@@ -19,6 +19,8 @@ How do you prove a program works? Build it in WSL or on Windows, and let Windows
 
 ## How do you run the tests?
 
+Run `python3 -m unittest tests.test_ui.BenchmarkStability` to check the benchmark's 5 percent limit without measuring the host. The test supplies fixed readings and checks how the benchmark handles a retry.
+
 ```sh
 python tools/build.py                  # the SDK
 python tools/app_build.py ../Hello     # a program in its own repository
