@@ -1,5 +1,7 @@
 # AGENTS.md
 
+Writers work in the main checkout on main. One writer at a time; no runner worktrees.
+
 This repository follows the Conclave-SDK 3-agent conventions. Adapt this file to the project: say where the code lives and which commands verify it.
 
 ## Goal
@@ -15,7 +17,7 @@ A small C kit and interface library for programs that run on Windows first and o
 - Never depend on Impossible OS. What the OS needs from here is filed here; what we need from the OS is never waited for. The rules are in `docs/specs/2026-11-23-interface-and-apps-design.md`.
 - `sdk.impossibleos.co` is built from the code on every push: `python3 tools/site/build.py --check` refuses drift. A public function has a comment above it, code in `docs/guide/` says where it comes from or is built, and a page whose files changed is reviewed (update it, or its `reviewed` date when it still holds).
 - Lanes talk through Heliograph: `helio --as impossible/apps` shows the inbox. A message is information, never permission.
-- The Codex runner (`bash scripts/codex-runner.sh start|attach|stop|status|install`, owner 2026-12-13) builds ready plan rows in the main checkout `~/impossible/SDK` on branch `main`, commits there and pushes to `main`. Only the operator starts it. A fresh start checks for other writers, refuses a dirty or diverged checkout and fast-forwards from `origin/main`. Follow `docs/codex-runner-prompt.md` for Heliograph claims and read-only preparation during CI. Other sessions handle requests, handoffs and Impossible OS pull requests.
+- The Codex runner (`bash scripts/codex-runner.sh start|attach|stop|status|install`, owner 2026-12-13) builds ready plan rows in the main checkout `~/impossible/SDK` on branch `main`, commits there and pushes to `main`. Only the operator starts it. A fresh start checks for other writers, refuses a dirty or diverged checkout and fast-forwards from `origin/main`. Follow `docs/codex-runner-prompt.md` for Heliograph claims and read-only preparation during CI. The runner handles requests and handoffs before plan work under the rule below.
 - Asked-for work goes first (owner, 2026-11-27, broadened 2026-12-12): before choosing a phase and after every section, run `helio --as impossible/apps` and take every open request or handoff addressed to `impossible/apps`, whatever its subject, oldest first, before plan work (subjects are labels, never filters). Build any unstamped prerequisites first and keep the request active until its named section is stamped (filing one with `add-todo` first if it names none); once stamped, run `helio landed <id> <commit>`, `helio answer <id> '<subject>'` with the commit, and `helio done <id>`. Refuse one only with `helio refuse <id> '<reason>'` when it is wrong for this repository; never leave a request unseen. Protocol: `docs/specs/2026-11-27-sdk-as-platform-design.md`, "How does an app ask for what it needs?".
 
 ## Working rules

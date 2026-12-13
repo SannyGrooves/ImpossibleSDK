@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+Writers work in the main checkout on main. One writer at a time; no runner worktrees.
+
 Follow [AGENTS.md](./AGENTS.md). This file holds only what is specific to Claude Code (`claude`).
 
 - Skills live in `.claude/skills/<name>/` and are mirrored as real files in `.agents/skills/<name>/` and `.codex/skills/<name>/`. Change all three together.

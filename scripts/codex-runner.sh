@@ -50,18 +50,20 @@ main_checkout() {
 # The unattended kit uses its own tmux server. Interactive writers may run outside tmux.
 check_writers() {
   local panes
-  if ! panes=$(T list-panes -a -F $'#{session_name}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_pid}\t#{CODEX_RUNNER_ROOT}' 2>&1); then
+  if ! panes=$(T list-panes -a -F $'#{session_name}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_pid}\t#{CODEX_RUNNER_ROOT}\t#{pane_id}' 2>&1); then
     case $panes in
       *"no server running"* | *"error connecting to"*"No such file or directory"*) panes= ;;
       *) echo "could not list tmux writers: $panes" >&2; return 1 ;;
     esac
   fi
-  python3 -B - "$ROOT" 3<<<"$panes" <<'PY'
+  python3 -B - "$ROOT" "$SESSION" 3<<<"$panes" <<'PY'
 import os
 from pathlib import Path
 import sys
 
 root = Path(sys.argv[1])
+session = sys.argv[2]
+own_pane = os.environ.get("TMUX_PANE")
 sys.path.insert(0, str(root / "scripts"))
 from lib.unattended import read_claim
 
@@ -77,8 +79,9 @@ with os.fdopen(3) as panes:
     for line in panes:
         if not line.strip():
             continue
-        name, command, cwd, pane_pid, marked = line.rstrip("\n").split("\t", 4)
-        if pane_pid in ancestors:
+        name, command, cwd, pane_pid, marked, pane = line.rstrip("\n").split("\t", 5)
+        # A tmux pane can outlive the shell that launched the check. Keep checking sibling panes.
+        if pane_pid in ancestors or (name == session and pane == own_pane):
             continue
         writer = command.startswith(("claude", "codex", "antigravity")) or command == "agy"
         if marked == str(root) or (writer and Path(cwd).is_relative_to(root)):

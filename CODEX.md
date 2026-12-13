@@ -1,5 +1,7 @@
 # CODEX.md
 
+Writers work in the main checkout on main. One writer at a time; no runner worktrees.
+
 Follow [AGENTS.md](./AGENTS.md). This file holds only what is specific to OpenAI Codex (`codex`).
 
 - Skills live in `.codex/skills/<name>/` (with `agents/openai.yaml` metadata) and are mirrored as real files in `.agents/skills/<name>/` and `.claude/skills/<name>/`. Change all three together.
