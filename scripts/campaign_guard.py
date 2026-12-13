@@ -954,6 +954,7 @@ def _live_background_work(root: str, session: str, *, proc_root: str = "/proc", 
                 repo_arg = args[idx + 1]
                 if os.path.normpath(repo_arg) in (root_norm, root_real) or os.path.realpath(repo_arg) == root_real:
                     return f"bosun job (pid {pid})"
+                continue
         # Live background task belonging to this run.
         return f"background task (pid {pid})"
     return None

@@ -84,6 +84,36 @@ class HeartbeatStillLiveWorkTests(unittest.TestCase):
         self.assertEqual(state.get("trips", 0), 0)
         self.assertEqual(state.get("hb_still", 0), 0)
 
+    def test_foreign_bosun_job_in_same_session_does_not_delay_stall(self) -> None:
+        _write_proc_entry(
+            self.proc, 42006,
+            cmdline=["bosun", "acquire", "--repo", "/other/repo"],
+            environ={"ANTIGRAVITY_CONVERSATION_ID": self.session},
+        )
+        for _ in range(cg.MAX_HEARTBEAT_STILLS * 2):
+            out = cg.heartbeat_still(str(self.root), self.session, proc_root=str(self.proc))
+            self.assertNotIn("progress", out)
+        self.assertIn("second trip", out)
+        self.assertIsNone(cg.read_guard(str(self.root)))
+
+    def test_foreign_bosun_job_does_not_hide_later_local_job(self) -> None:
+        for pid, repo in ((42006, "/other/repo"), (42007, str(self.root))):
+            _write_proc_entry(
+                self.proc, pid,
+                cmdline=["/init", "bosun.exe", "acquire", "--repo", repo],
+                environ={"ANTIGRAVITY_CONVERSATION_ID": self.session},
+            )
+        listdir = os.listdir
+
+        def foreign_first(path):
+            return ["42006", "42007"] if path == str(self.proc) else listdir(path)
+
+        with unittest.mock.patch.object(cg.os, "listdir", side_effect=foreign_first):
+            for _ in range(cg.MAX_HEARTBEAT_STILLS * 2 + 1):
+                out = cg.heartbeat_still(str(self.root), self.session, proc_root=str(self.proc))
+                self.assertIn("bosun job (pid 42007)", out)
+        self.assertIsNotNone(cg.read_guard(str(self.root)))
+
     def test_heartbeat_still_caps_live_work_and_stalls_hung_process(self) -> None:
         _write_proc_entry(
             self.proc,
