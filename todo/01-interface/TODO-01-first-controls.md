@@ -648,20 +648,20 @@ Operator-only follow-up deferred from `D01 T01 §17` (`docs/reviews/01-interface
 
 > **Started:** 2026-12-13T10:40:17Z
 
-Non-blocking P3 follow-ups filed from `D01 T01 §15` (`docs/reviews/01-interface/D01-T01-s15.md`) and `D01 T01 §18` (`docs/reviews/01-interface/D01-T01-s18.md`): verify the corrected receipt wording in `D01-T01-s15.md` (5 findings), the inclusive `5.0 + 1e-9` float tolerance and updated `--check-stability` help text in `tools/bench.py` (landed in `20dbccb`), and close out with a regression test for the exact `5.00%` boundary input `[13, 13.65, 13, 13] * 5 + [13]`.
+Non-blocking P3 follow-ups filed from `D01 T01 §15` (`docs/reviews/01-interface/D01-T01-s15.md`) and `D01 T01 §18` (`docs/reviews/01-interface/D01-T01-s18-chain1.md`): verify the corrected receipt wording in `D01-T01-s15.md` (5 findings), the inclusive `5.0 + 1e-9` float tolerance and updated `--check-stability` help text in `tools/bench.py` (landed in `20dbccb`), and close out with a regression test for the exact `5.00%` boundary input `[13, 13.65, 13, 13] * 5 + [13]`.
 
 **Phase:** 99
 **Needs:** none
 **Surface:** no
 
-**Corrected 2026-12-13:** The existing checkpoint runs live timings under a Windows or WSL class guard. Add a portable test selected by the same command so host scheduling cannot mask the boundary result.
+**Corrected 2026-12-13:** The §18 findings are in the original chain, not the replacement review. Verify the two wording fixes filed from D01 T02 §3 and §4, check that 5.08% fails and review the button and testing guides. The existing checkpoint runs live timings under a Windows or WSL class guard. Add a portable test selected by the same command so host scheduling cannot mask the boundary result.
 
 **Build order:**
 
 1. Match the five findings in `docs/reviews/01-interface/D01-T01-s15.md:297-305` to the corrected count at line 314. Done when: the result is recorded in the §21 review file.
 2. Add a portable unit test in `tests/test_ui.py` covering `[13, 13.65, 13, 13] * 5 + [13]` at the exact inclusive `5.00%` stability limit in `tools/bench.py`, and confirm `--check-stability --help` describes both the 5th-largest deviation and half-to-half drift. Done when: `python3 -m unittest tests.test_ui -k test_drawing_speed_budgets_parity_and_scroll` passes.
 
-- [ ] Add exact inclusive `5.00%` float-boundary regression test for `tools/bench.py` in `tests/test_ui.py` and verify `--check-stability --help` wording. Done when: the test passes on `20dbccb` and fails when each of the three tolerances is removed separately. Assert one measurement at the boundary, two after an unstable first sample, successful final verdicts and both help criteria with the 5 percent threshold. Cheaper substitute: skipping the exact-boundary check.
+- [x] Add exact inclusive `5.00%` float-boundary regression test for `tools/bench.py` in `tests/test_ui.py` and verify `--check-stability --help` wording. Done when: the test passes on `20dbccb` and fails when each of the three tolerances is removed separately. Assert one measurement at the boundary, two after an unstable first sample, successful final verdicts and both help criteria with the 5 percent threshold. Cheaper substitute: skipping the exact-boundary check.
 - [ ] Commit: `tests: exact 5 percent float-boundary regression for bench stability`
 
 **Test checkpoint:** `python3 -m unittest tests.test_ui -k test_drawing_speed_budgets_parity_and_scroll` exits 0.

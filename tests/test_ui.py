@@ -2944,6 +2944,44 @@ class ReferenceHarness(unittest.TestCase):
             compare_frames_with_layout_mask(bytes(outside), real, w, h, scale, cand_both, ref_both, limit=0)
 
 
+class BenchmarkStability(unittest.TestCase):
+    def test_drawing_speed_budgets_parity_and_scroll_stability(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from itertools import chain, repeat
+        from unittest.mock import call, patch
+        import bench
+
+        boundary = [13, 13.65, 13, 13] * 5 + [13]
+        above = [13, 13.66, 13, 13] * 5 + [13]
+        exe = Path(bench.__file__)
+        args = ["bench.py", "--check-stability", "--exe", str(exe)]
+        for initial, subsequent, expected in ((boundary, boundary, 0), (above, boundary, 0), (above, above, 1)):
+            with self.subTest(first=initial[1], retry=subsequent[1]):
+                samples = {scene: [13] * 21 for scene in bench.EXPECTED_SCENES}
+                samples["fill"] = initial
+                readings = chain([samples], repeat({"fill": subsequent}))
+                with (patch.object(sys, "argv", args), patch.object(bench.time, "sleep"),
+                      patch.object(bench, "run_bench", side_effect=readings) as measure,
+                      redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors):
+                    self.assertEqual(bench.main(), expected, errors.getvalue())
+                if expected:
+                    self.assertIn("FAIL: fill: unstable spread 5.08%", errors.getvalue())
+                else:
+                    calls = [call(exe, [])]
+                    if initial == above:
+                        calls.append(call(exe, ["--scene", "fill"], scenes=("fill",)))
+                    self.assertEqual(measure.call_args_list, calls)
+                    self.assertRegex(output.getvalue(), r"fill\s+13\.000 cyc/px  \(spread 5\.00%\)")
+
+        with (patch.object(sys, "argv", ["bench.py", "--check-stability", "--help"]),
+              redirect_stdout(StringIO()) as help_text, self.assertRaises(SystemExit) as exit_code):
+            bench.main()
+        self.assertEqual(exit_code.exception.code, 0)
+        self.assertIn("half-to-half drift or the 5th-largest trial deviation from median exceeds 5 percent",
+                      " ".join(help_text.getvalue().split()))
+
+
 @unittest.skipUnless(os.name == "nt" or "microsoft" in platform.release().lower(), "needs Windows, directly or through WSL")
 class Drawing(unittest.TestCase):
     def test_drawing(self):
