@@ -275,7 +275,7 @@ Sections: 50 | Checklist items: 260
 | [x]    | D09 T02 §13 | One effective tier for build and packaging      | windows-host                  | 5     |
 | [ ]    | D09 T02 §14 | Planted cases and accepted controls             | windows-host                  | 9     |
 | [ ]    | D09 T02 §15 | Boundary checks on the site                     | none                          | 4     |
-| [ ]    | D09 T02 §16 | Header-check walk order regression              | none                          | 4     |
+| [x]    | D09 T02 §16 | Header-check walk order regression              | none                          | 4     |
 | [ ]    | D09 T02 §17 | Skip foreign-repo bosun jobs in heartbeat-still | none                          | 3     |
 | [x]    | D09 T03 §1  | The GPU tier entry in the tier list             | windows-host                  | 6     |
 | [x]    | D09 T03 §2  | Method list set by the two workloads            | none                          | 5     |
@@ -313,6 +313,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 62/251 verified sections, 36 ready to run now.
+Progress: 63/251 verified sections, 35 ready to run now.
 
 Checklist: 359/1877 items completed (includes Commit items).

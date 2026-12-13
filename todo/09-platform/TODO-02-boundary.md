@@ -52,7 +52,7 @@ title: "TODO-02 -- The Windows Boundary"
 | 13 | §13 | One effective tier for build and packaging | §5, D08 T01 §2 | [x] |
 | 14 | §14 | Planted cases and accepted controls | §7, §8, §9, §11, §12 | [ ] |
 | 15 | §15 | Boundary checks on the site | §14 | [ ] |
-| 16 | §16 | Header-check walk order regression | §11 | [ ] |
+| 16 | §16 | Header-check walk order regression | §11 | [x] |
 | 17 | §17 | Skip foreign-repo bosun jobs in heartbeat-still | -- | [ ] |
 
 ## 1. Test-only build path for test programs
@@ -450,6 +450,9 @@ Filed from `D09 T02 §11` reconciliation finding 3 (P3, `docs/reviews/09-platfor
 - [x] Commit: `tests: pin the header check's AST walk order`
 
 **Test checkpoint:** `python3 -m unittest tests.test_parts.ExportedHeaderCheck` exits 0 and fails when `_child_nodes` yields `inner` before other child keys.
+
+> **Verified:** 2026-12-13 | §16 | 62bede0b1b099985178075cebd9703ef7bb85e4d
+> **Review:** `docs/reviews/d09-t02-s16.json`
 
 ## 17. Skip foreign-repo bosun jobs in heartbeat-still
 
