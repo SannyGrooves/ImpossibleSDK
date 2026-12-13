@@ -53,7 +53,7 @@ title: "TODO-01 -- Interface Engine and First Controls"
 | 18 | §18 | Drawing speed budgets | §9, §10, §12 | [x] |
 | 19 | §19 | Corner smoothing doc polish | §1 | [x] |
 | 20 | §20 | Native 150% DPI fractional layout | §17 | [ ] |
-| 21 | §21 | Transition and bench P3 polish | §15, §18 | [ ] |
+| 21 | §21 | Transition and bench P3 polish | §15, §18 | [x] |
 
 ## 1. Exact corner smoothing
 
@@ -662,9 +662,12 @@ Non-blocking P3 follow-ups filed from `D01 T01 §15` (`docs/reviews/01-interface
 2. Add a portable unit test in `tests/test_ui.py` covering `[13, 13.65, 13, 13] * 5 + [13]` at the exact inclusive `5.00%` stability limit in `tools/bench.py`, and confirm `--check-stability --help` describes both the 5th-largest deviation and half-to-half drift. Done when: `python3 -m unittest tests.test_ui -k test_drawing_speed_budgets_parity_and_scroll` passes.
 
 - [x] Add exact inclusive `5.00%` float-boundary regression test for `tools/bench.py` in `tests/test_ui.py` and verify `--check-stability --help` wording. Done when: the test passes on `20dbccb` and fails when each of the three tolerances is removed separately. Assert one measurement at the boundary, two after an unstable first sample, successful final verdicts and both help criteria with the 5 percent threshold. Cheaper substitute: skipping the exact-boundary check.
-- [ ] Commit: `tests: exact 5 percent float-boundary regression for bench stability`
+- [x] Commit: `tests: exact 5 percent float-boundary regression for bench stability`
 
 **Test checkpoint:** `python3 -m unittest tests.test_ui -k test_drawing_speed_budgets_parity_and_scroll` exits 0.
+
+> **Verified:** 2026-12-13 | §21 | 8e76ece7f1fe1359ae7f7a8450a6ba1a5373d0d6
+> **Review:** `docs/reviews/d01-t01-s21.json`
 
 ## Verification
 

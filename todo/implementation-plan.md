@@ -309,10 +309,10 @@ Sections: 4 | Checklist items: 12
 | Status | Reference   | Deliverable                       | Needs                                   | Items |
 | ------ | ----------- | --------------------------------- | --------------------------------------- | ----- |
 | [ ]    | D01 T01 §20 | Native 150% DPI fractional layout | windows-host, display-session, operator | 3     |
-| [ ]    | D01 T01 §21 | Transition and bench P3 polish    | none                                    | 2     |
+| [x]    | D01 T01 §21 | Transition and bench P3 polish    | none                                    | 2     |
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 64/251 verified sections, 34 ready to run now.
+Progress: 65/251 verified sections, 33 ready to run now.
 
-Checklist: 364/1878 items completed (includes Commit items).
+Checklist: 365/1878 items completed (includes Commit items).
