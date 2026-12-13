@@ -53,7 +53,7 @@ title: "TODO-02 -- The Windows Boundary"
 | 14 | §14 | Planted cases and accepted controls | §7, §8, §9, §11, §12 | [ ] |
 | 15 | §15 | Boundary checks on the site | §14 | [ ] |
 | 16 | §16 | Header-check walk order regression | §11 | [x] |
-| 17 | §17 | Skip foreign-repo bosun jobs in heartbeat-still | -- | [ ] |
+| 17 | §17 | Skip foreign-repo bosun jobs in heartbeat-still | -- | [x] |
 
 ## 1. Test-only build path for test programs
 
@@ -477,6 +477,9 @@ Filed from `D07 T01 §20` reconciliation finding 8 (P3, `docs/reviews/07-windows
 - [x] Commit: `scripts: skip foreign-repo bosun jobs in heartbeat-still`
 
 **Test checkpoint:** `python3 -m unittest scripts.tests.test_campaign_guard -v` exits 0 with the new regression test failing before the fix and passing after.
+
+> **Verified:** 2026-12-13 | §17 | 89a3fe6fecb9a7b87c4529e288b87cb7c01020f0
+> **Review:** `docs/reviews/d09-t02-s17.json`
 
 ## Verification
 
