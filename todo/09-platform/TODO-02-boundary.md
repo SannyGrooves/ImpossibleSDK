@@ -429,7 +429,9 @@ The site documents the checks and the test-only path.
 
 > **Started:** 2026-12-13T00:23Z
 
-Filed from `D09 T02 §11` reconciliation finding 3 (P3, `docs/reviews/09-platform/D09-T02-s11.md`). Clang's JSON locations are delta-encoded in dump order, and `_child_nodes` in `tools/header_check.py` visits `inner` and other child keys (such as an InitListExpr's `array_filler`) in that order. No test pins the order itself: today's real fixtures cannot show it, because the init list's closing location re-emits the line after its filler. A synthetic node can.
+Filed from `D09 T02 §11` reconciliation finding 3 (P3, `docs/reviews/09-platform/D09-T02-s11.md`). Clang's JSON locations are delta-encoded in dump order, and `_child_nodes` in `tools/header_check.py` visits `inner` and other child keys (such as an InitListExpr's `array_filler`) in that order.
+
+**Corrected 2026-12-13:** The original explanation attributed the explicit line to the closing location. The real fixture's `im_after` declaration carries its own line, so it cannot prove line inheritance. Use a synthetic node with children on both sides of `inner` to check key order.
 
 **Corrected 2026-12-13:** The original fixture left the parent line unspecified. Set it to a different line from the filler and verify that visiting `inner` first fails the inherited-line assertion itself.
 
@@ -442,10 +444,10 @@ Filed from `D09 T02 §11` reconciliation finding 3 (P3, `docs/reviews/09-platfor
 1. Add the synthetic-node test to `tests/test_parts.py`. Done when: it passes on the current `_child_nodes`.
 2. Prove it guards the order. Done when: it fails when `_child_nodes` yields `inner` before `array_filler`.
 
-- [ ] Build a synthetic Clang JSON `InitListExpr` in `tests/test_parts.py` whose `array_filler` holds a `VarDecl` with an explicit `line` and whose later `inner` `VarDecl` omits `line`. Done when: `_check_ast_for_header` lists the later declaration on the filler's line. Cheaper substitute: asserting only that the filler declaration is listed.
-- [ ] Assert `_child_nodes` yields children in the node's key order and skips a declaration reference (`referencedDecl` with only `id`, `kind`, `name` and `type`). Done when: both assertions pass. Cheaper substitute: checking only the count of children.
-- [ ] Check the test fails when `_child_nodes` visits `inner` first. Done when: the mutation fails the test and restoring it passes. Cheaper substitute: reasoning about the order.
-- [ ] Commit: `tests: pin the header check's AST walk order`
+- [x] Build a synthetic Clang JSON `InitListExpr` in `tests/test_parts.py` whose `array_filler` holds a `VarDecl` with an explicit `line` and whose later `inner` `VarDecl` omits `line`. Done when: `_check_ast_for_header` lists the later declaration on the filler's line. Cheaper substitute: asserting only that the filler declaration is listed.
+- [x] Assert `_child_nodes` yields children in the node's key order and skips a declaration reference (`referencedDecl` with only `id`, `kind`, `name` and `type`). Done when: both assertions pass. Cheaper substitute: checking only the count of children.
+- [x] Check the test fails when `_child_nodes` visits `inner` first. Done when: the mutation fails the test and restoring it passes. Cheaper substitute: reasoning about the order.
+- [x] Commit: `tests: pin the header check's AST walk order`
 
 **Test checkpoint:** `python3 -m unittest tests.test_parts.ExportedHeaderCheck` exits 0 and fails when `_child_nodes` yields `inner` before other child keys.
 

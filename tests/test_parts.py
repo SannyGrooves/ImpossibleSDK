@@ -4476,6 +4476,29 @@ class PrivateNameBoundary(unittest.TestCase):
 
 
 class ExportedHeaderCheck(unittest.TestCase):
+    def test_initializer_children_preserve_dump_order_and_inherited_line(self):
+        import header_check
+
+        rel = "include/filler.h"
+        header = ROOT / rel
+        filler = {"kind": "VarDecl", "name": "first", "loc": {"line": 7, "col": 5}, "type": {"qualType": "int"}}
+        later = {"kind": "VarDecl", "name": "later", "loc": {"col": 18}, "type": {"qualType": "int"}}
+        # Clang omits unchanged locations. Give the parent a different line so visiting inner first is observable.
+        node = {
+            "kind": "InitListExpr",
+            "loc": {"file": str(header), "line": 1, "col": 1},
+            "array_filler": [filler],
+            "referencedDecl": {"id": "0x1", "kind": "VarDecl", "name": "ref", "type": {"qualType": "int"}},
+            "inner": [later],
+        }
+        _, names, *_ = header_check._check_ast_for_header(
+            node, header_check._norm_path(header), rel, ROOT, header_check._norm_path(ROOT), (), set()
+        )
+        self.assertIn("VarDecl:later@7:18:int", names)
+        # Bracket inner with both child forms so walking it last unconditionally also fails.
+        trailing = {"kind": "IntegerLiteral", "loc": {"col": 25}}
+        self.assertEqual(list(header_check._child_nodes({**node, "value": trailing})), [filler, later, trailing])
+
     def test_30_declarations_table_exact_file_and_line(self):
         import header_check
 
