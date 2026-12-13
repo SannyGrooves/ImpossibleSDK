@@ -646,15 +646,19 @@ Operator-only follow-up deferred from `D01 T01 §17` (`docs/reviews/01-interface
 
 ## 21. Transition and bench P3 polish
 
+> **Started:** 2026-12-13T10:40:17Z
+
 Non-blocking P3 follow-ups filed from `D01 T01 §15` (`docs/reviews/01-interface/D01-T01-s15.md`) and `D01 T01 §18` (`docs/reviews/01-interface/D01-T01-s18.md`): verify the corrected receipt wording in `D01-T01-s15.md` (5 findings), the inclusive `5.0 + 1e-9` float tolerance and updated `--check-stability` help text in `tools/bench.py` (landed in `20dbccb`), and close out with a regression test for the exact `5.00%` boundary input `[13, 13.65, 13, 13] * 5 + [13]`.
 
 **Phase:** 99
 **Needs:** none
 **Surface:** no
 
+**Corrected 2026-12-13:** The existing checkpoint runs live timings under a Windows or WSL class guard. Add a portable test selected by the same command so host scheduling cannot mask the boundary result.
+
 **Build order:**
 
-1. Add a unit test in `tests/test_ui.py` covering `[13, 13.65, 13, 13] * 5 + [13]` at the exact inclusive `5.00%` stability limit in `tools/bench.py`, and confirm `--check-stability --help` describes both the 5th-largest deviation and half-to-half drift. Done when: `python3 -m unittest tests.test_ui -k test_drawing_speed_budgets_parity_and_scroll` passes.
+1. Add a portable unit test in `tests/test_ui.py` covering `[13, 13.65, 13, 13] * 5 + [13]` at the exact inclusive `5.00%` stability limit in `tools/bench.py`, and confirm `--check-stability --help` describes both the 5th-largest deviation and half-to-half drift. Done when: `python3 -m unittest tests.test_ui -k test_drawing_speed_budgets_parity_and_scroll` passes.
 
 - [ ] Add exact inclusive `5.00%` float-boundary regression test for `tools/bench.py` in `tests/test_ui.py` and verify `--check-stability --help` wording. Done when: the test passes on `20dbccb` and fails if `1e-9` is removed. Cheaper substitute: skipping the exact-boundary check.
 - [ ] Commit: `tests: exact 5 percent float-boundary regression for bench stability`
