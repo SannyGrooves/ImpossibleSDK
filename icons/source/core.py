@@ -24,7 +24,7 @@ import re
 # Each free end is carried a little further along its own line (45 degrees: DIAG_END, axis: AXIS_END),
 # and a right-angle 45-degree apex gets a 2 x APEX_HALF dab along its bisector. Each inks its pixel fully
 # and spills at most 3 percent into the next (see tests/test_icons.py DiagonalEndTests).
-DIAG_END = 0.25
+DIAG_END = 0.3
 AXIS_END = 0.1
 APEX_HALF = 0.1
 _TOK = re.compile(r"[MLHVACZ]|-?\d*\.?\d+(?:e-?\d+)?")
@@ -145,7 +145,8 @@ def crisp_ends(d, free=lambda x, y: True):
         if i in head and cmds[i + 1][0] in "LHV":
             out.append(f"M{fmt(head[i][0])} {fmt(head[i][1])}")
         elif i in head:
-            out.append(f"M{fmt(head[i][0])} {fmt(head[i][1])}L{fmt(a[0])} {fmt(a[1])}")
+            # the lead is its own subpath: joined to the curve, resvg dents the joint (191 against 250 measured)
+            out.append(f"M{fmt(head[i][0])} {fmt(head[i][1])}L{fmt(a[0])} {fmt(a[1])}M{fmt(a[0])} {fmt(a[1])}")
         elif i in tail and c in "LHV":
             out.append(f"L{fmt(tail[i][0])} {fmt(tail[i][1])}")
             continue
@@ -154,30 +155,39 @@ def crisp_ends(d, free=lambda x, y: True):
         else:
             out.append(c + " ".join(fmt(v) for v in a))
         if i in tail:
-            out.append(f"L{fmt(tail[i][0])} {fmt(tail[i][1])}")
+            out.append(f"M{fmt(pts[i][0])} {fmt(pts[i][1])}L{fmt(tail[i][0])} {fmt(tail[i][1])}")
     return "".join(out) + "".join(dabs)
 
 
 def finish(parts, n):
     """Pixel-finish a glyph's parts for grid n: every free end of a 1-unit open stroke inks its pixel fully.
-    An end that lands on another part's ink is a join, not a free end, and is left exactly where it is."""
+    An end that lands on other ink (another part, or another stroke of the same part) is a join, not a free
+    end, and is left exactly where it is. A Filled knockout path drawn 1 unit wide is finished the same way."""
     from render import svg, raster
     pal = {"fg": "#000000", "acc": "#000000", "bg": "#fff"}
     S = 8
+    subs = lambda d: [x for x in re.split(r"(?=M)", d) if x]
     for idx, p in enumerate(parts):
         if p.role != "stroke" or p.w != 1 or p.d.rstrip().endswith("Z") or p.only == "filled":
             continue
         others = [q for j, q in enumerate(parts) if j != idx and q.only != "filled" and not q.hole and q.role != "cutout"]
-        mask = raster(svg(others, n, "regular", pal), n * S).split()[3] if others else None
+        pieces = subs(p.d)
+        done = []
+        for k, piece in enumerate(pieces):
+            rest = others + [Part("".join(pieces[:k] + pieces[k + 1:]), w=p.w)] if len(pieces) > 1 else others
+            mask = raster(svg(rest, n, "regular", pal), n * S).split()[3] if rest else None
 
-        def free(x, y, mask=mask):
-            if mask is None:
-                return True
-            px, py = int(x * S), int(y * S)
-            if not (0 <= px < n * S and 0 <= py < n * S):
-                return True
-            return mask.getpixel((px, py)) < 128
-        p.d = crisp_ends(p.d, free)
+            def free(x, y, mask=mask):
+                if mask is None:
+                    return True
+                px, py = int(x * S), int(y * S)
+                if not (0 <= px < n * S and 0 <= py < n * S):
+                    return True
+                return mask.getpixel((px, py)) < 128
+            done.append(crisp_ends(piece, free))
+        p.d = "".join(done)
+        if p.knock_d and p.knock_w == 1 and not p.knock_solid and not p.knock_d.rstrip().endswith("Z"):
+            p.knock_d = crisp_ends(p.knock_d)
     return parts
 
 

@@ -224,8 +224,8 @@ glyph("Accept", "accept", styles=("regular",))(checkmark)
 @glyph("CheckboxIndeterminate", "the mark of a checkbox in the mixed state: a bar. Brand gives a mark that must outweigh its checkbox frame a 2-unit weight, as the check is, so the bar is 2 px thick by rule", small=True, styles=("regular",))
 def indeterminate(n):
     if n == 16:
-        return [Part(rrect(3, 7, 13, 9, 1), role="solid", name="bar")]
-    return [Part(rrect(4, 9, 16, 11, 1), role="solid", name="bar")]
+        return [Part(rrect(3, 7, 13, 9, 0.5), role="solid", name="bar")]
+    return [Part(rrect(4, 9, 16, 11, 0.5), role="solid", name="bar")]
 
 
 @glyph("RadioBullet", "the dot of a selected radio button", small=True, styles=("regular",))
@@ -382,9 +382,10 @@ def picture(n):
 @glyph("Characters", "characters, fonts (A and a)", styles=("regular", "accent"))
 def characters(n):
     if n == 16:
-        A, bar, cx, cy, r, stem = [(1.5, 14.5), (5, 1.5), (8.5, 14.5)], 10.5, 12.5, 12.5, 2.0, (14.5, 10.5, 14.5)
+        # the a is about half the capital's height; the A's apex sits on a pixel centre
+        A, bar, cx, cy, r, stem = [(1.5, 14.5), (4.5, 1.5), (7.5, 14.5)], 10.5, 12, 12, 2.5, (14.5, 9.5, 14.5)
     else:
-        A, bar, cx, cy, r, stem = [(1.5, 18.5), (6, 1.5), (10.5, 18.5)], 13.5, 15, 16, 2.5, (17.5, 13.5, 18.5)
+        A, bar, cx, cy, r, stem = [(1.5, 18.5), (5.5, 1.5), (9.5, 18.5)], 13.5, 15, 15, 3.5, (18.5, 11.5, 18.5)
     (ax0, ay0), (ax1, ay1), (ax2, ay2) = A
     t = (ay0 - bar) / (ay0 - ay1)
     xl, xr = ax0 + (ax1 - ax0) * t, ax2 - (ax2 - ax1) * t
@@ -411,16 +412,17 @@ def info(n):
 
 @glyph("Unknown", "unknown, a question")
 def unknown(n):
+    # the question mark is a 1-unit stroke on one pixel column (the above-left rule) with a 1 px dot under it,
+    # its hook a half circle whose ends and top land on pixel centres
     if n == 16:
-        ring, hook, ar, tail, dot = (8, 8, 6.5), (8, 5.5), 2.0, (8.5, 8.0), (8, 12, 1)
+        ring, (hx, hy, ar), (sy0, sy1), dot = (8, 8, 6.5), (7.5, 6.5, 2.0), (9.5, 10.5), (7, 12, 8, 13)
     else:
-        ring, hook, ar, tail, dot = (10, 10, 8.5), (10, 7.0), 2.5, (10.5, 10.5), (10, 15, 1)
-    a = math.radians(30)
-    ex, ey = hook[0] + ar * math.cos(a), hook[1] + ar * math.sin(a)
-    q = Path().M(hook[0] - ar, hook[1]).A(ar, ex, ey, large=1).C(tail[0], tail[1] - 0.3, tail[0] - 0.5, tail[1], tail[0] - 0.5, tail[1] + 1.0).s()
+        ring, (hx, hy, ar), (sy0, sy1), dot = (10, 10, 8.5), (9.5, 7.5, 3.0), (11.5, 13.5), (9, 15, 10, 16)
+    q = (Path().M(hx - ar, hy).A(ar, hx + ar, hy)
+         .C(hx + ar, hy + ar * 0.9, hx, hy + ar * 0.6, hx, sy0).V(sy1).s())
     return [Part(circle(*ring), name="ring", fill=True, closed=True),
             Part(q, name="q", inner=True),
-            Part(circle(*dot), role="solid", inner=True, name="dot")]
+            Part(rrect(*dot, 0), role="solid", inner=True, name="dot")]
 
 
 def ff(n, rew):
@@ -507,7 +509,7 @@ def skip(n, fwd, digits):
     # a ring around the digits, ending at the top in a straight run and a head: left for back, right for forward.
     # The centre is on a whole pixel so the ring's sides and its free end are solid pixel columns; the run is
     # then k + 0.5 long, which puts the head back on pixel centres.
-    (cx, cy), r, k = S(n, ((8, 9), 5.5, 2), ((10, 11), 6.5, 3))
+    (cx, cy), r, k = S(n, ((8, 9), 5.5, 2), ((10, 12), 6.5, 3))
     return ring_arrow(cx, cy, r, 3, fwd, k, run=k + 0.5, name="ring", acc=True, hacc=True) + digits(n)
 
 
@@ -515,8 +517,8 @@ def digits_10(n):
     if n == 16:
         return [Part(Path().M(5.5, 7.5).V(11.5).s(), name="one"),
                 Part(rrect(7.5, 7.5, 10.5, 11.5, 1.5), name="zero", closed=True)]
-    return [Part(Path().M(7.5, 9.5).V(13.5).s(), name="one"),
-            Part(rrect(9.5, 9.5, 13.5, 13.5, 1.5), name="zero", closed=True)]
+    return [Part(Path().M(7.5, 10.5).V(14.5).s(), name="one"),
+            Part(rrect(9.5, 10.5, 13.5, 14.5, 1.5), name="zero", closed=True)]
 
 
 def digits_30(n):
@@ -524,9 +526,9 @@ def digits_30(n):
         three = Path().M(4.5, 7.5).H(6.5).L(5.5, 9.5).A(1, 5.5, 11.5).H(4.5).s()
         return [Part(three, name="three"),
                 Part(rrect(8.5, 7.5, 10.5, 11.5, 1.0), name="zero", closed=True)]
-    three = Path().M(5.5, 9.5).H(8.5).L(7, 11).A(1.25, 7, 13.5).H(5.5).s()
+    three = Path().M(6.5, 10.5).H(9.5).L(8, 12).A(1.25, 8, 14.5).H(6.5).s()
     return [Part(three, name="three"),
-            Part(rrect(10.5, 9.5, 13.5, 13.5, 1.5), name="zero", closed=True)]
+            Part(rrect(11.5, 10.5, 13.5, 14.5, 1.0), name="zero", closed=True)]
 
 glyph("SkipBack10", "skip back 10 seconds; it has no selected state, so no Filled style", styles=("regular", "accent"))(lambda n: skip(n, False, digits_10))
 glyph("SkipForward30", "skip forward 30 seconds; it has no selected state, so no Filled style", styles=("regular", "accent"))(lambda n: skip(n, True, digits_30))
@@ -539,9 +541,9 @@ def status(n, symbol):
 
 def s_excl(n):
     if n == 16:
-        return [Part(rrect(7, 4, 9, 10, 1), role="solid", hole=True, name="stem"),
+        return [Part(rrect(7, 4, 9, 10, 0.5), role="solid", hole=True, name="stem"),
                 Part(circle(8, 12, 1), role="solid", hole=True, name="dot")]
-    return [Part(rrect(9, 5, 11, 12, 1), role="solid", hole=True, name="stem"),
+    return [Part(rrect(9, 5, 11, 12, 0.5), role="solid", hole=True, name="stem"),
             Part(circle(10, 15, 1), role="solid", hole=True, name="dot")]
 
 
@@ -558,9 +560,9 @@ def s_check(n):
 
 def s_info(n):
     if n == 16:
-        return [Part(rrect(7, 7, 9, 12, 1), role="solid", hole=True, name="stem"),
+        return [Part(rrect(7, 7, 9, 12, 0.5), role="solid", hole=True, name="stem"),
                 Part(circle(8, 5, 1), role="solid", hole=True, name="dot")]
-    return [Part(rrect(9, 9, 11, 15, 1), role="solid", hole=True, name="stem"),
+    return [Part(rrect(9, 9, 11, 15, 0.5), role="solid", hole=True, name="stem"),
             Part(circle(10, 6, 1), role="solid", hole=True, name="dot")]
 
 
@@ -885,8 +887,8 @@ def sync(n):
     # two half rings, each ending in a straight run and a head: top one pointing right, bottom one left
     # centre on a whole pixel so the ring sides are pixel columns; the k + 0.5 run puts the heads on pixel centres
     c, r, k = S(n, (8, 4.5, 2), (10, 5.5, 3))
-    return (ring_arrow(c, c, r, 1, True, k, top=True, run=k + 0.5, stub=2, name="a1", hname="h1", hacc=True)
-            + ring_arrow(c, c, r, 1, True, k, top=False, run=k + 0.5, stub=2, name="a2", hname="h2"))
+    return (ring_arrow(c, c, r, 1, True, k, top=True, run=k + 0.5, stub=1.5, name="a1", hname="h1", hacc=True)
+            + ring_arrow(c, c, r, 1, True, k, top=False, run=k + 0.5, stub=1.5, name="a2", hname="h2"))
 
 
 @glyph("Refresh", "refresh: a clockwise ring whose head points right at the top", styles=("regular", "accent"))
@@ -998,7 +1000,8 @@ def flag(n):
         pole, pts = (2.5, 1.5, 14.5), [(2.5, 1.5), (13.5, 1.5), (10.5, 5.5), (13.5, 9.5), (2.5, 9.5)]
     else:
         pole, pts = (2.5, 1.5, 18.5), [(2.5, 1.5), (17.5, 1.5), (13.5, 6.5), (17.5, 11.5), (2.5, 11.5)]
-    return [Part(Path().M(pole[0], pole[1]).V(pole[2]).s(), name="pole", join=("flag",)),
+    # the pole starts under the flag: the flag's own left edge is the pole above that, so Accent is pure accent
+    return [Part(Path().M(pole[0], pts[-1][1]).V(pole[2]).s(), name="pole", join=("flag",)),
             Part(poly(pts, closed=True, r={1: 0.5, 3: 0.5}), name="flag", fill=True, closed=True, acc=True, join=("pole",))]
 
 
@@ -1121,7 +1124,7 @@ def warning(n):
     else:
         tri, stem, dot = [(10, 1.5), (18.75, 18.5), (1.25, 18.5)], (9, 6, 11, 13), (10, 16, 1)
     return [Part(poly(tri, closed=True, r=0.5), name="tri", fill=True, closed=True),
-            Part(rrect(*stem, 1), role="solid", inner=True, name="stem"),
+            Part(rrect(*stem, 0.5), role="solid", inner=True, name="stem"),
             Part(circle(*dot), role="solid", inner=True, name="dot")]
 
 
@@ -1181,7 +1184,8 @@ def monitor_glyph(n, base_half):
     scr, by = S(n, ((1.5, 2.5, 14.5, 11.5), 13.5), ((1.5, 2.5, 18.5, 14.5), 17.5))
     c = n / 2
     return [Part(rrect(*scr, 0.5), name="screen", fill=True, closed=True),
-            Part(Path().M(c - base_half, by).H(c + base_half).s(), name="base")]
+            # ends on pixel centres either side of the whole-pixel centre, so the stand is symmetric and crisp
+            Part(Path().M(c - base_half + 0.5, by).H(c + base_half - 0.5).s(), name="base")]
 
 
 glyph("System", "the system: a monitor")(lambda n: monitor_glyph(n, 3 if n == 16 else 4))
@@ -1275,8 +1279,9 @@ def update_restore(n):
 
 @glyph("Bluetooth", "Bluetooth", styles=("regular",))
 def bluetooth(n):
-    pts = S(n, [(3.5, 4.5), (11.5, 11.5), (7.5, 14.5), (7.5, 1.5), (11.5, 4.5), (3.5, 11.5)],
-            [(4.5, 5.5), (14.5, 13.5), (9.5, 18.5), (9.5, 1.5), (14.5, 6.5), (4.5, 14.5)])
+    # every arm at exactly 45 degrees, so each diagonal is a clean pixel staircase
+    pts = S(n, [(4.5, 3.5), (11.5, 10.5), (7.5, 14.5), (7.5, 1.5), (11.5, 5.5), (4.5, 12.5)],
+            [(5.5, 4.5), (14.5, 13.5), (9.5, 18.5), (9.5, 1.5), (14.5, 6.5), (5.5, 15.5)])
     return [Part(poly(pts), name="rune")]
 
 
@@ -1926,9 +1931,10 @@ def repeat_all(n):
 @glyph("Shuffle", "shuffle", styles=("regular", "accent"))
 def shuffle(n):
     if n == 16:
-        a, ah, b, bh = [(1.5, 3.5), (4.5, 3.5), (10.5, 11.5), (14.5, 11.5)], [(12.5, 9.5), (14.5, 11.5), (12.5, 13.5)], [(1.5, 11.5), (4.5, 11.5), (10.5, 3.5), (14.5, 3.5)], [(12.5, 1.5), (14.5, 3.5), (12.5, 5.5)]
+        # 45-degree crossings, and a straight run of more than the head size before each head
+        a, ah, b, bh = [(1.5, 4.5), (4.5, 4.5), (10.5, 10.5), (14.5, 10.5)], [(12.5, 8.5), (14.5, 10.5), (12.5, 12.5)], [(1.5, 10.5), (4.5, 10.5), (10.5, 4.5), (14.5, 4.5)], [(12.5, 2.5), (14.5, 4.5), (12.5, 6.5)]
     else:
-        a, ah, b, bh = [(1.5, 4.5), (5.5, 4.5), (13.5, 14.5), (18.5, 14.5)], [(15.5, 11.5), (18.5, 14.5), (15.5, 17.5)], [(1.5, 14.5), (5.5, 14.5), (13.5, 4.5), (18.5, 4.5)], [(15.5, 1.5), (18.5, 4.5), (15.5, 7.5)]
+        a, ah, b, bh = [(1.5, 5.5), (5.5, 5.5), (13.5, 13.5), (18.5, 13.5)], [(15.5, 10.5), (18.5, 13.5), (15.5, 16.5)], [(1.5, 13.5), (5.5, 13.5), (13.5, 5.5), (18.5, 5.5)], [(15.5, 2.5), (18.5, 5.5), (15.5, 8.5)]
     return [Part(poly(a), name="a", join=("ah",)), Part(poly(ah), name="ah", join=("a",)),
             Part(poly(b), name="b", gap=True, gap_w=1.75, acc=True, join=("bh",)), Part(poly(bh), name="bh", acc=True, join=("b",))]
 
