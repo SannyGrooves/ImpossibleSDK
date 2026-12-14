@@ -503,39 +503,29 @@ def subtitles_audio(n):
 
 
 def skip(n, fwd, digits):
-    c, r = ((8, 8.5), 6.0) if n == 16 else ((10, 10.5), 7.5)
-    a0, a1 = 240, 195                       # arc runs clockwise 240 -> 195, the gap is at the upper left
-    tip = (c[0] + r * math.cos(math.radians(a0)), c[1] + r * math.sin(math.radians(a0)))
-    th = math.radians(a0)
-    d = (math.sin(th), -math.cos(th))       # counter-clockwise travel at the tip
-    hd = head(tip, d, 1.8 if n == 16 else 2.4, spread=125)
-    ring = arc(c[0], c[1], r, a0, a1)
-    if fwd:
-        hd = flipx(hd, n)
-        p0 = (n - (c[0] + r * math.cos(math.radians(a0))), tip[1])
-        p1 = (n - (c[0] + r * math.cos(math.radians(a1))), c[1] + r * math.sin(math.radians(a1)))
-        ring = Path().M(*p0).A(r, *p1, large=1, sweep=0).s()
-    parts = [Part(ring, name="ring", acc=True, join=("head",)), Part(poly(hd), name="head", acc=True, join=("ring",))]
-    return parts + digits(n)
+    # a ring around the digits, ending at the top in a straight run and a head: left for back, right for forward.
+    # The centre is on a whole pixel so the ring's sides and its free end are solid pixel columns; the run is
+    # then k + 0.5 long, which puts the head back on pixel centres.
+    (cx, cy), r, k = S(n, ((8, 9), 5.5, 2), ((10, 11), 6.5, 3))
+    return ring_arrow(cx, cy, r, 3, fwd, k, run=k + 0.5, name="ring", acc=True, hacc=True) + digits(n)
 
 
 def digits_10(n):
     if n == 16:
-        return [Part(Path().M(5.5, 6.5).V(11.5).s(), name="one"),
-                Part(rrect(7.5, 6.5, 10.5, 11.5, 1.5), name="zero", closed=True)]
-    return [Part(Path().M(7.5, 8.5).V(14.5).s(), name="one"),
-            Part(rrect(9.5, 8.5, 13.5, 14.5, 2.0), name="zero", closed=True)]
+        return [Part(Path().M(5.5, 7.5).V(11.5).s(), name="one"),
+                Part(rrect(7.5, 7.5, 10.5, 11.5, 1.5), name="zero", closed=True)]
+    return [Part(Path().M(7.5, 9.5).V(13.5).s(), name="one"),
+            Part(rrect(9.5, 9.5, 13.5, 13.5, 1.5), name="zero", closed=True)]
 
 
 def digits_30(n):
     if n == 16:
-        three = Path().M(4.5, 6.5).H(6.5).L(5, 8.5).A(1.3, 5, 11.1, large=1).s()
+        three = Path().M(4.5, 7.5).H(6.5).L(5.5, 9.5).A(1, 5.5, 11.5).H(4.5).s()
         return [Part(three, name="three"),
-                Part(rrect(8.5, 6.5, 11.5, 11.5, 1.5), name="zero", closed=True)]
-    three = Path().M(5.5, 8.5).H(8.5).L(7, 11).A(1.75, 6.5, 14.5, large=1).s()
+                Part(rrect(8.5, 7.5, 10.5, 11.5, 1.0), name="zero", closed=True)]
+    three = Path().M(5.5, 9.5).H(8.5).L(7, 11).A(1.25, 7, 13.5).H(5.5).s()
     return [Part(three, name="three"),
-            Part(rrect(10.5, 8.5, 14.5, 14.5, 2.0), name="zero", closed=True)]
-
+            Part(rrect(10.5, 9.5, 13.5, 13.5, 1.5), name="zero", closed=True)]
 
 glyph("SkipBack10", "skip back 10 seconds; it has no selected state, so no Filled style", styles=("regular", "accent"))(lambda n: skip(n, False, digits_10))
 glyph("SkipForward30", "skip forward 30 seconds; it has no selected state, so no Filled style", styles=("regular", "accent"))(lambda n: skip(n, True, digits_30))
@@ -863,21 +853,43 @@ def circ_arrow(cx, cy, r, a0, a1, size, at_end=True):
     return arc(cx, cy, r, a0, a1), head(tip, d, size)
 
 
+def ring_arrow(cx, cy, r, quarters, cw, k, top=True, run=None, stub=0.0, name="arc", hname="head", acc=False, hacc=False):
+    """An open ring that ends at its top (or bottom) point, runs straight on for run units (default k), and
+    ends in a standard 45-degree head of k pixels. The run keeps the head clear of the curve, and the head
+    stays on pixel centres because it points along an axis: a head set on the curve itself, at whatever angle
+    the tangent has there, blurs into the ring at 16 px. The ring starts quarters x 90 degrees back, at a
+    side point where its tangent is vertical, so its free end is a solid pixel column too (cx +- r must be a
+    pixel centre); stub adds a straight vertical lead-in there. cw: the ring travels clockwise on screen."""
+    run = k if run is None else run
+    end_a = 270 if top else 90
+    sgn = (1 if cw else -1) * (1 if top else -1)        # +1: the head points right, -1: left
+    a0 = (end_a - 90 * quarters if cw else end_a + 90 * quarters) % 360
+    p0 = (cx + r * round(math.cos(math.radians(a0))), cy + r * round(math.sin(math.radians(a0))))
+    ey = cy - r if top else cy + r
+    tip = (cx + sgn * run, ey)
+    ring = Path()
+    if stub:
+        # the lead-in comes from the side away from the head end, along the vertical tangent
+        ring.M(p0[0], p0[1] + (stub if top else -stub)).V(p0[1])
+    else:
+        ring.M(*p0)
+    ring.A(r, cx, ey, large=1 if quarters > 2 else 0, sweep=1 if cw else 0).H(tip[0])
+    hd = [(tip[0] - sgn * k, ey - k), tip, (tip[0] - sgn * k, ey + k)]
+    return [Part(ring.s(), name=name, acc=acc, join=(hname,)), Part(poly(hd), name=hname, acc=hacc, join=(name,))]
+
+
 @glyph("Sync", "sync", styles=("regular", "accent"))
 def sync(n):
-    c, r, s = S(n, (8, 6.5, 2.5), (10, 8.5, 3.0))
-    a1, h1 = circ_arrow(c, c, r, 200, 330, s)
-    a2, h2 = circ_arrow(c, c, r, 20, 150, s)
-    return [Part(a1, name="a1", join=("h1",)), Part(poly(h1), name="h1", acc=True, join=("a1",)),
-            Part(a2, name="a2", join=("h2",)), Part(poly(h2), name="h2", join=("a2",))]
+    # two half rings, each ending in a straight run and a head: top one pointing right, bottom one left
+    c, r, k = S(n, (7.5, 5.0, 2), (9.5, 6.0, 3))
+    return (ring_arrow(c, c, r, 1, True, k, top=True, stub=2, name="a1", hname="h1", hacc=True)
+            + ring_arrow(c, c, r, 1, True, k, top=False, stub=2, name="a2", hname="h2"))
 
 
-@glyph("Refresh", "refresh. Its arrowhead tip is a single pixel column, so it follows the above-left centring rule", styles=("regular", "accent"))
+@glyph("Refresh", "refresh: a clockwise ring whose head points right at the top", styles=("regular", "accent"))
 def refresh(n):
-    # the arrow ends at the top quarter point on a pixel centre; head arms of 2*sqrt(2) end on pixel centres
-    (cx, cy), r, k = S(n, ((7.5, 9.0), 5.5, 2), ((9.5, 11.0), 7.5, 2))
-    a, h = circ_arrow(cx, cy, r, 330, 270, k * math.sqrt(2))
-    return [Part(a, name="arc", join=("head",)), Part(poly(h), name="head", acc=True, join=("arc",))]
+    (cx, cy), r, k = S(n, ((7.5, 9.5), 5.0, 3), ((9.5, 11.5), 6.0, 4))
+    return ring_arrow(cx, cy, r, 3, True, k, hacc=True)
 
 
 def updown(n, up):
@@ -1142,15 +1154,10 @@ def clock(n):
 
 @glyph("History", "history (a clock turning back)", styles=("regular", "accent"))
 def history(n):
-    (cx, cy), r, k = S(n, ((7.5, 9.0), 5.5, 2), ((9.5, 11.0), 7.5, 2))
-    th = math.radians(270)
-    tip = (cx + r * math.cos(th), cy + r * math.sin(th))
-    hd = head(tip, (-1, 0), k * math.sqrt(2))                          # travelling anticlockwise, pointing left
-    p0 = (cx + r * math.cos(math.radians(210)), cy + r * math.sin(math.radians(210)))
-    ring = Path().M(*tip).A(r, *p0, large=1, sweep=1).s()             # clockwise from the top round to 210
-    hands = S(n, [(7.5, 6.5), (7.5, 9.5), (9.5, 9.5)], [(9.5, 7.5), (9.5, 11.5), (12.5, 11.5)])
-    return [Part(ring, name="arc", join=("head",)), Part(poly(hd), name="head", acc=True, join=("arc",)),
-            Part(poly(hands), name="hands")]
+    # anticlockwise ring whose head points left at the top; the hands sit at the ring centre
+    (cx, cy), r, k = S(n, ((8.5, 9.5), 5.0, 2), ((10.5, 11.5), 7.0, 3))
+    hands = S(n, [(8.5, 8.5), (8.5, 10.5), (10.5, 10.5)], [(10.5, 10.5), (10.5, 12.5), (13.5, 12.5)])
+    return ring_arrow(cx, cy, r, 3, False, k, hacc=True) + [Part(poly(hands), name="hands")]
 
 
 # ---------------------------------------------------------------- batch 5: Settings and system
@@ -1251,17 +1258,15 @@ def ease(n):
 
 @glyph("UpdateRestore", "update and restore", styles=("regular", "accent"))
 def update_restore(n):
-    (cx, cy), r, k = S(n, ((7.5, 9.0), 5.5, 2), ((9.5, 11.0), 7.5, 2))
-    a, _ = circ_arrow(cx, cy, r, 330, 270, 1)
-    tip = (cx, cy - r)
-    h = [(tip[0] - 1.6, tip[1] - 1.4), tip, (tip[0] - 1.6, tip[1] + 1.4)]
+    # the Refresh ring, with the composite head size, and a down arrow (the update arriving) at its centre
+    (cx, cy), r, k = S(n, ((7.5, 9.5), 5.0, 2), ((9.5, 11.5), 7.0, 3))
     if n == 16:
-        shaft, hd = (6.5, 11.5), [(5.5, 9.5), (7.5, 11.5), (9.5, 9.5)]
+        shaft, hd = (8.5, 12.5), [(5.5, 10.5), (7.5, 12.5), (9.5, 10.5)]
     else:
-        shaft, hd = (7.5, 14.5), [(6.5, 11.5), (9.5, 14.5), (12.5, 11.5)]
-    return [Part(a, name="arc", join=("head",)), Part(poly(h), name="head", join=("arc",)),
-            Part(Path().M(cx, shaft[0]).V(shaft[1]).s(), name="shaft", acc=True, join=("dhead",)),
-            Part(poly(hd), name="dhead", acc=True, join=("shaft",))]
+        shaft, hd = (10.5, 15.5), [(7.5, 13.5), (9.5, 15.5), (11.5, 13.5)]
+    return ring_arrow(cx, cy, r, 3, True, k) + [
+        Part(Path().M(cx, shaft[0]).V(shaft[1]).s(), name="shaft", acc=True, join=("dhead",)),
+        Part(poly(hd), name="dhead", acc=True, join=("shaft",))]
 
 
 @glyph("Bluetooth", "Bluetooth", styles=("regular",))

@@ -4,6 +4,7 @@ import re
 
 from render import svg, raster
 
+HEAD = re.compile(r"^(head|dhead|h\d|uh|lh|ah|bh|up|dn|rh)$")
 TOK = re.compile(r"[MLHVACZ]|-?\d*\.?\d+(?:e-?\d+)?")
 
 
@@ -87,10 +88,30 @@ def check(name, parts, n, small=False, offcentre=False):
                 continue
             dx, dy = abs(s[3] - s[1]), abs(s[4] - s[2])
             if dx >= 1 and abs(dx - dy) < 1e-6:
-                ok = all(abs((v % 1) - (0.5 if odd else 0)) < 1e-6 for v in s[1:5])
+                # the line, not its ends, must run through pixel centres (odd width) or corners (even):
+                # free ends are carried a little past the last centre by core.crisp_ends
+                want = 0.5 if odd else 0.0
+                sgn = (1 if (s[3] - s[1]) * (s[4] - s[2]) > 0 else -1)
+                xr = math.floor(s[1] - want) + want
+                yr = s[2] + sgn * (xr - s[1])
+                ok = abs((yr % 1) - want) < 1e-6 or abs((yr % 1) - want) > 1 - 1e-6
                 if not ok:
                     defects.append(f"{p.name or 'part'}: 45-degree line {s[1:5]} runs between pixel centres")
                     break
+    # 2c. Arrowheads: two equal arms meeting at the tip, each at 45 degrees or on an axis. A head set at the
+    # tangent angle of a curve, or with arms of unequal length, renders lopsided and blurred at 16 px.
+    for p in parts:
+        if not HEAD.match(p.name or "") or re.search(r"[ACZ]", p.d):
+            continue                                    # a person's head, a pin head or a note head is not an arrowhead
+        segs = [s for s in segments(p.d) if s[0] == "L"]
+        ok = len(segs) == 2
+        if ok:
+            lens = [math.hypot(s[3] - s[1], s[4] - s[2]) for s in segs]
+            ok = abs(lens[0] - lens[1]) < 0.3 and all(
+                abs(abs(s[3] - s[1]) - abs(s[4] - s[2])) < 1e-6 or abs(s[3] - s[1]) < 1e-6 or abs(s[4] - s[2]) < 1e-6
+                for s in segs)
+        if not ok:
+            defects.append(f"{p.name}: an arrowhead must be two equal arms at 45 degrees or on an axis")
     # 2b. Circles: their top, bottom, left and right ink extremes land on whole pixels.
     circ = re.compile(r"^M(-?[\d.]+) (-?[\d.]+)A([\d.]+) ([\d.]+) 0 0 1 (-?[\d.]+) (-?[\d.]+)A")
     for p in parts:

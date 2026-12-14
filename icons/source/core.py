@@ -16,6 +16,63 @@ Flags:
   join    names parts it may touch (the overlap gate skips those pairs)
 """
 import math
+import re
+
+# A 1-unit stroke that runs at 45 degrees and ends on a pixel centre leaves its end pixel only about
+# three-quarters inked, so its end reads grey and the arrowhead or chevron looks frayed. Each free
+# 45-degree end is carried this far further along its own line, which inks the end pixel fully and
+# spills about 3 percent into the next one (measured with resvg; see test_crisp_ends).
+DIAG_END = 0.25
+_TOK = re.compile(r"[MLHVACZ]|-?\d*\.?\d+(?:e-?\d+)?")
+_ARGS = {"M": 2, "L": 2, "H": 1, "V": 1, "A": 7, "C": 6, "Z": 0}
+
+
+def _cmds(d):
+    t, out, i = _TOK.findall(d), [], 0
+    while i < len(t):
+        c = t[i]; i += 1
+        k = _ARGS[c]
+        out.append([c, [float(v) for v in t[i:i + k]]]); i += k
+    return out
+
+
+def crisp_ends(d, ext=DIAG_END):
+    """Extend every free end of an open path whose end segment is a 45-degree line by ext along that line."""
+    cmds = _cmds(d)
+    starts = [i for i, (c, _) in enumerate(cmds) if c == "M"]
+    for si, s0 in enumerate(starts):
+        s1 = starts[si + 1] if si + 1 < len(starts) else len(cmds)
+        sub = cmds[s0:s1]
+        if any(c == "Z" for c, _ in sub) or len(sub) < 2:
+            continue
+        # start: M followed by L
+        if sub[1][0] == "L":
+            (x0, y0), (x1, y1) = sub[0][1], sub[1][1]
+            dx, dy = x1 - x0, y1 - y0
+            if abs(dx) >= 0.5 and abs(abs(dx) - abs(dy)) < 1e-6:
+                ln = math.hypot(dx, dy)
+                sub[0][1] = [x0 - dx / ln * ext, y0 - dy / ln * ext]
+        # end: last command an L, from the point before it
+        if sub[-1][0] == "L":
+            prev = None
+            for c, a in sub[:-1]:
+                if c in "ML": prev = (a[0], a[1])
+                elif c == "H": prev = (a[0], prev[1])
+                elif c == "V": prev = (prev[0], a[0])
+                elif c == "A": prev = (a[5], a[6])
+                elif c == "C": prev = (a[4], a[5])
+            x1, y1 = sub[-1][1]
+            dx, dy = x1 - prev[0], y1 - prev[1]
+            if abs(dx) >= 0.5 and abs(abs(dx) - abs(dy)) < 1e-6:
+                ln = math.hypot(dx, dy)
+                sub[-1][1] = [x1 + dx / ln * ext, y1 + dy / ln * ext]
+    out = []
+    for c, a in cmds:
+        if c == "A":
+            out.append(f"A{fmt(a[0])} {fmt(a[1])} {int(a[2])} {int(a[3])} {int(a[4])} {fmt(a[5])} {fmt(a[6])}")
+        else:
+            out.append(c + " ".join(fmt(v) for v in a))
+    return "".join(out)
 
 
 def fmt(v):
@@ -27,6 +84,8 @@ def fmt(v):
 class Part:
     def __init__(self, d, role="stroke", w=1.0, acc=False, fill=False, inner=False, hole=False, gap=False,
                  join=(), closed=False, name="", knock_solid=False, knock_d=None, knock_w=None, only=None, gap_w=1.0):
+        if role == "stroke" and w == 1 and not d.rstrip().endswith("Z"):
+            d = crisp_ends(d)
         self.d, self.role, self.w = d, role, w
         self.acc, self.fill, self.inner, self.hole, self.gap = acc, fill, inner, hole, gap
         self.join, self.closed, self.name = tuple(join), closed, name
