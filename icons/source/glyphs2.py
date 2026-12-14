@@ -8,14 +8,14 @@ Conventions (16 grid; the 20 grid follows the same intent with its own numbers):
 """
 import math
 
-from core import Part, Path, Grid, circle, rrect, arc, poly
+from core import Part, Path, Grid, circle, rrect, arc, poly, finish
 
 GLYPHS = {}
 
 
 def glyph(name, meaning, small=False, offcentre=False, styles=("regular", "filled")):
     def deco(fn):
-        GLYPHS[name] = {"fn": fn, "meaning": meaning, "small": small, "offcentre": offcentre, "styles": styles}
+        GLYPHS[name] = {"fn": (lambda n, fn=fn: finish(fn(n), n)), "meaning": meaning, "small": small, "offcentre": offcentre, "styles": styles}
         return fn
     return deco
 
@@ -337,7 +337,8 @@ def calendar(n):
     x0, y0, x1, y1 = frame
     out = [Part(rrect(x0, y0, x1, y1, 0.5), name="frame", fill=True, closed=True),
            Part(Path().M(x0, hdr).H(x1).s(), name="header", inner=True, join=("frame",),
-                knock_d=Path().M(x0 + 0.5, hdr - 0.5).H(x1 - 0.5).V(hdr + 1.5).H(x0 + 0.5).Z().s(), knock_solid=True)]
+                # Filled: the header opening matches Regular's, from under the frame top down to the header line
+                knock_d=Path().M(x0 + 0.5, y0 + 0.5).H(x1 - 0.5).V(hdr - 0.5).H(x0 + 0.5).Z().s(), knock_solid=True)]
     for i, (x, y) in enumerate(dots):
         out.append(Part(rrect(x, y, x + 2, y + 2, 0), role="solid", inner=True, name=f"d{i}"))
     return out
@@ -492,9 +493,9 @@ def subtitles(n):
 @glyph("SubtitlesAudio", "audio subtitles, described captions", styles=("regular", "filled", "accent"))
 def subtitles_audio(n):
     if n == 16:
-        f, bars, row = (1.5, 2.5, 14.5, 13.5), [(4.5, 6.5, 7.5), (6.5, 5.5, 8.5), (8.5, 6.5, 7.5)], (10.5, 4.5, 11.5)
+        f, bars, row = (1.5, 2.5, 14.5, 13.5), [(5.5, 6.5, 7.5), (7.5, 5.5, 8.5), (9.5, 6.5, 7.5)], (10.5, 4.5, 11.5)
     else:
-        f, bars, row = (1.5, 3.5, 18.5, 16.5), [(5.5, 7.5, 9.5), (7.5, 6.5, 10.5), (9.5, 7.5, 9.5)], (13.5, 5.5, 14.5)
+        f, bars, row = (1.5, 3.5, 18.5, 16.5), [(7.5, 7.5, 9.5), (9.5, 6.5, 10.5), (11.5, 7.5, 9.5)], (13.5, 5.5, 14.5)
     out = [Part(rrect(*f, 0.5), name="frame", fill=True, closed=True)]
     for i, (x, a, b) in enumerate(bars):
         out.append(Part(Path().M(x, a).V(b).s(), name=f"bar{i}", inner=True, acc=True))
@@ -873,7 +874,8 @@ def ring_arrow(cx, cy, r, quarters, cw, k, top=True, run=None, stub=0.0, name="a
         ring.M(p0[0], p0[1] + (stub if top else -stub)).V(p0[1])
     else:
         ring.M(*p0)
-    ring.A(r, cx, ey, large=1 if quarters > 2 else 0, sweep=1 if cw else 0).H(tip[0])
+    # the run stops one pixel short of the tip: the head alone draws the tip, so in Accent it is pure accent
+    ring.A(r, cx, ey, large=1 if quarters > 2 else 0, sweep=1 if cw else 0).H(tip[0] - sgn)
     hd = [(tip[0] - sgn * k, ey - k), tip, (tip[0] - sgn * k, ey + k)]
     return [Part(ring.s(), name=name, acc=acc, join=(hname,)), Part(poly(hd), name=hname, acc=hacc, join=(name,))]
 
@@ -881,15 +883,16 @@ def ring_arrow(cx, cy, r, quarters, cw, k, top=True, run=None, stub=0.0, name="a
 @glyph("Sync", "sync", styles=("regular", "accent"))
 def sync(n):
     # two half rings, each ending in a straight run and a head: top one pointing right, bottom one left
-    c, r, k = S(n, (7.5, 5.0, 2), (9.5, 6.0, 3))
-    return (ring_arrow(c, c, r, 1, True, k, top=True, stub=2, name="a1", hname="h1", hacc=True)
-            + ring_arrow(c, c, r, 1, True, k, top=False, stub=2, name="a2", hname="h2"))
+    # centre on a whole pixel so the ring sides are pixel columns; the k + 0.5 run puts the heads on pixel centres
+    c, r, k = S(n, (8, 4.5, 2), (10, 5.5, 3))
+    return (ring_arrow(c, c, r, 1, True, k, top=True, run=k + 0.5, stub=2, name="a1", hname="h1", hacc=True)
+            + ring_arrow(c, c, r, 1, True, k, top=False, run=k + 0.5, stub=2, name="a2", hname="h2"))
 
 
 @glyph("Refresh", "refresh: a clockwise ring whose head points right at the top", styles=("regular", "accent"))
 def refresh(n):
-    (cx, cy), r, k = S(n, ((7.5, 9.5), 5.0, 3), ((9.5, 11.5), 6.0, 4))
-    return ring_arrow(cx, cy, r, 3, True, k, hacc=True)
+    (cx, cy), r, k, run = S(n, ((7.5, 9.5), 5.0, 3, 3), ((10, 12), 6.5, 4, 4.5))
+    return ring_arrow(cx, cy, r, 3, True, k, run=run, hacc=True)
 
 
 def updown(n, up):
@@ -1155,9 +1158,9 @@ def clock(n):
 @glyph("History", "history (a clock turning back)", styles=("regular", "accent"))
 def history(n):
     # anticlockwise ring whose head points left at the top; the hands sit at the ring centre
-    (cx, cy), r, k = S(n, ((8.5, 9.5), 5.0, 2), ((10.5, 11.5), 7.0, 3))
-    hands = S(n, [(8.5, 8.5), (8.5, 10.5), (10.5, 10.5)], [(10.5, 10.5), (10.5, 12.5), (13.5, 12.5)])
-    return ring_arrow(cx, cy, r, 3, False, k, hacc=True) + [Part(poly(hands), name="hands")]
+    (cx, cy), r, k, run = S(n, ((8, 9), 5.5, 2, 2.5), ((10.5, 11.5), 7.0, 3, 3))
+    hands = S(n, [(7.5, 7.5), (7.5, 9.5), (10.5, 9.5)], [(10.5, 10.5), (10.5, 12.5), (13.5, 12.5)])
+    return ring_arrow(cx, cy, r, 3, False, k, run=run, hacc=True) + [Part(poly(hands), name="hands")]
 
 
 # ---------------------------------------------------------------- batch 5: Settings and system
@@ -1236,7 +1239,7 @@ def game(n):
     if n == 16:
         body, dpad, btn = [(4.5, 2.5), (11.5, 2.5), (14.5, 10.5), (12.5, 12.5), (10.5, 10.5), (5.5, 10.5), (3.5, 12.5), (1.5, 10.5)], (6.5, 6.5, 1), (9, 5, 11, 7)
     else:
-        body, dpad, btn = [(5.5, 3.5), (14.5, 3.5), (18.5, 13.5), (15.5, 15.5), (12.5, 12.5), (7.5, 12.5), (4.5, 15.5), (1.5, 13.5)], (7.5, 8.5, 1), (11, 7, 13, 9)
+        body, dpad, btn = [(5.5, 3.5), (14.5, 3.5), (18.5, 13.5), (15.5, 15.5), (12.5, 12.5), (7.5, 12.5), (4.5, 15.5), (1.5, 13.5)], (7.5, 8.5, 1), (11, 7, 14, 10)
     cx, cy, k = dpad
     return [Part(poly(body, closed=True, r={0: 1.0, 1: 1.0}), name="body", fill=True, closed=True),
             Part(Path().M(cx, cy - k).V(cy + k).M(cx - k, cy).H(cx + k).s(), name="dpad", inner=True),
@@ -1259,13 +1262,14 @@ def ease(n):
 @glyph("UpdateRestore", "update and restore", styles=("regular", "accent"))
 def update_restore(n):
     # the Refresh ring, with the composite head size, and a down arrow (the update arriving) at its centre
-    (cx, cy), r, k = S(n, ((7.5, 9.5), 5.0, 2), ((9.5, 11.5), 7.0, 3))
+    (cx, cy), r, k, run = S(n, ((8, 9), 5.5, 2, 2.5), ((9.5, 11.5), 7.0, 3, 3))
     if n == 16:
-        shaft, hd = (8.5, 12.5), [(5.5, 10.5), (7.5, 12.5), (9.5, 10.5)]
+        shaft, hd = (7.5, 12.5), [(5.5, 10.5), (7.5, 12.5), (9.5, 10.5)]
     else:
         shaft, hd = (10.5, 15.5), [(7.5, 13.5), (9.5, 15.5), (11.5, 13.5)]
-    return ring_arrow(cx, cy, r, 3, True, k) + [
-        Part(Path().M(cx, shaft[0]).V(shaft[1]).s(), name="shaft", acc=True, join=("dhead",)),
+    ax = 7.5 if n == 16 else cx                      # the down arrow keeps a pixel column (just left of a whole-pixel centre)
+    return ring_arrow(cx, cy, r, 3, True, k, run=run) + [
+        Part(Path().M(ax, shaft[0]).V(shaft[1]).s(), name="shaft", acc=True, join=("dhead",)),
         Part(poly(hd), name="dhead", acc=True, join=("shaft",))]
 
 

@@ -103,7 +103,7 @@ def check(name, parts, n, small=False, offcentre=False):
     for p in parts:
         if not HEAD.match(p.name or "") or re.search(r"[ACZ]", p.d):
             continue                                    # a person's head, a pin head or a note head is not an arrowhead
-        segs = [s for s in segments(p.d) if s[0] == "L"]
+        segs = [s for s in segments(p.d) if s[0] == "L" and math.hypot(s[3] - s[1], s[4] - s[2]) >= 0.5]   # not the apex dab
         ok = len(segs) == 2
         if ok:
             lens = [math.hypot(s[3] - s[1], s[4] - s[2]) for s in segs]

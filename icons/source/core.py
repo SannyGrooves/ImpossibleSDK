@@ -18,11 +18,15 @@ Flags:
 import math
 import re
 
-# A 1-unit stroke that runs at 45 degrees and ends on a pixel centre leaves its end pixel only about
-# three-quarters inked, so its end reads grey and the arrowhead or chevron looks frayed. Each free
-# 45-degree end is carried this far further along its own line, which inks the end pixel fully and
-# spills about 3 percent into the next one (measured with resvg; see test_crisp_ends).
+# A 1-unit stroke that ends on a pixel centre leaves its end pixel part-inked, so the end reads grey and
+# arrowheads, chevrons and bars look frayed. Measured with resvg: a 45-degree end inks about 78 percent,
+# an axis end about 90 percent, and the apex where two 45-degree arms meet at a right angle 75 percent.
+# Each free end is carried a little further along its own line (45 degrees: DIAG_END, axis: AXIS_END),
+# and a right-angle 45-degree apex gets a 2 x APEX_HALF dab along its bisector. Each inks its pixel fully
+# and spills at most 3 percent into the next (see tests/test_icons.py DiagonalEndTests).
 DIAG_END = 0.25
+AXIS_END = 0.1
+APEX_HALF = 0.1
 _TOK = re.compile(r"[MLHVACZ]|-?\d*\.?\d+(?:e-?\d+)?")
 _ARGS = {"M": 2, "L": 2, "H": 1, "V": 1, "A": 7, "C": 6, "Z": 0}
 
@@ -36,43 +40,145 @@ def _cmds(d):
     return out
 
 
-def crisp_ends(d, ext=DIAG_END):
-    """Extend every free end of an open path whose end segment is a 45-degree line by ext along that line."""
+def _on_centre(v):
+    return abs((v % 1) - 0.5) < 1e-6
+
+
+def _ext_for(dx, dy, x1, y1):
+    """How far to carry an end that travels (dx, dy) and stops at (x1, y1) along its own line, or 0.
+    An axis end only on a pixel centre (on an edge it is already as crisp as it can be); any other end
+    by an amount that grows with its angle from the nearest axis: 0.1 on an axis to DIAG_END at 45."""
+    ln = math.hypot(dx, dy)
+    if ln < 1e-9:
+        return 0.0
+    if abs(dy) < 1e-6:
+        return AXIS_END if _on_centre(x1) else 0.0
+    if abs(dx) < 1e-6:
+        return AXIS_END if _on_centre(y1) else 0.0
+    off = math.degrees(math.atan2(min(abs(dx), abs(dy)), max(abs(dx), abs(dy))))   # 0..45
+    return AXIS_END + (DIAG_END - AXIS_END) * off / 45
+
+
+def _arc_tangent(x0, y0, a, at_end):
+    """Unit travel direction of an SVG circular arc command at its start or end."""
+    r, _, _, large, sweep, x1, y1 = a
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+    dx, dy = (x1 - x0) / 2, (y1 - y0) / 2
+    h2 = max(dx * dx + dy * dy, 1e-12)
+    r = max(r, math.sqrt(h2))
+    k = math.sqrt(max(r * r - h2, 0.0) / h2)
+    if int(large) == int(sweep):
+        k = -k
+    cx, cy = mx - k * dy, my + k * dx            # centre
+    px, py = (x1, y1) if at_end else (x0, y0)
+    t = (-(py - cy), px - cx) if int(sweep) == 1 else (py - cy, -(px - cx))
+    ln = math.hypot(*t)
+    return t[0] / ln, t[1] / ln
+
+
+def crisp_ends(d, free=lambda x, y: True):
+    """Make every free end, and every right-angle 45-degree apex, of an open 1-unit path ink its pixel fully.
+    free(x, y) says whether the end at (x, y) is free: an end that meets another part is left where it is."""
     cmds = _cmds(d)
+    pts, cur = [], (0.0, 0.0)
+    for c, a in cmds:
+        if c in "ML": cur = (a[0], a[1])
+        elif c == "H": cur = (a[0], cur[1])
+        elif c == "V": cur = (cur[0], a[0])
+        elif c == "A": cur = (a[5], a[6])
+        elif c == "C": cur = (a[4], a[5])
+        pts.append(cur)
     starts = [i for i, (c, _) in enumerate(cmds) if c == "M"]
+    head, tail, dabs = {}, {}, []                 # extra L inserted after an M, appended after a command
+
+    def direction(i, at_end):
+        """Travel direction of command i at its end (or start), from the point before it."""
+        c, a = cmds[i]
+        x0, y0 = pts[i - 1]
+        if c in "LHV":
+            x1, y1 = pts[i]
+            ln = math.hypot(x1 - x0, y1 - y0)
+            return ((x1 - x0) / ln, (y1 - y0) / ln) if ln > 1e-9 else None
+        if c == "A":
+            return _arc_tangent(x0, y0, a, at_end)
+        if c == "C":
+            p0, p1, p2, p3 = (x0, y0), (a[0], a[1]), (a[2], a[3]), (a[4], a[5])
+            q = (p3[0] - p2[0], p3[1] - p2[1]) if at_end else (p1[0] - p0[0], p1[1] - p0[1])
+            if math.hypot(*q) < 1e-9:
+                q = (p3[0] - p1[0], p3[1] - p1[1]) if at_end else (p2[0] - p0[0], p2[1] - p0[1])
+            ln = math.hypot(*q)
+            return (q[0] / ln, q[1] / ln) if ln > 1e-9 else None
+        return None
+
     for si, s0 in enumerate(starts):
         s1 = starts[si + 1] if si + 1 < len(starts) else len(cmds)
-        sub = cmds[s0:s1]
-        if any(c == "Z" for c, _ in sub) or len(sub) < 2:
+        if any(c == "Z" for c, _ in cmds[s0:s1]) or s1 - s0 < 2:
             continue
-        # start: M followed by L
-        if sub[1][0] == "L":
-            (x0, y0), (x1, y1) = sub[0][1], sub[1][1]
-            dx, dy = x1 - x0, y1 - y0
-            if abs(dx) >= 0.5 and abs(abs(dx) - abs(dy)) < 1e-6:
-                ln = math.hypot(dx, dy)
-                sub[0][1] = [x0 - dx / ln * ext, y0 - dy / ln * ext]
-        # end: last command an L, from the point before it
-        if sub[-1][0] == "L":
-            prev = None
-            for c, a in sub[:-1]:
-                if c in "ML": prev = (a[0], a[1])
-                elif c == "H": prev = (a[0], prev[1])
-                elif c == "V": prev = (prev[0], a[0])
-                elif c == "A": prev = (a[5], a[6])
-                elif c == "C": prev = (a[4], a[5])
-            x1, y1 = sub[-1][1]
-            dx, dy = x1 - prev[0], y1 - prev[1]
-            if abs(dx) >= 0.5 and abs(abs(dx) - abs(dy)) < 1e-6:
-                ln = math.hypot(dx, dy)
-                sub[-1][1] = [x1 + dx / ln * ext, y1 + dy / ln * ext]
+        u = direction(s0 + 1, False)
+        x, y = pts[s0]
+        if u and free(x, y):
+            e = _ext_for(u[0], u[1], x, y)
+            if e:
+                head[s0] = (x - u[0] * e, y - u[1] * e)
+        u = direction(s1 - 1, True)
+        x, y = pts[s1 - 1]
+        if u and free(x, y):
+            e = _ext_for(u[0], u[1], x, y)
+            if e:
+                tail[s1 - 1] = (x + u[0] * e, y + u[1] * e)
+        for i in range(s0 + 1, s1 - 1):
+            if not (cmds[i][0] in "LHV" and cmds[i + 1][0] in "LHV"):
+                continue
+            (ax, ay), (vx, vy), (bx, by) = pts[i - 1], pts[i], pts[i + 1]
+            uu = (ax - vx, ay - vy); ww = (bx - vx, by - vy)
+            diag = lambda q: abs(q[0]) >= 0.5 and abs(abs(q[0]) - abs(q[1])) < 1e-6
+            if diag(uu) and diag(ww) and abs(uu[0] * ww[0] + uu[1] * ww[1]) < 1e-6 and _on_centre(vx) and _on_centre(vy):
+                lu, lw = math.hypot(*uu), math.hypot(*ww)
+                bis = (uu[0] / lu + ww[0] / lw, uu[1] / lu + ww[1] / lw)
+                lb = math.hypot(*bis); bis = (bis[0] / lb, bis[1] / lb)
+                dabs.append(f"M{fmt(vx - bis[0] * APEX_HALF)} {fmt(vy - bis[1] * APEX_HALF)}"
+                            f"L{fmt(vx + bis[0] * APEX_HALF)} {fmt(vy + bis[1] * APEX_HALF)}")
     out = []
-    for c, a in cmds:
-        if c == "A":
+    for i, (c, a) in enumerate(cmds):
+        # a straight end moves its own end point; a curve gets a short straight lead (a collinear extra
+        # segment on a straight run renders with a dent at the joint in resvg)
+        if i in head and cmds[i + 1][0] in "LHV":
+            out.append(f"M{fmt(head[i][0])} {fmt(head[i][1])}")
+        elif i in head:
+            out.append(f"M{fmt(head[i][0])} {fmt(head[i][1])}L{fmt(a[0])} {fmt(a[1])}")
+        elif i in tail and c in "LHV":
+            out.append(f"L{fmt(tail[i][0])} {fmt(tail[i][1])}")
+            continue
+        elif c == "A":
             out.append(f"A{fmt(a[0])} {fmt(a[1])} {int(a[2])} {int(a[3])} {int(a[4])} {fmt(a[5])} {fmt(a[6])}")
         else:
             out.append(c + " ".join(fmt(v) for v in a))
-    return "".join(out)
+        if i in tail:
+            out.append(f"L{fmt(tail[i][0])} {fmt(tail[i][1])}")
+    return "".join(out) + "".join(dabs)
+
+
+def finish(parts, n):
+    """Pixel-finish a glyph's parts for grid n: every free end of a 1-unit open stroke inks its pixel fully.
+    An end that lands on another part's ink is a join, not a free end, and is left exactly where it is."""
+    from render import svg, raster
+    pal = {"fg": "#000000", "acc": "#000000", "bg": "#fff"}
+    S = 8
+    for idx, p in enumerate(parts):
+        if p.role != "stroke" or p.w != 1 or p.d.rstrip().endswith("Z") or p.only == "filled":
+            continue
+        others = [q for j, q in enumerate(parts) if j != idx and q.only != "filled" and not q.hole and q.role != "cutout"]
+        mask = raster(svg(others, n, "regular", pal), n * S).split()[3] if others else None
+
+        def free(x, y, mask=mask):
+            if mask is None:
+                return True
+            px, py = int(x * S), int(y * S)
+            if not (0 <= px < n * S and 0 <= py < n * S):
+                return True
+            return mask.getpixel((px, py)) < 128
+        p.d = crisp_ends(p.d, free)
+    return parts
 
 
 def fmt(v):
@@ -84,8 +190,6 @@ def fmt(v):
 class Part:
     def __init__(self, d, role="stroke", w=1.0, acc=False, fill=False, inner=False, hole=False, gap=False,
                  join=(), closed=False, name="", knock_solid=False, knock_d=None, knock_w=None, only=None, gap_w=1.0):
-        if role == "stroke" and w == 1 and not d.rstrip().endswith("Z"):
-            d = crisp_ends(d)
         self.d, self.role, self.w = d, role, w
         self.acc, self.fill, self.inner, self.hole, self.gap = acc, fill, inner, hole, gap
         self.join, self.closed, self.name = tuple(join), closed, name

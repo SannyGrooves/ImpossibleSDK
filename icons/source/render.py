@@ -30,7 +30,7 @@ def svg(parts, n, style, pal=None, ident="g", size=None):
                 else:
                     kd = p.knock_d if (p.knock_d and not p.hole) else p.d
                     cut = (f'<path d="{kd}" fill="none" stroke="#000" stroke-width="{p.knock_w if style == "filled" else p.w}" '
-                           f'stroke-linecap="round" stroke-linejoin="round"/>')
+                           f'stroke-linecap="{"round" if (p.knock_w if style == "filled" else p.w) <= 1 else "butt"}" stroke-linejoin="round"/>')
             else:
                 f = "#000" if (p.closed or p.role == "solid") else "none"
                 cut = (f'<path d="{p.d}" fill="{f}" stroke="#000" stroke-width="{p.w + 2 * p.gap_w}" '
@@ -51,7 +51,9 @@ def svg(parts, n, style, pal=None, ident="g", size=None):
                          f'stroke-linejoin="round"/>')
         else:
             # a cap belongs only on an open path: on a closed one some renderers draw a stray cap at the close
-            cap = '' if p.d.rstrip().endswith("Z") else ' stroke-linecap="round"'
+            # a 2-unit round cap smears about 80 percent ink into the next pixel at 16 and 20 px, so strokes
+            # wider than 1 unit end square (butt) on the pixel edge they are drawn to
+            cap = '' if p.d.rstrip().endswith("Z") else (' stroke-linecap="round"' if p.w <= 1 else '')
             group.append(f'<path{layer} d="{p.d}" fill="none" stroke="{col}" stroke-width="{p.w}"'
                          f'{cap} stroke-linejoin="round"/>')
     d = f"<defs>{''.join(defs)}</defs>" if defs else ""
