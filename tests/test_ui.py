@@ -7644,7 +7644,7 @@ class IconSet(unittest.TestCase):
 
         self.assertEqual(compared, 818)
         self.assertGreater(accent_checked, 100)
-        self.assertEqual(knockout_checked, 160)
+        self.assertEqual(knockout_checked, 164)
 
         # Planted-fault 1: 1-pixel horizontal shift must fail the 12.0 MAE gate.
         self.assertIsNotNone(planted_shift_sample)
