@@ -66,8 +66,8 @@ Sections: 105 | Checklist items: 1091
 | [ ]    | D01 T02 §12 | Joining scripts                                     | windows-host                  | 5     |
 | [ ]    | D01 T02 §13 | Indic and Southeast Asian scripts                   | windows-host                  | 5     |
 | [ ]    | D01 T02 §14 | Colour glyphs and emoji                             | windows-host                  | 6     |
-| [ ]    | D01 T02 §15 | Impossible Symbols Phase B and font build           | windows-host                  | 3     |
-| [ ]    | D01 T02 §16 | Impossible Symbols Phase C (Fluent breadth)         | windows-host                  | 2     |
+| [ ]    | D01 T02 §15 | Impossible Symbols Phase B (full Segoe coverage)    | windows-host, claude-opus     | 3     |
+| [ ]    | D01 T02 §16 | Impossible Symbols Phase C (Fluent breadth)         | windows-host, claude-opus     | 2     |
 | [ ]    | D05 T01 §1  | Inventory, coverage and authoring contract          | none                          | 10    |
 | [ ]    | D05 T01 §4  | Commands and data lists                             | none                          | 9     |
 | [ ]    | D05 T01 §5  | Automation peers and inventory ids                  | none                          | 8     |

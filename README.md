@@ -15,7 +15,7 @@
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4)](abi/tiers.json)
 [![For Impossible OS](https://img.shields.io/badge/for-Impossible%20OS-1B6FE0)](https://github.com/rizonesoft/impossible-os)
 
-[Documentation](https://sdk.impossibleos.co/docs/) · [sdk.impossibleos.co](https://sdk.impossibleos.co/) · [Impossible OS](https://impossibleos.co/) · [Roadmap](todo/implementation-plan.md) · [Contributing](CONTRIBUTING.md) · [Discussions](https://github.com/rizonesoft/ImpossibleSDK/discussions)
+[Documentation](https://sdk.impossibleos.co/docs/) · [Impossible SDK](https://sdk.impossibleos.co/) · [Impossible OS](https://impossibleos.co/) · [Impossible Brand](https://rizonesoft.github.io/ImpossibleBrand/) · [Impossible Fonts](https://fonts.impossibleos.co/) · [Roadmap](todo/implementation-plan.md) · [Contributing](CONTRIBUTING.md) · [Discussions](https://github.com/rizonesoft/ImpossibleSDK/discussions)
 
 </div>
 

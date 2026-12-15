@@ -12,10 +12,27 @@
     "7": "Platform for outside toolkits",
     "99": "Manual, operator only"
   },
+  "needs": [
+    "windows-host",
+    "arm64-host",
+    "display-session",
+    "office",
+    "libreoffice",
+    "store-account",
+    "attended",
+    "owner-decision",
+    "third-party",
+    "operator",
+    "claude-opus"
+  ],
   "probes": {
     "windows-host": [
       "python3",
       "tools/windows_host.py"
+    ],
+    "claude-opus": [
+      "python3",
+      "tools/claude_opus_host.py"
     ]
   }
 }

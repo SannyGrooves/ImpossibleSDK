@@ -51,10 +51,14 @@ Version 2 replaced the Phase A set the operator rejected on 2026-12-09: parts ov
   - The Bold glyphs use 2 px strokes.
   - The volume family is left-aligned by design.
 
+## Artist and font handoff (2026-12-15)
+
+- **Artist of the first 203 symbols:** Claude Opus (`impossible/main` lane: Phase A v2 on 2026-12-09 in `b363761` and v3 on 2026-12-15 in `a73fa7a`), reviewed individually by Codex/Astra.
+- **Artist for Phases B and C:** Claude Opus draws every remaining symbol (`D01 T02 §15` and `§16`, enforced by `claude-opus` in `todo/plan.json`); record `"artist"` for each symbol so Impossible Fonts can assign a different-family judge.
+- **No separate installed SDK font:** `Iodine` in Impossible Fonts carries these `icons/` drawings under the Segoe Fluent Icons and Segoe MDL2 Assets code points for Windows programs, so the SDK does not publish a separate installed `Impossible Symbols` TTF font. The SDK embeds portable vector data in `ui/icon_data.{h,c}` (`tools/winui/icons.py`).
+- **Format stability:** Keep `icons/manifest.json` (`name`, `codepoint`, `styles`, `mirror`), `icons/legacy-aliases.json`, and the 20 px SVG files in their present format; notify `impossible/fonts` before any format change. Land new glyphs in batches of 50 to 100 (most-used Windows program symbols first), notify `impossible/fonts` after each batch, and redraw any symbol Impossible Fonts returns as a finding.
+
 ## Still owed (SDK)
 
-1. Convert strokes, masks and knockouts to filled outlines.
-2. Build the Impossible Symbols font: Regular and Filled as outline glyphs, Accent as COLR v0.
-3. Wire the manifest codepoints and legacy aliases into `tools/winui/templates.py` `ICON_GLYPHS`.
-4. Phases B and C extend `source/glyphs2.py`. Run `source/run.py review` on every new glyph.
-5. Check the built font in a real rasterizer (DirectWrite) at 16 and 20 px. The review cards use resvg, which quantises anti-aliasing at these sizes; exact area coverage shows every 1 px 45-degree stroke about 25 percent grey on either side, so the diagonals need hinting or a decision that this softness is accepted.
+1. Phases B and C (`D01 T02 §15` and `§16`, Claude Opus): extend `source/glyphs2.py` in batches of 50 to 100, run `source/run.py check` and `source/run.py review` on every new glyph, regenerate `ui/icon_data.{h,c}`, and notify `impossible/fonts`.
+2. Wire any new template codepoints and legacy aliases into `tools/winui/templates.py` `ICON_GLYPHS` as needed.
