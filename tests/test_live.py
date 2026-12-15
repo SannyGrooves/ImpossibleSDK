@@ -3790,6 +3790,10 @@ class LiveReference(unittest.TestCase):
             win_btimes = [int(t) for t in gb["bounce_times_ms"]]
             win_bounce = [float(v) for v in gb["bounce_offsets"]]
             max_h = float(gb["scrollable_height"])
+            raw_free_n = int(gb["raw_free_count"])
+            raw_bounce_n = int(gb["raw_bounce_count"])
+            self.assertGreaterEqual(raw_free_n, 10, f"expected >= 10 real free-motion callbacks, got {raw_free_n}")
+            self.assertGreaterEqual(raw_bounce_n, 10, f"expected >= 10 real bounce callbacks, got {raw_bounce_n}")
             self.assertEqual(len(win_times), 10)
             self.assertEqual(len(win_free), 10)
             self.assertEqual(len(win_btimes), 10)
@@ -3819,7 +3823,13 @@ class LiveReference(unittest.TestCase):
             sdk_free = probe_sdk_inertia(win_free[0], free_vel, 0.0, max_h, rel_free)
             sdk_bounce = probe_sdk_inertia(max_h, bounce_vel, 0.0, max_h, rel_bounce)
 
-            def verify_inertia(s_free, w_free, s_bounce, w_bounce):
+            def verify_inertia(s_free, w_free, s_bounce, w_bounce, n_free=10, n_bounce=10):
+                self.assertGreaterEqual(n_free, 10, f"fewer than 10 real free-motion observations: {n_free}")
+                self.assertGreaterEqual(n_bounce, 10, f"fewer than 10 real bounce observations: {n_bounce}")
+                self.assertEqual(len(s_free), 10)
+                self.assertEqual(len(w_free), 10)
+                self.assertEqual(len(s_bounce), 10)
+                self.assertEqual(len(w_bounce), 10)
                 for idx in range(10):
                     self.assertLessEqual(
                         abs(s_free[idx] - w_free[idx]), 2.0,
@@ -3833,17 +3843,23 @@ class LiveReference(unittest.TestCase):
                     )
                 self.assertGreater(max(s_bounce), max_h + 1.0, f"bounce must overshoot max_h={max_h}: {s_bounce}")
 
-            verify_inertia(sdk_free, win_free, sdk_bounce, win_bounce)
-            # Planted failures: immediate free stop, hard-clamped bounce, intermediate 50-DIP error (same endpoints), and wrong settle only.
+            verify_inertia(sdk_free, win_free, sdk_bounce, win_bounce, raw_free_n, raw_bounce_n)
+            # Planted failures: fewer than 10 real free/bounce observations, immediate free stop, hard-clamped bounce, intermediate 50-DIP error (same endpoints), and wrong settle only.
             with self.assertRaises(AssertionError):
-                verify_inertia([win_free[0]] * 10, win_free, sdk_bounce, win_bounce)
+                verify_inertia(sdk_free, win_free, sdk_bounce, win_bounce, 9, raw_bounce_n)
             with self.assertRaises(AssertionError):
-                verify_inertia(sdk_free, win_free, [min(max_h, v) for v in sdk_bounce], win_bounce)
+                verify_inertia(sdk_free, win_free[:9], sdk_bounce, win_bounce, 9, raw_bounce_n)
+            with self.assertRaises(AssertionError):
+                verify_inertia(sdk_free, win_free, sdk_bounce, win_bounce, raw_free_n, 9)
+            with self.assertRaises(AssertionError):
+                verify_inertia([win_free[0]] * 10, win_free, sdk_bounce, win_bounce, raw_free_n, raw_bounce_n)
+            with self.assertRaises(AssertionError):
+                verify_inertia(sdk_free, win_free, [min(max_h, v) for v in sdk_bounce], win_bounce, raw_free_n, raw_bounce_n)
             bad_mid = list(sdk_bounce)
             bad_mid[3] = bad_mid[3] + 50.0
             with self.assertRaises(AssertionError):
-                verify_inertia(sdk_free, win_free, bad_mid, win_bounce)
+                verify_inertia(sdk_free, win_free, bad_mid, win_bounce, raw_free_n, raw_bounce_n)
             bad_end = list(sdk_bounce)
             bad_end[-1] = bad_end[-1] - 10.0
             with self.assertRaises(AssertionError):
-                verify_inertia(sdk_free, win_free, bad_end, win_bounce)
+                verify_inertia(sdk_free, win_free, bad_end, win_bounce, raw_free_n, raw_bounce_n)

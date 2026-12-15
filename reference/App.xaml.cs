@@ -3974,27 +3974,11 @@ public partial class App : Application
         var fiEnd = ToScreen(inertiaPad, 130, 100);
         InjectTouchInput(1, new[] { MakeTouchContact(1, fiEnd.X, fiEnd.Y, PF_UP) });
         await Task.Delay(950);
-        if (rawFree.Count == 0) rawFree.Add((0.0, 0.0));
-        for (int i = 0; i < 10; i++)
+        for (int i = 0; i < 10 && rawFree.Count >= 10; i++)
         {
-            if (rawFree.Count >= 10)
-            {
-                int pick = (int)Math.Round(i * (rawFree.Count - 1) / 9.0);
-                freeTimes.Add((int)Math.Round(rawFree[pick].t));
-                freeOffsets.Add(Math.Round(rawFree[pick].y, 3));
-            }
-            else if (i < rawFree.Count)
-            {
-                freeTimes.Add((int)Math.Round(rawFree[i].t));
-                freeOffsets.Add(Math.Round(rawFree[i].y, 3));
-            }
-            else
-            {
-                int lastT = freeTimes[freeTimes.Count - 1];
-                double lastY = freeOffsets[freeOffsets.Count - 1];
-                freeTimes.Add(lastT + 50);
-                freeOffsets.Add(lastY);
-            }
+            int pick = (int)Math.Round(i * (rawFree.Count - 1) / 9.0);
+            freeTimes.Add((int)Math.Round(rawFree[pick].t));
+            freeOffsets.Add(Math.Round(rawFree[pick].y, 3));
         }
 
         // 9. Real WinUI 3 InteractionTracker unclamped boundary over-scroll bounce (10 real ValuesChanged instants)
@@ -4047,9 +4031,11 @@ public partial class App : Application
             ["recordings"] = recordings,
             ["scrollable_height"] = 2000.0,
             ["free_flick_vel"] = Math.Round(freeFlickVel, 2),
+            ["raw_free_count"] = rawFree.Count,
             ["free_times_ms"] = freeTimes,
             ["free_offsets"] = freeOffsets,
             ["bounce_flick_vel"] = Math.Round(bounceFlickVel, 2),
+            ["raw_bounce_count"] = rawBounce.Count,
             ["bounce_times_ms"] = bounceTimes,
             ["bounce_offsets"] = bounceOffsets,
         };
