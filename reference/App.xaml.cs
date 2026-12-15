@@ -2657,6 +2657,9 @@ public partial class App : Application
         uint seed = 0xACC34714u;
         var lines = new List<string>(1000);
         byte[] palBuf = new byte[32];
+        byte[] prevPalBuf = new byte[32];
+        bool hasPrev = false;
+        uint prevRgb = 0u;
         bool ok = true;
         string? err = null;
         bool restored = false;
@@ -2689,21 +2692,38 @@ public partial class App : Application
                     err = $"SetUserColorPreference failed at i={i}: 0x{hrSet:X8}";
                     break;
                 }
-                uint cb = (uint)palBuf.Length;
-                int regRc = RegGetValueW(
-                    HKEY_CURRENT_USER,
-                    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
-                    "AccentPalette",
-                    RRF_RT_REG_BINARY,
-                    out _,
-                    palBuf,
-                    ref cb);
+                int regRc = 0;
+                uint cb = 0;
+                for (int attempt = 0; attempt < 40; attempt++)
+                {
+                    cb = (uint)palBuf.Length;
+                    regRc = RegGetValueW(
+                        HKEY_CURRENT_USER,
+                        "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
+                        "AccentPalette",
+                        RRF_RT_REG_BINARY,
+                        out _,
+                        palBuf,
+                        ref cb);
+                    if (regRc != 0 || cb < 28)
+                    {
+                        break;
+                    }
+                    if (!hasPrev || rgb == prevRgb || !palBuf.AsSpan(0, 28).SequenceEqual(prevPalBuf.AsSpan(0, 28)))
+                    {
+                        break;
+                    }
+                    System.Threading.Thread.Sleep(5);
+                }
                 if (regRc != 0 || cb < 28)
                 {
                     ok = false;
                     err = $"AccentPalette read failed at i={i}: rc={regRc} cb={cb}";
                     break;
                 }
+                Buffer.BlockCopy(palBuf, 0, prevPalBuf, 0, 28);
+                hasPrev = true;
+                prevRgb = rgb;
                 uint l3 = ((uint)palBuf[0] << 16) | ((uint)palBuf[1] << 8) | palBuf[2];
                 uint l2 = ((uint)palBuf[4] << 16) | ((uint)palBuf[5] << 8) | palBuf[6];
                 uint l1 = ((uint)palBuf[8] << 16) | ((uint)palBuf[9] << 8) | palBuf[10];
