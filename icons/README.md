@@ -1,6 +1,8 @@
-# Impossible Symbols, Phase A, version 2 (2026-12-09)
+# Impossible Symbols, Phase A, version 3 (2026-12-15)
 
-This replaces the Phase A set the operator rejected on 2026-12-09: parts overlapped, curves were segmented, shapes were distorted by point snapping, and some glyphs were off-centre. Every glyph was redrawn one at a time for each grid. Each glyph was reviewed on its own card by GPT-6.2 Astra (read-only `codex exec` with the rendered card attached), and each failure was fixed and reviewed again.
+Version 3 (2026-12-15) fixes what the operator found in version 2: distorted arrowheads and frayed stroke ends. Every 45-degree end, axis end, curve end and right-angle apex is now pixel-finished by `core.finish`, curved arrows share one head rule (`glyphs2.ring_arrow`), and every glyph was reviewed again one at a time by Astra over five rounds.
+
+Version 2 replaced the Phase A set the operator rejected on 2026-12-09: parts overlapped, curves were segmented, shapes were distorted by point snapping, and some glyphs were off-centre. Every glyph was redrawn one at a time for each grid. Each glyph was reviewed on its own card by GPT-6.2 Astra (read-only `codex exec` with the rendered card attached), and each failure was fixed and reviewed again.
 
 ## What is here
 
@@ -16,7 +18,7 @@ This replaces the Phase A set the operator rejected on 2026-12-09: parts overlap
   - `checks.py`: the gates. `card.py`: review cards. `review.sh`: the Astra review.
   - `run.py check|review <names|all>`, `export.py`, `sheets.py`.
   - Needs `resvg-py` and `pillow`.
-- `review/`: every review round's verdicts (`round*.txt`), the latest verdict per glyph (`astra-verdicts.json`) and the gate run over the final set (`gates.txt`: 203 of 203 pass).
+- `review/`: every review round's verdicts (version 2: `round*.txt`; version 3: `2026-12-15-round1.txt` to `round5.txt`), the latest verdict per glyph (`astra-verdicts.json`) and the gate run over the final set (`gates.txt`: 203 of 203 pass).
 
 ## The gates every glyph passes, at 16 and 20 px
 
@@ -27,20 +29,25 @@ This replaces the Phase A set the operator rejected on 2026-12-09: parts overlap
 - Parts never touch unless they are joined by design. Where one part sits in front of another, the back part is cut back by a gap.
 - The ink is centred, or sits 1 px above-left of centre for glyphs built on a single centre stroke or apex. It fills the 1..15 (1..19) live area unless the glyph is deliberately small.
 - Filled knockouts stop inside the outline and never break the silhouette.
+- An arrowhead is two equal arms, each at 45 degrees or on an axis.
 
 ## Review record
 
-- Astra passed 195 of 203 glyphs on their final drawings.
-- The last 8 reached the review cap set in the project's review rules: Edit, Feedback, Highlight, Repair, SaveAs, SkipForward30, UpdateRestore and ZipFolder. After the cap, impossible/main made the final call on each:
-  - **Edit, Feedback, SaveAs, SkipForward30, ZipFolder:** Astra's last concrete defects were fixed (shorter nib, lower smile, a 2 px recess in Filled, a tighter bowl on the 3, the zip pull moved left). These final edits were not re-reviewed.
-  - **Highlight:** kept as drawn. Astra read a pointed nib as a pencil and a flat one as an eraser. The chisel nib is the deliberate middle.
-  - **Repair:** kept, about 0.6 units short of the box at the handle end. Reaching the guide would put the rounded handle end off the pixel grid or outside the box.
-  - **UpdateRestore:** kept. Its arrowhead was rebalanced twice. The last change made it symmetric and kept it clear of the inner arrow.
+- Version 3, five rounds of one Astra review per glyph: 85, 122, 164, 168 and then 184 of 203 passed.
+- The last 19 reached the five-round review cap. impossible/main made the final call on each, by kind of finding:
+  - **Asterisk, BatteryCharging9, Bluetooth, Cut, Font, Mail:** kept. Their remaining findings are part-inked pixels on strokes that are not at 45 degrees or on an axis (the asterisk's 60-degree arms, the bolt's bends, the rune's crossing, the blade tips, the A and the envelope flap). No end point on such a line lands on a pixel centre.
+  - **BackToWindow, DeveloperTools:** kept. resvg quantises coverage at 16 and 20 px: a sharp right-angle corner pixel reads 191 of 255 with a round or a mitred join, though it is fully inked at 10x, and the chevron apex with its dab reads 248.
+  - **FastForward, Rewind, Shuffle, Unpin, SaveAs, OpenFolderHorizontal:** kept. Their findings are the flat or tapered ends a gap cut leaves where one part passes behind another; a round end there would close the 1 px gap.
+  - **Info:** kept. Its 2 px stem has a 0.25 corner; a square stem would read as a bar, not an i.
+  - **ActionCenter:** kept. The bubble's tail tip is a closed outline's acute corner, which resvg never inks fully.
+  - **Edit, Highlight, Repair:** kept as version 2 decided (the chisel nib, and the handle that stops short of the box to stay on the grid). Their remaining findings, the Filled knockout seam and the counter width across a diagonal tool body, were not redrawn in version 3.
 - Rules recorded as fixed decisions, so they are not reported as defects:
   - Single-stroke and single-apex glyphs (plus, arrows, chevrons, brightness, refresh) sit 1 px above-left of true centre, because a 1 px line cannot sit on the centre of an even grid.
   - A round cap on a 1 px stroke renders as a square pixel end.
   - A 0.5-unit centreline corner is Brand's 1-unit outside radius.
   - Status glyphs are filled shapes with a 2 px knocked-out symbol.
+  - A curve's free end that cannot land on a pixel centre may leave one part-inked pixel.
+  - A 2 px diagonal (the Bold glyphs, the status X and tick) cannot be pixel-exact on an even grid.
   - The Bold glyphs use 2 px strokes.
   - The volume family is left-aligned by design.
 

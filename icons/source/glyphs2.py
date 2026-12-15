@@ -1337,7 +1337,8 @@ def speaker_parts(n, waves=0, mute=False):
         spk, wc, wr, x = [(1.5, 7.5), (5.5, 7.5), (11.5, 1.5), (11.5, 18.5), (5.5, 12.5), (1.5, 12.5)], (12.5, 10), (3.0, 6.0), ((13.5, 7.5), (18.5, 12.5))
     out = [Part(poly(spk, closed=True, r={0: 0.5, 5: 0.5}), name="speaker", fill=True, closed=True)]
     for i in range(waves):
-        out.append(Part(arc(wc[0], wc[1], wr[i], 290, 70), name=f"wave{i}", acc=True))
+        # 300..60 degrees: the waves' finished ends keep a full pixel clear of the speaker
+        out.append(Part(arc(wc[0], wc[1], wr[i], 300, 60), name=f"wave{i}", acc=True))
     if mute:
         (a, b), (c, d) = x
         out.append(Part(Path().M(a, b).L(c, d).M(c, b).L(a, d).s(), name="x", acc=True))
@@ -1656,7 +1657,7 @@ def page_parts(n, lines=()):
     if n == 16:
         pts, fold = [(2.5, 1.5), (9.5, 1.5), (13.5, 5.5), (13.5, 14.5), (2.5, 14.5)], [(9.5, 1.5), (9.5, 5.5), (13.5, 5.5)]
     else:
-        pts, fold = [(3.5, 1.5), (12.5, 1.5), (16.5, 5.5), (16.5, 18.5), (3.5, 18.5)], [(12.5, 1.5), (12.5, 5.5), (16.5, 5.5)]
+        pts, fold = [(3.5, 1.5), (11.5, 1.5), (16.5, 6.5), (16.5, 18.5), (3.5, 18.5)], [(11.5, 1.5), (11.5, 6.5), (16.5, 6.5)]
     # the cut stops 1 unit inside the outline: its ends land on pixel centres, so they clear fully, and a 1 px rim stays
     kfold = [(fold[0][0], fold[0][1] + 1), fold[1], (fold[2][0] - 1, fold[2][1])]
     out = [Part(poly(pts, closed=True, r={0: 0.5, 3: 0.5, 4: 0.5}), name="page", fill=True, closed=True, join=("fold",)),
@@ -1719,7 +1720,8 @@ def zip_file(n):
     if n == 16:
         teeth, pull = [(3.5, 6.5, 7.5), (5.5, 5.5, 6.5), (7.5, 6.5, 7.5)], (5.5, 9.5, 8.5, 12.5)
     else:
-        teeth, pull = [(3.5, 9.5, 10.5), (5.5, 8.5, 9.5), (7.5, 9.5, 10.5), (9.5, 8.5, 9.5)], (7.5, 11.5, 11.5, 15.5)
+        # one pixel left of the 20 px fold, which is a pixel larger than at 16
+        teeth, pull = [(3.5, 8.5, 9.5), (5.5, 7.5, 8.5), (7.5, 8.5, 9.5), (9.5, 7.5, 8.5)], (6.5, 11.5, 10.5, 15.5)
     out = page_parts(n)
     out += [Part(Path().M(a, y).H(b).s(), name=f"tooth{i}", inner=True, acc=True) for i, (y, a, b) in enumerate(teeth)]
     out.append(Part(rrect(*pull, 0.5), name="pull", inner=True, acc=True, closed=True))

@@ -57,5 +57,7 @@ if __name__ == "__main__":
             "styles": list(g["styles"]),
             "mirror": name in MIRROR_GLYPHS,
         })
-    json.dump(manifest, open(os.path.join(out, "manifest.json"), "w"), indent=1)
+    with open(os.path.join(out, "manifest.json"), "w") as f:
+        json.dump(manifest, f, indent=1)
+        f.write("\n")
     print(len(manifest), "glyphs;", sum(len(m["styles"]) * 2 for m in manifest), "SVGs")

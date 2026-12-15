@@ -136,8 +136,10 @@
   "defects": []
  },
  "Asterisk": {
-  "verdict": "PASS",
-  "defects": []
+  "verdict": "FIX",
+  "defects": [
+   "Regular, 16 px and 20 px: all four diagonal arms end with partially inked pixels and faint spill beyond the tips. Align the endpoints to pixel centres and fully ink each terminal pixel while preserving the six-arm symmetry and round vector caps."
+  ]
  },
  "Clear": {
   "verdict": "PASS",
@@ -184,20 +186,26 @@
   "defects": []
  },
  "Info": {
-  "verdict": "PASS",
-  "defects": []
+  "verdict": "FIX",
+  "defects": [
+   "At 16 px and 20 px in both Regular and Filled, the 2 px stem has partially inked terminal rows at both ends. Square off the stem ends on whole-pixel boundaries so both terminal pixels are fully solid in Regular and fully knocked out in Filled."
+  ]
  },
  "Unknown": {
   "verdict": "PASS",
   "defects": []
  },
  "FastForward": {
-  "verdict": "PASS",
-  "defects": []
+  "verdict": "FIX",
+  "defects": [
+   "Regular, 16 px and 20 px: Both exposed diagonal ends of the rear triangle terminate in partially inked pixels. Adjust their endpoints to fully ink the final pixels while preserving the 1 px gap before the front triangle."
+  ]
  },
  "Rewind": {
-  "verdict": "PASS",
-  "defects": []
+  "verdict": "FIX",
+  "defects": [
+   "Regular, 16 px and 20 px: both exposed diagonal ends of the rear triangle terminate in grey, partially inked pixels. Adjust the cutback and endpoint geometry so both ends finish on fully inked pixels while preserving the 1 px gap."
+  ]
  },
  "MiracastLogoSmall": {
   "verdict": "PASS",
@@ -224,10 +232,8 @@
   "defects": []
  },
  "SkipForward30": {
-  "verdict": "FIX",
-  "defects": [
-   "In Regular and Accent at 16 px, the lower bowl of the 3 comes within about half a pixel of the 0. Their antialiased edges run together. Pull the bowl of the 3 inward until a full pixel of clear space separates the digits, preserving the 0\u2019s counter."
-  ]
+  "verdict": "PASS",
+  "defects": []
  },
  "StatusCircleOuter": {
   "verdict": "PASS",
@@ -294,16 +300,21 @@
   "defects": []
  },
  "BackToWindow": {
-  "verdict": "PASS",
-  "defects": []
+  "verdict": "FIX",
+  "defects": [
+   "Regular, 16 and 20 px: all four inward-facing corners have a grey tip pixel. Square the outer joins so each pair of arms meets in one fully inked pixel, preserving the existing alignment and stroke weight."
+  ]
  },
  "Pin": {
   "verdict": "PASS",
   "defects": []
  },
  "Unpin": {
-  "verdict": "PASS",
-  "defects": []
+  "verdict": "FIX",
+  "defects": [
+   "Regular, Filled and Accent at 16 and 20 px: the pin's upper-left cap and lower-left shoulder terminate in grey pixels beside the slash. Align the cutbacks to fully inked pixel centres while preserving the 1 px clearance.",
+   "Regular, Filled and Accent at 16 and 20 px: the lower-right shoulder tapers into a thin, frayed diagonal beside the slash. Redraw it at full 1-unit weight with a solid terminal pixel and consistent 1 px clearance."
+  ]
  },
  "NewWindow": {
   "verdict": "PASS",
@@ -328,8 +339,8 @@
  "Edit": {
   "verdict": "FIX",
   "defects": [
-   "In all three styles at 16 and 20 px, the solid point is almost as long as the rectangular barrel, so the tool reads as a craft knife. Move the tip-to-barrel junction toward the point while keeping the two ends fixed. Use the shorter taper as the accent part.",
-   "In Filled at 16 and 20 px, the small diagonal slot near the point is an unexplained barrel detail. At 16 px it resolves to a single fully clear pixel surrounded by gray. Remove the slot and retain the rear-cap knockout as the identifying inner detail."
+   "Filled, 16 and 20 px: The separator between the barrel and eraser leaves pointed hooks on both outer edges and a partially inked gap. Cut a clean, straight 1 px diagonal channel across the full width, preserving the regular silhouette.",
+   "All styles, 16 and 20 px: The pencil point fades into a grey terminal pixel. Align the point to a pixel centre and adjust the taper so the final pixel is fully inked."
   ]
  },
  "Save": {
@@ -339,12 +350,16 @@
  "SaveAs": {
   "verdict": "FIX",
   "defects": [
-   "Filled, 16 and 20 px: the disk\u2019s upper label recess collapses to a 1 px white U. Its short sides are mostly gray at 16 px. Open the recess into a continuous knockout at least 2 px high, keeping the disk\u2019s outer silhouette intact."
+   "Regular and Accent, 16 and 20 px: The lower label's horizontal strokes end in grey pixels beside the pencil. Snap the cutbacks to whole pixels so both strokes finish solidly while retaining the 1 px clearance.",
+   "Regular and Accent, 16 and 20 px: The disk's right edge above the pencil and the detached lower-right corner have partially inked stroke ends. Adjust the cutback geometry so their terminal pixels are fully inked.",
+   "Filled, 16 px: The pencil's diagonal knockout collapses into a grey, uneven seam between the tip and barrel. Align the knockout to the pixel centres so it reads as a continuous, clean separation."
   ]
  },
  "Cut": {
-  "verdict": "PASS",
-  "defects": []
+  "verdict": "FIX",
+  "defects": [
+   "Regular and Accent, 20 px: both upper blade tips end in two partially inked pixels. Align each tip to a pixel centre and fully ink its terminal pixel, preserving the symmetrical blade angles and round caps."
+  ]
  },
  "Paste": {
   "verdict": "PASS",
@@ -527,15 +542,15 @@
   "defects": []
  },
  "UpdateRestore": {
-  "verdict": "FIX",
-  "defects": [
-   "At 16 px in Regular and Accent, the lower arm of the circular arrowhead merges into the incoming curve, making the head read as a dark wedge. Turn the curve into a flatter approach and open a clear 1 px notch beneath the head.",
-   "On the 16-unit outline in Regular and Accent, the upper arrowhead cap starts about half a unit below the top live-area guide while the ring reaches the bottom guide. Raise the upper cap to the guide so the glyph uses the full 14-unit height."
-  ]
- },
- "Bluetooth": {
   "verdict": "PASS",
   "defects": []
+ },
+ "Bluetooth": {
+  "verdict": "FIX",
+  "defects": [
+   "Regular, 16 and 20 px: the top and bottom of the vertical spine are grey. Align both joins to pixel centres so the terminal pixels are fully inked.",
+   "Regular, 16 and 20 px: the tiny triangular counter between the spine and diagonal crossing collapses into a solid block. Redraw the junction to eliminate the undersized counter and reduce the central ink buildup."
+  ]
  },
  "Wifi": {
   "verdict": "PASS",
@@ -546,8 +561,11 @@
   "defects": []
  },
  "BatteryCharging9": {
-  "verdict": "PASS",
-  "defects": []
+  "verdict": "FIX",
+  "defects": [
+   "At 16 px in all three styles, both bends of the lightning bolt are partially inked, softening the zigzag and weakening its readability. Align the bends to pixel centres so both corners render solidly while retaining the 1 px stroke.",
+   "At 20 px in all three styles, the left bend of the lightning bolt is partially inked while the right bend is solid. Snap the left bend to a pixel centre for consistent corner definition."
+  ]
  },
  "PowerButton": {
   "verdict": "PASS",
@@ -618,14 +636,14 @@
   "defects": []
  },
  "ActionCenter": {
-  "verdict": "PASS",
-  "defects": []
- },
- "Feedback": {
   "verdict": "FIX",
   "defects": [
-   "At 16 px in Regular, Filled and Accent, the smile tips sit only half a unit below the eyes. Their antialiased pixels touch the eye pixels, making the face details run together. Lower the smile by half a unit so one full pixel row of background, or solid fill in Filled, separates each eye from the smile."
+   "At 16 px and 20 px in regular, filled and accent, the speech-bubble tail ends in a grey pixel. Align the tip to the pixel centre and fully ink its final pixel while preserving the 45-degree diagonal and matching silhouettes."
   ]
+ },
+ "Feedback": {
+  "verdict": "PASS",
+  "defects": []
  },
  "Lightbulb": {
   "verdict": "PASS",
@@ -636,8 +654,10 @@
   "defects": []
  },
  "Font": {
-  "verdict": "PASS",
-  "defects": []
+  "verdict": "FIX",
+  "defects": [
+   "Accent, 16 px and 20 px: both crossbar ends blend into the black legs, leaving muted blue terminal pixels. Snap the ends to pixel centres and fully ink both terminal pixels in the accent colour while preserving the A silhouette."
+  ]
  },
  "Emoji": {
   "verdict": "PASS",
@@ -652,8 +672,10 @@
   "defects": []
  },
  "DeveloperTools": {
-  "verdict": "PASS",
-  "defects": []
+  "verdict": "FIX",
+  "defects": [
+   "The prompt chevron's apex is slightly under-inked at both 16 px and 20 px in regular, filled and accent. Make the two 45-degree arms meet in one fully opaque tip pixel, with a fully cleared knockout in filled."
+  ]
  },
  "Shop": {
   "verdict": "PASS",
@@ -674,7 +696,7 @@
  "Repair": {
   "verdict": "FIX",
   "defects": [
-   "On the 16-unit master, both regular and filled fall about 0.6 units short of the left and bottom live-area guides at the handle tip. Extend the handle diagonally down-left until its rounded cap meets both guides, preserving the cap radius, shaft width and shared silhouette."
+   "Regular, 16 px and 20 px: the handle's enclosed counter is under 2 px wide perpendicular to the diagonal. Widen the handle slightly and retain the rounded heel, matching the revised outer silhouette in Filled."
   ]
  },
  "Document": {
@@ -686,8 +708,10 @@
   "defects": []
  },
  "OpenFolderHorizontal": {
-  "verdict": "PASS",
-  "defects": []
+  "verdict": "FIX",
+  "defects": [
+   "All styles, 16 and 20 px: The rear folder\u2019s left vertical stroke ends in a sharp diagonal taper, leaving a grey, frayed terminal pixel. Shorten it to a fully inked, round-capped end while preserving the 1 px clearance from the front flap."
+  ]
  },
  "NewFolder": {
   "verdict": "PASS",
@@ -698,10 +722,8 @@
   "defects": []
  },
  "ZipFolder": {
-  "verdict": "FIX",
-  "defects": [
-   "At 20 px in Regular, Filled and Accent, the zipper pull sits too far right. Its opening is centred to the right of both alternating tooth positions, so the pull reads as a separate square. Shift the pull 1 px left to align its opening with the middle of the tooth run."
-  ]
+  "verdict": "PASS",
+  "defects": []
  },
  "Video": {
   "verdict": "PASS",
@@ -732,8 +754,10 @@
   "defects": []
  },
  "Mail": {
-  "verdict": "PASS",
-  "defects": []
+  "verdict": "FIX",
+  "defects": [
+   "Filled, 16 px and 20 px: both ends of the knocked-out envelope flap are partially inked, leaving grey, frayed terminals. Align both endpoints to pixel centres and fully clear their terminal pixels while preserving symmetry."
+  ]
  },
  "CellPhone": {
   "verdict": "PASS",
@@ -792,8 +816,11 @@
   "defects": []
  },
  "Shuffle": {
-  "verdict": "PASS",
-  "defects": []
+  "verdict": "FIX",
+  "defects": [
+   "Regular and Accent, 16 px and 20 px: all four horizontal-to-diagonal bends have a partially inked corner pixel, visibly weakening the joins. Align each bend to a pixel centre and fully ink its corner pixel.",
+   "Regular and Accent, 16 px and 20 px: the two cut-back ends of the descending path have flat diagonal caps in the vector. Round both ends while preserving the crossover clearance and solid terminal pixels."
+  ]
  },
  "Bold": {
   "verdict": "PASS",
@@ -826,7 +853,8 @@
  "Highlight": {
   "verdict": "FIX",
   "defects": [
-   "At 16 px in Regular and Accent, the counter inside the marker nib has only one fully clear pixel. At 20 px it still pinches into a grey notch near the tip. Widen the nib and move the diagonal divider one pixel toward the barrel so the counter holds a clear 2 \u00d7 2 px opening at both sizes. Carry the revised nib silhouette and divider position through to Filled."
+   "Regular and accent at 16 px: the hollow marker tip collapses to a narrow, partially grey opening below the 2 px counter minimum. Broaden the tip and move the diagonal divider back to preserve a clear 2 px opening.",
+   "Filled at 16 and 20 px: the diagonal knockout separating the tip from the barrel terminates in grey pixels at both edges. Align its ends to pixel centres and cut through the silhouette cleanly."
   ]
  }
 }

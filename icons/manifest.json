@@ -872,7 +872,7 @@
  {
   "name": "Refresh",
   "codepoint": "U+E72C",
-  "meaning": "refresh. Its arrowhead tip is a single pixel column, so it follows the above-left centring rule",
+  "meaning": "refresh: a clockwise ring whose head points right at the top",
   "styles": [
    "regular",
    "accent"
