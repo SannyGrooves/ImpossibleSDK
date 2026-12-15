@@ -19,14 +19,16 @@ import math
 import re
 
 # A 1-unit stroke that ends on a pixel centre leaves its end pixel part-inked, so the end reads grey and
-# arrowheads, chevrons and bars look frayed. Measured with resvg: a 45-degree end inks about 78 percent,
-# an axis end about 90 percent, and the apex where two 45-degree arms meet at a right angle 75 percent.
-# Each free end is carried a little further along its own line (45 degrees: DIAG_END, axis: AXIS_END),
-# and a right-angle 45-degree apex gets a 2 x APEX_HALF dab along its bisector. Each inks its pixel fully
-# and spills at most 3 percent into the next (see tests/test_icons.py DiagonalEndTests).
+# arrowheads, chevrons and bars look frayed. Measured with resvg (render.raster), which draws the cards and
+# sheets: an axis end inks about 90 percent, a 45-degree end 78, and the apex where two 45-degree arms meet at
+# a right angle 75. Each free end is carried a little further along its own line (45 degrees: DIAG_END,
+# axis: AXIS_END), and a right-angle 45-degree apex gets a 2 x APEX_HALF dab along its bisector; each then
+# inks its pixel to at least 248 of 255 with no visible spill (see tests/test_icons.py DiagonalEndTests).
+# resvg quantises coverage at 16 and 20 px; exact area coverage, as a font rasterizer gives, still shows a
+# 1-unit 45-degree stroke about 25 percent grey either side. Hinting the font for that is owed (icons/README.md).
 DIAG_END = 0.3
 AXIS_END = 0.1
-APEX_HALF = 0.1
+APEX_HALF = 0.05
 _TOK = re.compile(r"[MLHVACZ]|-?\d*\.?\d+(?:e-?\d+)?")
 _ARGS = {"M": 2, "L": 2, "H": 1, "V": 1, "A": 7, "C": 6, "Z": 0}
 

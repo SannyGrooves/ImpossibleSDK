@@ -49,7 +49,7 @@ class IconGateTests(unittest.TestCase):
 
 
 class DiagonalEndTests(unittest.TestCase):
-    """A 45-degree stroke end must ink its last pixel fully: a grey end frays every arrowhead and chevron."""
+    """A stroke end must ink its last pixel fully in the resvg cards: a grey end frays every arrowhead and chevron."""
 
     def test_arrowhead_and_chevron_ends_are_solid(self):
         # Back: head arm ends at pixel (7, 1) and (7, 13) on the 16 grid; ChevronDown ends at (1, 4) and (13, 4).

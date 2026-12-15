@@ -50,3 +50,4 @@ This replaces the Phase A set the operator rejected on 2026-12-09: parts overlap
 2. Build the Impossible Symbols font: Regular and Filled as outline glyphs, Accent as COLR v0.
 3. Wire the manifest codepoints and legacy aliases into `tools/winui/templates.py` `ICON_GLYPHS`.
 4. Phases B and C extend `source/glyphs2.py`. Run `source/run.py review` on every new glyph.
+5. Check the built font in a real rasterizer (DirectWrite) at 16 and 20 px. The review cards use resvg, which quantises anti-aliasing at these sizes; exact area coverage shows every 1 px 45-degree stroke about 25 percent grey on either side, so the diagonals need hinting or a decision that this softness is accepted.

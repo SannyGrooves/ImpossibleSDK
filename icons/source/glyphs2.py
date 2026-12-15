@@ -224,8 +224,8 @@ glyph("Accept", "accept", styles=("regular",))(checkmark)
 @glyph("CheckboxIndeterminate", "the mark of a checkbox in the mixed state: a bar. Brand gives a mark that must outweigh its checkbox frame a 2-unit weight, as the check is, so the bar is 2 px thick by rule", small=True, styles=("regular",))
 def indeterminate(n):
     if n == 16:
-        return [Part(rrect(3, 7, 13, 9, 0.5), role="solid", name="bar")]
-    return [Part(rrect(4, 9, 16, 11, 0.5), role="solid", name="bar")]
+        return [Part(rrect(3, 7, 13, 9, 0.25), role="solid", name="bar")]
+    return [Part(rrect(4, 9, 16, 11, 0.25), role="solid", name="bar")]
 
 
 @glyph("RadioBullet", "the dot of a selected radio button", small=True, styles=("regular",))
@@ -509,16 +509,16 @@ def skip(n, fwd, digits):
     # a ring around the digits, ending at the top in a straight run and a head: left for back, right for forward.
     # The centre is on a whole pixel so the ring's sides and its free end are solid pixel columns; the run is
     # then k + 0.5 long, which puts the head back on pixel centres.
-    (cx, cy), r, k = S(n, ((8, 9), 5.5, 2), ((10, 12), 6.5, 3))
-    return ring_arrow(cx, cy, r, 3, fwd, k, run=k + 0.5, name="ring", acc=True, hacc=True) + digits(n)
+    (cx, cy), r, k, run = S(n, ((8, 9), 5.5, 2, 2.5), ((9.5, 11.5), 7.0, 3, 3))
+    return ring_arrow(cx, cy, r, 3, fwd, k, run=run, name="ring", acc=True, hacc=True) + digits(n)
 
 
 def digits_10(n):
     if n == 16:
         return [Part(Path().M(5.5, 7.5).V(11.5).s(), name="one"),
                 Part(rrect(7.5, 7.5, 10.5, 11.5, 1.5), name="zero", closed=True)]
-    return [Part(Path().M(7.5, 10.5).V(14.5).s(), name="one"),
-            Part(rrect(9.5, 10.5, 13.5, 14.5, 1.5), name="zero", closed=True)]
+    return [Part(Path().M(6.5, 10.5).V(14.5).s(), name="one"),
+            Part(rrect(8.5, 10.5, 12.5, 14.5, 1.5), name="zero", closed=True)]
 
 
 def digits_30(n):
@@ -526,9 +526,9 @@ def digits_30(n):
         three = Path().M(4.5, 7.5).H(6.5).L(5.5, 9.5).A(1, 5.5, 11.5).H(4.5).s()
         return [Part(three, name="three"),
                 Part(rrect(8.5, 7.5, 10.5, 11.5, 1.0), name="zero", closed=True)]
-    three = Path().M(6.5, 10.5).H(9.5).L(8, 12).A(1.25, 8, 14.5).H(6.5).s()
+    three = Path().M(5.5, 10.5).H(8.5).L(7, 12).A(1.25, 7, 14.5).H(5.5).s()
     return [Part(three, name="three"),
-            Part(rrect(11.5, 10.5, 13.5, 14.5, 1.0), name="zero", closed=True)]
+            Part(rrect(10.5, 10.5, 13.5, 14.5, 1.5), name="zero", closed=True)]
 
 glyph("SkipBack10", "skip back 10 seconds; it has no selected state, so no Filled style", styles=("regular", "accent"))(lambda n: skip(n, False, digits_10))
 glyph("SkipForward30", "skip forward 30 seconds; it has no selected state, so no Filled style", styles=("regular", "accent"))(lambda n: skip(n, True, digits_30))
@@ -541,9 +541,9 @@ def status(n, symbol):
 
 def s_excl(n):
     if n == 16:
-        return [Part(rrect(7, 4, 9, 10, 0.5), role="solid", hole=True, name="stem"),
+        return [Part(rrect(7, 4, 9, 10, 0.25), role="solid", hole=True, name="stem"),
                 Part(circle(8, 12, 1), role="solid", hole=True, name="dot")]
-    return [Part(rrect(9, 5, 11, 12, 0.5), role="solid", hole=True, name="stem"),
+    return [Part(rrect(9, 5, 11, 12, 0.25), role="solid", hole=True, name="stem"),
             Part(circle(10, 15, 1), role="solid", hole=True, name="dot")]
 
 
@@ -560,9 +560,9 @@ def s_check(n):
 
 def s_info(n):
     if n == 16:
-        return [Part(rrect(7, 7, 9, 12, 0.5), role="solid", hole=True, name="stem"),
+        return [Part(rrect(7, 7, 9, 12, 0.25), role="solid", hole=True, name="stem"),
                 Part(circle(8, 5, 1), role="solid", hole=True, name="dot")]
-    return [Part(rrect(9, 9, 11, 15, 0.5), role="solid", hole=True, name="stem"),
+    return [Part(rrect(9, 9, 11, 15, 0.25), role="solid", hole=True, name="stem"),
             Part(circle(10, 6, 1), role="solid", hole=True, name="dot")]
 
 
@@ -1120,11 +1120,11 @@ def help_(n):
 @glyph("Warning", "warning. A status glyph: by Brand's rule its symbol may be 2 px")
 def warning(n):
     if n == 16:
-        tri, stem, dot = [(8, 1.5), (14.75, 14.5), (1.25, 14.5)], (7, 5, 9, 10), (8, 12, 1)
+        tri, stem, dot = [(8, 1.5), (14.75, 14.5), (1.25, 14.5)], (7, 6, 9, 10), (8, 12, 1)
     else:
-        tri, stem, dot = [(10, 1.5), (18.75, 18.5), (1.25, 18.5)], (9, 6, 11, 13), (10, 16, 1)
+        tri, stem, dot = [(10, 1.5), (18.75, 18.5), (1.25, 18.5)], (9, 7, 11, 13), (10, 16, 1)
     return [Part(poly(tri, closed=True, r=0.5), name="tri", fill=True, closed=True),
-            Part(rrect(*stem, 0.5), role="solid", inner=True, name="stem"),
+            Part(rrect(*stem, 0.25), role="solid", inner=True, name="stem"),
             Part(circle(*dot), role="solid", inner=True, name="dot")]
 
 
@@ -1232,8 +1232,9 @@ def time_language(n):
         g, eq, mer, badge, hands = (8.5, 8.5, 7.0), (1.5, 15.5), (3.0, 7.0), (15, 15, 3.5), [(14.5, 13.5), (14.5, 15.5), (16.5, 15.5)]
     return [Part(circle(*g), name="globe", fill=True, closed=True, join=("equator", "meridian")),
             Part(Path().M(eq[0], g[1]).H(eq[1]).s(), name="equator", inner=True, join=("globe", "meridian"),
-                 knock_d=Path().M(eq[0] + 1.5, g[1]).H(eq[1] - 1.5).s()),
-            Part(ellipse(g[0], g[1], *mer), name="meridian", inner=True, closed=True, join=("globe", "equator")),
+                 knock_d=Path().M(eq[0] + 1, g[1]).H(eq[1] - 1).s()),
+            Part(ellipse(g[0], g[1], *mer), name="meridian", inner=True, closed=True, join=("globe", "equator"),
+                 knock_d=ellipse(g[0], g[1], mer[0], mer[1] - 1.5)),   # Filled: the cut stays inside the rim, as on Globe
             Part(circle(*badge), name="clock", fill=True, closed=True, gap=True, gap_w=1.5, acc=True),
             Part(poly(hands), name="hands", inner=True, acc=True)]
 
@@ -1447,9 +1448,9 @@ def mouse(n):
     x, y = split
     return [Part(rrect(*body, r), name="body", fill=True, closed=True, join=("split", "wheel")),
             Part(Path().M(x, body[1]).V(y).s(), name="split", inner=True, acc=True, join=("body", "wheel"),
-                 knock_d=Path().M(x, body[1] + 1.5).V(y).s()),
+                 knock_d=Path().M(x, body[1] + 1).V(y - 1).s()),   # ends inside the wheel cut: no bump below it
             Part(Path().M(body[0], y).H(body[2]).s(), name="wheel", inner=True, join=("body", "split"),
-                 knock_d=Path().M(body[0] + 1.5, y).H(body[2] - 1.5).s())]
+                 knock_d=Path().M(body[0] + 1, y).H(body[2] - 1).s())]
 
 
 @glyph("Project", "project to a screen (a projector)", styles=("regular", "filled", "accent"))
@@ -1563,7 +1564,7 @@ def globe(n):
     c, r, eqy, rx = S(n, (8, 6.5, 7.5, 2.5), (10, 8.5, 9.5, 3.5))
     return [Part(circle(c, c, r), name="globe", fill=True, closed=True, join=("equator", "meridian")),
             Part(Path().M(c - r, eqy).H(c + r).s(), name="equator", inner=True, join=("globe", "meridian"),
-                 knock_d=Path().M(c - r + 1.5, eqy).H(c + r - 1.5).s()),
+                 knock_d=Path().M(c - r + 1, eqy).H(c + r - 1).s()),
             Part(ellipse(c, c, rx, r), name="meridian", inner=True, closed=True, join=("globe", "equator"),
                  knock_d=ellipse(c, c, rx, r - 1.5))]
 
@@ -1656,7 +1657,8 @@ def page_parts(n, lines=()):
         pts, fold = [(2.5, 1.5), (9.5, 1.5), (13.5, 5.5), (13.5, 14.5), (2.5, 14.5)], [(9.5, 1.5), (9.5, 5.5), (13.5, 5.5)]
     else:
         pts, fold = [(3.5, 1.5), (12.5, 1.5), (16.5, 5.5), (16.5, 18.5), (3.5, 18.5)], [(12.5, 1.5), (12.5, 5.5), (16.5, 5.5)]
-    kfold = [(fold[0][0], fold[0][1] + 1.5), fold[1], (fold[2][0] - 1.5, fold[2][1])]
+    # the cut stops 1 unit inside the outline: its ends land on pixel centres, so they clear fully, and a 1 px rim stays
+    kfold = [(fold[0][0], fold[0][1] + 1), fold[1], (fold[2][0] - 1, fold[2][1])]
     out = [Part(poly(pts, closed=True, r={0: 0.5, 3: 0.5, 4: 0.5}), name="page", fill=True, closed=True, join=("fold",)),
            Part(poly(fold), name="fold", inner=True, join=("page",), knock_d=poly(kfold))]
     for i, (y, a, b) in enumerate(lines):
@@ -1870,7 +1872,7 @@ def preview(n):
                          ((1.5, 2.5, 18.5, 17.5), 11.5, ((7.5, 4.5, 9.5), (11.5, 4.5, 9.5))))
     out = [Part(rrect(*frame, 0.5), name="frame", fill=True, closed=True, join=("divider",)),
            Part(Path().M(div, frame[1]).V(frame[3]).s(), name="divider", inner=True, acc=True, join=("frame",),
-                knock_d=Path().M(div, frame[1] + 1.5).V(frame[3] - 1.5).s())]
+                knock_d=Path().M(div, frame[1] + 1).V(frame[3] - 1).s())]
     out += [Part(Path().M(a, y).H(b).s(), name=f"r{i}", inner=True) for i, (y, a, b) in enumerate(rows)]
     return out
 
