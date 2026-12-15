@@ -3741,6 +3741,30 @@ class LiveReference(unittest.TestCase):
             self.assertEqual(sdk_tf["POPUP_CANCEL_SEQ"], norm_cancel(gb["popup_cancel_seq"]), f"popup cancel sequence mismatch sdk={sdk_tf['POPUP_CANCEL_SEQ']} win={gb['popup_cancel_seq']}")
 
             # 3. Gesture identity and per-transition timing equivalence from IDENTICAL WinUI-recorded pointer scripts.
+            required_gesture = {
+                "tap": "TAP",
+                "double_tap": "DOUBLE_TAP",
+                "hold": "HOLD_START",
+                "drag": "DRAG_START",
+                "pinch": "PINCH_START",
+            }
+
+            def verify_gesture_recording(gname, s_gests, w_gests, s_times, w_times, win_ok):
+                req_tok = required_gesture[gname]
+                self.assertTrue(win_ok, f"WinUI did not recognize {gname} ({gname}_ok=False)")
+                self.assertIn(req_tok, w_gests, f"WinUI {gname} recording missing required {req_tok}: {w_gests}")
+                self.assertIn(req_tok, s_gests, f"SDK {gname} replay missing required {req_tok}: {s_gests}")
+                self.assertEqual(
+                    s_gests, w_gests,
+                    f"gesture sequence mismatch on {gname}: sdk={s_gests} win={w_gests}",
+                )
+                self.assertEqual(len(s_times), len(w_times), f"gesture timing count mismatch on {gname}")
+                for idx, (st, wt) in enumerate(zip(s_times, w_times)):
+                    self.assertLessEqual(
+                        abs(st - wt), 200,
+                        f"{gname} transition[{idx}] ({s_gests[idx]}) timing mismatch sdk={st}ms win={wt}ms",
+                    )
+
             recs = gb["recordings"]
             for name in ("tap", "double_tap", "hold", "drag", "pinch"):
                 rec = recs[name]
@@ -3759,18 +3783,9 @@ class LiveReference(unittest.TestCase):
                         parsed[parts[0]] = parts[1:]
                 sdk_gests = parsed.get("GESTURES", [])
                 win_gests = list(rec["gestures"])
-                self.assertEqual(
-                    sdk_gests, win_gests,
-                    f"gesture sequence mismatch on {name}: sdk={sdk_gests} win={win_gests}",
-                )
                 sdk_gtimes = [int(x) for x in parsed.get("GESTURE_TIMES", [])]
                 win_gtimes = [int(x) for x in rec.get("gesture_times", [])]
-                self.assertEqual(len(sdk_gtimes), len(win_gtimes), f"gesture timing count mismatch on {name}")
-                for idx, (st, wt) in enumerate(zip(sdk_gtimes, win_gtimes)):
-                    self.assertLessEqual(
-                        abs(st - wt), 200,
-                        f"{name} transition[{idx}] ({sdk_gests[idx]}) timing mismatch sdk={st}ms win={wt}ms",
-                    )
+                verify_gesture_recording(name, sdk_gests, win_gests, sdk_gtimes, win_gtimes, bool(gb.get(f"{name}_ok")))
                 if name == "hold":
                     sdk_hold_ms = int(parsed["HOLD_MS"][0])
                     win_hold_ms = int(rec["hold_ms"])
@@ -3783,6 +3798,11 @@ class LiveReference(unittest.TestCase):
                     sdk_sc = int(parsed["PINCH_SCALE"][0]) / 65536.0
                     win_sc = float(rec["pinch_scale"])
                     self.assertLessEqual(abs(sdk_sc - win_sc), 0.5, f"pinch scale mismatch sdk={sdk_sc} win={win_sc}")
+            # Planted failure: matching TAP+TAP on a delayed double_tap recording must be rejected.
+            with self.assertRaises(AssertionError):
+                verify_gesture_recording("double_tap", ["TAP", "TAP"], ["TAP", "TAP"], [25, 650], [25, 650], False)
+            with self.assertRaises(AssertionError):
+                verify_gesture_recording("double_tap", ["TAP", "TAP"], ["TAP", "TAP"], [25, 650], [25, 650], True)
 
             # 4. Ten-instant WinUI free-scroll (unclamped, <= 2 DIP) AND unclamped boundary bounce verification.
             win_times = [int(t) for t in gb["free_times_ms"]]
