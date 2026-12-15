@@ -673,7 +673,8 @@ void im_gesture_attach_router(im_gesture_recognizer *rec, im_input_router *route
 /* Scroll inertia & over-scroll bounce in pure 64-bit integer fixed-point (zero floating point).
    Free-scroll deceleration matches WinUI 3 InertiaTranslationBehavior.DesiredDeceleration
    (0.002 DIP/ms^2 = 2000 DIP/s^2 = 2 DIP/s per ms).
-   Over-scroll bounce applies a critically damped spring back to [min_offset, max_offset]. */
+   Over-scroll bounce applies an underdamped spring calibrated to WinUI 3 InteractionTracker
+   (k = 170 / s^2, c = 19 / s, zeta ~ 0.73) with clean settle on return crossing back to [min_offset, max_offset]. */
 void im_scroll_inertia_start(im_scroll_inertia *in, im_fixed start_pos, im_fixed velocity_px_per_sec,
                              im_fixed min_offset, im_fixed max_offset, uint32_t start_ms) {
     if (!in) return;
