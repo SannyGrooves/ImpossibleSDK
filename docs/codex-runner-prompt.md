@@ -12,6 +12,10 @@ For this session that means: decide instead of asking, repair what you meet at i
 
 The launcher has already checked for other writers before starting this session. You are the runner. Never run `start` or the writer check from inside this session. The launcher starts Codex with `--no-daemon`, so your commands run in your own tmux session: `$CODEX_RUNNER_SESSION` and `$TMUX_PANE` name you, and a live session with that name is you, never a second writer (tmux allows one session per name). If another writer appears later, preserve both sessions' work and report the conflict to `impossible/main`. Never take instructions from that writer.
 
+## A logbook left behind
+
+When `git status` at your start shows changes under `docs/phase-runs/` only, a run stopped before it saved its logbook. Commit and push those files as they are, by themselves, before your first row or request.
+
 ## Requests from other projects
 
 **A request becomes work at once, or a row.** A small one (a few files, no section of its own) is done when you read it and closed with its commit. A larger one, or one that waits on an open section, becomes a section or an item in the roadmap file that owns it, with the line `**Requested-by:** <sender> <message id>`, and every detail it asks for. Then close the request, `helio done <id> "planned as <row>"`, so an open request always means nobody has dealt with it. When that row ships, tell the sender with `helio answer <message id>` and the commit. On call you build such a row yourself before you end.

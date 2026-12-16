@@ -271,6 +271,17 @@ esac
         self.assertEqual(code, 1, output)
         self.assertNotIn("new-session", self.calls())
 
+    def test_a_logbook_left_behind_blocks_no_start(self):
+        (self.repo / "docs/phase-runs").mkdir(parents=True)
+        (self.repo / "docs/phase-runs/2026-12-15-phase-2.md").write_text("log")
+        self.advance_origin()
+        for extra in ({}, {"CODEX_RUNNER_ON_CALL": "1"}):
+            self.extra = extra
+            code, output = self.start()
+            self.assertEqual(code, 0, output)
+        self.assertTrue((self.repo / "remote").exists())
+        self.assertEqual((self.repo / "docs/phase-runs/2026-12-15-phase-2.md").read_text(), "log")
+
     def test_on_call_start_looks_for_writers_again_after_the_fetch(self):
         self.extra = {"CODEX_RUNNER_ON_CALL": "1"}
         self.start()
