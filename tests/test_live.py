@@ -3937,10 +3937,12 @@ class LiveReference(unittest.TestCase):
         # Live WinUI 3 captures + TextBox 5-step editing script + 4-mode ListView selection script (using key_press + modifiers).
         sys.path.insert(0, str(ROOT / "reference"))
         import run as ref_run
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="impossible-live-ctrl-") as tmp:
             tmp_dir = Path(tmp)
             out_dir = tmp_dir / "out"
             build_tmp = tmp_dir / "build"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            build_tmp.mkdir(parents=True, exist_ok=True)
             cases = [
                 {"id": "ctrl-btn-dark-100", "control": "Button", "theme": "Dark", "scale": 1.0,
                  "frame": {"width": 160, "height": 64},
