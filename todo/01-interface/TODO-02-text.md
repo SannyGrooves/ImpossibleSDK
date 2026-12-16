@@ -299,7 +299,7 @@ OpenType GSUB for ligatures, alternates and the shapes other scripts need.
 **Phase:** 3
 **Needs:** windows-host
 **Surface:** no
-**Requested-by:** `impossible/calculator` (`1797449118786867-58710d`, Calculator Standard `D01 T01 §3`: shared text tracking / `-1 px` letter spacing, OpenType `tnum` tabular digits, and approved face metrics for Lato Regular/Semibold/Bold and Liberation Sans Bold in `ui/text.h` and `fonts/manifest.json`)
+**Requested-by:** `impossible/calculator` `1797449118786867-58710d`, blocked since 2026-12-16 (Calculator Standard `D01 T01 §3`: shared text tracking / `-1 px` letter spacing, OpenType `tnum` tabular digits, and approved face metrics for Lato Regular/Semibold/Bold and Liberation Sans Bold in `ui/text.h` and `fonts/manifest.json`)
 
 **Build order:**
 

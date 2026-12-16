@@ -958,7 +958,7 @@ The top of a window, drawn by the program.
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** yes
-**Requested-by:** `impossible/calculator` (`1797457631408880-1b8d99`, Calculator Standard `D01 T01 §3`: Title bar control)
+**Requested-by:** `impossible/calculator` `1797457631408880-1b8d99`, blocked since 2026-12-16 (Calculator Standard `D01 T01 §3`: Title bar control)
 **Fidelity:** real WinUI at the commit in `tools/winui/pin.json`, drawn by `reference/`; the limits are in `tests/test_ui.py`.
 **Job:** the user knows and moves the window.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
