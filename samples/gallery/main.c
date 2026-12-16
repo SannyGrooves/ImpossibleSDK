@@ -660,12 +660,10 @@ static void timed_walk_paint(im_window *window, im_canvas *canvas) {
 }
 
 static bool timed_walk_event(im_window *window, const im_event *wev) {
-    timed_walk_state *tw = (timed_walk_state *)window->user;
-    /* Ignore ambient OS deactivation during the scripted stages 1-2; stage 3 explicitly sends IM_WINDOW_FOCUS_LOST. */
-    if (wev && wev->kind == IM_WINDOW_FOCUS_LOST && tw->stage < 3) {
-        return false;
-    }
-    return gallery_event(window, wev);
+    /* Ignore ambient OS input/focus events during scripted --walk-timed (e.g. desktop WM_MOUSEMOVE pausing RepeatButton). */
+    (void)window;
+    (void)wev;
+    return false;
 }
 
 static void timed_walk_begin_stage3(timed_walk_state *tw, im_window *window, uint32_t now_ms) {
@@ -730,6 +728,8 @@ static void timed_walk_tick(im_window *window) {
     }
 }
 
+static void print_u32_local(uint32_t v);
+
 static int run_gallery_walk_timed(void) {
     timed_walk_state tw = {0};
     im_window window = {
@@ -739,10 +739,16 @@ static int run_gallery_walk_timed(void) {
     bool ok = im_window_run(&window, false);
     gallery_destroy_ui(&tw.g);
     if (!ok || !tw.passed) {
-        (void)im_print("gallery --walk-timed: FAILED (");
-        if (!tw.saw_repeat_clicks) (void)im_print("no-repeat ");
-        if (!tw.saw_blink_or_steady) (void)im_print("no-blink ");
-        if (!tw.saw_idle_cancel) (void)im_print("no-idle-cancel ");
+        (void)im_print("gallery --walk-timed: FAILED (ok=");
+        print_u32_local(ok ? 1u : 0u);
+        (void)im_print(" stage="); print_u32_local((uint32_t)tw.stage);
+        (void)im_print(" clicks="); print_u32_local((uint32_t)tw.g.button_clicks);
+        (void)im_print(" ticks="); print_u32_local(tw.g.tick_count);
+        (void)im_print(" armed="); print_u32_local(tw.g.timer_armed ? 1u : 0u);
+        (void)im_print(" pend="); print_u32_local(tw.g.sched.pending_request ? 1u : 0u);
+        if (!tw.saw_repeat_clicks) (void)im_print(" no-repeat");
+        if (!tw.saw_blink_or_steady) (void)im_print(" no-blink");
+        if (!tw.saw_idle_cancel) (void)im_print(" no-idle-cancel");
         (void)im_print(")\n");
         return 1;
     }
