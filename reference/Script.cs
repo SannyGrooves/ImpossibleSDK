@@ -485,6 +485,11 @@ public static class Script
         {
             object activeTarget = source ?? target;
             FrameworkElement stateTarget = (source as FrameworkElement) ?? target;
+            string st = DescribeControlValue(stateTarget, clicks);
+            if (string.IsNullOrEmpty(st) && !ReferenceEquals(stateTarget, target))
+            {
+                st = DescribeControlValue(target, clicks);
+            }
             result.Events.Add(new ScriptEventDto
             {
                 Step = currentStep,
@@ -492,7 +497,7 @@ public static class Script
                 PointerType = pointerType,
                 Target = DescribeElement(activeTarget),
                 Focused = DescribeFocused(target.XamlRoot),
-                State = DescribeControlValue(stateTarget, clicks),
+                State = st,
             });
         }
 
@@ -514,6 +519,7 @@ public static class Script
         RoutedEventHandler toggledHandler = (_, e) => Record("Toggled", "", e.OriginalSource);
         RoutedEventHandler checkedHandler = (_, e) => Record("Checked", "", e.OriginalSource);
         RoutedEventHandler uncheckedHandler = (_, e) => Record("Unchecked", "", e.OriginalSource);
+        SelectionChangedEventHandler selectionChangedHandler = (_, _) => Record("SelectionChanged", "", target);
 
         target.GotFocus += gotFocus;
         target.LostFocus += lostFocus;
@@ -527,6 +533,7 @@ public static class Script
         if (target is ButtonBase bb) bb.Click += clickHandler;
         if (target is ToggleSwitch ts) ts.Toggled += toggledHandler;
         if (target is ToggleButton tb) { tb.Checked += checkedHandler; tb.Unchecked += uncheckedHandler; }
+        if (target is ListView lvTarget) lvTarget.SelectionChanged += selectionChangedHandler;
 
         // Save the user's cursor position so scripted pointer runs snap it back on exit.
         bool hasSavedCursor = GetCursorPos(out POINT savedCursor);
@@ -1052,6 +1059,7 @@ public static class Script
             if (target is ButtonBase bb2) bb2.Click -= clickHandler;
             if (target is ToggleSwitch ts2) ts2.Toggled -= toggledHandler;
             if (target is ToggleButton tb2) { tb2.Checked -= checkedHandler; tb2.Unchecked -= uncheckedHandler; }
+            if (target is ListView lvTarget2) lvTarget2.SelectionChanged -= selectionChangedHandler;
             if (runError != null)
             {
                 string relInfo = $"cleanup_releases=[{string.Join(",", result.CleanupReleases)}]";
