@@ -3939,7 +3939,7 @@ class LiveReference(unittest.TestCase):
         self.assertEqual(gof.returncode, 0, gof.stdout + gof.stderr)
 
         # Dedicated native Windows clipboard probe (5-payload matrix): SDK vs real WinUI 3 TextBox (NO SelectedText interception!).
-        sdk_native_clip = json.loads(subprocess.run([str(gallery_bin), "--textbox-native-probe"], capture_output=True, text=True, check=True, timeout=60).stdout)
+        sdk_native_clip = json.loads(subprocess.run([str(gallery_bin), "--textbox-native-probe"], capture_output=True, text=True, encoding="utf-8", check=True, timeout=60).stdout)
 
         # Live WinUI 3 captures + 13-case state matrix + 4-mode ListView selection script + native clipboard probe + 4-control HighContrast probe.
         sys.path.insert(0, str(ROOT / "reference"))
@@ -3963,7 +3963,9 @@ class LiveReference(unittest.TestCase):
 
             def verify_native_clip_ordered(win_steps, sdk_steps):
                 self.assertEqual(len(win_steps), 9, f"expected 9 ordered native clipboard steps, got {len(win_steps)}")
-                self.assertEqual(win_steps, sdk_steps, f"native clipboard mismatch:\nwin={win_steps}\nsdk={sdk_steps}")
+                win_enc = [json.dumps(s, ensure_ascii=True, sort_keys=True) for s in win_steps]
+                sdk_enc = [json.dumps(s, ensure_ascii=True, sort_keys=True) for s in sdk_steps]
+                self.assertEqual(win_enc, sdk_enc, f"native clipboard mismatch:\nwin={win_enc}\nsdk={sdk_enc}")
 
             verify_native_clip_ordered(win_native_clip["steps"], sdk_native_clip["steps"])
             swapped_sdk = list(sdk_native_clip["steps"])
