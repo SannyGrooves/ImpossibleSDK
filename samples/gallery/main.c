@@ -465,7 +465,23 @@ static int run_gallery_walk(bool native_clipboard) {
     dispatch_win(&st, (im_event){ .kind = IM_KEY_UP,   .key = IM_VK_SPACE, .timestamp_ms = 80u });
     if (!st.toggle.is_on || st.toggle_changes != 1) fail++;
 
-    /* Click-to-focus on TextBox directly (without Tab) followed immediately by typing + Ctrl+A + Ctrl+C + Ctrl+V + Ctrl+Z. */
+    /* Click-to-focus on ALL FOUR controls followed immediately by keyboard activation (no intervening Tab). */
+    /* A. Click Button -> Enter fires click. */
+    dispatch_win(&st, (im_event){ .kind = IM_POINTER_DOWN, .x = 40, .y = 40, .timestamp_ms = 82u });
+    dispatch_win(&st, (im_event){ .kind = IM_POINTER_UP,   .x = 40, .y = 40, .timestamp_ms = 84u });
+    if (im_focus_current(&st.focus) != st.n_button || st.button_clicks != 2) fail++;
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_RETURN, .timestamp_ms = 85u });
+    if (st.button_clicks != 3) fail++;
+
+    /* B. Click ToggleSwitch -> Space toggles back. */
+    dispatch_win(&st, (im_event){ .kind = IM_POINTER_DOWN, .x = 40, .y = 88, .timestamp_ms = 86u });
+    dispatch_win(&st, (im_event){ .kind = IM_POINTER_UP,   .x = 40, .y = 88, .timestamp_ms = 87u });
+    if (im_focus_current(&st.focus) != st.n_toggle || st.toggle.is_on) fail++;
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_SPACE, .timestamp_ms = 88u });
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_UP,   .key = IM_VK_SPACE, .timestamp_ms = 89u });
+    if (!st.toggle.is_on) fail++;
+
+    /* C. Click-to-focus on TextBox directly (without Tab) followed immediately by typing + Ctrl+A + Ctrl+C + Ctrl+V + Ctrl+Z. */
     dispatch_win(&st, (im_event){ .kind = IM_POINTER_DOWN, .x = 40, .y = 140, .timestamp_ms = 90u });
     dispatch_win(&st, (im_event){ .kind = IM_POINTER_UP,   .x = 40, .y = 140, .timestamp_ms = 95u });
     if (im_focus_current(&st.focus) != st.n_textbox || !st.textbox.focused) fail++;
@@ -481,8 +497,18 @@ static int run_gallery_walk(bool native_clipboard) {
     dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = 'Z', .mods = IM_INPUT_MOD_CTRL, .timestamp_ms = 130u });
     if (!gallery_streq(im_textbox_text(&st.textbox, &tlen), "OK")) fail++;
 
-    /* Tab to ListView -> End jumps to row 99,999 -> Space selects it. */
-    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_TAB, .timestamp_ms = 140u });
+    /* Autonomous caret blink timer progression and idle shutdown via im_caret_blink_step_with_frame. */
+    bool blink_dirty = false;
+    bool vis_before = st.textbox.blink.visible;
+    uint32_t blink_step_ms = 130u + (st.textbox.blink.period_ms ? st.textbox.blink.period_ms : 530u) + 5u;
+    if (!st.textbox.blink.steady) {
+        (void)im_textbox_step_timers(&st.textbox, blink_step_ms, &blink_dirty);
+        if (!blink_dirty || st.textbox.blink.visible == vis_before) fail++;
+    }
+
+    /* D. Click-to-focus on ListView -> End jumps to row 99,999 -> Space selects it. */
+    dispatch_win(&st, (im_event){ .kind = IM_POINTER_DOWN, .x = 40, .y = 190, .timestamp_ms = 140u });
+    dispatch_win(&st, (im_event){ .kind = IM_POINTER_UP,   .x = 40, .y = 190, .timestamp_ms = 142u });
     if (im_focus_current(&st.focus) != st.n_listview) fail++;
     dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_END, .timestamp_ms = 150u });
     if (st.listview.focused_index != 99999u || !im_listview_is_selected(&st.listview, 99999u)) fail++;
@@ -491,18 +517,20 @@ static int run_gallery_walk(bool native_clipboard) {
     dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_TAB, .mods = IM_INPUT_MOD_SHIFT, .timestamp_ms = 160u });
     if (im_focus_current(&st.focus) != st.n_textbox) fail++;
 
-    /* DPI change + window focus loss through production adapter. */
+    /* DPI change + window focus loss through production adapter -> idle timer shutdown (no armed timers). */
     dispatch_win(&st, (im_event){ .kind = IM_DPI_CHANGED, .dpi = 144, .scale = 1.5f, .timestamp_ms = 170u });
     if (st.router.scale != (3 * IM_ONE) / 2) fail++;
     dispatch_win(&st, (im_event){ .kind = IM_WINDOW_FOCUS_LOST, .timestamp_ms = 180u });
     if (st.textbox.blink.visible) fail++;
+    uint32_t idle_d = 0u;
+    if (im_textbox_next_delay_ms(&st.textbox, 300u, &idle_d)) fail++;
 
     gallery_destroy_ui(&st);
     if (fail > 0) {
         (void)im_print("gallery --walk: FAILED\n");
         return 1;
     }
-    (void)im_print("gallery --walk: ok (button=1 toggle=on text=OK list=99999 dpi=144)\n");
+    (void)im_print("gallery --walk: ok (button=3 toggle=on text=OK list=99999 dpi=144)\n");
     return 0;
 }
 

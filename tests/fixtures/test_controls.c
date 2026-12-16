@@ -387,6 +387,49 @@ static void test_toggle_drag_and_boundaries(void) {
     (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 170u, &rep);
     check(t1.is_on && !t1.dragging && c1.count == 3, "Toggle cancel preserves state");
 
+    /* On -> Off drag boundaries: 10 DIP stays On (0 cb), 9 DIP commits Off (1 cb), reversal stays On. */
+    ev.kind = IM_INPUT_POINTER_DOWN; ev.dev_x = FX(30);
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 172u, &rep);
+    ev.kind = IM_INPUT_POINTER_MOVE; ev.dev_x = FX(20); /* 20 - 10 = 10 DIP >= midpoint -> stays On */
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 174u, &rep);
+    ev.kind = IM_INPUT_POINTER_UP;
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 175u, &rep);
+    check(t1.is_on && c1.count == 3, "Toggle On->Off drag to 10 DIP stays On");
+
+    ev.kind = IM_INPUT_POINTER_DOWN; ev.dev_x = FX(30);
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 176u, &rep);
+    ev.kind = IM_INPUT_POINTER_MOVE; ev.dev_x = FX(15); /* 5 DIP, then reverse to 14 DIP */
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 177u, &rep);
+    ev.dev_x = FX(24);
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 178u, &rep);
+    ev.kind = IM_INPUT_POINTER_UP;
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 179u, &rep);
+    check(t1.is_on && c1.count == 3, "Toggle On->Off drag reversal stays On");
+
+    /* Disabled mid-drag cancels without toggling; disabled suppresses pointer & Space. */
+    ev.kind = IM_INPUT_POINTER_DOWN; ev.dev_x = FX(30);
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 179u, &rep);
+    ev.kind = IM_INPUT_POINTER_MOVE; ev.dev_x = FX(12);
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 179u, &rep);
+    im_toggle_set_enabled(&t1, false, 179u);
+    check(t1.is_on && !t1.dragging && c1.count == 3, "Toggle disabled mid-drag cancels");
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_SPACE };
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 179u, &rep);
+    ev.kind = IM_INPUT_KEY_UP;
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 179u, &rep);
+    check(t1.is_on && c1.count == 3, "Toggle disabled ignores Space");
+    im_toggle_set_enabled(&t1, true, 179u);
+
+    /* On -> Off drag to 9 DIP (< 10 midpoint) commits Off once, then turn back On for RTL/Space tests. */
+    ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = FX(30), .dev_y = FX(14) };
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 179u, &rep);
+    ev.kind = IM_INPUT_POINTER_MOVE; ev.dev_x = FX(19); /* 20 - 11 = 9 DIP < 10 -> commits Off */
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 179u, &rep);
+    ev.kind = IM_INPUT_POINTER_UP;
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 179u, &rep);
+    check(!t1.is_on && c1.count == 4, "Toggle On->Off drag to 9 DIP commits Off once");
+    im_toggle_set_on(&t1, true, 179u);
+
     /* RTL drag: moving LEFT (-12 DIP) turns Off -> On. */
     im_toggle_set_rtl(&t2, true);
     ev.kind = IM_INPUT_POINTER_DOWN; ev.dev_x = FX(60);
@@ -398,21 +441,29 @@ static void test_toggle_drag_and_boundaries(void) {
     (void)im_toggle_handle_event(&t2, &ev, r, IM_ONE, NULL, 200u, &rep);
     check(t2.is_on && c2.count == 1, "Toggle RTL commits On");
 
-    /* Space key + Escape cancel + disabled mid-gesture + teardown in callback. */
+    /* Space key + Escape cancel + IM_INPUT_FOCUS_LOST cancel + teardown in callback. */
     ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_SPACE };
     (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 210u, &rep);
     ev.key = IM_VK_ESCAPE;
     (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 220u, &rep);
     ev = (im_input_event){ .kind = IM_INPUT_KEY_UP, .key = IM_VK_SPACE };
     (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 230u, &rep);
-    check(t1.is_on && c1.count == 3, "Toggle Space+Escape cancels");
+    check(t1.is_on && c1.count == 4, "Toggle Space+Escape cancels");
+
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_SPACE };
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 232u, &rep);
+    ev = (im_input_event){ .kind = IM_INPUT_FOCUS_LOST };
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 234u, &rep);
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_UP, .key = IM_VK_SPACE };
+    (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 236u, &rep);
+    check(t1.is_on && c1.count == 4, "Toggle Space+FOCUS_LOST cancels");
 
     c1.destroy_on_cb = true;
     ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_SPACE };
     (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 240u, &rep);
     ev.kind = IM_INPUT_KEY_UP;
     (void)im_toggle_handle_event(&t1, &ev, r, IM_ONE, NULL, 250u, &rep);
-    check(c1.count == 4 && t1.on_toggled == NULL, "Toggle Space toggles and safe destroy in callback");
+    check(c1.count == 5 && t1.on_toggled == NULL, "Toggle Space toggles and safe destroy in callback");
     im_toggle_destroy(&t2);
 }
 
@@ -495,17 +546,58 @@ static void test_textbox_editing_clipboard_undo_oom(void) {
     im_textbox_selection_utf16(&tb, &u16_s, &u16_l);
     check(u16_s == 2u && u16_l == 2u, "Undo after cut restores exact selection");
 
-    /* DeleteButton click clears text, transitions to ButtonCollapsed, ignores 2nd click, Undo restores! */
+    /* DeleteButton click clears text, transitions to ButtonCollapsed, ignores 2nd click, typing restores ButtonVisible! */
     im_rect del_r = im_textbox_delete_button_rect(&tb, r);
     ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = del_r.left + FX(4), .dev_y = del_r.top + FX(4) };
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 90u, &rep);
     ev.kind = IM_INPUT_POINTER_UP;
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 95u, &rep);
     check(tb.text_len == 0u && !tb.delete_btn_visible && tb.focused, "DeleteButton clears, collapses, keeps focus");
-    /* Undo restores text and DeleteButton becomes visible again. */
+    uint32_t undo_after_clear = tb.undo_count;
+    /* Clicking the collapsed DeleteButton area must NOT push an extra edit or clear anything. */
+    ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = del_r.left + FX(4), .dev_y = del_r.top + FX(4) };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 96u, &rep);
+    ev.kind = IM_INPUT_POINTER_UP;
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 97u, &rep);
+    check(tb.undo_count == undo_after_clear && !tb.delete_btn_visible, "Collapsed DeleteButton ignores click");
+    /* Retyping transitions back to ButtonVisible, then Undo returns to empty, Undo again restores emoji! */
+    ev = (im_input_event){ .kind = IM_INPUT_TEXT, .codepoint = 'X' };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 98u, &rep);
+    check(tb.delete_btn_visible && streq(im_textbox_text(&tb, &len), "X"), "Typing after clear restores ButtonVisible");
     ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'Z', .mods = IM_INPUT_MOD_CTRL };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 99u, &rep);
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 100u, &rep);
-    check(tb.text_len == 6u && tb.delete_btn_visible, "Undo after DeleteButton restores text and ButtonVisible");
+    check(tb.text_len == 6u && tb.delete_btn_visible, "Undo twice restores original text and ButtonVisible");
+
+    /* Combining mark (e + U+0301) grapheme move & delete, multiline navigation, read-only copy, and dual instance. */
+    im_textbox tb2;
+    check(im_textbox_init(&tb2, alloc, &host, &pal), "second textbox init (dual instance isolation)");
+    im_textbox_set_accepts_return(&tb2, true, 10u);
+    im_textbox_set_focus(&tb2, true, 10u);
+    uint32_t multi_cps[] = { 'e', 0x0301u, 'x' };
+    for (int i = 0; i < 3; i++) {
+        ev = (im_input_event){ .kind = IM_INPUT_TEXT, .codepoint = multi_cps[i] };
+        (void)im_textbox_handle_event(&tb2, &ev, r, IM_ONE, NULL, 20u + (uint32_t)i, &rep);
+    }
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_RETURN };
+    (void)im_textbox_handle_event(&tb2, &ev, r, IM_ONE, NULL, 25u, &rep);
+    ev = (im_input_event){ .kind = IM_INPUT_TEXT, .codepoint = 'B' };
+    (void)im_textbox_handle_event(&tb2, &ev, r, IM_ONE, NULL, 26u, &rep);
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_UP };
+    (void)im_textbox_handle_event(&tb2, &ev, r, IM_ONE, NULL, 27u, &rep);
+    check(tb2.nav.active.byte_offset < tb2.text_len && tb.text_len == 6u, "Multiline Up navigates and tb1 stays isolated");
+    /* Read-only copy succeeds while Backspace is refused. */
+    im_textbox_set_read_only(&tb2, true, 28u);
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'A', .mods = IM_INPUT_MOD_CTRL };
+    (void)im_textbox_handle_event(&tb2, &ev, r, IM_ONE, NULL, 29u, &rep);
+    mc.len = 0u;
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'C', .mods = IM_INPUT_MOD_CTRL };
+    (void)im_textbox_handle_event(&tb2, &ev, r, IM_ONE, NULL, 30u, &rep);
+    size_t ro_len = tb2.text_len;
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_BACK };
+    (void)im_textbox_handle_event(&tb2, &ev, r, IM_ONE, NULL, 31u, &rep);
+    check(mc.len == ro_len && tb2.text_len == ro_len, "Read-only Ctrl+C succeeds and Backspace refused");
+    im_textbox_destroy(&tb2);
 
     /* Caret blink suspends on IM_INPUT_FOCUS_LOST. */
     ev = (im_input_event){ .kind = IM_INPUT_FOCUS_LOST };
@@ -531,9 +623,16 @@ static void test_textbox_editing_clipboard_undo_oom(void) {
     ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'Z', .mods = IM_INPUT_MOD_CTRL };
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 30u, &rep);
     check(streq(im_textbox_text(&tb, &len), "A") && tb.undo_cursor == saved_cursor, "Undo OOM leaves text and undo_cursor intact");
+    /* OOM during Cut undo snapshot leaves text, selection, and clipboard untouched. */
+    im_textbox_set_selection_utf8(&tb, 0u, 1u);
+    int prev_set_calls = mc.set_calls;
+    g_pool.fail_after = 0;
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'X', .mods = IM_INPUT_MOD_CTRL };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 35u, &rep);
+    check(streq(im_textbox_text(&tb, &len), "A") && mc.set_calls == prev_set_calls, "Cut undo OOM preserves text and skips clipboard");
     g_pool.fail_after = -1;
     im_textbox_destroy(&tb);
-    check(g_pool.live_allocs == 0, "TextBox undo OOM cleanup leaks 0");
+    check(g_pool.live_allocs == 0, "TextBox undo/cut OOM cleanup leaks 0");
 }
 
 /* ---- 4. Virtualized ListView tests (100,000 rows + 4 selection modes) ---- */
@@ -593,12 +692,52 @@ static void test_listview_virtual_and_selection(void) {
           prov.indices[0] == 99995u && prov.indices[4] == 99999u,
           "100k ListView End key scrolls via 64-bit offset to exact rows 99995..99999 with <=7 provider calls");
 
-    /* Route wheel up (120 = 3 rows up) and precision touchpad fractional wheel. */
+    /* Route wheel up (120 = 3 rows up) and precision touchpad fractional accumulation + touch drag. */
     ev = (im_input_event){ .kind = IM_INPUT_POINTER_WHEEL, .dev_x = FX(40), .dev_y = FX(40), .wheel_dy = 120 };
     (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 30u, &rep);
     uint32_t first = 0u, cnt = 0u;
     im_listview_visible_range(&lv, FX(200), &first, &cnt);
     check(first == 99992u, "Wheel detent scrolls up 3 rows");
+    /* Precision wheel: 4 sub-detent steps of +30 each accumulate to 1 full detent (3 rows up -> 99989). */
+    for (int k = 0; k < 4; k++) {
+        ev = (im_input_event){ .kind = IM_INPUT_POINTER_WHEEL, .dev_x = FX(40), .dev_y = FX(40), .wheel_dy = 30, .wheel_is_precise = true };
+        (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 31u + (uint32_t)k, &rep);
+    }
+    im_listview_visible_range(&lv, FX(200), &first, &cnt);
+    check(first == 99989u, "Precision wheel fractional accumulation scrolls 3 rows");
+    /* Touch drag up by 80 DIPs scrolls down 2 rows -> 99991. */
+    ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .device = IM_DEVICE_TOUCH, .pointer_id = 7u, .dev_x = FX(40), .dev_y = FX(120) };
+    (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 36u, &rep);
+    ev = (im_input_event){ .kind = IM_INPUT_POINTER_MOVE, .device = IM_DEVICE_TOUCH, .pointer_id = 7u, .dev_x = FX(40), .dev_y = FX(40) };
+    (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 37u, &rep);
+    /* Cancelling unrelated pointer_id=8 must NOT cancel touch drag on pointer_id=7. */
+    ev = (im_input_event){ .kind = IM_INPUT_POINTER_CANCEL, .device = IM_DEVICE_TOUCH, .pointer_id = 8u };
+    (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 38u, &rep);
+    check(lv.touch_dragging, "Unrelated contact cancel preserves active ListView touch drag");
+    ev = (im_input_event){ .kind = IM_INPUT_POINTER_UP, .device = IM_DEVICE_TOUCH, .pointer_id = 7u, .dev_x = FX(40), .dev_y = FX(40) };
+    (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 39u, &rep);
+    im_listview_visible_range(&lv, FX(200), &first, &cnt);
+    check(first == 99991u, "Touch drag scrolls 2 rows");
+
+    /* Mid-list placeholder row 50000 renders DataPlaceholder without crashing. */
+    im_listview_scroll_into_view(&lv, 50000u, FX(200));
+    prov.calls = 0u;
+    im_listview_draw(&lv, &surf, vp, 39u);
+    check(lv.last_drawn_rows == 5u && prov.calls <= 7u, "Placeholder row 50000 draws in O(visible)");
+
+    /* Dual ListView isolation + sparse selection OOM safety. */
+    im_listview lv2;
+    check(im_listview_init(&lv2, alloc, &pal), "second listview init");
+    im_listview_set_items(&lv2, 100u, lv_provider, &prov);
+    im_listview_set_selection_mode(&lv2, IM_LIST_SELECT_MULTIPLE);
+    g_pool.fail_after = 0;
+    ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = FX(20), .dev_y = FX(10) };
+    (void)im_listview_handle_event(&lv2, &ev, vp, IM_ONE, NULL, 39u, &rep);
+    ev.kind = IM_INPUT_POINTER_UP;
+    (void)im_listview_handle_event(&lv2, &ev, vp, IM_ONE, NULL, 39u, &rep);
+    g_pool.fail_after = -1;
+    check(im_listview_selected_count(&lv2) == 0u, "ListView sparse selection OOM leaves selection empty and safe");
+    im_listview_destroy(&lv2);
 
     /* Route Home key back to row 0, test all 4 selection modes + disabled row + Ctrl+A. */
     ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_HOME };
@@ -669,7 +808,153 @@ static void test_listview_virtual_and_selection(void) {
     check(g_pool.live_allocs == 0, "ListView destroy frees all allocations (0 leaks)");
 }
 
+static void print_u32(uint32_t v) {
+    char buf[16];
+    int n = 0;
+    do {
+        buf[n++] = (char)('0' + (v % 10u));
+        v /= 10u;
+    } while (v > 0u && n < 15);
+    char out[16];
+    for (int i = 0; i < n; i++) out[i] = buf[n - 1 - i];
+    out[n] = '\0';
+    (void)im_print(out);
+}
+
+static int run_textbox_script_oracle(void) {
+    pool_reset(-1);
+    im_allocator alloc = make_alloc();
+    im_palette pal = make_dark_palette();
+    im_rect r = { FX(0), FX(0), FX(240), FX(32) };
+    im_textbox tb;
+    if (!im_textbox_init(&tb, alloc, NULL, &pal)) return 1;
+    im_textbox_set_focus(&tb, true, 0u);
+    (void)im_textbox_set_text(&tb, "Hello", 5u, 10u);
+    bool rep = false;
+    uint32_t s = 0u, l = 0u;
+    size_t tlen = 0u;
+
+    (void)im_print("{\"steps\":[");
+    /* Step 0: Ctrl+A */
+    im_input_event ev = { .kind = IM_INPUT_KEY_DOWN, .key = 'A', .mods = IM_INPUT_MOD_CTRL };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 20u, &rep);
+    im_textbox_selection_utf16(&tb, &s, &l);
+    (void)im_print("{\"text\":\""); (void)im_print(im_textbox_text(&tb, &tlen));
+    (void)im_print("\",\"sel_start\":"); print_u32(s); (void)im_print(",\"sel_len\":"); print_u32(l); (void)im_print("},");
+    /* Step 1: Backspace */
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_BACK };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 30u, &rep);
+    im_textbox_selection_utf16(&tb, &s, &l);
+    (void)im_print("{\"text\":\""); (void)im_print(im_textbox_text(&tb, &tlen));
+    (void)im_print("\",\"sel_start\":"); print_u32(s); (void)im_print(",\"sel_len\":"); print_u32(l); (void)im_print("},");
+    /* Step 2: Ctrl+Z */
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'Z', .mods = IM_INPUT_MOD_CTRL };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 40u, &rep);
+    im_textbox_selection_utf16(&tb, &s, &l);
+    (void)im_print("{\"text\":\""); (void)im_print(im_textbox_text(&tb, &tlen));
+    (void)im_print("\",\"sel_start\":"); print_u32(s); (void)im_print(",\"sel_len\":"); print_u32(l); (void)im_print("}]}\n");
+    im_textbox_destroy(&tb);
+    return 0;
+}
+
+static int run_listview_script_oracle(void) {
+    pool_reset(-1);
+    im_allocator alloc = make_alloc();
+    im_palette pal = make_dark_palette();
+    im_rect vp = { FX(0), FX(0), FX(200), FX(160) };
+    lv_provider_ctx prov = { .placeholder_row = UINT32_MAX, .disabled_row = UINT32_MAX };
+    im_list_selection_mode modes[4] = { IM_LIST_SELECT_NONE, IM_LIST_SELECT_SINGLE, IM_LIST_SELECT_MULTIPLE, IM_LIST_SELECT_EXTENDED };
+    const char *names[4] = { "None", "Single", "Multiple", "Extended" };
+    (void)im_print("{");
+    for (int m = 0; m < 4; m++) {
+        im_listview lv;
+        if (!im_listview_init(&lv, alloc, &pal)) return 1;
+        im_listview_set_items(&lv, 4u, lv_provider, &prov);
+        im_listview_set_selection_mode(&lv, modes[m]);
+        im_listview_set_focus(&lv, true);
+        bool rep = false;
+        im_input_event ev;
+        if (modes[m] == IM_LIST_SELECT_NONE) {
+            ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_SPACE };
+            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 10u, &rep);
+        } else if (modes[m] == IM_LIST_SELECT_SINGLE) {
+            ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_DOWN };
+            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 10u, &rep);
+            ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_SPACE };
+            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 20u, &rep);
+        } else if (modes[m] == IM_LIST_SELECT_MULTIPLE) {
+            ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_SPACE };
+            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 10u, &rep);
+            ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_DOWN };
+            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 20u, &rep);
+            ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_SPACE };
+            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 30u, &rep);
+        } else {
+            /* Extended: select 0, then Shift+Down extends to [0, 1]. */
+            ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_SPACE };
+            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 10u, &rep);
+            ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_DOWN, .mods = IM_INPUT_MOD_SHIFT };
+            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 20u, &rep);
+        }
+        if (m > 0) (void)im_print(",");
+        (void)im_print("\""); (void)im_print(names[m]); (void)im_print("\":[");
+        bool first_s = true;
+        for (uint32_t i = 0u; i < 4u; i++) {
+            if (im_listview_is_selected(&lv, i)) {
+                if (!first_s) (void)im_print(",");
+                print_u32(i);
+                first_s = false;
+            }
+        }
+        (void)im_print("]");
+        im_listview_destroy(&lv);
+    }
+    (void)im_print("}\n");
+    return 0;
+}
+
+static int run_render_check(void) {
+    /* Verify all four controls render non-blank distinct pixels in Dark, Light, and Contrast at 100%-300%. */
+    pool_reset(-1);
+    im_allocator alloc = make_alloc();
+    im_theme themes[3] = { IM_DARK, IM_LIGHT, IM_CONTRAST };
+    im_fixed scales[4] = { IM_ONE, (3 * IM_ONE) / 2, 2 * IM_ONE, 3 * IM_ONE };
+    for (int ti = 0; ti < 3; ti++) {
+        im_appearance app;
+        im_appearance_defaults(&app);
+        app.palette.theme = themes[ti];
+        for (int si = 0; si < 4; si++) {
+            im_surface surf = { .pixels = g_fb, .width = 160, .height = 200, .stride = 160, .scale = scales[si], .palette = app.palette };
+            for (int k = 0; k < 160 * 200; k++) g_fb[k] = 0xFF101010u;
+            im_button btn; im_button_init(&btn, IM_BUTTON_ACCENT, &app.palette);
+            im_button_draw(&btn, &surf, (im_rect){ FX(4), FX(4), FX(120), FX(36) }, alloc, 0u);
+            im_button_destroy(&btn);
+            im_toggle tg; im_toggle_init(&tg, &app.palette); im_toggle_set_on(&tg, true, 0u);
+            im_toggle_draw(&tg, &surf, (im_rect){ FX(4), FX(44), FX(80), FX(68) }, alloc, 0u);
+            im_toggle_destroy(&tg);
+            im_textbox tb; if (!im_textbox_init(&tb, alloc, NULL, &app.palette)) return 1;
+            im_textbox_set_focus(&tb, true, 0u);
+            im_textbox_draw(&tb, &surf, (im_rect){ FX(4), FX(76), FX(150), FX(108) }, 0u);
+            im_textbox_destroy(&tb);
+            im_listview lv; if (!im_listview_init(&lv, alloc, &app.palette)) return 1;
+            lv_provider_ctx prov = { .placeholder_row = UINT32_MAX, .disabled_row = UINT32_MAX };
+            im_listview_set_items(&lv, 4u, lv_provider, &prov);
+            (void)im_listview_select_single(&lv, 0u);
+            im_listview_draw(&lv, &surf, (im_rect){ FX(4), FX(116), FX(150), FX(196) }, 0u);
+            im_listview_destroy(&lv);
+            int changed = 0;
+            for (int k = 0; k < 160 * 200; k++) if (g_fb[k] != 0xFF101010u) changed++;
+            if (changed < 500) return 2;
+        }
+    }
+    (void)im_print("render-check: 12 theme/scale combinations ok\n");
+    return 0;
+}
+
 int im_main(void) {
+    if (im_has_argument(L"--textbox-script")) return run_textbox_script_oracle();
+    if (im_has_argument(L"--listview-script")) return run_listview_script_oracle();
+    if (im_has_argument(L"--render-check")) return run_render_check();
     test_button_behaviour_and_repeat();
     test_toggle_drag_and_boundaries();
     test_textbox_editing_clipboard_undo_oom();

@@ -143,6 +143,12 @@ def live_test_binaries(root):
     return sorted(set(re.findall(r'_test_binary\(\s*"([A-Za-z0-9_.-]+\.exe)"', text)))
 
 
+def live_sample_binaries(root):
+    """Every top-level sample binary tests/test_live.py asks for through _sample_binary."""
+    text = (Path(root) / "tests" / "test_live.py").read_text(encoding="utf-8")
+    return sorted(set(re.findall(r'_sample_binary\(\s*"([A-Za-z0-9_.-]+\.exe)"', text)))
+
+
 def pack(root):
     """The whole job in one folder on a Windows disk: the tree, the program, Python and a font. Its path."""
     work = windows_temp() / "impossible-live" / hashlib.sha256(str(root).encode()).hexdigest()[:12]
@@ -158,13 +164,22 @@ def pack(root):
     if not (root / "build/linux/build.ninja").is_file() or not shutil.which("cmake"):
         raise RuntimeError("pack requires cmake and configured build/linux to rebuild the live test binaries")
     binaries = live_test_binaries(root)
-    _run_with_tree_kill(["cmake", "--build", str(root / "build/linux"), "--target", *[Path(b).stem for b in binaries]],
+    samples = live_sample_binaries(root)
+    targets = [Path(b).stem for b in binaries] + [Path(b).stem for b in samples]
+    _run_with_tree_kill(["cmake", "--build", str(root / "build/linux"), "--target", *targets],
                         cwd=root, timeout=300, check=True)
     for bin_name in binaries:
         src_bin = root / "build/linux/test" / bin_name
         if not src_bin.is_file():
             raise RuntimeError(f"{bin_name} missing after rebuild: {src_bin}")
         dst_bin = job / "repo/build/test" / bin_name
+        dst_bin.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src_bin, dst_bin)
+    for bin_name in samples:
+        src_bin = root / "build/linux" / bin_name
+        if not src_bin.is_file():
+            raise RuntimeError(f"{bin_name} missing after rebuild: {src_bin}")
+        dst_bin = job / "repo/build" / bin_name
         dst_bin.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src_bin, dst_bin)
     needs = read(HERE / "needs.json")

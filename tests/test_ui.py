@@ -216,13 +216,32 @@ class Portable(unittest.TestCase):
             self.assertIn("stray_incremental.c", res_stray.stdout + res_stray.stderr)
             (sdk_copy / "ui" / "stray_incremental.c").unlink()
 
-            # Re-check clean reconfigure succeeds, then corrupt ui/sources.json and verify incremental reconfigure refuses it.
+            # Re-check clean reconfigure succeeds, then verify all paired manifest failure cases fail CMake reconfigure.
+            orig_manifest = (sdk_copy / "ui" / "sources.json").read_text(encoding="utf-8")
             res_clean = subprocess.run([ninja_exe, "-C", str(out_dir), "build.ninja"], capture_output=True, text=True, timeout=120)
             self.assertEqual(res_clean.returncode, 0, res_clean.stderr)
-            (sdk_copy / "ui" / "sources.json").write_text("{", encoding="utf-8")
-            res_bad = subprocess.run([ninja_exe, "-C", str(out_dir), "build.ninja"], capture_output=True, text=True, timeout=120)
-            self.assertNotEqual(res_bad.returncode, 0, "CMake incremental reconfigure must refuse malformed ui/sources.json")
-            self.assertIn("malformed JSON", res_bad.stdout + res_bad.stderr)
+            for label, bad_text in (
+                ("malformed", "{"),
+                ("duplicate-key", '{"portable": ["../bad.c"], "portable": ["accent.c"], "optional": ["simd/draw_sse2.c"]}'),
+                ("invalid-class", '{"portable": [], "optional": [], "extra": []}'),
+                ("invalid-type", '{"portable": [123], "optional": []}'),
+                ("traversal", '{"portable": ["../escape.c"], "optional": ["simd/draw_sse2.c"]}'),
+                ("absolute", '{"portable": ["/etc/passwd.c"], "optional": ["simd/draw_sse2.c"]}'),
+                ("duplicate-entry", '{"portable": ["accent.c", "accent.c"], "optional": ["simd/draw_sse2.c"]}'),
+                ("missing-source", '{"portable": ["does_not_exist.c"], "optional": ["simd/draw_sse2.c"]}'),
+            ):
+                (sdk_copy / "ui" / "sources.json").write_text(bad_text, encoding="utf-8")
+                res_bad = subprocess.run([ninja_exe, "-C", str(out_dir), "build.ninja"], capture_output=True, text=True, timeout=120)
+                self.assertNotEqual(res_bad.returncode, 0, f"CMake reconfigure must refuse {label}")
+            (sdk_copy / "ui" / "sources.json").unlink()
+            res_miss = subprocess.run([ninja_exe, "-C", str(out_dir), "build.ninja"], capture_output=True, text=True, timeout=120)
+            self.assertNotEqual(res_miss.returncode, 0, "CMake reconfigure must refuse missing ui/sources.json")
+            if os.name != "nt":
+                os.mkfifo(sdk_copy / "ui" / "sources.json")
+                res_fifo = subprocess.run([ninja_exe, "-C", str(out_dir), "build.ninja"], capture_output=True, text=True, timeout=120)
+                self.assertNotEqual(res_fifo.returncode, 0, "CMake reconfigure must refuse FIFO ui/sources.json")
+                (sdk_copy / "ui" / "sources.json").unlink()
+            (sdk_copy / "ui" / "sources.json").write_text(orig_manifest, encoding="utf-8")
 
     def test_win_host_header_compiles_with_sdk_include_only(self):
         with tempfile.TemporaryDirectory() as temp:

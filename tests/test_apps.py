@@ -615,6 +615,7 @@ class CxxProgramBuild(unittest.TestCase):
             for folder in ("cmake", "abi", "include", "src", "ui", "parts", "tools"):
                 shutil.copytree(ROOT / folder, iso_sdk / folder, ignore=skip)
             shutil.copy2(ROOT / "toolchain.json", iso_sdk / "toolchain.json")
+            shutil.copy2(ROOT / "parts.json", iso_sdk / "parts.json")
             p_rt = td_path / "p_no_rt"
             p_rt.mkdir()
             (p_rt / "main.cpp").write_text('extern "C" int im_main(void) { return 0; }\n', encoding="utf-8")

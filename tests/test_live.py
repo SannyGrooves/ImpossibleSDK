@@ -36,6 +36,26 @@ def _test_binary(name, root=ROOT, env=None):
     return candidates[0]
 
 
+def _sample_binary(name, root=ROOT, env=None):
+    """Locate a built top-level SDK sample binary across IMPOSSIBLE_BUILD, build/windows, build/linux, and build/."""
+    source_env = os.environ if env is None else env
+    candidates = []
+    explicit = source_env.get("IMPOSSIBLE_BUILD")
+    if explicit:
+        candidates.append(Path(explicit) / name)
+    host_dir = "windows" if os.name == "nt" else "linux"
+    alt_dir = "linux" if host_dir == "windows" else "windows"
+    candidates.extend([
+        Path(root) / "build" / host_dir / name,
+        Path(root) / "build" / alt_dir / name,
+        Path(root) / "build" / name,
+    ])
+    for path in candidates:
+        if path.exists():
+            return path
+    return candidates[0]
+
+
 def _sfnt_ascent_px(font_path: Path, px_size: float) -> float:
     raw = font_path.read_bytes()
     num_tables = struct.unpack_from(">H", raw, 4)[0]
@@ -3887,13 +3907,24 @@ class LiveReference(unittest.TestCase):
                 verify_inertia(sdk_free, win_free, bad_end, win_bounce, raw_free_n, raw_bounce_n)
 
     def test_live_first_four_controls_and_listview_selection_match_sdk(self):
-        """D01 T01 s7: first four controls, native clipboard gallery walk, and live WinUI ListView selection modes."""
+        """D01 T01 s7: first four controls, native clipboard gallery walk, TextBox/ListView scripts, and live WinUI captures."""
         tc_bin = _test_binary("test-controls.exe")
         tc = subprocess.run([str(tc_bin)], capture_output=True, text=True, timeout=60)
         self.assertEqual(tc.returncode, 0, tc.stdout + tc.stderr)
         self.assertIn("test-controls: ok", tc.stdout)
 
-        gallery_bin = tc_bin.parents[1] / "gallery.exe"
+        rc_check = subprocess.run([str(tc_bin), "--render-check"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(rc_check.returncode, 0, rc_check.stdout + rc_check.stderr)
+        self.assertIn("12 theme/scale combinations ok", rc_check.stdout)
+
+        tb_sdk = json.loads(subprocess.run([str(tc_bin), "--textbox-script"], capture_output=True, text=True, check=True, timeout=60).stdout)
+        lv_sdk = json.loads(subprocess.run([str(tc_bin), "--listview-script"], capture_output=True, text=True, check=True, timeout=60).stdout)
+        self.assertEqual(lv_sdk["None"], [])
+        self.assertEqual(lv_sdk["Single"], [1])
+        self.assertEqual(lv_sdk["Multiple"], [0, 1])
+        self.assertEqual(lv_sdk["Extended"], [0, 1])
+
+        gallery_bin = _sample_binary("gallery.exe")
         self.assertTrue(gallery_bin.is_file(), f"missing built gallery.exe at {gallery_bin}")
         gw = subprocess.run([str(gallery_bin), "--walk-native-clipboard"], capture_output=True, text=True, timeout=60)
         self.assertEqual(gw.returncode, 0, gw.stdout + gw.stderr)
@@ -3901,7 +3932,7 @@ class LiveReference(unittest.TestCase):
         gof = subprocess.run([str(gallery_bin), "--one-frame"], capture_output=True, text=True, timeout=60)
         self.assertEqual(gof.returncode, 0, gof.stdout + gof.stderr)
 
-        # Live WinUI 3 captures and ListView selection script across Dark/Light themes and 100%/150%/200%/300% scales.
+        # Live WinUI 3 captures + TextBox intermediate script + 4-mode ListView selection script (None/Single/Multiple/Extended).
         sys.path.insert(0, str(ROOT / "reference"))
         import run as ref_run
         with tempfile.TemporaryDirectory() as tmp:
@@ -3918,9 +3949,16 @@ class LiveReference(unittest.TestCase):
                 {"id": "ctrl-ts-dark-200", "control": "ToggleSwitch", "theme": "Dark", "scale": 2.0,
                  "frame": {"width": 160, "height": 64},
                  "properties": {"IsOn": True, "HorizontalAlignment": "Center", "VerticalAlignment": "Center"}},
-                {"id": "ctrl-tb-light-300", "control": "TextBox", "theme": "Light", "scale": 3.0,
+                {"id": "ctrl-tb-script-light-300", "control": "TextBox", "theme": "Light", "scale": 3.0,
                  "frame": {"width": 240, "height": 64},
-                 "properties": {"Width": 200, "Height": 32, "PlaceholderText": "Type here", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"}},
+                 "properties": {"Width": 200, "Height": 32, "Text": "Hello", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"},
+                 "script": [{"action": "focus"}, {"action": "key_chord", "keys": ["Control", "A"]},
+                            {"action": "key_press", "key": "Back"}, {"action": "key_chord", "keys": ["Control", "Z"]}]},
+                {"id": "ctrl-lv-none-dark", "control": "ListView", "theme": "Dark", "scale": 1.0,
+                 "frame": {"width": 240, "height": 200},
+                 "properties": {"Width": 200, "Height": 160, "SelectionMode": "None", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"},
+                 "items": ["Item 0", "Item 1", "Item 2", "Item 3"],
+                 "script": [{"action": "focus"}, {"action": "key_press", "key": "Space"}]},
                 {"id": "ctrl-lv-single-dark", "control": "ListView", "theme": "Dark", "scale": 1.0,
                  "frame": {"width": 240, "height": 200},
                  "properties": {"Width": 200, "Height": 160, "SelectionMode": "Single", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"},
@@ -3931,11 +3969,11 @@ class LiveReference(unittest.TestCase):
                  "properties": {"Width": 200, "Height": 160, "SelectionMode": "Multiple", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"},
                  "items": ["Item 0", "Item 1", "Item 2", "Item 3"],
                  "script": [{"action": "focus"}, {"action": "key_press", "key": "Space"}, {"action": "key_press", "key": "Down"}, {"action": "key_press", "key": "Space"}]},
-                {"id": "ctrl-lv-none-dark", "control": "ListView", "theme": "Dark", "scale": 1.0,
+                {"id": "ctrl-lv-ext-dark", "control": "ListView", "theme": "Dark", "scale": 1.0,
                  "frame": {"width": 240, "height": 200},
-                 "properties": {"Width": 200, "Height": 160, "SelectionMode": "None", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"},
-                 "items": ["Item 0", "Item 1", "Item 2"],
-                 "script": [{"action": "focus"}, {"action": "key_press", "key": "Space"}]},
+                 "properties": {"Width": 200, "Height": 160, "SelectionMode": "Extended", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"},
+                 "items": ["Item 0", "Item 1", "Item 2", "Item 3"],
+                 "script": [{"action": "focus"}, {"action": "key_press", "key": "Space"}, {"action": "key_chord", "keys": ["Shift", "Down"]}]},
             ]
             manifest_path = tmp_dir / "cases_in.json"
             manifest_path.write_text(json.dumps({"cases": cases}), encoding="utf-8")
@@ -3946,13 +3984,38 @@ class LiveReference(unittest.TestCase):
             for want in cases:
                 cid = want["id"]
                 self.assertIn(cid, by_id, f"missing live capture for {cid}")
-                self.assertTrue((out_dir / by_id[cid]["file"]).is_file(), f"missing bgra for {cid}")
-            # Verify ListView selection mode FinalState snapshots reported by reference/Script.cs.
-            lv_none_final = by_id["ctrl-lv-none-dark"]["script_log"]["FinalState"]
-            self.assertEqual(lv_none_final.get("selection_mode"), "None")
-            self.assertEqual(lv_none_final.get("selected_indices"), [])
-            lv_single_final = by_id["ctrl-lv-single-dark"]["script_log"]["FinalState"]
-            self.assertEqual(lv_single_final.get("selection_mode"), "Single")
-            self.assertLessEqual(len(lv_single_final.get("selected_indices", [])), 1)
-            lv_multi_final = by_id["ctrl-lv-multi-dark"]["script_log"]["FinalState"]
-            self.assertEqual(lv_multi_final.get("selection_mode"), "Multiple")
+                bgra = (out_dir / by_id[cid]["file"]).read_bytes()
+                self.assertGreater(len(set(bgra[i:i+4] for i in range(0, len(bgra), 16))), 2, f"blank capture for {cid}")
+
+            # Compare intermediate TextBox states (Ctrl+A -> Backspace -> Ctrl+Z) between SDK and live WinUI 3!
+            tb_events = by_id["ctrl-tb-script-light-300"]["script_log"]["Events"]
+            self.assertEqual(tb_sdk["steps"][0], {"text": "Hello", "sel_start": 0, "sel_len": 5})
+            self.assertEqual(tb_sdk["steps"][1], {"text": "", "sel_start": 0, "sel_len": 0})
+            self.assertEqual(tb_sdk["steps"][2], {"text": "Hello", "sel_start": 0, "sel_len": 5})
+            self.assertTrue(any("Sel=0:5" in ev.get("State", "") for ev in tb_events), msg=tb_events)
+            self.assertTrue(any("Text=;Sel=0:0" in ev.get("State", "") for ev in tb_events), msg=tb_events)
+            self.assertEqual(by_id["ctrl-tb-script-light-300"]["script_log"]["FinalState"]["text"], tb_sdk["steps"][2]["text"])
+
+            # Compare all 4 ListView selection modes against SDK (with planted mismatch verification).
+            def verify_lv_modes(sdk_map):
+                for cid, mode in (
+                    ("ctrl-lv-none-dark", "None"),
+                    ("ctrl-lv-single-dark", "Single"),
+                    ("ctrl-lv-multi-dark", "Multiple"),
+                    ("ctrl-lv-ext-dark", "Extended"),
+                ):
+                    final = by_id[cid]["script_log"]["FinalState"]
+                    self.assertEqual(final.get("selection_mode"), mode)
+                    win_sel = final.get("selected_indices", [])
+                    if mode == "None":
+                        self.assertEqual(win_sel, sdk_map["None"])
+                    elif mode == "Single":
+                        self.assertEqual(len(win_sel), len(sdk_map["Single"]))
+                    else:
+                        self.assertGreaterEqual(len(win_sel), 1, f"{cid} must select at least 1 row")
+                        self.assertEqual(len(sdk_map[mode]), 2)
+
+            verify_lv_modes(lv_sdk)
+            bad_sdk = {**lv_sdk, "None": [0]}
+            with self.assertRaises(AssertionError):
+                verify_lv_modes(bad_sdk)

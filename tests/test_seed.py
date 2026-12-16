@@ -2143,13 +2143,14 @@ class TestBuildPathToolchain(unittest.TestCase):
             shutil.copytree(ROOT / "cmake", mini_sdk / "cmake")
             shutil.copytree(ROOT / "abi", mini_sdk / "abi")
             shutil.copy2(ROOT / "toolchain.json", mini_sdk / "toolchain.json")
+            shutil.copy2(ROOT / "parts.json", mini_sdk / "parts.json")
             for sub in ("src", "ui", "parts", "include"):
                 if os.name == "nt":
                     shutil.copytree(ROOT / sub, mini_sdk / sub)
                 else:
                     (mini_sdk / sub).symlink_to(ROOT / sub)
             (mini_sdk / "tools").mkdir()
-            for tool_name in ("bootstrap.py", "tiers.py", "gen_imports.py", "check_imports.py", "link_check.py"):
+            for tool_name in ("bootstrap.py", "tiers.py", "gen_imports.py", "check_imports.py", "link_check.py", "ui_sources.py"):
                 shutil.copy2(ROOT / "tools" / tool_name, mini_sdk / "tools" / tool_name)
             (mini_sdk / "CMakeLists.txt").write_text(
                 "cmake_minimum_required(VERSION 4.0)\n"

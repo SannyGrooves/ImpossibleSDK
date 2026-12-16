@@ -234,6 +234,7 @@ class LivePass(unittest.TestCase):
         for name in ("control-shots.exe", "test-controls.exe", "test-panels.exe", "test-resources.exe", "test-text.exe",
                      "test-input-focus.exe", "test-window-input.exe"):
             self.assertIn(name, wanted)
+        self.assertIn("gallery.exe", live.live_sample_binaries(root))
         with tempfile.TemporaryDirectory() as td:
             (Path(td) / "tests").mkdir()
             (Path(td) / "tests" / "test_live.py").write_text(
