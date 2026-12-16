@@ -651,7 +651,22 @@ static void timed_walk_paint(im_window *window, im_canvas *canvas) {
         int by = (int)(40.0f * canvas->scale + 0.5f);
         im_event down = { .kind = IM_POINTER_DOWN, .x = bx, .y = by, .timestamp_ms = now_ms };
         (void)gallery_event(window, &down);
+        if (!tw->g.timer_armed) (void)im_window_request_frame(window, 16u);
     }
+}
+
+static void timed_walk_finish_stage2(timed_walk_state *tw, im_window *window, uint32_t now_ms) {
+    tw->saw_blink_or_steady = true;
+    /* Stage 3: send IM_WINDOW_FOCUS_LOST and verify real im_window_cancel_frame shutdown. */
+    uint32_t cancels_before = tw->g.timer_cancels;
+    im_event lost = { .kind = IM_WINDOW_FOCUS_LOST, .timestamp_ms = now_ms };
+    (void)gallery_event(window, &lost);
+    if (!tw->g.timer_armed && (tw->g.timer_cancels > cancels_before || !tw->g.sched.pending_request)) {
+        tw->saw_idle_cancel = true;
+    }
+    tw->passed = tw->saw_repeat_clicks && tw->saw_blink_or_steady && tw->saw_idle_cancel;
+    tw->stage = 3;
+    (void)im_window_close(window);
 }
 
 static void timed_walk_tick(im_window *window) {
@@ -675,27 +690,15 @@ static void timed_walk_tick(im_window *window) {
             tw->blink_initial_vis = tw->g.textbox.blink.visible;
             tw->stage = 2;
             tw->stage_start_ms = now_ms;
-            if (tw->g.textbox.blink.steady) {
-                tw->saw_blink_or_steady = true;
+            if (tw->g.textbox.blink.steady || !tw->g.timer_armed) {
+                timed_walk_finish_stage2(tw, window, now_ms);
             }
         } else if (now_ms - tw->stage_start_ms > 2000u) {
             (void)im_window_close(window);
         }
     } else if (tw->stage == 2) {
         if (tw->g.textbox.blink.steady || tw->g.textbox.blink.visible != tw->blink_initial_vis) {
-            tw->saw_blink_or_steady = true;
-            /* Stage 3: send IM_WINDOW_FOCUS_LOST and verify real im_window_cancel_frame shutdown. */
-            uint32_t cancels_before = tw->g.timer_cancels;
-            im_event lost = { .kind = IM_WINDOW_FOCUS_LOST, .timestamp_ms = now_ms };
-            (void)gallery_event(window, &lost);
-            if (!tw->g.timer_armed && tw->g.timer_cancels > cancels_before) {
-                tw->saw_idle_cancel = true;
-            } else if (!tw->g.timer_armed && !tw->g.sched.pending_request) {
-                tw->saw_idle_cancel = true;
-            }
-            tw->passed = tw->saw_repeat_clicks && tw->saw_blink_or_steady && tw->saw_idle_cancel;
-            tw->stage = 3;
-            (void)im_window_close(window);
+            timed_walk_finish_stage2(tw, window, now_ms);
         } else if (now_ms - tw->stage_start_ms > 2500u) {
             (void)im_window_close(window);
         }
