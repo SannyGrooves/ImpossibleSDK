@@ -1514,6 +1514,7 @@ static int run_render_bgra(void) {
                 ce.kind = IM_INPUT_POINTER_UP;
                 (void)im_listview_handle_event(&lv, &ce, lvp, IM_ONE, NULL, 4u, &rtmp);
             } else {
+                (void)im_listview_select_single(&lv, 0u);
                 im_listview_set_enabled(&lv, false);
             }
             im_listview_draw(&lv, &surf, (im_rect){ FX(20), FX(20), FX(220), FX(180) }, 0u);

@@ -4059,7 +4059,7 @@ class LiveReference(unittest.TestCase):
                  "script": [{"action": "pointer_click", "x": 100, "y": 20}, {"action": "pointer_click", "x": 100, "y": 60}]},
                 {"id": "ctrl-lv-disabled-dark", "control": "ListView", "theme": "Dark", "scale": 1.0,
                  "frame": {"width": 240, "height": 200},
-                 "properties": {"Width": 200, "Height": 160, "IsEnabled": False, "HorizontalAlignment": "Center", "VerticalAlignment": "Center"},
+                 "properties": {"Width": 200, "Height": 160, "IsEnabled": False, "SelectedIndex": 0, "HorizontalAlignment": "Center", "VerticalAlignment": "Center"},
                  "items": ["Item 0", "Item 1", "Item 2", "Item 3"]},
                 {"id": "ctrl-lv-ext-dark", "control": "ListView", "theme": "Dark", "scale": 1.0,
                  "frame": {"width": 240, "height": 200},

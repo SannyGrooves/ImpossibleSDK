@@ -668,7 +668,7 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
         }
         bool is_ph = !avail || item.is_placeholder;
         bool row_en = list_en && !item.disabled;
-        bool sel = !is_ph && row_en && (lv_in_range(lv, idx) ^ lv_sparse_find(lv, idx, NULL));
+        bool sel = !is_ph && (lv_in_range(lv, idx) ^ lv_sparse_find(lv, idx, NULL));
         bool hov = row_en && (idx == lv->hovered_index);
         bool prs = row_en && (idx == lv->pressed_index);
 
@@ -693,8 +693,13 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
         if (item_r.right <= item_r.left || item_r.bottom <= item_r.top) continue;
 
         uint32_t bg = im_states_sample_color(&item_sm, "BorderBackground", "Fill", now_ms, 0u);
-        if ((bg >> 24) > 0u) {
-            im_fill_argb(surface, item_r, item_radii, bg);
+        im_fixed bg_op = im_states_sample_fixed(&item_sm, "BorderBackground", "Opacity", now_ms, (sel || hov || prs) ? IM_ONE : 0);
+        if (bg_op < 0) bg_op = 0;
+        if (bg_op > IM_ONE) bg_op = IM_ONE;
+        uint32_t bg_a = ((bg >> 24) * (uint32_t)bg_op + (uint32_t)(IM_ONE / 2)) >> 16;
+        if (bg_a > 0u) {
+            uint32_t eff_bg = (bg_a << 24) | (bg & 0x00FFFFFFu);
+            im_fill_argb(surface, item_r, item_radii, eff_bg);
         }
 
         /* Left accent selection indicator pill (3x16 DIPs) matching WinUI ListViewItemPresenter. */
