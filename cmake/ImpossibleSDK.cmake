@@ -311,7 +311,23 @@ if(NOT TARGET ImpossibleCxx)
 endif()
 
 if(NOT TARGET ImpossibleUI)
-    file(GLOB _ui CONFIGURE_DEPENDS "${IMPOSSIBLE_SDK_DIR}/ui/*.c")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${IMPOSSIBLE_SDK_DIR}/ui/sources.json"
+        "${IMPOSSIBLE_SDK_DIR}/parts.json"
+        "${IMPOSSIBLE_SDK_DIR}/tools/ui_sources.py")
+    file(GLOB_RECURSE _ui_watch CONFIGURE_DEPENDS "${IMPOSSIBLE_SDK_DIR}/ui/*.c")
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" -B "${IMPOSSIBLE_SDK_DIR}/tools/ui_sources.py"
+            --ui-dir "${IMPOSSIBLE_SDK_DIR}/ui"
+            --parts "${IMPOSSIBLE_SDK_DIR}/parts.json"
+            --group portable --cmake
+        RESULT_VARIABLE _ui_rc
+        OUTPUT_VARIABLE _ui
+        ERROR_VARIABLE _ui_err
+    )
+    if(NOT _ui_rc EQUAL 0)
+        message(FATAL_ERROR "ImpossibleUI: ui/sources.json validation failed: ${_ui_err}")
+    endif()
     add_library(ImpossibleUI STATIC EXCLUDE_FROM_ALL ${_ui})
     target_include_directories(ImpossibleUI PUBLIC "${IMPOSSIBLE_SDK_DIR}/include" "${IMPOSSIBLE_SDK_DIR}/ui")
     target_link_libraries(ImpossibleUI PUBLIC ImpossibleParts)
@@ -327,7 +343,19 @@ if(NOT TARGET ImpossibleUI)
 endif()
 
 if(NOT TARGET ImpossibleUISimd)
-    add_library(ImpossibleUISimd STATIC EXCLUDE_FROM_ALL "${IMPOSSIBLE_SDK_DIR}/ui/simd/draw_sse2.c")
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" -B "${IMPOSSIBLE_SDK_DIR}/tools/ui_sources.py"
+            --ui-dir "${IMPOSSIBLE_SDK_DIR}/ui"
+            --parts "${IMPOSSIBLE_SDK_DIR}/parts.json"
+            --group optional --cmake
+        RESULT_VARIABLE _ui_opt_rc
+        OUTPUT_VARIABLE _ui_opt
+        ERROR_VARIABLE _ui_opt_err
+    )
+    if(NOT _ui_opt_rc EQUAL 0)
+        message(FATAL_ERROR "ImpossibleUISimd: ui/sources.json optional validation failed: ${_ui_opt_err}")
+    endif()
+    add_library(ImpossibleUISimd STATIC EXCLUDE_FROM_ALL ${_ui_opt})
     target_include_directories(ImpossibleUISimd PUBLIC "${IMPOSSIBLE_SDK_DIR}/include" "${IMPOSSIBLE_SDK_DIR}/ui")
     target_link_libraries(ImpossibleUISimd PUBLIC ImpossibleUI)
     _impossible_compile(ImpossibleUISimd)

@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = Path(os.environ.get("IMPOSSIBLE_BUILD", ROOT / "build" / ("windows" if os.name == "nt" else "linux")))
 sys.path.insert(0, str(ROOT / "tools"))
 import bootstrap
+import ui_sources
 
 sys.path.insert(0, str(ROOT / "tests"))
 from frames import compare_frames_with_layout_mask, dump_visual_case, extract_mask_rects, validate_script_log, visual_dump_index_path
@@ -28,8 +29,10 @@ WINUI = Path(os.environ.get("IMPOSSIBLE_WINUI", Path.home() / ".cache/impossible
 @unittest.skipUnless((LLVM / f"clang{EXE}").is_file(), "the pinned compiler is not installed here: the build in WSL runs this")
 class Portable(unittest.TestCase):
     @staticmethod
-    def _portable_unresolved_symbols(ui_dir: Path) -> set[str]:
+    def _portable_unresolved_symbols(ui_dir: Path, check_parts: Path | None = None) -> set[str]:
         allowed = {"memcpy", "memmove", "memset", "memcmp"}
+        manifest = ui_sources.load_ui_sources(ui_dir, check_parts)
+        ui_portable_sources = [ui_dir / rel for rel in manifest["portable"]]
         parts_manifest = json.loads((ROOT / "parts.json").read_text(encoding="utf-8"))
         parts_by_name = {p["name"]: p for p in parts_manifest["parts"]}
         dep_dirs = []
@@ -48,7 +51,7 @@ class Portable(unittest.TestCase):
         inc_flags = [f"-I{ui_dir}", *(f"-I{d}" for d in dep_dirs)]
         with tempfile.TemporaryDirectory() as temp:
             objects = []
-            for idx, source in enumerate([*sorted(ui_dir.glob("*.c")), *dep_sources]):
+            for idx, source in enumerate([*ui_portable_sources, *dep_sources]):
                 objects.append(Path(temp, f"{idx}_{source.stem}.o"))
                 subprocess.run([str(LLVM / f"clang{EXE}"), "--target=x86_64-elf", "-std=gnu23", "-ffreestanding", "-O2",
                                 "-Wall", "-Wextra", "-Werror", "-mno-red-zone", "-mno-mmx", "-mno-sse", "-mno-sse2", "-mno-80387",
@@ -64,22 +67,161 @@ class Portable(unittest.TestCase):
             return wanted - defined - allowed
 
     def test_it_builds_as_the_os_builds_and_calls_nothing(self):
-        self.assertEqual(self._portable_unresolved_symbols(ROOT / "ui"), set())
+        self.assertEqual(self._portable_unresolved_symbols(ROOT / "ui", ROOT / "parts.json"), set())
 
-    def test_planted_system_call_in_ui_is_refused(self):
+    def test_ui_sources_manifest_enforces_rules_and_rejects_hostile_inputs(self):
+        manifest = ui_sources.load_ui_sources(ROOT / "ui", ROOT / "parts.json")
+        self.assertIn("simd/draw_sse2.c", manifest["optional"])
+        self.assertNotIn("simd/draw_sse2.c", manifest["portable"])
+
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            ui_copy = base / "ui"
+            shutil.copytree(ROOT / "ui", ui_copy)
+            # 1. Unnamed .c file is refused.
+            (ui_copy / "unnamed.c").write_text("int im_unnamed(void) { return 0; }\n", encoding="utf-8")
+            with self.assertRaises(ui_sources.UiSourcesError):
+                ui_sources.load_ui_sources(ui_copy)
+            (ui_copy / "unnamed.c").unlink()
+
+            # 2. Optional file stays out of portable build (even if it uses SSE2 / external call).
+            (ui_copy / "simd" / "draw_sse2.c").write_text(
+                "extern void OptionalOnlyCall(void);\nvoid im_opt_only(void) { OptionalOnlyCall(); }\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(self._portable_unresolved_symbols(ui_copy), set())
+
+            # 3. Missing, malformed, truncated, invalid classification, invalid entry type, duplicate, traversal, absolute.
+            orig = (ui_copy / "sources.json").read_text(encoding="utf-8")
+            for bad_content in (
+                "{",
+                '["not-an-object"]',
+                '{"portable": [], "optional": [], "extra": []}',
+                '{"portable": "not-a-list", "optional": []}',
+                '{"portable": [123], "optional": []}',
+                '{"portable": ["../escape.c"], "optional": []}',
+                '{"portable": ["/etc/passwd.c"], "optional": []}',
+                '{"portable": ["accent.c", "accent.c"], "optional": ["simd/draw_sse2.c"]}',
+                '{"portable": ["missing_file.c"], "optional": ["simd/draw_sse2.c"]}',
+            ):
+                (ui_copy / "sources.json").write_text(bad_content, encoding="utf-8")
+                with self.assertRaises(ui_sources.UiSourcesError):
+                    ui_sources.load_ui_sources(ui_copy)
+            (ui_copy / "sources.json").unlink()
+            with self.assertRaises(ui_sources.UiSourcesError):
+                ui_sources.load_ui_sources(ui_copy)
+            (ui_copy / "sources.json").write_text(orig, encoding="utf-8")
+
+            # 4. Escaping symlink and non-regular FIFO (POSIX) are refused without blocking.
+            if os.name != "nt":
+                outside = base / "outside.c"
+                outside.write_text("int x = 0;\n", encoding="utf-8")
+                esc = ui_copy / "escape.c"
+                os.symlink(outside, esc)
+                m = json.loads(orig)
+                m["portable"].append("escape.c")
+                (ui_copy / "sources.json").write_text(json.dumps(m), encoding="utf-8")
+                with self.assertRaises(ui_sources.UiSourcesError):
+                    ui_sources.load_ui_sources(ui_copy)
+                esc.unlink()
+                (ui_copy / "sources.json").write_text(orig, encoding="utf-8")
+
+                fifo_manifest = base / "ui_fifo"
+                shutil.copytree(ROOT / "ui", fifo_manifest)
+                (fifo_manifest / "sources.json").unlink()
+                os.mkfifo(fifo_manifest / "sources.json")
+                with self.assertRaises(ui_sources.UiSourcesError):
+                    ui_sources.load_ui_sources(fifo_manifest)
+
+    def test_planted_system_call_in_ui_controls_and_dialogs_is_refused(self):
         with tempfile.TemporaryDirectory() as temp:
             ui_copy = Path(temp) / "ui"
             shutil.copytree(ROOT / "ui", ui_copy)
             # Clean copy compiles and has zero unresolved external symbols.
             self.assertEqual(self._portable_unresolved_symbols(ui_copy), set())
-            # Plant a Windows/OS system call into ui/ and verify it compiles cleanly but fails symbol refusal.
-            (ui_copy / "host.c").write_text(
-                (ui_copy / "host.c").read_text(encoding="utf-8")
-                + "\nextern void ExitProcess(unsigned code);\nvoid im_planted_os_call(void) { ExitProcess(0u); }\n",
+            # Plant a Windows call into ui/controls/ and verify portable symbol inspection refuses it.
+            (ui_copy / "controls").mkdir(exist_ok=True)
+            (ui_copy / "controls" / "planted_ctrl.c").write_text(
+                "extern void ExitProcess(unsigned code);\nvoid im_planted_ctrl_call(void) { ExitProcess(0u); }\n",
                 encoding="utf-8",
             )
-            unresolved = self._portable_unresolved_symbols(ui_copy)
-            self.assertIn("ExitProcess", unresolved)
+            m = json.loads((ui_copy / "sources.json").read_text(encoding="utf-8"))
+            m["portable"].append("controls/planted_ctrl.c")
+            (ui_copy / "sources.json").write_text(json.dumps(m), encoding="utf-8")
+            self.assertIn("ExitProcess", self._portable_unresolved_symbols(ui_copy))
+            (ui_copy / "controls" / "planted_ctrl.c").unlink()
+
+            # Plant a Windows call into ui/dialogs/ and verify portable symbol inspection refuses it.
+            (ui_copy / "dialogs").mkdir(exist_ok=True)
+            (ui_copy / "dialogs" / "planted_dlg.c").write_text(
+                "extern void ExitProcess(unsigned code);\nvoid im_planted_dlg_call(void) { ExitProcess(0u); }\n",
+                encoding="utf-8",
+            )
+            m = json.loads((ui_copy / "sources.json").read_text(encoding="utf-8"))
+            m["portable"].remove("controls/planted_ctrl.c")
+            m["portable"].append("dialogs/planted_dlg.c")
+            (ui_copy / "sources.json").write_text(json.dumps(m), encoding="utf-8")
+            self.assertIn("ExitProcess", self._portable_unresolved_symbols(ui_copy))
+
+    def test_cmake_enforces_ui_sources_and_incremental_reconfigure(self):
+        part = {p["name"]: p for p in bootstrap.components()}
+        src_part = {p["name"]: p for p in bootstrap.sources()}
+        cmake_exe = str(bootstrap.home(part["cmake"]) / part["cmake"]["probe"])
+        ninja_exe = str(bootstrap.home(part["ninja"]) / part["ninja"]["probe"])
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            sdk_copy = base / "sdk"
+            sdk_copy.mkdir()
+            for name in ("abi", "cmake", "include", "parts", "src", "tools", "toolchain.json"):
+                src = ROOT / name
+                dst = sdk_copy / name
+                if src.is_dir():
+                    shutil.copytree(src, dst)
+                else:
+                    shutil.copy2(src, dst)
+            shutil.copy2(ROOT / "parts.json", sdk_copy / "parts.json")
+            shutil.copytree(ROOT / "ui", sdk_copy / "ui")
+
+            app_dir = base / "app"
+            app_dir.mkdir()
+            (app_dir / "main.c").write_text(
+                "#include <impossible/base.h>\nint im_main(void) { return 0; }\n",
+                encoding="utf-8",
+            )
+            (app_dir / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 4.0)\n"
+                "project(MiniCheck LANGUAGES C)\n"
+                f'include("{sdk_copy.as_posix()}/cmake/ImpossibleSDK.cmake")\n'
+                "impossible_add_program(mini CONSOLE TIER 0 SOURCES main.c)\n",
+                encoding="utf-8",
+            )
+            out_dir = base / "out"
+            cfg_cmd = [
+                cmake_exe, "-S", str(app_dir), "-B", str(out_dir), "-G", "Ninja",
+                f"-DCMAKE_MAKE_PROGRAM={ninja_exe}",
+                f"-DCMAKE_TOOLCHAIN_FILE={sdk_copy / 'cmake/toolchain.cmake'}",
+                f"-DIMPOSSIBLE_LLVM={bootstrap.home(part['llvm-mingw'])}",
+                f"-DIMPOSSIBLE_LLVM_RUNTIMES={bootstrap.home(src_part['llvm-runtimes'])}",
+                f"-DPython3_EXECUTABLE={sys.executable}",
+                "-DCMAKE_BUILD_TYPE=Release",
+            ]
+            res_ok = subprocess.run(cfg_cmd, capture_output=True, text=True, timeout=120)
+            self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+
+            # Incremental rebuild detects an unnamed .c file added under ui/ via CONFIGURE_DEPENDS and fails.
+            (sdk_copy / "ui" / "stray_incremental.c").write_text("int im_stray(void) { return 0; }\n", encoding="utf-8")
+            res_stray = subprocess.run([ninja_exe, "-C", str(out_dir), "build.ninja"], capture_output=True, text=True, timeout=120)
+            self.assertNotEqual(res_stray.returncode, 0, "CMake incremental reconfigure must refuse unnamed ui/*.c")
+            self.assertIn("stray_incremental.c", res_stray.stdout + res_stray.stderr)
+            (sdk_copy / "ui" / "stray_incremental.c").unlink()
+
+            # Re-check clean reconfigure succeeds, then corrupt ui/sources.json and verify incremental reconfigure refuses it.
+            res_clean = subprocess.run([ninja_exe, "-C", str(out_dir), "build.ninja"], capture_output=True, text=True, timeout=120)
+            self.assertEqual(res_clean.returncode, 0, res_clean.stderr)
+            (sdk_copy / "ui" / "sources.json").write_text("{", encoding="utf-8")
+            res_bad = subprocess.run([ninja_exe, "-C", str(out_dir), "build.ninja"], capture_output=True, text=True, timeout=120)
+            self.assertNotEqual(res_bad.returncode, 0, "CMake incremental reconfigure must refuse malformed ui/sources.json")
+            self.assertIn("malformed JSON", res_bad.stdout + res_bad.stderr)
 
     def test_win_host_header_compiles_with_sdk_include_only(self):
         with tempfile.TemporaryDirectory() as temp:
