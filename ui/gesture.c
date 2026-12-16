@@ -711,7 +711,7 @@ static void inertia_advance_ms(im_scroll_inertia *in, uint32_t steps_ms) {
     /* When starting at a boundary heading outward, WinUI 3 InteractionTracker advances across its
        first compositor frame before engaging the boundary spring on subsequent frames. */
     if (!in->bounced && steps_ms > 0u && ((pos == hi && vel > 0) || (pos == lo && vel < 0))) {
-        uint32_t cross_ms = (steps_ms <= 50u) ? steps_ms : 16u;
+        uint32_t cross_ms = (steps_ms < 30u) ? steps_ms : 30u;
         int64_t delta = vel * (int64_t)cross_ms;
         pos += (delta >= 0) ? ((delta + 500) / 1000) : ((delta - 500) / 1000);
         in->bounced = true;

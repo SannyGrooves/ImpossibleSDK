@@ -1050,6 +1050,23 @@ int im_main(void) {
     }
     if (!bin.bounced || peak <= 2005 * IM_ONE || bin.active || bin.pos != 2000 * IM_ONE) return 37;
 
+    /* Boundary-crossing continuity: non-mutating eval_at and delayed first-frame step have no jump across 30/50/51 ms. */
+    im_scroll_inertia cin;
+    im_scroll_inertia_start(&cin, 2000 * IM_ONE, (im_fixed)(666.67 * (double)IM_ONE), 0, 2000 * IM_ONE, 0u);
+    im_fixed prev_e = 2000 * IM_ONE;
+    for (uint32_t t = 1u; t <= 80u; t++) {
+        im_fixed cur_e = im_scroll_inertia_eval_at(&cin, t);
+        im_fixed diff = (cur_e >= prev_e) ? (cur_e - prev_e) : (prev_e - cur_e);
+        if (diff > IM_ONE) return 71;
+        prev_e = cur_e;
+    }
+    if (im_scroll_inertia_eval_at(&cin, 51u) <= im_scroll_inertia_eval_at(&cin, 50u)) return 72;
+    im_scroll_inertia d50 = cin, d51 = cin;
+    im_fixed p50 = 0, p51 = 0;
+    (void)im_scroll_inertia_step(&d50, 50u, &p50);
+    (void)im_scroll_inertia_step(&d51, 51u, &p51);
+    if (p51 <= p50 || (p51 - p50) > IM_ONE) return 73;
+
     /* Interruption by fresh touch, mouse press, and precision wheel routed through im_input_route. */
     im_scroll_inertia iin;
     im_scroll_inertia_start(&iin, 0, 1200 * IM_ONE, 0, 2000 * IM_ONE, 12000u);
