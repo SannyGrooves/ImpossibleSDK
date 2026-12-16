@@ -298,6 +298,7 @@ Work off the window thread, with results posted back and a clean stop.
 **Phase:** 3
 **Needs:** windows-host
 **Surface:** no
+**Requested-by:** `impossible/isotone` (`1796044187853684-d1e898`, UI message post to the window's thread; threads and locks shipped in `D07 T01 §17` `bc7940b`)
 
 **Build order:**
 
