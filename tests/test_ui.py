@@ -8145,35 +8145,47 @@ class PointerAndGestureTests(unittest.TestCase):
             self.assertIn("WIN_SEQ DOWN:0 DOWN:1 MOVE:0 MOVE:1 UP:0 UP:1", tf.stdout, tf.stdout)
             self.assertIn("POPUP_SEQ DOWN:0 DOWN:1 MOVE:0 MOVE:1 UP:0 UP:1", tf.stdout, tf.stdout)
             self.assertIn("POPUP_CANCEL_SEQ DOWN:0 DOWN:1 CANCEL:0 MOVE:1 UP:1", tf.stdout, tf.stdout)
-            # Regression: underdamped boundary spring (k=170, c=19, zeta ~ 0.73) must match real WinUI 3
-            # InteractionTracker capture from the independently established boundary (start=2000.0, t=0).
-            bvel = 607.6
-            dts = [15, 78, 141, 189, 252, 315, 379, 426, 489, 553]
-            wvals = [2009.423, 2022.253, 2016.43, 2010.181, 2004.861, 2001.678, 2000.542, 2000.156, 1999.997, 2000.0]
-            pr = subprocess.run(
-                [
-                    str(exe), "--probe-inertia",
-                    str(2000 * 65536),
-                    str(int(round(bvel * 65536.0))),
-                    "0",
-                    str(2000 * 65536),
-                    *[str(t) for t in dts],
-                ],
-                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
+            # Regression: boundary-crossing step + slightly underdamped spring (k=230, c=30, zeta ~ 0.989)
+            # must match BOTH real WinUI 3 InteractionTracker CI captures (15ms crossing at v=607.6 and
+            # 30ms delayed crossing at v=666.67) from independently established initial conditions
+            # (start_pos=2000.0, t=0) within 2.0 DIPs at every instant.
+            winui_bounce_captures = (
+                (
+                    607.6,
+                    [15, 78, 141, 189, 252, 315, 379, 426, 489, 553],
+                    [2009.423, 2022.253, 2016.43, 2010.181, 2004.861, 2001.678, 2000.542, 2000.156, 1999.997, 2000.0],
+                ),
+                (
+                    666.67,
+                    [30, 77, 127, 188, 251, 299, 392, 441, 502, 565],
+                    [2019.943, 2031.42, 2026.99, 2016.16, 2006.95, 2003.9, 2000.63, 2000.17, 1999.98, 2000.0],
+                ),
             )
-            self.assertEqual(pr.returncode, 0, pr.stdout + pr.stderr)
-            svals = None
-            for ln in pr.stdout.splitlines():
-                if ln.startswith("FREE "):
-                    svals = [int(x) / 65536.0 for x in ln.split()[1:]]
-                    break
-            self.assertIsNotNone(svals, pr.stdout)
-            self.assertEqual(len(svals), 10)
-            for idx, (sv, wv) in enumerate(zip(svals, wvals)):
-                self.assertLessEqual(
-                    abs(sv - wv), 2.0,
-                    f"bounce capture v={bvel} idx={idx} t={dts[idx]}ms sdk={sv:.3f} win={wv:.3f}",
+            for bvel, dts, wvals in winui_bounce_captures:
+                pr = subprocess.run(
+                    [
+                        str(exe), "--probe-inertia",
+                        str(2000 * 65536),
+                        str(int(round(bvel * 65536.0))),
+                        "0",
+                        str(2000 * 65536),
+                        *[str(t) for t in dts],
+                    ],
+                    capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
                 )
+                self.assertEqual(pr.returncode, 0, pr.stdout + pr.stderr)
+                svals = None
+                for ln in pr.stdout.splitlines():
+                    if ln.startswith("FREE "):
+                        svals = [int(x) / 65536.0 for x in ln.split()[1:]]
+                        break
+                self.assertIsNotNone(svals, pr.stdout)
+                self.assertEqual(len(svals), 10)
+                for idx, (sv, wv) in enumerate(zip(svals, wvals)):
+                    self.assertLessEqual(
+                        abs(sv - wv), 2.0,
+                        f"bounce capture v={bvel} idx={idx} t={dts[idx]}ms sdk={sv:.3f} win={wv:.3f}",
+                    )
 
     def test_portable_gesture_and_inertia_without_windows(self):
         """Portable src/pointer.c service fake and ui/gesture.c compile and pass acquisition, gestures, cancel, and inertia without Windows."""

@@ -673,8 +673,9 @@ void im_gesture_attach_router(im_gesture_recognizer *rec, im_input_router *route
 /* Scroll inertia & over-scroll bounce in pure 64-bit integer fixed-point (zero floating point).
    Free-scroll deceleration matches WinUI 3 InertiaTranslationBehavior.DesiredDeceleration
    (0.002 DIP/ms^2 = 2000 DIP/s^2 = 2 DIP/s per ms).
-   Over-scroll bounce applies an underdamped spring calibrated to WinUI 3 InteractionTracker
-   (k = 170 / s^2, c = 19 / s, zeta ~ 0.73) with clean settle on return crossing back to [min_offset, max_offset]. */
+   Over-scroll bounce applies a slightly underdamped spring calibrated to WinUI 3 InteractionTracker
+   (k = 230 / s^2, c = 30 / s, zeta ~ 0.989) after the initial boundary-crossing frame step, with clean
+   settle on return crossing back to [min_offset, max_offset]. */
 void im_scroll_inertia_start(im_scroll_inertia *in, im_fixed start_pos, im_fixed velocity_px_per_sec,
                              im_fixed min_offset, im_fixed max_offset, uint32_t start_ms) {
     if (!in) return;
@@ -706,7 +707,18 @@ static void inertia_advance_ms(im_scroll_inertia *in, uint32_t steps_ms) {
     const int64_t stop_eps = IM_ONE / 16;  /* 1/16 DIP boundary settle threshold */
     const int64_t decel_per_ms = 2 * IM_ONE; /* 2000 DIP/s^2 = 2 DIP/s per ms */
 
-    for (uint32_t ms = 0u; ms < steps_ms; ms++) {
+    uint32_t ms = 0u;
+    /* When starting at a boundary heading outward, WinUI 3 InteractionTracker advances across its
+       first compositor frame before engaging the boundary spring on subsequent frames. */
+    if (!in->bounced && steps_ms > 0u && ((pos == hi && vel > 0) || (pos == lo && vel < 0))) {
+        uint32_t cross_ms = (steps_ms <= 50u) ? steps_ms : 16u;
+        int64_t delta = vel * (int64_t)cross_ms;
+        pos += (delta >= 0) ? ((delta + 500) / 1000) : ((delta - 500) / 1000);
+        in->bounced = true;
+        ms = cross_ms;
+    }
+
+    for (; ms < steps_ms; ms++) {
         if (pos < lo || pos > hi) {
             bool was_high = (pos > hi);
             /* Integrate position over 1 ms: pos += vel / 1000. */
@@ -722,9 +734,9 @@ static void inertia_advance_ms(im_scroll_inertia *in, uint32_t steps_ms) {
             }
             int64_t disp = pos - bound; /* signed excursion outside bound */
             /* Bounce spring calibrated to WinUI 3 InteractionTracker over-scroll:
-               k = 170 / s^2, c = 19 / s (zeta ~ 0.73, underdamped).
-               Per 1 ms: dv = (-170 * disp - 19 * vel) / 1000. */
-            int64_t accel = (-170 * disp - 19 * vel) / 1000;
+               k = 230 / s^2, c = 30 / s (zeta ~ 0.989, slightly underdamped).
+               Per 1 ms: dv = (-230 * disp - 30 * vel) / 1000. */
+            int64_t accel = (-230 * disp - 30 * vel) / 1000;
             vel += accel;
             if (iabs64(disp) <= stop_eps && iabs64(vel) <= stop_vel) {
                 pos = bound;

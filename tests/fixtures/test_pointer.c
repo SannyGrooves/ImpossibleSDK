@@ -263,8 +263,10 @@ static int run_probe_inertia(void) {
     im_scroll_inertia_start(&free_in, start_pos, vel, min_off, max_off, 0u);
     put_s("FREE");
     for (int i = 0; i < 10; i++) {
+        im_fixed stepped = free_in.pos;
+        (void)im_scroll_inertia_step(&free_in, times[i], &stepped);
         put_s(" ");
-        put_i64(im_scroll_inertia_eval_at(&free_in, times[i]));
+        put_i64(stepped);
     }
     put_s("\n");
 
