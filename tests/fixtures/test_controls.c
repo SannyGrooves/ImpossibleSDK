@@ -1143,30 +1143,39 @@ static int run_listview_script_oracle(void) {
         if (m > 0) (void)im_print(",");
         (void)im_print("\""); (void)im_print(names[m]); (void)im_print("\":{\"steps\":[");
         if (modes[m] == IM_LIST_SELECT_NONE) {
-            ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_SPACE };
+            ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = FX(100), .dev_y = FX(20) };
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 10u, &rep);
+            ev.kind = IM_INPUT_POINTER_UP;
+            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 15u, &rep);
             print_lv_sel_array(&lv);
         } else if (modes[m] == IM_LIST_SELECT_SINGLE) {
-            ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_DOWN };
+            ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = FX(100), .dev_y = FX(20) };
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 10u, &rep);
+            ev.kind = IM_INPUT_POINTER_UP;
+            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 15u, &rep);
             print_lv_sel_array(&lv); (void)im_print(",");
-            ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_SPACE };
+            ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = FX(100), .dev_y = FX(60) };
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 20u, &rep);
+            ev.kind = IM_INPUT_POINTER_UP;
+            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 25u, &rep);
             print_lv_sel_array(&lv);
         } else if (modes[m] == IM_LIST_SELECT_MULTIPLE) {
-            ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_SPACE };
+            ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = FX(100), .dev_y = FX(20) };
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 10u, &rep);
+            ev.kind = IM_INPUT_POINTER_UP;
+            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 15u, &rep);
             print_lv_sel_array(&lv); (void)im_print(",");
-            ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_DOWN };
+            ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = FX(100), .dev_y = FX(60) };
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 20u, &rep);
-            print_lv_sel_array(&lv); (void)im_print(",");
-            ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_SPACE };
-            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 30u, &rep);
+            ev.kind = IM_INPUT_POINTER_UP;
+            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 25u, &rep);
             print_lv_sel_array(&lv);
         } else {
-            /* Extended: select 0, then Shift+Down extends to [0, 1]. */
-            ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_SPACE };
+            /* Extended: click row 0, then Shift+Down extends to [0, 1]. */
+            ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = FX(100), .dev_y = FX(20) };
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 10u, &rep);
+            ev.kind = IM_INPUT_POINTER_UP;
+            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 15u, &rep);
             print_lv_sel_array(&lv); (void)im_print(",");
             ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_DOWN, .mods = IM_INPUT_MOD_SHIFT };
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 20u, &rep);
