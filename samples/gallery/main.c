@@ -417,6 +417,7 @@ static void gallery_paint(im_window *window, im_canvas *canvas) {
     im_textbox_draw(&st->textbox, &surf, scale_rect(st->n_textbox->absolute_rect, scale), now_ms);
     im_listview_draw(&st->listview, &surf, scale_rect(st->n_listview->absolute_rect, scale), now_ms);
     im_frame_on_painted(&st->sched, paint_gen, now_ms);
+    gallery_schedule_timers(st, now_ms);
 }
 
 static bool gallery_event(im_window *window, const im_event *wev) {
@@ -644,7 +645,9 @@ static void timed_walk_paint(im_window *window, im_canvas *canvas) {
         /* Stage 1: hold RepeatButton through production router so real Windows WM_TIMER delivers repeat clicks. */
         im_button_set_repeat(&tw->g.button, true, 120u, 33u);
         tw->clicks_before = tw->g.button_clicks;
-        im_event down = { .kind = IM_POINTER_DOWN, .x = 40, .y = 40, .timestamp_ms = now_ms };
+        int bx = (int)(40.0f * canvas->scale + 0.5f);
+        int by = (int)(40.0f * canvas->scale + 0.5f);
+        im_event down = { .kind = IM_POINTER_DOWN, .x = bx, .y = by, .timestamp_ms = now_ms };
         (void)gallery_event(window, &down);
     }
 }
@@ -656,11 +659,14 @@ static void timed_walk_tick(im_window *window) {
     if (tw->stage == 1) {
         if (tw->g.button_clicks >= tw->clicks_before + 3) {
             tw->saw_repeat_clicks = true;
-            im_event up = { .kind = IM_POINTER_UP, .x = 40, .y = 40, .timestamp_ms = now_ms };
+            float sc = tw->g.router.scale > 0 ? (float)tw->g.router.scale / (float)IM_ONE : 1.0f;
+            int bx = (int)(40.0f * sc + 0.5f), by = (int)(40.0f * sc + 0.5f);
+            int tx = (int)(40.0f * sc + 0.5f), ty = (int)(140.0f * sc + 0.5f);
+            im_event up = { .kind = IM_POINTER_UP, .x = bx, .y = by, .timestamp_ms = now_ms };
             (void)gallery_event(window, &up);
             im_button_set_repeat(&tw->g.button, false, 0u, 0u);
             /* Stage 2: focus TextBox and wait for real Windows timer caret blink (or steady mode). */
-            im_event clk = { .kind = IM_POINTER_DOWN, .x = 40, .y = 140, .timestamp_ms = now_ms };
+            im_event clk = { .kind = IM_POINTER_DOWN, .x = tx, .y = ty, .timestamp_ms = now_ms };
             (void)gallery_event(window, &clk);
             clk.kind = IM_POINTER_UP;
             (void)gallery_event(window, &clk);
@@ -805,14 +811,14 @@ static int run_textbox_native_probe(void) {
     emit_probe_step("maxlength_4_paste", &tb, true);
     im_textbox_set_max_length(&tb, 0u);
 
-    /* 5. Empty clipboard paste preserves existing text and selection. */
+    /* 5. Leading-CRLF paste into single-line TextBox strips to empty -> no-op preserving selection and text. */
     (void)im_textbox_set_text(&tb, "Keep", 4u, 140u);
     ev.key = 'A';
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 150u, &rep);
-    (void)im_host_clipboard_set_utf8(&host, "", 0u);
+    (void)im_host_clipboard_set_utf8(&host, "\r\n", 2u);
     ev.key = 'V';
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 160u, &rep);
-    emit_probe_step("empty_clipboard_paste", &tb, true);
+    emit_probe_step("leading_crlf_noop_paste", &tb, true);
 
     (void)im_print("]}\n");
     im_textbox_destroy(&tb);

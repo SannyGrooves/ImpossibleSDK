@@ -184,17 +184,13 @@ public partial class App : Application
 
     private static async Task RunNativeClipboardProbeAsync(Grid canvas, string folder)
     {
-        var tb = new TextBox
-        {
-            Width = 200,
-            Height = 32,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        canvas.Children.Add(tb);
+        var panel = new StackPanel { Orientation = Orientation.Vertical, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var tb = new TextBox { Width = 200, Height = 32 };
+        var seed = new TextBox { Width = 200, Height = 64, AcceptsReturn = true };
+        panel.Children.Add(tb);
+        panel.Children.Add(seed);
+        canvas.Children.Add(panel);
         await Task.Delay(150);
-        tb.Focus(FocusState.Programmatic);
-        await Task.Delay(80);
 
         var steps = new List<Dictionary<string, object?>>();
         void Snap(string name)
@@ -207,82 +203,75 @@ public partial class App : Application
                 ["sel_len"] = tb.SelectionLength,
             });
         }
-        async Task SetNativeClip(string? text)
+        async Task SeedClipboardViaTextBox(string text)
         {
-            if (text == null)
-            {
-                Windows.ApplicationModel.DataTransfer.Clipboard.Clear();
-            }
-            else
-            {
-                var dp = new Windows.ApplicationModel.DataTransfer.DataPackage();
-                dp.SetText(text);
-                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dp);
-                Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
-            }
+            seed.Focus(FocusState.Programmatic);
+            await Task.Delay(40);
+            seed.Text = text;
+            await Task.Delay(40);
+            seed.SelectAll();
+            await Task.Delay(40);
+            seed.CopySelectionToClipboard();
             await Task.Delay(60);
+            tb.Focus(FocusState.Programmatic);
+            await Task.Delay(40);
         }
 
-        try
-        {
-            // 1. Hello: SelectAll -> Cut -> Paste -> Undo -> Redo via real Windows clipboard.
-            tb.Text = "Hello";
-            await Task.Delay(60);
-            tb.SelectAll();
-            await Task.Delay(60);
-            Snap("hello_sel_all");
-            tb.CutSelectionToClipboard();
-            await Task.Delay(80);
-            Snap("hello_cut");
-            tb.PasteFromClipboard();
-            await Task.Delay(80);
-            Snap("hello_paste");
-            tb.Undo();
-            await Task.Delay(80);
-            Snap("hello_undo");
-            tb.Redo();
-            await Task.Delay(80);
-            Snap("hello_redo");
+        // 1. Hello: SelectAll -> Cut -> Paste -> Undo -> Redo via real WinUI 3 TextBox native clipboard.
+        tb.Focus(FocusState.Programmatic);
+        await Task.Delay(60);
+        tb.Text = "Hello";
+        await Task.Delay(60);
+        tb.SelectAll();
+        await Task.Delay(60);
+        Snap("hello_sel_all");
+        tb.CutSelectionToClipboard();
+        await Task.Delay(80);
+        Snap("hello_cut");
+        tb.PasteFromClipboard();
+        await Task.Delay(80);
+        Snap("hello_paste");
+        tb.Undo();
+        await Task.Delay(80);
+        Snap("hello_undo");
+        tb.Redo();
+        await Task.Delay(80);
+        Snap("hello_redo");
 
-            // 2. Single-line CRLF truncation: "Line1\r\nLine2" -> "Line1".
-            tb.Text = "";
-            await SetNativeClip("Line1\r\nLine2");
-            tb.PasteFromClipboard();
-            await Task.Delay(80);
-            Snap("crlf_single_line_paste");
+        // 2. Single-line CRLF truncation: "Line1\r\nLine2" -> "Line1".
+        tb.Text = "";
+        await SeedClipboardViaTextBox("Line1\r\nLine2");
+        tb.PasteFromClipboard();
+        await Task.Delay(80);
+        Snap("crlf_single_line_paste");
 
-            // 3. Non-BMP supplementary UTF-16 surrogate pair: "A\U0001F600B" (4 UTF-16 code units).
-            tb.Text = "";
-            await SetNativeClip("A\U0001F600B");
-            tb.PasteFromClipboard();
-            await Task.Delay(80);
-            tb.SelectAll();
-            await Task.Delay(60);
-            Snap("nonbmp_paste_sel_all");
+        // 3. Non-BMP supplementary UTF-16 surrogate pair: "A\U0001F600B" (4 UTF-16 code units).
+        tb.Text = "";
+        await SeedClipboardViaTextBox("A\U0001F600B");
+        tb.PasteFromClipboard();
+        await Task.Delay(80);
+        tb.SelectAll();
+        await Task.Delay(60);
+        Snap("nonbmp_paste_sel_all");
 
-            // 4. MaxLength=4 clamping on paste of "123456" -> "1234".
-            tb.MaxLength = 4;
-            tb.Text = "";
-            await SetNativeClip("123456");
-            tb.PasteFromClipboard();
-            await Task.Delay(80);
-            Snap("maxlength_4_paste");
-            tb.MaxLength = 0;
+        // 4. MaxLength=4 clamping on paste of "123456" -> "1234".
+        tb.MaxLength = 4;
+        tb.Text = "";
+        await SeedClipboardViaTextBox("123456");
+        tb.PasteFromClipboard();
+        await Task.Delay(80);
+        Snap("maxlength_4_paste");
+        tb.MaxLength = 0;
 
-            // 5. Empty clipboard paste preserves existing text and selection.
-            tb.Text = "Keep";
-            await Task.Delay(60);
-            tb.SelectAll();
-            await Task.Delay(60);
-            await SetNativeClip(null);
-            tb.PasteFromClipboard();
-            await Task.Delay(80);
-            Snap("empty_clipboard_paste");
-        }
-        finally
-        {
-            Windows.ApplicationModel.DataTransfer.Clipboard.Clear();
-        }
+        // 5. Leading-CRLF paste into single-line TextBox strips to empty -> no-op preserving selection and text.
+        tb.Text = "Keep";
+        await Task.Delay(60);
+        await SeedClipboardViaTextBox("\r\n");
+        tb.SelectAll();
+        await Task.Delay(60);
+        tb.PasteFromClipboard();
+        await Task.Delay(80);
+        Snap("leading_crlf_noop_paste");
 
         string json = JsonSerializer.Serialize(new Dictionary<string, object?> { ["steps"] = steps });
         File.WriteAllText(Path.Combine(folder, "native_clipboard.json"), json);
