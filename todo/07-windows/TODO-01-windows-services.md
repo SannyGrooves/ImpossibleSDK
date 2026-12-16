@@ -251,6 +251,7 @@ UI Automation providers, written in C over the engine's own automation peers, so
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** no
+**Requested-by:** `impossible/calculator` (`1797449013595087-eab635`, Calculator Standard `D01 T01 §3`: native UI Automation provider in `src/uia.c` for accessible role, enabled state, focus, value and invocation)
 
 **Build order:**
 

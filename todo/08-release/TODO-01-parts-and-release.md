@@ -197,6 +197,7 @@ A newer version replaces the old; removal leaves nothing.
 **Phase:** 6
 **Needs:** windows-host, display-session
 **Surface:** no
+**Requested-by:** `impossible/main` (`1797448269324382-71e767`, operator permanent rule 2026-12-16: one owner for interface symbols in the guide, `tools/new_app.py`, and `tools/app_build.py`; Impossible repositories only)
 
 **Build order:**
 
@@ -206,6 +207,7 @@ A newer version replaces the old; removal leaves nothing.
 - [ ] Write a window with title bar, menu, settings page and about box in `tools/new_app.py`. Done when: a new program builds, passes its tests and follows the theme. Cheaper substitute: a blank window.
 - [ ] Include open, save, recent files and unsaved-changes questions for document programs in `tools/new_app.py`. Done when: the template's script loses no text. Cheaper substitute: a note.
 - [ ] Add tests that run without Windows through the fakes in `tools/new_app.py`. Done when: they run in WSL alone. Cheaper substitute: Windows only.
+- [ ] Document the permanent one-owner interface-symbols rule (`1797448269324382-71e767`: Impossible SDK owns Impossible Symbols, Iodine carries approved glyphs, programs never ship own symbol drawings or PUA look-alikes, plus steps to request a missing symbol and hand over an operator design) in `docs/guide/own-program.md` (or `icons/README.md`), have `tools/new_app.py` emit the one-line rule in every new program's `AGENTS.md` and assign its own Heliograph lane `impossible/<name>` (not `apps`), and make `tools/app_build.py` refuse any program whose `src/` names a Private Use code point (`U+E000` to `U+F8FF`), `Segoe Fluent Icons`, or `Segoe MDL2 Assets` (telling the author to ask `impossible/apps`), tested both ways in `tests/test_new_app.py` / `tests/test_apps.py` (Impossible repos only, never Conclave SDK kits). Done when: the guide, template, and build refusal pass both positive and negative tests. Cheaper substitute: prose-only rule without build enforcement.
 - [ ] Prove it in `tests/test_new_app.py`. Done when: each kind of program is made, built and run. Cheaper substitute: one kind.
 - [ ] Commit: `tools: the program template`
 

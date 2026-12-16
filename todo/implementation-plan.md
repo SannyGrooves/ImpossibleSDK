@@ -54,7 +54,7 @@ Sections: 6 | Checklist items: 42
 
 ### Phase 3: All controls
 
-Sections: 105 | Checklist items: 1091
+Sections: 105 | Checklist items: 1092
 
 | Status | Reference   | Deliverable                                         | Needs                         | Items |
 | ------ | ----------- | --------------------------------------------------- | ----------------------------- | ----- |
@@ -66,7 +66,7 @@ Sections: 105 | Checklist items: 1091
 | [ ]    | D01 T02 §12 | Joining scripts                                     | windows-host                  | 5     |
 | [ ]    | D01 T02 §13 | Indic and Southeast Asian scripts                   | windows-host                  | 5     |
 | [ ]    | D01 T02 §14 | Colour glyphs and emoji                             | windows-host                  | 6     |
-| [ ]    | D01 T02 §15 | Impossible Symbols Phase B (full Segoe coverage)    | windows-host, claude-opus     | 3     |
+| [ ]    | D01 T02 §15 | Impossible Symbols Phase B (full Segoe coverage)    | windows-host, claude-opus     | 4     |
 | [ ]    | D01 T02 §16 | Impossible Symbols Phase C (Fluent breadth)         | windows-host, claude-opus     | 2     |
 | [ ]    | D05 T01 §1  | Inventory, coverage and authoring contract          | none                          | 10    |
 | [ ]    | D05 T01 §4  | Commands and data lists                             | none                          | 9     |
@@ -228,7 +228,7 @@ Sections: 7 | Checklist items: 43
 
 ### Phase 6: Parts and release
 
-Sections: 12 | Checklist items: 70
+Sections: 12 | Checklist items: 71
 
 | Status | Reference   | Deliverable                          | Needs                         | Items |
 | ------ | ----------- | ------------------------------------ | ----------------------------- | ----- |
@@ -238,7 +238,7 @@ Sections: 12 | Checklist items: 70
 | [ ]    | D08 T01 §4  | Installer                            | windows-host, display-session | 9     |
 | [ ]    | D08 T01 §5  | File types                           | windows-host, display-session | 5     |
 | [ ]    | D08 T01 §6  | Update and removal                   | windows-host, display-session | 6     |
-| [ ]    | D08 T01 §7  | Program template on Impossible UI    | windows-host, display-session | 5     |
+| [ ]    | D08 T01 §7  | Program template on Impossible UI    | windows-host, display-session | 6     |
 | [ ]    | D08 T01 §8  | API reference                        | none                          | 5     |
 | [ ]    | D08 T01 §9  | Programming guide                    | windows-host                  | 5     |
 | [ ]    | D08 T01 §10 | Versions and compatibility           | none                          | 5     |
@@ -315,4 +315,4 @@ Sections: 4 | Checklist items: 12
 
 Progress: 66/251 verified sections, 33 ready to run now.
 
-Checklist: 373/1878 items completed (includes Commit items).
+Checklist: 373/1880 items completed (includes Commit items).
