@@ -4096,22 +4096,19 @@ class LiveReference(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 compare_bgra_buffers(sample_cid, sample_win, bytes(gr_corrupted))
 
-            # Ordered TextBox intermediate state verification (no out-of-order substring acceptance!).
+            # Ordered exact TextBox intermediate state sequence verification (no out-of-order acceptance!).
             tb_events = [ev.get("State", "") for ev in by_id["ctrl-tb-script-light-300"]["script_log"]["Events"]]
             tb_final = by_id["ctrl-tb-script-light-300"]["script_log"]["FinalState"]
+            dedup_tb = []
+            for st_s in tb_events:
+                if st_s and (not dedup_tb or dedup_tb[-1] != st_s):
+                    dedup_tb.append(st_s)
 
             def verify_tb_steps(sdk_steps):
                 self.assertEqual(len(sdk_steps), 5)
-                pos = 0
-                for step in sdk_steps:
-                    needle = f"Text={step['text']};Sel={step['sel_start']}:{step['sel_len']}"
-                    found_idx = -1
-                    for j in range(pos, len(tb_events)):
-                        if tb_events[j] == needle:
-                            found_idx = j
-                            break
-                    self.assertNotEqual(found_idx, -1, f"missing ordered {needle} at/after {pos} in {tb_events}")
-                    pos = found_idx + 1
+                expected = [f"Text={step['text']};Sel={step['sel_start']}:{step['sel_len']}" for step in sdk_steps]
+                self.assertGreaterEqual(len(dedup_tb), 5, f"too few TextBox transitions: {dedup_tb}")
+                self.assertEqual(dedup_tb[-5:], expected, f"ordered TextBox transitions mismatch win={dedup_tb} sdk={expected}")
                 self.assertEqual(tb_final["text"], sdk_steps[4]["text"])
                 self.assertEqual(tb_final["selection_start"], sdk_steps[4]["sel_start"])
                 self.assertEqual(tb_final["selection_length"], sdk_steps[4]["sel_len"])
