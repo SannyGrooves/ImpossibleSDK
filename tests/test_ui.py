@@ -8145,6 +8145,46 @@ class PointerAndGestureTests(unittest.TestCase):
             self.assertIn("WIN_SEQ DOWN:0 DOWN:1 MOVE:0 MOVE:1 UP:0 UP:1", tf.stdout, tf.stdout)
             self.assertIn("POPUP_SEQ DOWN:0 DOWN:1 MOVE:0 MOVE:1 UP:0 UP:1", tf.stdout, tf.stdout)
             self.assertIn("POPUP_CANCEL_SEQ DOWN:0 DOWN:1 CANCEL:0 MOVE:1 UP:1", tf.stdout, tf.stdout)
+            # Regression: critically damped boundary spring (k=230, c=30) must match real WinUI 3
+            # InteractionTracker captures across both 1-frame (15ms, v=607.6) and 2-frame (30ms, v=666.67)
+            # initial crossings when anchored on the first post-crossing ValuesChanged sample.
+            winui_bounce_captures = (
+                (
+                    607.6,
+                    [0, 63, 126, 174, 237, 300, 364, 411, 474, 538],
+                    [2009.423, 2022.253, 2016.43, 2010.181, 2004.861, 2001.678, 2000.542, 2000.156, 1999.997, 2000.0],
+                ),
+                (
+                    666.67,
+                    [0, 47, 97, 158, 221, 269, 362, 411, 472, 535],
+                    [2019.943, 2031.42, 2026.99, 2016.16, 2006.95, 2003.9, 2000.63, 2000.17, 1999.98, 2000.0],
+                ),
+            )
+            for bvel, dts, wvals in winui_bounce_captures:
+                pr = subprocess.run(
+                    [
+                        str(exe), "--probe-inertia",
+                        str(int(round(wvals[0] * 65536.0))),
+                        str(int(round(bvel * 65536.0))),
+                        "0",
+                        str(2000 * 65536),
+                        *[str(t) for t in dts],
+                    ],
+                    capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
+                )
+                self.assertEqual(pr.returncode, 0, pr.stdout + pr.stderr)
+                svals = None
+                for ln in pr.stdout.splitlines():
+                    if ln.startswith("FREE "):
+                        svals = [int(x) / 65536.0 for x in ln.split()[1:]]
+                        break
+                self.assertIsNotNone(svals, pr.stdout)
+                self.assertEqual(len(svals), 10)
+                for idx, (sv, wv) in enumerate(zip(svals, wvals)):
+                    self.assertLessEqual(
+                        abs(sv - wv), 2.0,
+                        f"bounce capture v={bvel} idx={idx} t={dts[idx]}ms sdk={sv:.3f} win={wv:.3f}",
+                    )
 
     def test_portable_gesture_and_inertia_without_windows(self):
         """Portable src/pointer.c service fake and ui/gesture.c compile and pass acquisition, gestures, cancel, and inertia without Windows."""

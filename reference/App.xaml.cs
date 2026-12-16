@@ -3953,6 +3953,7 @@ public partial class App : Application
         var rawFree = new List<(double t, double y)>();
         double freeFlickVel = 0.0;
         bool inertiaStarted = false;
+        bool freeSkippedSync = false;
         var inertiaSw = new System.Diagnostics.Stopwatch();
         inertiaPad.ManipulationInertiaStarting += (s, e) =>
         {
@@ -3963,6 +3964,13 @@ public partial class App : Application
         {
             if (e.IsInertial && inertiaStarted)
             {
+                // Skip the first inertial ManipulationDelta fired synchronously on touch-up
+                // so the Stopwatch anchor and every sample share the periodic inertial tick clock.
+                if (!freeSkippedSync)
+                {
+                    freeSkippedSync = true;
+                    return;
+                }
                 double y = Math.Max(0.0, -e.Cumulative.Translation.Y);
                 if (rawFree.Count == 0)
                 {
