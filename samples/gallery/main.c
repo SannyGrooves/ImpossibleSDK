@@ -851,14 +851,14 @@ static int run_textbox_native_probe(void) {
     emit_probe_step("maxlength_4_paste", &tb, true);
     im_textbox_set_max_length(&tb, 0u);
 
-    /* 5. Leading-CRLF paste into single-line TextBox strips to empty -> no-op preserving selection and text. */
+    /* 5. Leading-CRLF paste into single-line TextBox truncates to "" and replaces active selection (1:1 WinUI 3). */
     (void)im_textbox_set_text(&tb, "Keep", 4u, 140u);
     ev.key = 'A';
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 150u, &rep);
     (void)im_host_clipboard_set_utf8(&host, "\r\n", 2u);
     ev.key = 'V';
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 160u, &rep);
-    emit_probe_step("leading_crlf_noop_paste", &tb, true);
+    emit_probe_step("leading_crlf_paste", &tb, true);
 
     (void)im_print("]}\n");
     im_textbox_destroy(&tb);

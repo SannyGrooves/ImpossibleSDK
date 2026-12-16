@@ -263,7 +263,7 @@ public partial class App : Application
         Snap("maxlength_4_paste");
         tb.MaxLength = 0;
 
-        // 5. Leading-CRLF paste into single-line TextBox strips to empty -> no-op preserving selection and text.
+        // 5. Leading-CRLF paste into single-line TextBox truncates to "" and replaces active selection.
         tb.Text = "Keep";
         await Task.Delay(60);
         await SeedClipboardViaTextBox("\r\n");
@@ -271,7 +271,7 @@ public partial class App : Application
         await Task.Delay(60);
         tb.PasteFromClipboard();
         await Task.Delay(80);
-        Snap("leading_crlf_noop_paste");
+        Snap("leading_crlf_paste");
 
         string json = JsonSerializer.Serialize(new Dictionary<string, object?> { ["steps"] = steps });
         File.WriteAllText(Path.Combine(folder, "native_clipboard.json"), json);

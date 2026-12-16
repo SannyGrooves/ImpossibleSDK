@@ -622,14 +622,20 @@ static bool tb_do_paste(im_textbox *tb, uint32_t now_ms) {
         }
     }
 
-    if (norm_len == 0u) {
-        /* Single-line paste starting with newline leaves zero chars: no-op preserving selection. */
-        tb->alloc.free(tb->alloc.ctx, raw, raw_alloc_sz);
-        return false;
-    }
-
     uint32_t s = tb_sel_start(tb);
     uint32_t e = tb_sel_end(tb);
+    if (norm_len == 0u) {
+        /* WinUI 3: non-empty clipboard truncated to empty by single-line CR/LF replaces an active selection with "". */
+        if (s == e) {
+            tb->alloc.free(tb->alloc.ctx, raw, raw_alloc_sz);
+            return false;
+        }
+        im_allocator saved_alloc = tb->alloc;
+        bool ok = tb_replace_range(tb, s, e, raw, 0u, IM_TB_EDIT_PASTE, true, now_ms);
+        saved_alloc.free(saved_alloc.ctx, raw, raw_alloc_sz);
+        return ok;
+    }
+
     size_t fit_len = tb_clamp_insert_len_max(tb, s, e, raw, norm_len);
     if (fit_len == 0u) {
         tb->alloc.free(tb->alloc.ctx, raw, raw_alloc_sz);

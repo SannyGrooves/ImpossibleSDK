@@ -546,10 +546,14 @@ static void test_textbox_editing_clipboard_undo_oom(void) {
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 50u, &rep);
     check(tb.text_len == 6u, "Empty paste preserves text and selection");
 
-    /* Single-line paste starting with CRLF -> 0 chars -> no-op preserving selection! */
+    /* Single-line paste starting with CRLF truncates to "" and replaces active selection (1:1 WinUI 3), undoable. */
     mc.data[0] = '\r'; mc.data[1] = '\n'; mc.data[2] = 'Z'; mc.data[3] = '\0'; mc.len = 3u;
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 55u, &rep);
-    check(tb.text_len == 6u, "Single-line leading CRLF paste preserves selection");
+    check(tb.text_len == 2u, "Single-line leading CRLF paste replaces active selection with empty string");
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'Z', .mods = IM_INPUT_MOD_CTRL };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 56u, &rep);
+    check(tb.text_len == 6u, "Undo restores selection after single-line leading CRLF paste");
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'V', .mods = IM_INPUT_MOD_CTRL };
 
     /* Malformed UTF-8 clipboard paste refused atomically. */
     mc.data[0] = (char)0xFFu; mc.data[1] = '\0'; mc.len = 1u;
