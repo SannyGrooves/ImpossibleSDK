@@ -1479,7 +1479,7 @@ static int run_render_bgra(void) {
             int bw = (120 * cases[i].scale) / IM_ONE;
             int bh = (32 * cases[i].scale) / IM_ONE;
             int bx = (w - bw) / 2, by = (h - bh) / 2;
-            im_button_draw(&b, &surf, (im_rect){ FX(bx), FX(by), FX(bx + bw), FX(by + bh) }, alloc, 0u);
+            im_button_draw(&b, &surf, (im_rect){ FX(bx), FX(by), FX(bx + bw), FX(by + bh) }, alloc, 500u);
             im_button_destroy(&b);
         } else if (k <= 6) {
             im_toggle t; im_toggle_init(&t, &pal);
