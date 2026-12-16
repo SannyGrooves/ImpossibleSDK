@@ -91,29 +91,22 @@ class Portable(unittest.TestCase):
             )
             self.assertEqual(self._portable_unresolved_symbols(ui_copy), set())
 
-            # 3. Missing, malformed, truncated, invalid classification, invalid entry type, duplicate, traversal, absolute.
+            # 3. Shared hostile manifest cases (paired with CMake consumer below).
             orig = (ui_copy / "sources.json").read_text(encoding="utf-8")
-            for bad_content in (
-                "{",
-                '["not-an-object"]',
-                '{"portable": [], "optional": [], "extra": []}',
-                '{"portable": "not-a-list", "optional": []}',
-                '{"portable": [123], "optional": []}',
-                '{"portable": ["../escape.c"], "optional": []}',
-                '{"portable": ["/etc/passwd.c"], "optional": []}',
-                '{"portable": ["accent.c", "accent.c"], "optional": ["simd/draw_sse2.c"]}',
-                '{"portable": ["missing_file.c"], "optional": ["simd/draw_sse2.c"]}',
-                '{"portable": ["../bad.c"], "portable": ["accent.c"], "optional": ["simd/draw_sse2.c"]}',
-            ):
+            for label, bad_content, expected_diag in self._HOSTILE_MANIFEST_CASES:
                 (ui_copy / "sources.json").write_text(bad_content, encoding="utf-8")
-                with self.assertRaises(ui_sources.UiSourcesError):
+                with self.assertRaises(ui_sources.UiSourcesError) as ctx:
                     ui_sources.load_ui_sources(ui_copy)
+                self.assertIn(expected_diag, str(ctx.exception), f"Python consumer diagnostic for {label}")
             (ui_copy / "sources.json").unlink()
             with self.assertRaises(ui_sources.UiSourcesError):
                 ui_sources.load_ui_sources(ui_copy)
             (ui_copy / "sources.json").write_text(orig, encoding="utf-8")
 
-            # 4. Escaping symlink and non-regular FIFO (POSIX) are refused without blocking.
+            # 4. Escaping symlink, unreadable manifest, missing ui/ dir, and non-regular FIFO (POSIX) are refused without blocking.
+            with self.assertRaises(ui_sources.UiSourcesError) as ctx_dir:
+                ui_sources.load_ui_sources(base / "no_such_ui_dir")
+            self.assertIn("does not exist", str(ctx_dir.exception))
             if os.name != "nt":
                 outside = base / "outside.c"
                 outside.write_text("int x = 0;\n", encoding="utf-8")
@@ -127,12 +120,34 @@ class Portable(unittest.TestCase):
                 esc.unlink()
                 (ui_copy / "sources.json").write_text(orig, encoding="utf-8")
 
+                if hasattr(os, "geteuid") and os.geteuid() != 0:
+                    os.chmod(ui_copy / "sources.json", 0)
+                    try:
+                        with self.assertRaises(ui_sources.UiSourcesError) as ctx_unr:
+                            ui_sources.load_ui_sources(ui_copy)
+                        self.assertIn("cannot read", str(ctx_unr.exception))
+                    finally:
+                        os.chmod(ui_copy / "sources.json", 0o644)
+
                 fifo_manifest = base / "ui_fifo"
                 shutil.copytree(ROOT / "ui", fifo_manifest)
                 (fifo_manifest / "sources.json").unlink()
                 os.mkfifo(fifo_manifest / "sources.json")
                 with self.assertRaises(ui_sources.UiSourcesError):
                     ui_sources.load_ui_sources(fifo_manifest)
+
+    _HOSTILE_MANIFEST_CASES = (
+        ("malformed", "{", "malformed JSON"),
+        ("non-object", '["not-an-object"]', "JSON object"),
+        ("duplicate-key", '{"portable": ["../bad.c"], "portable": ["accent.c"], "optional": ["simd/draw_sse2.c"]}', "duplicate JSON key"),
+        ("invalid-class", '{"portable": [], "optional": [], "extra": []}', "invalid classification key"),
+        ("non-list-class", '{"portable": "not-a-list", "optional": []}', "JSON array"),
+        ("invalid-type", '{"portable": [123], "optional": []}', "non-empty string"),
+        ("traversal", '{"portable": ["../escape.c"], "optional": ["simd/draw_sse2.c"]}', "invalid path segment"),
+        ("absolute", '{"portable": ["/etc/passwd.c"], "optional": ["simd/draw_sse2.c"]}', "absolute path forbidden"),
+        ("duplicate-entry", '{"portable": ["accent.c", "accent.c"], "optional": ["simd/draw_sse2.c"]}', "duplicate"),
+        ("missing-source", '{"portable": ["does_not_exist.c"], "optional": ["simd/draw_sse2.c"]}', "cannot stat"),
+    )
 
     def test_planted_system_call_in_ui_controls_and_dialogs_is_refused(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -220,16 +235,7 @@ class Portable(unittest.TestCase):
             orig_manifest = (sdk_copy / "ui" / "sources.json").read_text(encoding="utf-8")
             res_clean = subprocess.run([ninja_exe, "-C", str(out_dir), "build.ninja"], capture_output=True, text=True, timeout=120)
             self.assertEqual(res_clean.returncode, 0, res_clean.stderr)
-            for label, bad_text, expected_diag in (
-                ("malformed", "{", "malformed JSON"),
-                ("duplicate-key", '{"portable": ["../bad.c"], "portable": ["accent.c"], "optional": ["simd/draw_sse2.c"]}', "duplicate JSON key"),
-                ("invalid-class", '{"portable": [], "optional": [], "extra": []}', "invalid classification key"),
-                ("invalid-type", '{"portable": [123], "optional": []}', "non-empty string"),
-                ("traversal", '{"portable": ["../escape.c"], "optional": ["simd/draw_sse2.c"]}', "invalid path segment"),
-                ("absolute", '{"portable": ["/etc/passwd.c"], "optional": ["simd/draw_sse2.c"]}', "absolute path forbidden"),
-                ("duplicate-entry", '{"portable": ["accent.c", "accent.c"], "optional": ["simd/draw_sse2.c"]}', "duplicate"),
-                ("missing-source", '{"portable": ["does_not_exist.c"], "optional": ["simd/draw_sse2.c"]}', "cannot stat"),
-            ):
+            for label, bad_text, expected_diag in self._HOSTILE_MANIFEST_CASES:
                 (sdk_copy / "ui" / "sources.json").write_text(bad_text, encoding="utf-8")
                 res_bad = subprocess.run([ninja_exe, "-C", str(out_dir), "build.ninja"], capture_output=True, text=True, timeout=120)
                 self.assertNotEqual(res_bad.returncode, 0, f"CMake reconfigure must refuse {label}")
@@ -267,6 +273,11 @@ class Portable(unittest.TestCase):
                     finally:
                         os.chmod(sdk_copy / "ui" / "sources.json", 0o644)
             (sdk_copy / "ui" / "sources.json").write_text(orig_manifest, encoding="utf-8")
+            # Missing ui/ directory entirely must fail closed in CMake configure (never silently skip validation).
+            shutil.rmtree(sdk_copy / "ui")
+            res_nodir = subprocess.run(cfg_cmd, capture_output=True, text=True, timeout=120)
+            self.assertNotEqual(res_nodir.returncode, 0, "CMake configure must refuse missing ui/ directory")
+            self.assertIn("ui directory does not exist", " ".join((res_nodir.stdout + res_nodir.stderr).split()))
 
     def test_win_host_header_compiles_with_sdk_include_only(self):
         with tempfile.TemporaryDirectory() as temp:

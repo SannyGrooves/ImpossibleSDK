@@ -184,11 +184,8 @@ static void gallery_schedule_timers(gallery_state *st, uint32_t now_ms) {
     uint32_t btn_delay = 0u;
     bool has_btn = im_button_next_delay_ms(&st->button, now_ms, &btn_delay);
     bool blink_dirty = false;
-    bool want = im_caret_blink_step_with_frame(&st->textbox.blink, &st->sched, NULL, animating || has_btn,
-                                               now_ms, &blink_dirty, gallery_frame_req, gallery_frame_cancel, st);
-    if (!want && st->timer_armed) {
-        gallery_frame_cancel(st);
-    }
+    (void)im_caret_blink_step_with_frame(&st->textbox.blink, &st->sched, NULL, animating || has_btn,
+                                         now_ms, &blink_dirty, gallery_frame_req, gallery_frame_cancel, st);
 }
 
 static void gallery_clear_hover_on(gallery_state *st, im_node *n, uint32_t now_ms) {
@@ -624,10 +621,214 @@ static int run_gallery_walk(bool native_clipboard) {
     return 0;
 }
 
+/* ---- Production Windows timer delivery walk (--walk-timed) ---- */
+typedef struct timed_walk_state {
+    gallery_state g;
+    int stage;
+    int clicks_before;
+    uint32_t stage_start_ms;
+    bool blink_initial_vis;
+    bool saw_repeat_clicks;
+    bool saw_blink_or_steady;
+    bool saw_idle_cancel;
+    bool passed;
+} timed_walk_state;
+
+static void timed_walk_paint(im_window *window, im_canvas *canvas) {
+    timed_walk_state *tw = (timed_walk_state *)window->user;
+    gallery_paint(window, canvas);
+    if (tw->stage == 0 && tw->g.initialized) {
+        uint32_t now_ms = im_host_now_ms(&tw->g.host);
+        tw->stage = 1;
+        tw->stage_start_ms = now_ms;
+        /* Stage 1: hold RepeatButton through production router so real Windows WM_TIMER delivers repeat clicks. */
+        im_button_set_repeat(&tw->g.button, true, 120u, 33u);
+        tw->clicks_before = tw->g.button_clicks;
+        im_event down = { .kind = IM_POINTER_DOWN, .x = 40, .y = 40, .timestamp_ms = now_ms };
+        (void)gallery_event(window, &down);
+    }
+}
+
+static void timed_walk_tick(im_window *window) {
+    timed_walk_state *tw = (timed_walk_state *)window->user;
+    gallery_tick(window);
+    uint32_t now_ms = im_host_now_ms(&tw->g.host);
+    if (tw->stage == 1) {
+        if (tw->g.button_clicks >= tw->clicks_before + 3) {
+            tw->saw_repeat_clicks = true;
+            im_event up = { .kind = IM_POINTER_UP, .x = 40, .y = 40, .timestamp_ms = now_ms };
+            (void)gallery_event(window, &up);
+            im_button_set_repeat(&tw->g.button, false, 0u, 0u);
+            /* Stage 2: focus TextBox and wait for real Windows timer caret blink (or steady mode). */
+            im_event clk = { .kind = IM_POINTER_DOWN, .x = 40, .y = 140, .timestamp_ms = now_ms };
+            (void)gallery_event(window, &clk);
+            clk.kind = IM_POINTER_UP;
+            (void)gallery_event(window, &clk);
+            tw->blink_initial_vis = tw->g.textbox.blink.visible;
+            tw->stage = 2;
+            tw->stage_start_ms = now_ms;
+            if (tw->g.textbox.blink.steady) {
+                tw->saw_blink_or_steady = true;
+            }
+        } else if (now_ms - tw->stage_start_ms > 2000u) {
+            (void)im_window_close(window);
+        }
+    } else if (tw->stage == 2) {
+        if (tw->g.textbox.blink.steady || tw->g.textbox.blink.visible != tw->blink_initial_vis) {
+            tw->saw_blink_or_steady = true;
+            /* Stage 3: send IM_WINDOW_FOCUS_LOST and verify real im_window_cancel_frame shutdown. */
+            uint32_t cancels_before = tw->g.timer_cancels;
+            im_event lost = { .kind = IM_WINDOW_FOCUS_LOST, .timestamp_ms = now_ms };
+            (void)gallery_event(window, &lost);
+            if (!tw->g.timer_armed && tw->g.timer_cancels > cancels_before) {
+                tw->saw_idle_cancel = true;
+            } else if (!tw->g.timer_armed && !tw->g.sched.pending_request) {
+                tw->saw_idle_cancel = true;
+            }
+            tw->passed = tw->saw_repeat_clicks && tw->saw_blink_or_steady && tw->saw_idle_cancel;
+            tw->stage = 3;
+            (void)im_window_close(window);
+        } else if (now_ms - tw->stage_start_ms > 2500u) {
+            (void)im_window_close(window);
+        }
+    }
+}
+
+static int run_gallery_walk_timed(void) {
+    timed_walk_state tw = {0};
+    im_window window = {
+        .title = L"Impossible UI Gallery (Timed)", .width = 480, .height = 420,
+        .user = &tw, .paint = timed_walk_paint, .event = gallery_event, .tick = timed_walk_tick
+    };
+    bool ok = im_window_run(&window, false);
+    gallery_destroy_ui(&tw.g);
+    if (!ok || !tw.passed) {
+        (void)im_print("gallery --walk-timed: FAILED\n");
+        return 1;
+    }
+    (void)im_print("gallery --walk-timed: ok\n");
+    return 0;
+}
+
+/* ---- Native Windows clipboard 5-payload TextBox probe (--textbox-native-probe) ---- */
+static void print_u32_local(uint32_t v) {
+    char buf[16];
+    int n = 0;
+    do { buf[n++] = (char)('0' + (v % 10u)); v /= 10u; } while (v > 0u && n < 15);
+    char out[16];
+    for (int i = 0; i < n; i++) out[i] = buf[n - 1 - i];
+    out[n] = '\0';
+    (void)im_print(out);
+}
+
+static void print_json_escaped(const char *s, size_t len) {
+    char one[2] = { 0, 0 };
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"') (void)im_print("\\\"");
+        else if (c == '\\') (void)im_print("\\\\");
+        else if (c == '\r') (void)im_print("\\r");
+        else if (c == '\n') (void)im_print("\\n");
+        else { one[0] = (char)c; (void)im_print(one); }
+    }
+}
+
+static void emit_probe_step(const char *name, const im_textbox *tb, bool comma) {
+    uint32_t ss = 0u, sl = 0u;
+    size_t tlen = 0u;
+    const char *txt = im_textbox_text(tb, &tlen);
+    im_textbox_selection_utf16(tb, &ss, &sl);
+    if (comma) (void)im_print(",");
+    (void)im_print("{\"step\":\""); (void)im_print(name);
+    (void)im_print("\",\"text\":\""); print_json_escaped(txt, tlen);
+    (void)im_print("\",\"sel_start\":"); print_u32_local(ss);
+    (void)im_print(",\"sel_len\":"); print_u32_local(sl);
+    (void)im_print("}");
+}
+
+static int run_textbox_native_probe(void) {
+    im_window window = { .title = L"Probe", .width = 320, .height = 120 };
+    im_host host;
+    im_win_host_init(&host, &window);
+    if (!im_win_host_add_clipboard(&host)) return 1;
+    im_appearance app;
+    im_appearance_defaults(&app);
+    im_allocator alloc = im_host_allocator(&host);
+    im_rect r = { (im_fixed)(0), (im_fixed)(0), (im_fixed)(200 * IM_ONE), (im_fixed)(32 * IM_ONE) };
+    bool rep = false;
+
+    im_textbox tb;
+    if (!im_textbox_init(&tb, alloc, &host, &app.palette)) return 1;
+    im_textbox_set_focus(&tb, true, 0u);
+    (void)im_print("{\"steps\":[");
+
+    /* 1. Hello: Ctrl+A -> Ctrl+X -> Ctrl+V -> Ctrl+Z -> Ctrl+Y through real Windows clipboard. */
+    (void)im_textbox_set_text(&tb, "Hello", 5u, 10u);
+    im_input_event ev = { .kind = IM_INPUT_KEY_DOWN, .key = 'A', .mods = IM_INPUT_MOD_CTRL };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 20u, &rep);
+    emit_probe_step("hello_sel_all", &tb, false);
+    ev.key = 'X';
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 30u, &rep);
+    emit_probe_step("hello_cut", &tb, true);
+    ev.key = 'V';
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 40u, &rep);
+    emit_probe_step("hello_paste", &tb, true);
+    ev.key = 'Z';
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 50u, &rep);
+    emit_probe_step("hello_undo", &tb, true);
+    ev.key = 'Y';
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 60u, &rep);
+    emit_probe_step("hello_redo", &tb, true);
+
+    /* 2. Single-line CRLF truncation: seed real clipboard with "Line1\r\nLine2", paste into empty single-line TextBox -> "Line1". */
+    (void)im_textbox_set_text(&tb, "", 0u, 70u);
+    (void)im_host_clipboard_set_utf8(&host, "Line1\r\nLine2", 12u);
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'V', .mods = IM_INPUT_MOD_CTRL };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 80u, &rep);
+    emit_probe_step("crlf_single_line_paste", &tb, true);
+
+    /* 3. Non-BMP supplementary UTF-16 surrogate pair: "A\xF0\x9F\x98\x80B" (4 UTF-16 code units). */
+    const char nonbmp[] = "A\xF0\x9F\x98\x80" "B";
+    (void)im_textbox_set_text(&tb, "", 0u, 90u);
+    (void)im_host_clipboard_set_utf8(&host, nonbmp, 6u);
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 100u, &rep);
+    ev.key = 'A';
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 110u, &rep);
+    emit_probe_step("nonbmp_paste_sel_all", &tb, true);
+
+    /* 4. MaxLength=4 clamping on paste of "123456" -> "1234". */
+    im_textbox_set_max_length(&tb, 4u);
+    (void)im_textbox_set_text(&tb, "", 0u, 120u);
+    (void)im_host_clipboard_set_utf8(&host, "123456", 6u);
+    ev.key = 'V';
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 130u, &rep);
+    emit_probe_step("maxlength_4_paste", &tb, true);
+    im_textbox_set_max_length(&tb, 0u);
+
+    /* 5. Empty clipboard paste preserves existing text and selection. */
+    (void)im_textbox_set_text(&tb, "Keep", 4u, 140u);
+    ev.key = 'A';
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 150u, &rep);
+    (void)im_host_clipboard_set_utf8(&host, "", 0u);
+    ev.key = 'V';
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 160u, &rep);
+    emit_probe_step("empty_clipboard_paste", &tb, true);
+
+    (void)im_print("]}\n");
+    im_textbox_destroy(&tb);
+    return 0;
+}
+
 int im_main(void) {
     bool one_frame = im_has_argument(L"--one-frame");
     bool walk = im_has_argument(L"--walk");
     bool native_clip = im_has_argument(L"--walk-native-clipboard");
+    if (im_has_argument(L"--walk-timed")) {
+        return run_gallery_walk_timed();
+    }
+    if (im_has_argument(L"--textbox-native-probe")) {
+        return run_textbox_native_probe();
+    }
     if (walk || native_clip) {
         return run_gallery_walk(native_clip);
     }

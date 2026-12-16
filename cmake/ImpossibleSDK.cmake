@@ -310,7 +310,7 @@ if(NOT TARGET ImpossibleCxx)
     endif()
 endif()
 
-if(NOT TARGET ImpossibleUI AND EXISTS "${IMPOSSIBLE_SDK_DIR}/ui")
+if(NOT TARGET ImpossibleUI)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${IMPOSSIBLE_SDK_DIR}/ui/sources.json"
         "${IMPOSSIBLE_SDK_DIR}/parts.json"
@@ -342,7 +342,7 @@ if(NOT TARGET ImpossibleUI AND EXISTS "${IMPOSSIBLE_SDK_DIR}/ui")
     target_link_libraries(ImpossibleSDK PRIVATE ImpossibleUI)
 endif()
 
-if(NOT TARGET ImpossibleUISimd AND EXISTS "${IMPOSSIBLE_SDK_DIR}/ui")
+if(NOT TARGET ImpossibleUISimd)
     execute_process(
         COMMAND "${Python3_EXECUTABLE}" -B "${IMPOSSIBLE_SDK_DIR}/tools/ui_sources.py"
             --ui-dir "${IMPOSSIBLE_SDK_DIR}/ui"

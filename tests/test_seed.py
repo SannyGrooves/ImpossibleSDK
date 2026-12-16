@@ -1895,8 +1895,14 @@ class TestBuildPathToolchain(unittest.TestCase):
             fake_sdk = Path(td) / "sdk"
             shutil.copytree(ROOT / "cmake", fake_sdk / "cmake")
             shutil.copy2(ROOT / "toolchain.json", fake_sdk / "toolchain.json")
+            shutil.copy2(ROOT / "parts.json", fake_sdk / "parts.json")
+            if os.name == "nt":
+                shutil.copytree(ROOT / "ui", fake_sdk / "ui")
+            else:
+                (fake_sdk / "ui").symlink_to(ROOT / "ui")
             (fake_sdk / "tools").mkdir()
             shutil.copy2(ROOT / "tools" / "bootstrap.py", fake_sdk / "tools" / "bootstrap.py")
+            shutil.copy2(ROOT / "tools" / "ui_sources.py", fake_sdk / "tools" / "ui_sources.py")
             (fake_sdk / "main.c").write_text("int im_main(void) { return 0; }\n", encoding="utf-8")
             (fake_sdk / "CMakeLists.txt").write_text(
                 "cmake_minimum_required(VERSION 4.0)\n"

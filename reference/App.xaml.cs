@@ -135,11 +135,21 @@ public partial class App : Application
         }
         string folder = cli.Length > 1 ? cli[1] : throw new InvalidOperationException("Usage: Reference.exe <out_dir> [--cases <path>]");
         string? casesPath = null;
+        bool nativeClipProbe = false;
+        bool contrastFourProbe = false;
         for (int i = 2; i < cli.Length; i++)
         {
             if (cli[i] == "--cases" && i + 1 < cli.Length)
             {
                 casesPath = cli[++i];
+            }
+            else if (cli[i] == "--native-clipboard-probe")
+            {
+                nativeClipProbe = true;
+            }
+            else if (cli[i] == "--contrast-four-controls")
+            {
+                contrastFourProbe = true;
             }
         }
 
@@ -151,13 +161,193 @@ public partial class App : Application
             PlaceWindowOnTargetMonitor(window, 900, 700);
             window.Activate();
             await Task.Delay(800);
-            await RunCases(window, canvas, folder, casesPath);
+            if (nativeClipProbe)
+            {
+                await RunNativeClipboardProbeAsync(canvas, folder);
+            }
+            else if (contrastFourProbe)
+            {
+                await RunContrastFourControlsProbeAsync(canvas, folder);
+            }
+            else
+            {
+                await RunCases(window, canvas, folder, casesPath);
+            }
             Environment.Exit(0);
         }
         catch (Exception error)
         {
             File.WriteAllText(Path.Combine(folder, "error.txt"), error.ToString());
             Environment.Exit(1);
+        }
+    }
+
+    private static async Task RunNativeClipboardProbeAsync(Grid canvas, string folder)
+    {
+        var tb = new TextBox
+        {
+            Width = 200,
+            Height = 32,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        canvas.Children.Add(tb);
+        await Task.Delay(150);
+        tb.Focus(FocusState.Programmatic);
+        await Task.Delay(80);
+
+        var steps = new List<Dictionary<string, object?>>();
+        void Snap(string name)
+        {
+            steps.Add(new Dictionary<string, object?>
+            {
+                ["step"] = name,
+                ["text"] = tb.Text,
+                ["sel_start"] = tb.SelectionStart,
+                ["sel_len"] = tb.SelectionLength,
+            });
+        }
+        async Task SetNativeClip(string? text)
+        {
+            if (text == null)
+            {
+                Windows.ApplicationModel.DataTransfer.Clipboard.Clear();
+            }
+            else
+            {
+                var dp = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                dp.SetText(text);
+                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dp);
+                Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+            }
+            await Task.Delay(60);
+        }
+
+        try
+        {
+            // 1. Hello: SelectAll -> Cut -> Paste -> Undo -> Redo via real Windows clipboard.
+            tb.Text = "Hello";
+            await Task.Delay(60);
+            tb.SelectAll();
+            await Task.Delay(60);
+            Snap("hello_sel_all");
+            tb.CutSelectionToClipboard();
+            await Task.Delay(80);
+            Snap("hello_cut");
+            tb.PasteFromClipboard();
+            await Task.Delay(80);
+            Snap("hello_paste");
+            tb.Undo();
+            await Task.Delay(80);
+            Snap("hello_undo");
+            tb.Redo();
+            await Task.Delay(80);
+            Snap("hello_redo");
+
+            // 2. Single-line CRLF truncation: "Line1\r\nLine2" -> "Line1".
+            tb.Text = "";
+            await SetNativeClip("Line1\r\nLine2");
+            tb.PasteFromClipboard();
+            await Task.Delay(80);
+            Snap("crlf_single_line_paste");
+
+            // 3. Non-BMP supplementary UTF-16 surrogate pair: "A\U0001F600B" (4 UTF-16 code units).
+            tb.Text = "";
+            await SetNativeClip("A\U0001F600B");
+            tb.PasteFromClipboard();
+            await Task.Delay(80);
+            tb.SelectAll();
+            await Task.Delay(60);
+            Snap("nonbmp_paste_sel_all");
+
+            // 4. MaxLength=4 clamping on paste of "123456" -> "1234".
+            tb.MaxLength = 4;
+            tb.Text = "";
+            await SetNativeClip("123456");
+            tb.PasteFromClipboard();
+            await Task.Delay(80);
+            Snap("maxlength_4_paste");
+            tb.MaxLength = 0;
+
+            // 5. Empty clipboard paste preserves existing text and selection.
+            tb.Text = "Keep";
+            await Task.Delay(60);
+            tb.SelectAll();
+            await Task.Delay(60);
+            await SetNativeClip(null);
+            tb.PasteFromClipboard();
+            await Task.Delay(80);
+            Snap("empty_clipboard_paste");
+        }
+        finally
+        {
+            Windows.ApplicationModel.DataTransfer.Clipboard.Clear();
+        }
+
+        string json = JsonSerializer.Serialize(new Dictionary<string, object?> { ["steps"] = steps });
+        File.WriteAllText(Path.Combine(folder, "native_clipboard.json"), json);
+    }
+
+    private static async Task RunContrastFourControlsProbeAsync(Grid canvas, string folder)
+    {
+        const uint SPI_GETHIGHCONTRAST = 0x0042;
+        const uint SPI_SETHIGHCONTRAST = 0x0043;
+        const uint HCF_HIGHCONTRASTON = 0x00000001;
+        const uint HCF_AVAILABLE = 0x00000002;
+        const uint SPIF_SENDCHANGE = 0x0002;
+
+        var origHc = new HIGHCONTRASTW { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<HIGHCONTRASTW>() };
+        if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST, origHc.cbSize, ref origHc, 0))
+        {
+            throw new InvalidOperationException("SPI_GETHIGHCONTRAST failed");
+        }
+        var results = new Dictionary<string, object?>();
+        bool restored = false;
+        try
+        {
+            var hcOn = new HIGHCONTRASTW
+            {
+                cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<HIGHCONTRASTW>(),
+                dwFlags = HCF_HIGHCONTRASTON | HCF_AVAILABLE,
+                lpszDefaultScheme = IntPtr.Zero,
+            };
+            bool enabledOk = SystemParametersInfoW(SPI_SETHIGHCONTRAST, hcOn.cbSize, ref hcOn, SPIF_SENDCHANGE);
+            await Task.Delay(350);
+            results["spi_enabled"] = enabledOk;
+            results["window_sys_color"] = GetSysColor(5);
+            results["text_sys_color"] = GetSysColor(8);
+
+            var items = new (string id, FrameworkElement el, int w, int h)[]
+            {
+                ("hc-btn", new Button { Width = 120, Height = 32, Content = "Press", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }, 160, 64),
+                ("hc-ts", new ToggleSwitch { IsOn = true, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }, 160, 64),
+                ("hc-tb", new TextBox { Width = 200, Height = 32, PlaceholderText = "Type here", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }, 240, 64),
+                ("hc-lv", new ListView { Width = 200, Height = 160, ItemsSource = new[] { "Item 0", "Item 1", "Item 2" }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }, 240, 200),
+            };
+            var captures = new Dictionary<string, object?>();
+            foreach (var (cid, el, w, h) in items)
+            {
+                canvas.Children.Clear();
+                var box = new Grid { Width = w, Height = h, Background = new SolidColorBrush(Colors.Black) };
+                box.Children.Add(el);
+                canvas.Children.Add(box);
+                await Task.Delay(180);
+                var rtb = new RenderTargetBitmap();
+                await rtb.RenderAsync(box, w, h);
+                var buf = await rtb.GetPixelsAsync();
+                byte[] bytes = buf.ToArray();
+                string fname = $"{cid}.bgra";
+                File.WriteAllBytes(Path.Combine(folder, fname), bytes);
+                captures[cid] = new Dictionary<string, object?> { ["file"] = fname, ["w"] = rtb.PixelWidth, ["h"] = rtb.PixelHeight, ["bytes"] = bytes.Length };
+            }
+            results["captures"] = captures;
+        }
+        finally
+        {
+            origHc.cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<HIGHCONTRASTW>();
+            restored = SystemParametersInfoW(SPI_SETHIGHCONTRAST, origHc.cbSize, ref origHc, SPIF_SENDCHANGE);
+            results["restored"] = restored;
+            File.WriteAllText(Path.Combine(folder, "contrast_four.json"), JsonSerializer.Serialize(results));
         }
     }
 

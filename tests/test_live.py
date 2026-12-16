@@ -3931,31 +3931,87 @@ class LiveReference(unittest.TestCase):
         gw = subprocess.run([str(gallery_bin), "--walk-native-clipboard"], capture_output=True, text=True, timeout=60)
         self.assertEqual(gw.returncode, 0, gw.stdout + gw.stderr)
         self.assertIn("gallery --walk: ok", gw.stdout)
+        # Production Windows timer delivery walk (real im_window_run + WM_TIMER + im_window_cancel_frame).
+        gt = subprocess.run([str(gallery_bin), "--walk-timed"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(gt.returncode, 0, gt.stdout + gt.stderr)
+        self.assertIn("gallery --walk-timed: ok", gt.stdout)
         gof = subprocess.run([str(gallery_bin), "--one-frame"], capture_output=True, text=True, timeout=60)
         self.assertEqual(gof.returncode, 0, gof.stdout + gof.stderr)
 
-        # Live WinUI 3 captures + TextBox 5-step editing script + 4-mode ListView selection script (using key_press + modifiers).
+        # Dedicated native Windows clipboard probe (5-payload matrix): SDK vs real WinUI 3 TextBox (NO SelectedText interception!).
+        sdk_native_clip = json.loads(subprocess.run([str(gallery_bin), "--textbox-native-probe"], capture_output=True, text=True, check=True, timeout=60).stdout)
+
+        # Live WinUI 3 captures + 13-case state matrix + 4-mode ListView selection script + native clipboard probe + 4-control HighContrast probe.
         sys.path.insert(0, str(ROOT / "reference"))
         import run as ref_run
         with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="impossible-live-ctrl-") as tmp:
             tmp_dir = Path(tmp)
             out_dir = tmp_dir / "out"
             build_tmp = tmp_dir / "build"
+            clip_dir = tmp_dir / "clip_probe"
+            hc_dir = tmp_dir / "hc_probe"
             out_dir.mkdir(parents=True, exist_ok=True)
             build_tmp.mkdir(parents=True, exist_ok=True)
+            clip_dir.mkdir(parents=True, exist_ok=True)
+            hc_dir.mkdir(parents=True, exist_ok=True)
+            exe = self._ref_exe
+
+            # 1. Native WinUI 3 clipboard probe (real Windows clipboard, ordered exact 9-step comparison + planted order-swap check).
+            clip_res = subprocess.run([str(exe), str(clip_dir), "--native-clipboard-probe"], capture_output=True, text=True, timeout=120)
+            self.assertEqual(clip_res.returncode, 0, clip_res.stdout + clip_res.stderr)
+            win_native_clip = json.loads((clip_dir / "native_clipboard.json").read_text(encoding="utf-8"))
+
+            def verify_native_clip_ordered(win_steps, sdk_steps):
+                self.assertEqual(len(win_steps), 9, f"expected 9 ordered native clipboard steps, got {len(win_steps)}")
+                self.assertEqual(win_steps, sdk_steps, f"native clipboard mismatch:\nwin={win_steps}\nsdk={sdk_steps}")
+
+            verify_native_clip_ordered(win_native_clip["steps"], sdk_native_clip["steps"])
+            swapped_sdk = list(sdk_native_clip["steps"])
+            swapped_sdk[1], swapped_sdk[2] = swapped_sdk[2], swapped_sdk[1]
+            with self.assertRaises(AssertionError):
+                verify_native_clip_ordered(win_native_clip["steps"], swapped_sdk)
+
+            # 2. Real Windows HighContrast 4-control probe (Button, ToggleSwitch, TextBox, ListView) with guaranteed restore.
+            hc_res = subprocess.run([str(exe), str(hc_dir), "--contrast-four-controls"], capture_output=True, text=True, timeout=120)
+            self.assertEqual(hc_res.returncode, 0, hc_res.stdout + hc_res.stderr)
+            hc_info = json.loads((hc_dir / "contrast_four.json").read_text(encoding="utf-8"))
+            self.assertTrue(hc_info.get("restored"), f"HighContrast was not restored: {hc_info}")
+            for hcid in ("hc-btn", "hc-ts", "hc-tb", "hc-lv"):
+                self.assertIn(hcid, hc_info.get("captures", {}), f"missing HighContrast capture {hcid}")
+                hc_bytes = (hc_dir / hc_info["captures"][hcid]["file"]).read_bytes()
+                self.assertGreater(len(set(hc_bytes[i:i+4] for i in range(0, len(hc_bytes), 16))), 2, f"blank HC capture {hcid}")
+
             cases = [
                 {"id": "ctrl-btn-dark-100", "control": "Button", "theme": "Dark", "scale": 1.0,
                  "frame": {"width": 160, "height": 64},
                  "properties": {"Width": 120, "Height": 32, "Content": "Press me", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"}},
+                {"id": "ctrl-btn-accent-dark-100", "control": "Button", "theme": "Dark", "scale": 1.0,
+                 "frame": {"width": 160, "height": 64},
+                 "properties": {"Width": 120, "Height": 32, "Content": "Press me", "Style": "AccentButtonStyle", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"}},
+                {"id": "ctrl-btn-subtle-dark-100", "control": "Button", "theme": "Dark", "scale": 1.0,
+                 "frame": {"width": 160, "height": 64},
+                 "properties": {"Width": 120, "Height": 32, "Content": "Press me", "Style": "SubtleButtonStyle", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"}},
+                {"id": "ctrl-btn-disabled-dark-100", "control": "Button", "theme": "Dark", "scale": 1.0,
+                 "frame": {"width": 160, "height": 64},
+                 "properties": {"Width": 120, "Height": 32, "Content": "Press me", "IsEnabled": False, "HorizontalAlignment": "Center", "VerticalAlignment": "Center"}},
                 {"id": "ctrl-btn-light-150", "control": "Button", "theme": "Light", "scale": 1.5,
                  "frame": {"width": 160, "height": 64},
                  "properties": {"Width": 120, "Height": 32, "Content": "Press me", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"}},
                 {"id": "ctrl-ts-dark-200", "control": "ToggleSwitch", "theme": "Dark", "scale": 2.0,
                  "frame": {"width": 160, "height": 64},
                  "properties": {"IsOn": True, "HorizontalAlignment": "Center", "VerticalAlignment": "Center"}},
+                {"id": "ctrl-ts-off-light-100", "control": "ToggleSwitch", "theme": "Light", "scale": 1.0,
+                 "frame": {"width": 160, "height": 64},
+                 "properties": {"IsOn": False, "HorizontalAlignment": "Center", "VerticalAlignment": "Center"}},
+                {"id": "ctrl-ts-disabled-dark-100", "control": "ToggleSwitch", "theme": "Dark", "scale": 1.0,
+                 "frame": {"width": 160, "height": 64},
+                 "properties": {"IsOn": False, "IsEnabled": False, "HorizontalAlignment": "Center", "VerticalAlignment": "Center"}},
                 {"id": "ctrl-tb-placeholder-dark-100", "control": "TextBox", "theme": "Dark", "scale": 1.0,
                  "frame": {"width": 240, "height": 64},
                  "properties": {"Width": 200, "Height": 32, "PlaceholderText": "Type here", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"}},
+                {"id": "ctrl-tb-disabled-light-100", "control": "TextBox", "theme": "Light", "scale": 1.0,
+                 "frame": {"width": 240, "height": 64},
+                 "properties": {"Width": 200, "Height": 32, "PlaceholderText": "Type here", "IsEnabled": False, "HorizontalAlignment": "Center", "VerticalAlignment": "Center"}},
                 {"id": "ctrl-tb-script-light-300", "control": "TextBox", "theme": "Light", "scale": 3.0,
                  "frame": {"width": 240, "height": 64},
                  "properties": {"Width": 200, "Height": 32, "Text": "Hello", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"},
@@ -3982,6 +4038,10 @@ class LiveReference(unittest.TestCase):
                  "properties": {"Width": 200, "Height": 160, "SelectionMode": "Multiple", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"},
                  "items": ["Item 0", "Item 1", "Item 2", "Item 3"],
                  "script": [{"action": "pointer_click", "x": 100, "y": 20}, {"action": "pointer_click", "x": 100, "y": 60}]},
+                {"id": "ctrl-lv-disabled-dark", "control": "ListView", "theme": "Dark", "scale": 1.0,
+                 "frame": {"width": 240, "height": 200},
+                 "properties": {"Width": 200, "Height": 160, "IsEnabled": False, "HorizontalAlignment": "Center", "VerticalAlignment": "Center"},
+                 "items": ["Item 0", "Item 1", "Item 2", "Item 3"]},
                 {"id": "ctrl-lv-ext-dark", "control": "ListView", "theme": "Dark", "scale": 1.0,
                  "frame": {"width": 240, "height": 200},
                  "properties": {"Width": 200, "Height": 160, "SelectionMode": "Extended", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"},
@@ -3990,12 +4050,11 @@ class LiveReference(unittest.TestCase):
             ]
             manifest_path = tmp_dir / "cases_in.json"
             manifest_path.write_text(json.dumps({"cases": cases}), encoding="utf-8")
-            exe = self._ref_exe
             ref_run.run_reference(exe, out_dir, cases_path=manifest_path, work_dir=build_tmp)
             out_manifest = json.loads((out_dir / "cases.json").read_text(encoding="utf-8"))
             by_id = {c["id"]: c for c in out_manifest.get("cases", [])}
 
-            # Direct SDK BGRA vs live WinUI 3 BGRA pixel comparison (dimensions, backdrop parity, foreground occupancy, mean-channel similarity).
+            # Full 3-channel RGB (B, G, R) pixel comparison (dimensions, backdrop parity, foreground occupancy, 3-channel RGB mean diff).
             def compare_bgra_buffers(cid, win_bytes, sdk_bytes):
                 self.assertEqual(len(win_bytes), len(sdk_bytes), f"{cid}: byte length mismatch")
                 win_bg = win_bytes[:4]
@@ -4006,42 +4065,69 @@ class LiveReference(unittest.TestCase):
                 sdk_fg = sum(1 for i in range(0, len(sdk_bytes), 4) if max(abs(sdk_bytes[i + k] - sdk_bg[k]) for k in range(3)) > 6)
                 self.assertGreater(win_fg, 100, f"{cid}: live WinUI capture blank")
                 self.assertGreater(sdk_fg, 100, f"{cid}: SDK capture blank")
-                mean_abs = sum(abs(win_bytes[i] - sdk_bytes[i]) for i in range(0, len(win_bytes), 4)) / (len(win_bytes) // 4)
-                self.assertLess(mean_abs, 48.0, f"{cid}: pixel buffer diverged (mean B diff={mean_abs:.1f})")
+                total_rgb = sum(
+                    abs(win_bytes[i + k] - sdk_bytes[i + k])
+                    for i in range(0, len(win_bytes), 4)
+                    for k in range(3)
+                )
+                mean_rgb = total_rgb / (3.0 * (len(win_bytes) // 4))
+                self.assertLess(mean_rgb, 48.0, f"{cid}: RGB pixel buffer diverged (mean RGB diff={mean_rgb:.1f})")
 
             for cid, entry in sdk_bgra.items():
+                if cid == "ctrl-hc-btn-100":
+                    continue
                 self.assertIn(cid, by_id, f"missing live capture for {cid}")
                 win_bytes = (out_dir / by_id[cid]["file"]).read_bytes()
                 sdk_bytes = bytes.fromhex(entry["bgra"])
                 compare_bgra_buffers(cid, win_bytes, sdk_bytes)
-            # Planted divergence check: inverting SDK pixels must fail compare_bgra_buffers.
+            # Planted divergence checks: (a) inverted buffer, AND (b) Green+Red-only corruption with identical Blue!
             sample_cid = "ctrl-btn-dark-100"
             sample_win = (out_dir / by_id[sample_cid]["file"]).read_bytes()
             sample_sdk = bytes.fromhex(sdk_bgra[sample_cid]["bgra"])
             inverted = bytes(255 - b for b in sample_sdk)
             with self.assertRaises(AssertionError):
                 compare_bgra_buffers(sample_cid, sample_win, inverted)
+            gr_corrupted = bytearray(sample_sdk)
+            for i in range(4, len(gr_corrupted), 4):
+                gr_corrupted[i + 1] = 255 - gr_corrupted[i + 1]  # G
+                gr_corrupted[i + 2] = 255 - gr_corrupted[i + 2]  # R (B untouched!)
+            with self.assertRaises(AssertionError):
+                compare_bgra_buffers(sample_cid, sample_win, bytes(gr_corrupted))
 
-            # Compare all 5 intermediate TextBox states (Ctrl+A -> Ctrl+X -> Ctrl+V -> Ctrl+Z -> Ctrl+Y) against live WinUI 3!
+            # Ordered TextBox intermediate state verification (no out-of-order substring acceptance!).
             tb_events = [ev.get("State", "") for ev in by_id["ctrl-tb-script-light-300"]["script_log"]["Events"]]
             tb_final = by_id["ctrl-tb-script-light-300"]["script_log"]["FinalState"]
 
             def verify_tb_steps(sdk_steps):
                 self.assertEqual(len(sdk_steps), 5)
+                pos = 0
                 for step in sdk_steps:
                     needle = f"Text={step['text']};Sel={step['sel_start']}:{step['sel_len']}"
-                    self.assertTrue(any(needle in s for s in tb_events), f"missing {needle} in {tb_events}")
+                    found_idx = -1
+                    for j in range(pos, len(tb_events)):
+                        if tb_events[j] == needle:
+                            found_idx = j
+                            break
+                    self.assertNotEqual(found_idx, -1, f"missing ordered {needle} at/after {pos} in {tb_events}")
+                    pos = found_idx + 1
                 self.assertEqual(tb_final["text"], sdk_steps[4]["text"])
                 self.assertEqual(tb_final["selection_start"], sdk_steps[4]["sel_start"])
                 self.assertEqual(tb_final["selection_length"], sdk_steps[4]["sel_len"])
 
             verify_tb_steps(tb_sdk["steps"])
             bad_tb = list(tb_sdk["steps"])
-            bad_tb[1] = {"text": "WRONG", "sel_start": 0, "sel_len": 5}
+            bad_tb[1], bad_tb[2] = bad_tb[2], bad_tb[1]
             with self.assertRaises(AssertionError):
                 verify_tb_steps(bad_tb)
 
-            # Compare all 4 ListView selection modes with exact selected_indices + intermediate event checks + 4-mode planted mismatches!
+            # Ordered exact ListView SelectionChanged event + FinalState comparison across all 4 modes (NO substring matching!).
+            def parse_lv_sel(state_str, expected_mode):
+                prefix = f"Mode={expected_mode};Sel="
+                if not state_str.startswith(prefix):
+                    return None
+                tail = state_str[len(prefix):]
+                return [] if not tail else [int(x) for x in tail.split(",")]
+
             def verify_lv_modes(sdk_map):
                 for cid, mode in (
                     ("ctrl-lv-none-dark", "None"),
@@ -4054,14 +4140,25 @@ class LiveReference(unittest.TestCase):
                     self.assertEqual(final.get("selection_mode"), mode)
                     win_sel = final.get("selected_indices", [])
                     self.assertEqual(win_sel, sdk_map[mode]["selected_indices"], f"{cid}: win={win_sel} sdk={sdk_map[mode]}")
-                    ev_states = [ev.get("State", "") for ev in slog.get("Events", [])]
-                    for step_sel in sdk_map[mode]["steps"]:
-                        want_tok = f"Mode={mode};Sel={','.join(str(x) for x in step_sel)}"
-                        self.assertTrue(any(want_tok in s for s in ev_states), f"{cid}: missing {want_tok} in {ev_states}")
+                    sel_changes = [
+                        parse_lv_sel(ev.get("State", ""), mode)
+                        for ev in slog.get("Events", [])
+                        if ev.get("Event") == "SelectionChanged"
+                    ]
+                    if mode == "None":
+                        self.assertEqual(sel_changes, [], f"{cid}: None mode must emit 0 SelectionChanged events")
+                    else:
+                        self.assertEqual(sel_changes, sdk_map[mode]["steps"], f"{cid}: ordered SelectionChanged mismatch win={sel_changes} sdk={sdk_map[mode]['steps']}")
 
             verify_lv_modes(lv_sdk)
+            # Planted mismatches for BOTH final selections AND intermediate ordered step sequences across all 4 modes!
             for bad_mode, wrong_sel in (("None", [0]), ("Single", [0]), ("Multiple", [0]), ("Extended", [0])):
                 bad_sdk = {k: dict(v) for k, v in lv_sdk.items()}
                 bad_sdk[bad_mode]["selected_indices"] = wrong_sel
                 with self.assertRaises(AssertionError):
                     verify_lv_modes(bad_sdk)
+            for bad_mode in ("Single", "Multiple", "Extended"):
+                bad_seq = {k: dict(v) for k, v in lv_sdk.items()}
+                bad_seq[bad_mode]["steps"] = list(reversed(lv_sdk[bad_mode]["steps"]))
+                with self.assertRaises(AssertionError):
+                    verify_lv_modes(bad_seq)
