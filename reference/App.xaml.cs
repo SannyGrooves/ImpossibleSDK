@@ -308,7 +308,7 @@ public partial class App : Application
             var items = new (string id, FrameworkElement el, int w, int h)[]
             {
                 ("hc-btn", new Button { Width = 120, Height = 32, Content = "Press", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }, 160, 64),
-                ("hc-ts", new ToggleSwitch { IsOn = true, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }, 160, 64),
+                ("hc-ts", new ToggleSwitch { IsOn = true, MinWidth = 40, Width = 40, OnContent = "", OffContent = "", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }, 160, 64),
                 ("hc-tb", new TextBox { Width = 200, Height = 32, PlaceholderText = "Type here", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }, 240, 64),
                 ("hc-lv", new ListView { Width = 200, Height = 160, ItemsSource = new[] { "Item 0", "Item 1", "Item 2" }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }, 240, 200),
             };
