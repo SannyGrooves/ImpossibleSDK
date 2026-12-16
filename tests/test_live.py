@@ -3986,7 +3986,7 @@ class LiveReference(unittest.TestCase):
                  "frame": {"width": 240, "height": 200},
                  "properties": {"Width": 200, "Height": 160, "SelectionMode": "Extended", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"},
                  "items": ["Item 0", "Item 1", "Item 2", "Item 3"],
-                 "script": [{"action": "pointer_click", "x": 100, "y": 20}, {"action": "key_press", "key": "Down", "modifiers": ["Shift"]}]},
+                 "script": [{"action": "pointer_click", "x": 100, "y": 20}, {"action": "key_press", "key": "Down", "modifiers": ["Shift"], "use_focused": True}]},
             ]
             manifest_path = tmp_dir / "cases_in.json"
             manifest_path.write_text(json.dumps({"cases": cases}), encoding="utf-8")
