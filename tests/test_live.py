@@ -3988,7 +3988,7 @@ class LiveReference(unittest.TestCase):
             ]
             manifest_path = tmp_dir / "cases_in.json"
             manifest_path.write_text(json.dumps({"cases": cases}), encoding="utf-8")
-            exe = ref_run.ensure_built(build_tmp)
+            exe = self._ref_exe
             ref_run.run_reference(exe, out_dir, cases_path=manifest_path, work_dir=build_tmp)
             out_manifest = json.loads((out_dir / "cases.json").read_text(encoding="utf-8"))
             by_id = {c["id"]: c for c in out_manifest.get("cases", [])}
