@@ -3990,7 +3990,7 @@ class LiveReference(unittest.TestCase):
                 {"id": "ctrl-btn-accent-dark-100", "control": "Button", "style": "AccentButtonStyle", "theme": "Dark", "scale": 1.0,
                  "frame": {"width": 160, "height": 64},
                  "properties": {"Width": 120, "Height": 32, "Content": "Press me", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"}},
-                {"id": "ctrl-btn-subtle-dark-100", "control": "Button", "style": "SubtleButtonStyle", "theme": "Dark", "scale": 1.0,
+                {"id": "ctrl-btn-subtle-dark-100", "control": "Button", "style": "SubtleButtonStyle", "theme": "Dark", "scale": 1.0, "state": "PointerOver",
                  "frame": {"width": 160, "height": 64},
                  "properties": {"Width": 120, "Height": 32, "Content": "Press me", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"}},
                 {"id": "ctrl-btn-disabled-dark-100", "control": "Button", "theme": "Dark", "scale": 1.0,

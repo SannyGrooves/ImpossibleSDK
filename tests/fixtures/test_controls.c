@@ -1428,6 +1428,7 @@ static int run_render_bgra(void) {
         if (k <= 3) {
             im_button_style bst = (k == 1) ? IM_BUTTON_ACCENT : (k == 2) ? IM_BUTTON_SUBTLE : IM_BUTTON;
             im_button b; im_button_init(&b, bst, &pal);
+            if (k == 2) im_button_set_hover(&b, true, 0u);
             if (k == 3) im_button_set_enabled(&b, false, 0u);
             int bw = (120 * cases[i].scale) / IM_ONE;
             int bh = (32 * cases[i].scale) / IM_ONE;
