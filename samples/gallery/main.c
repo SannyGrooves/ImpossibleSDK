@@ -86,7 +86,19 @@ typedef struct gallery_state {
     int toggle_changes;
     int list_sel_changes;
     char row_scratch[32];
+
+    bool use_virtual_clock;
+    uint32_t virtual_now_ms;
+    bool timer_armed;
+    uint32_t armed_delay_ms;
+    uint32_t timer_requests;
+    uint32_t timer_cancels;
+    uint32_t tick_count;
 } gallery_state;
+
+static uint32_t gallery_now_ms(const gallery_state *st) {
+    return (st && st->use_virtual_clock) ? st->virtual_now_ms : im_host_now_ms(&st->host);
+}
 
 static bool gallery_streq(const char *a, const char *b) {
     if (!a || !b) return false;
@@ -140,7 +152,7 @@ static void gallery_schedule_timers(gallery_state *st, uint32_t now_ms);
 static void on_gallery_focus_changed(im_node *old_n, im_node *new_n, im_focus_state fstate, IM_CONTEXT void *ctx) {
     (void)fstate;
     gallery_state *st = (gallery_state *)ctx;
-    uint32_t now_ms = im_host_now_ms(&st->host);
+    uint32_t now_ms = gallery_now_ms(st);
     if (old_n == st->n_button) im_button_on_focus_lost(&st->button, now_ms);
     if (old_n == st->n_toggle) im_toggle_on_focus_lost(&st->toggle, now_ms);
     im_textbox_set_focus(&st->textbox, new_n == st->n_textbox, now_ms);
@@ -150,12 +162,19 @@ static void on_gallery_focus_changed(im_node *old_n, im_node *new_n, im_focus_st
 
 static bool gallery_frame_req(IM_CONTEXT void *ctx, uint32_t delay_ms) {
     gallery_state *st = (gallery_state *)ctx;
+    st->timer_armed = true;
+    st->armed_delay_ms = delay_ms;
+    st->timer_requests++;
+    if (st->use_virtual_clock) return true;
     return st->window ? im_window_request_frame(st->window, delay_ms) : false;
 }
 
 static void gallery_frame_cancel(IM_CONTEXT void *ctx) {
     gallery_state *st = (gallery_state *)ctx;
-    if (st->window) (void)im_window_cancel_frame(st->window);
+    st->timer_armed = false;
+    st->armed_delay_ms = 0u;
+    st->timer_cancels++;
+    if (!st->use_virtual_clock && st->window) (void)im_window_cancel_frame(st->window);
 }
 
 static void gallery_schedule_timers(gallery_state *st, uint32_t now_ms) {
@@ -165,8 +184,11 @@ static void gallery_schedule_timers(gallery_state *st, uint32_t now_ms) {
     uint32_t btn_delay = 0u;
     bool has_btn = im_button_next_delay_ms(&st->button, now_ms, &btn_delay);
     bool blink_dirty = false;
-    (void)im_caret_blink_step_with_frame(&st->textbox.blink, &st->sched, NULL, animating || has_btn,
-                                         now_ms, &blink_dirty, gallery_frame_req, gallery_frame_cancel, st);
+    bool want = im_caret_blink_step_with_frame(&st->textbox.blink, &st->sched, NULL, animating || has_btn,
+                                               now_ms, &blink_dirty, gallery_frame_req, gallery_frame_cancel, st);
+    if (!want && st->timer_armed) {
+        gallery_frame_cancel(st);
+    }
 }
 
 static void gallery_clear_hover_on(gallery_state *st, im_node *n, uint32_t now_ms) {
@@ -190,7 +212,7 @@ static void gallery_refresh_appearance(gallery_state *st, const im_appearance *a
 static bool gallery_router_handler(im_routed_event *ev, IM_CONTEXT void *ctx) {
     gallery_state *st = (gallery_state *)ctx;
     if (!ev || !st) return false;
-    uint32_t now_ms = ev->input.timestamp_ms ? ev->input.timestamp_ms : im_host_now_ms(&st->host);
+    uint32_t now_ms = ev->input.timestamp_ms ? ev->input.timestamp_ms : gallery_now_ms(st);
     bool rep = false;
     bool handled = false;
     im_fixed scale = st->router.scale > 0 ? st->router.scale : IM_ONE;
@@ -375,7 +397,8 @@ static im_rect scale_rect(im_rect r, im_fixed scale) {
 static void gallery_paint(im_window *window, im_canvas *canvas) {
     gallery_state *st = (gallery_state *)window->user;
     if (!gallery_init_ui(st, window)) return;
-    uint32_t now_ms = im_host_now_ms(&st->host);
+    uint32_t now_ms = gallery_now_ms(st);
+    uint64_t paint_gen = im_frame_begin_paint(&st->sched);
     im_appearance app;
     (void)im_host_appearance(&st->host, &app);
     gallery_refresh_appearance(st, &app, now_ms);
@@ -396,6 +419,7 @@ static void gallery_paint(im_window *window, im_canvas *canvas) {
     im_toggle_draw(&st->toggle, &surf, scale_rect(st->n_toggle->absolute_rect, scale), alloc, now_ms);
     im_textbox_draw(&st->textbox, &surf, scale_rect(st->n_textbox->absolute_rect, scale), now_ms);
     im_listview_draw(&st->listview, &surf, scale_rect(st->n_listview->absolute_rect, scale), now_ms);
+    im_frame_on_painted(&st->sched, paint_gen, now_ms);
 }
 
 static bool gallery_event(im_window *window, const im_event *wev) {
@@ -413,29 +437,59 @@ static bool gallery_event(im_window *window, const im_event *wev) {
 static void gallery_tick(im_window *window) {
     gallery_state *st = (gallery_state *)window->user;
     if (!st->initialized) return;
-    uint32_t now_ms = im_host_now_ms(&st->host);
+    st->tick_count++;
+    uint32_t now_ms = gallery_now_ms(st);
     bool rep = false, r1 = false, r2 = false;
     (void)im_button_step_repeat(&st->button, now_ms, &r1);
     (void)im_textbox_step_timers(&st->textbox, now_ms, &r2);
     rep = r1 || r2 || im_states_is_animating(&st->button.sm, now_ms) ||
           im_states_is_animating(&st->toggle.sm, now_ms) ||
           im_states_is_animating(&st->textbox.sm, now_ms);
-    if (rep) {
+    if (rep && !st->use_virtual_clock) {
         (void)im_window_invalidate(window, 0, 0, 4096, 4096);
+    }
+    if (st->use_virtual_clock) {
+        im_frame_on_painted(&st->sched, im_frame_begin_paint(&st->sched), now_ms);
     }
     gallery_schedule_timers(st, now_ms);
 }
 
+static uint32_t pump_gallery_ticks(gallery_state *st, im_window *window, uint32_t max_ms, uint32_t max_steps) {
+    uint32_t elapsed = 0u;
+    uint32_t steps = 0u;
+    while (st->timer_armed && elapsed < max_ms && steps < max_steps) {
+        uint32_t d = st->armed_delay_ms ? st->armed_delay_ms : 16u;
+        st->virtual_now_ms += d;
+        elapsed += d;
+        steps++;
+        st->timer_armed = false;
+        gallery_tick(window);
+    }
+    return steps;
+}
+
 static bool dispatch_win(gallery_state *st, im_event wev) {
+    if (st->use_virtual_clock && wev.timestamp_ms) st->virtual_now_ms = wev.timestamp_ms;
     im_input_event iev;
     if (!im_win_event_to_input(&wev, &iev)) return false;
     (void)im_input_route(&st->router, &iev);
     return true;
 }
 
+static void walk_check(int *fail, bool cond, const char *msg) {
+    if (!cond) {
+        (void)im_print("gallery --walk FAIL: ");
+        (void)im_print(msg);
+        (void)im_print("\n");
+        (*fail)++;
+    }
+}
+
 static int run_gallery_walk(bool native_clipboard) {
     gallery_state st = {0};
     st.use_recording_clipboard = !native_clipboard;
+    st.use_virtual_clock = true;
+    st.virtual_now_ms = 10u;
     im_window window = {
         .title = L"Impossible UI Gallery", .width = 480, .height = 420,
         .user = &st, .paint = gallery_paint, .event = gallery_event, .tick = gallery_tick
@@ -497,33 +551,69 @@ static int run_gallery_walk(bool native_clipboard) {
     dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = 'Z', .mods = IM_INPUT_MOD_CTRL, .timestamp_ms = 130u });
     if (!gallery_streq(im_textbox_text(&st.textbox, &tlen), "OK")) fail++;
 
-    /* Autonomous caret blink timer progression and idle shutdown via im_caret_blink_step_with_frame. */
-    bool blink_dirty = false;
-    bool vis_before = st.textbox.blink.visible;
-    uint32_t blink_step_ms = 130u + (st.textbox.blink.period_ms ? st.textbox.blink.period_ms : 530u) + 5u;
+    /* Autonomous caret blink timer progression via gallery_tick wakeups (never calling im_textbox_step_timers directly). */
+    st.virtual_now_ms = 130u;
+    gallery_schedule_timers(&st, st.virtual_now_ms);
     if (!st.textbox.blink.steady) {
-        (void)im_textbox_step_timers(&st.textbox, blink_step_ms, &blink_dirty);
-        if (!blink_dirty || st.textbox.blink.visible == vis_before) fail++;
+        bool vis_before = st.textbox.blink.visible;
+        bool saw_flip = false;
+        uint32_t blink_budget = (st.textbox.blink.period_ms ? st.textbox.blink.period_ms : 530u) + 64u;
+        walk_check(&fail, st.timer_armed, "blink timer armed");
+        uint32_t elapsed = 0u, steps = 0u;
+        while (st.timer_armed && elapsed < blink_budget && steps < 80u && !saw_flip) {
+            uint32_t d = st.armed_delay_ms ? st.armed_delay_ms : 16u;
+            st.virtual_now_ms += d;
+            elapsed += d;
+            steps++;
+            st.timer_armed = false;
+            gallery_tick(&window);
+            if (st.textbox.blink.visible != vis_before) saw_flip = true;
+        }
+        walk_check(&fail, steps > 0u && saw_flip, "blink timer flipped via gallery_tick");
     }
 
+    /* Autonomous RepeatButton execution via gallery_tick wakeups (initial press + 250ms delay + 33ms repeats). */
+    im_button_set_repeat(&st.button, true, 250u, 33u);
+    int clicks_before_repeat = st.button_clicks;
+    st.virtual_now_ms = 1000u;
+    dispatch_win(&st, (im_event){ .kind = IM_POINTER_DOWN, .x = 40, .y = 40, .timestamp_ms = 1000u });
+    walk_check(&fail, st.timer_armed, "repeat timer armed");
+    walk_check(&fail, st.button_clicks == clicks_before_repeat + 1, "repeat initial click");
+    (void)pump_gallery_ticks(&st, &window, 360u, 60u);
+    walk_check(&fail, st.button_clicks >= clicks_before_repeat + 3, "repeat autonomous ticks fired clicks");
+    dispatch_win(&st, (im_event){ .kind = IM_POINTER_UP, .x = 40, .y = 40, .timestamp_ms = st.virtual_now_ms + 5u });
+    im_button_set_repeat(&st.button, false, 0u, 0u);
+
+    /* Autonomous animation completion via gallery_tick wakeups on ToggleSwitch transition. */
+    st.virtual_now_ms += 10u;
+    dispatch_win(&st, (im_event){ .kind = IM_POINTER_DOWN, .x = 40, .y = 88, .timestamp_ms = st.virtual_now_ms });
+    dispatch_win(&st, (im_event){ .kind = IM_POINTER_UP, .x = 40, .y = 88, .timestamp_ms = st.virtual_now_ms + 5u });
+    st.virtual_now_ms += 5u;
+    (void)pump_gallery_ticks(&st, &window, 600u, 80u);
+    walk_check(&fail, !im_states_is_animating(&st.toggle.sm, st.virtual_now_ms), "toggle animation completed");
+
     /* D. Click-to-focus on ListView -> End jumps to row 99,999 -> Space selects it. */
-    dispatch_win(&st, (im_event){ .kind = IM_POINTER_DOWN, .x = 40, .y = 190, .timestamp_ms = 140u });
-    dispatch_win(&st, (im_event){ .kind = IM_POINTER_UP,   .x = 40, .y = 190, .timestamp_ms = 142u });
-    if (im_focus_current(&st.focus) != st.n_listview) fail++;
-    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_END, .timestamp_ms = 150u });
-    if (st.listview.focused_index != 99999u || !im_listview_is_selected(&st.listview, 99999u)) fail++;
+    uint32_t lv_ts = st.virtual_now_ms + 10u;
+    dispatch_win(&st, (im_event){ .kind = IM_POINTER_DOWN, .x = 40, .y = 190, .timestamp_ms = lv_ts });
+    dispatch_win(&st, (im_event){ .kind = IM_POINTER_UP,   .x = 40, .y = 190, .timestamp_ms = lv_ts + 2u });
+    walk_check(&fail, im_focus_current(&st.focus) == st.n_listview, "listview click focus");
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_END, .timestamp_ms = lv_ts + 10u });
+    walk_check(&fail, st.listview.focused_index == 99999u && im_listview_is_selected(&st.listview, 99999u), "listview end key");
 
     /* Shift+Tab walks backward to TextBox. */
-    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_TAB, .mods = IM_INPUT_MOD_SHIFT, .timestamp_ms = 160u });
-    if (im_focus_current(&st.focus) != st.n_textbox) fail++;
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_TAB, .mods = IM_INPUT_MOD_SHIFT, .timestamp_ms = lv_ts + 20u });
+    walk_check(&fail, im_focus_current(&st.focus) == st.n_textbox, "shift-tab back to textbox");
 
-    /* DPI change + window focus loss through production adapter -> idle timer shutdown (no armed timers). */
-    dispatch_win(&st, (im_event){ .kind = IM_DPI_CHANGED, .dpi = 144, .scale = 1.5f, .timestamp_ms = 170u });
-    if (st.router.scale != (3 * IM_ONE) / 2) fail++;
-    dispatch_win(&st, (im_event){ .kind = IM_WINDOW_FOCUS_LOST, .timestamp_ms = 180u });
-    if (st.textbox.blink.visible) fail++;
+    /* DPI change + window focus loss through production adapter -> autonomous scheduler shutdown (no armed timers). */
+    dispatch_win(&st, (im_event){ .kind = IM_DPI_CHANGED, .dpi = 144, .scale = 1.5f, .timestamp_ms = lv_ts + 30u });
+    walk_check(&fail, st.router.scale == (3 * IM_ONE) / 2, "dpi change 144");
+    st.virtual_now_ms = lv_ts + 40u;
+    dispatch_win(&st, (im_event){ .kind = IM_WINDOW_FOCUS_LOST, .timestamp_ms = st.virtual_now_ms });
+    walk_check(&fail, !st.textbox.blink.visible, "focus lost hides caret");
+    (void)pump_gallery_ticks(&st, &window, 600u, 80u);
+    walk_check(&fail, !st.timer_armed && st.timer_cancels > 0u, "idle scheduler shutdown");
     uint32_t idle_d = 0u;
-    if (im_textbox_next_delay_ms(&st.textbox, 300u, &idle_d)) fail++;
+    walk_check(&fail, !im_textbox_next_delay_ms(&st.textbox, st.virtual_now_ms, &idle_d), "textbox no next delay");
 
     gallery_destroy_ui(&st);
     if (fail > 0) {
