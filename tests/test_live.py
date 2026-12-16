@@ -3719,7 +3719,9 @@ class LiveReference(unittest.TestCase):
                 return out
 
             self.assertEqual(int(sdk_tf["WIN_MOUSE"][0]), 0)
+            self.assertEqual(int(sdk_tf["WIN_CANCEL_MOUSE"][0]), 0)
             self.assertEqual(int(sdk_tf["POPUP_MOUSE"][0]), 0)
+            self.assertEqual(int(sdk_tf["POPUP_CANCEL_MOUSE"][0]), 0)
             self.assertEqual(int(gb["win_mouse_events"]), 0)
             self.assertEqual(int(gb["popup_mouse_events"]), 0)
             # Both WinUI and SDK receive identical full ordered sequences on both window and popup (move + cancel).

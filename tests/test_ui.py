@@ -8143,8 +8143,12 @@ class PointerAndGestureTests(unittest.TestCase):
             tf = subprocess.run([str(exe), "--probe-two-finger"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
             self.assertEqual(tf.returncode, 0, f"test-pointer.exe --probe-two-finger failed: {tf.stdout}{tf.stderr}")
             self.assertIn("WIN_SEQ DOWN:0 DOWN:1 MOVE:0 MOVE:1 UP:0 UP:1", tf.stdout, tf.stdout)
+            self.assertIn("WIN_MOUSE 0", tf.stdout, tf.stdout)
+            self.assertIn("WIN_CANCEL_MOUSE 0", tf.stdout, tf.stdout)
             self.assertIn("POPUP_SEQ DOWN:0 DOWN:1 MOVE:0 MOVE:1 UP:0 UP:1", tf.stdout, tf.stdout)
+            self.assertIn("POPUP_MOUSE 0", tf.stdout, tf.stdout)
             self.assertIn("POPUP_CANCEL_SEQ DOWN:0 DOWN:1 CANCEL:0 MOVE:1 UP:1", tf.stdout, tf.stdout)
+            self.assertIn("POPUP_CANCEL_MOUSE 0", tf.stdout, tf.stdout)
             # Regression: boundary-crossing step + slightly underdamped spring (k=230, c=30, zeta ~ 0.989)
             # must match BOTH real WinUI 3 InteractionTracker CI captures (15ms crossing at v=607.6 and
             # 30ms delayed crossing at v=666.67) from independently established initial conditions

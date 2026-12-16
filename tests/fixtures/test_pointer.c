@@ -428,7 +428,11 @@ static int run_probe_two_finger(void) {
                       : (wrec.events[i].kind == IM_TOUCH_UP) ? "UP"
                       : (wrec.events[i].kind == IM_TOUCH_CANCEL) ? "CANCEL" : NULL;
         if (!k) continue;
-        put_s(" "); put_s(k); put_s(":"); put_i64(wrec.events[i].pointer_id == 101u ? 0 : 1);
+        uint32_t pid = wrec.events[i].pointer_id;
+        put_s(" "); put_s(k); put_s(":");
+        if (pid == 101u) put_i64(0);
+        else if (pid == 102u) put_i64(1);
+        else { put_s("UNEXPECTED_"); put_i64((int64_t)pid); }
     }
     put_s("\nWIN_MOUSE "); put_i64(wrec.mouse_events); put_s("\n");
 
@@ -449,9 +453,13 @@ static int run_probe_two_finger(void) {
                       : (wrec.events[i].kind == IM_TOUCH_UP) ? "UP"
                       : (wrec.events[i].kind == IM_TOUCH_CANCEL) ? "CANCEL" : NULL;
         if (!k) continue;
-        put_s(" "); put_s(k); put_s(":"); put_i64(wrec.events[i].pointer_id == 101u ? 0 : 1);
+        uint32_t pid = wrec.events[i].pointer_id;
+        put_s(" "); put_s(k); put_s(":");
+        if (pid == 101u) put_i64(0);
+        else if (pid == 102u) put_i64(1);
+        else { put_s("UNEXPECTED_"); put_i64((int64_t)pid); }
     }
-    put_s("\n");
+    put_s("\nWIN_CANCEL_MOUSE "); put_i64(wrec.mouse_events); put_s("\n");
 
     /* Pop-up two-finger script */
     win_rec prec = { 0 };
@@ -483,7 +491,11 @@ static int run_probe_two_finger(void) {
                       : (prec.events[i].kind == IM_TOUCH_UP) ? "UP"
                       : (prec.events[i].kind == IM_TOUCH_CANCEL) ? "CANCEL" : NULL;
         if (!k) continue;
-        put_s(" "); put_s(k); put_s(":"); put_i64(prec.events[i].pointer_id == 101u ? 0 : 1);
+        uint32_t pid = prec.events[i].pointer_id;
+        put_s(" "); put_s(k); put_s(":");
+        if (pid == 101u) put_i64(0);
+        else if (pid == 102u) put_i64(1);
+        else { put_s("UNEXPECTED_"); put_i64((int64_t)pid); }
     }
     put_s("\nPOPUP_MOUSE "); put_i64(prec.mouse_events); put_s("\n");
 
@@ -502,9 +514,13 @@ static int run_probe_two_finger(void) {
                       : (prec.events[i].kind == IM_TOUCH_UP) ? "UP"
                       : (prec.events[i].kind == IM_TOUCH_CANCEL) ? "CANCEL" : NULL;
         if (!k) continue;
-        put_s(" "); put_s(k); put_s(":"); put_i64(prec.events[i].pointer_id == 101u ? 0 : 1);
+        uint32_t pid = prec.events[i].pointer_id;
+        put_s(" "); put_s(k); put_s(":");
+        if (pid == 101u) put_i64(0);
+        else if (pid == 102u) put_i64(1);
+        else { put_s("UNEXPECTED_"); put_i64((int64_t)pid); }
     }
-    put_s("\n");
+    put_s("\nPOPUP_CANCEL_MOUSE "); put_i64(prec.mouse_events); put_s("\n");
     if (first_wcount == 0 || prec.count == 0) {
         put_s("DIAG wcount="); put_i64(first_wcount);
         put_s(" wkind="); put_i64(first_wkind);
