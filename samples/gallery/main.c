@@ -655,9 +655,19 @@ static void timed_walk_paint(im_window *window, im_canvas *canvas) {
     }
 }
 
+static bool timed_walk_event(im_window *window, const im_event *wev) {
+    timed_walk_state *tw = (timed_walk_state *)window->user;
+    /* Ignore ambient OS deactivation during the scripted stages 1-2; stage 3 explicitly sends IM_WINDOW_FOCUS_LOST. */
+    if (wev && wev->kind == IM_WINDOW_FOCUS_LOST && tw->stage < 3) {
+        return false;
+    }
+    return gallery_event(window, wev);
+}
+
 static void timed_walk_finish_stage2(timed_walk_state *tw, im_window *window, uint32_t now_ms) {
     tw->saw_blink_or_steady = true;
     /* Stage 3: send IM_WINDOW_FOCUS_LOST and verify real im_window_cancel_frame shutdown. */
+    tw->stage = 3;
     uint32_t cancels_before = tw->g.timer_cancels;
     im_event lost = { .kind = IM_WINDOW_FOCUS_LOST, .timestamp_ms = now_ms };
     (void)gallery_event(window, &lost);
@@ -665,7 +675,6 @@ static void timed_walk_finish_stage2(timed_walk_state *tw, im_window *window, ui
         tw->saw_idle_cancel = true;
     }
     tw->passed = tw->saw_repeat_clicks && tw->saw_blink_or_steady && tw->saw_idle_cancel;
-    tw->stage = 3;
     (void)im_window_close(window);
 }
 
@@ -695,12 +704,16 @@ static void timed_walk_tick(im_window *window) {
             }
         } else if (now_ms - tw->stage_start_ms > 2000u) {
             (void)im_window_close(window);
+        } else if (!window->frame_timer_active) {
+            (void)im_window_request_frame(window, 16u);
         }
     } else if (tw->stage == 2) {
         if (tw->g.textbox.blink.steady || tw->g.textbox.blink.visible != tw->blink_initial_vis) {
             timed_walk_finish_stage2(tw, window, now_ms);
         } else if (now_ms - tw->stage_start_ms > 2500u) {
             (void)im_window_close(window);
+        } else if (!window->frame_timer_active) {
+            (void)im_window_request_frame(window, 50u);
         }
     }
 }
@@ -709,7 +722,7 @@ static int run_gallery_walk_timed(void) {
     timed_walk_state tw = {0};
     im_window window = {
         .title = L"Impossible UI Gallery (Timed)", .width = 480, .height = 420,
-        .user = &tw, .paint = timed_walk_paint, .event = gallery_event, .tick = timed_walk_tick
+        .user = &tw, .paint = timed_walk_paint, .event = timed_walk_event, .tick = timed_walk_tick
     };
     bool ok = im_window_run(&window, false);
     gallery_destroy_ui(&tw.g);
