@@ -46,6 +46,11 @@ class SessionControl(unittest.TestCase):
         fake.write_text(FAKE_TMUX)
         fake.chmod(0o755)
         self.log = self.dir / "calls"
+        prev_on_call = os.environ.pop("CODEX_RUNNER_ON_CALL", None)
+        if prev_on_call is not None:
+            self.addCleanup(os.environ.__setitem__, "CODEX_RUNNER_ON_CALL", prev_on_call)
+        else:
+            self.addCleanup(os.environ.pop, "CODEX_RUNNER_ON_CALL", None)
 
     def run_runner(self, state, *args, path=None):
         env = dict(os.environ, FAKE_TMUX=state, FAKE_TMUX_LOG=str(self.log),
@@ -167,6 +172,11 @@ esac
 """)
         fake.chmod(0o755)
         self.log = self.dir / "calls"
+        prev_on_call = os.environ.pop("CODEX_RUNNER_ON_CALL", None)
+        if prev_on_call is not None:
+            self.addCleanup(os.environ.__setitem__, "CODEX_RUNNER_ON_CALL", prev_on_call)
+        else:
+            self.addCleanup(os.environ.pop, "CODEX_RUNNER_ON_CALL", None)
         git = lambda *a, cwd=self.dir: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)
         self.git = git
         git("init", "-q", "-b", "main", "--bare", "origin.git")

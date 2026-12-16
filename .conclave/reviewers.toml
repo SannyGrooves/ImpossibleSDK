@@ -16,6 +16,10 @@
 
 schema_version = 1
 
+# The Codex runner (scripts/codex-runner.sh) builds here and Astra reviews it,
+# as docs/codex-runner-prompt.md requires: the one same-family exception.
+same_family = ["codex"]
+
 # GPT-6.3 Astra through the Codex CLI, read-only sandbox. `effort` is optional
 # here and on every schedule step: with a schedule the step decides, and a
 # step without one leaves the choice to the Codex CLI's own configuration.
@@ -24,9 +28,8 @@ cli = "codex"
 model = "gpt-6.3-astra"
 effort = "medium"
 
-# Claude, Antigravity and the Codex runner (scripts/codex-runner.sh) write; Astra reviews all three. Codex
-# reviewed by its own family is the one exception to the family rule (owner, 2026-12-12, as in Impossible OS),
-# held in review_pin.OWN_FAMILY_REVIEW.
+# Claude, Antigravity and the Codex runner (scripts/codex-runner.sh) write; Astra reviews all three.
+# The `codex` route uses `same_family = ["codex"]` above (owner, 2026-12-12, as in Impossible OS).
 [routes]
 claude = ["astra"]
 agy = ["astra"]
@@ -59,6 +62,11 @@ pass_cap = 33
 # P1 and P2 hold the stamp (owner, 2026-11-19: P1 alone would ship real P2 defects); likelihood-weighted
 # SEVERITY_RUBRIC (D00 T01 §11) keeps synthetic edge cases at P3 without dropping reconciliation lenses.
 blocking = ["P1", "P2"]
+# Convergence defaults (proven on Conclave SDK in D00 T05 §6; owner, 2026-12-16):
+finding_classes = true
+recurrence_cap = 3
+replan_cap = 2
+threat_model = true
 
 [schedule.plan]
 effort = "medium"
