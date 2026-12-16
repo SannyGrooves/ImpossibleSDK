@@ -1,0 +1,442 @@
+/* Impossible UI: gallery hosting the first four controls (Button, ToggleSwitch, TextBox, ListView).
+   Supports --one-frame (render one frame and exit) and --walk (automated keyboard, focus, click-to-focus,
+   clipboard, and timer-wakeup walk via production im_win_event_to_input routing). */
+#include <impossible/base.h>
+#include <impossible/clipboard.h>
+#include <impossible/fonts.h>
+#include <impossible/win_host.h>
+#include <impossible/window.h>
+#include "controls/button.h"
+#include "controls/listview.h"
+#include "controls/textbox.h"
+#include "controls/toggle.h"
+#include "draw.h"
+#include "focus.h"
+#include "font.h"
+#include "frame.h"
+#include "host.h"
+#include "input.h"
+#include "layout.h"
+#include "resources.h"
+#include "tree.h"
+
+#define FX(n) ((im_fixed)((n) * IM_ONE))
+
+typedef struct walk_clip_buf {
+    char data[256];
+    size_t len;
+} walk_clip_buf;
+
+static im_host_result walk_clip_set(IM_CONTEXT void *ctx, const char *utf8, size_t len) {
+    walk_clip_buf *c = (walk_clip_buf *)ctx;
+    if (len >= sizeof(c->data)) return IM_HOST_FAILED;
+    for (size_t i = 0; i < len; i++) c->data[i] = utf8[i];
+    c->data[len] = '\0';
+    c->len = len;
+    return IM_HOST_OK;
+}
+
+static im_host_result walk_clip_get(IM_CONTEXT void *ctx, char *buf, size_t cap, size_t *out_len) {
+    walk_clip_buf *c = (walk_clip_buf *)ctx;
+    if (out_len) *out_len = c->len;
+    if (!buf || cap == 0u) return IM_HOST_OK;
+    size_t cp = c->len < (cap - 1u) ? c->len : (cap - 1u);
+    for (size_t i = 0; i < cp; i++) buf[i] = c->data[i];
+    buf[cp] = '\0';
+    return IM_HOST_OK;
+}
+
+typedef struct gallery_state {
+    im_window *window;
+    im_host host;
+    im_host walk_host;
+    walk_clip_buf walk_clip;
+    bool use_recording_clipboard;
+
+    im_win_font_buffer font_buf;
+    im_font font;
+    bool has_font;
+
+    im_tree tree;
+    im_focus_manager focus;
+    im_input_router router;
+    im_frame_scheduler sched;
+    bool initialized;
+
+    im_node *root;
+    im_node *n_button;
+    im_node *n_toggle;
+    im_node *n_textbox;
+    im_node *n_listview;
+
+    im_button button;
+    im_toggle toggle;
+    im_textbox textbox;
+    im_listview listview;
+
+    int button_clicks;
+    int toggle_changes;
+    int list_sel_changes;
+    char row_scratch[32];
+} gallery_state;
+
+static bool gallery_streq(const char *a, const char *b) {
+    if (!a || !b) return false;
+    while (*a && *b) {
+        if (*a != *b) return false;
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+static bool gallery_row_provider(IM_CONTEXT void *ctx, uint32_t index, im_list_item *out_item) {
+    gallery_state *st = (gallery_state *)ctx;
+    /* Format "Item <index>" without libc. */
+    char *p = st->row_scratch;
+    p[0] = 'I'; p[1] = 't'; p[2] = 'e'; p[3] = 'm'; p[4] = ' ';
+    char digits[16];
+    int n = 0;
+    uint32_t v = index;
+    do {
+        digits[n++] = (char)('0' + (v % 10u));
+        v /= 10u;
+    } while (v > 0u && n < 15);
+    int k = 5;
+    while (n > 0) p[k++] = digits[--n];
+    p[k] = '\0';
+    out_item->text = st->row_scratch;
+    out_item->text_len = (size_t)k;
+    out_item->disabled = false;
+    out_item->is_placeholder = false;
+    return true;
+}
+
+static void on_gallery_btn_click(im_button *b, IM_CONTEXT void *ctx) {
+    (void)b;
+    ((gallery_state *)ctx)->button_clicks++;
+}
+
+static void on_gallery_toggle(im_toggle *t, bool is_on, IM_CONTEXT void *ctx) {
+    (void)t; (void)is_on;
+    ((gallery_state *)ctx)->toggle_changes++;
+}
+
+static void on_gallery_list_sel(im_listview *lv, IM_CONTEXT void *ctx) {
+    (void)lv;
+    ((gallery_state *)ctx)->list_sel_changes++;
+}
+
+static void on_gallery_focus_changed(im_node *old_n, im_node *new_n, im_focus_state fstate, IM_CONTEXT void *ctx) {
+    (void)old_n; (void)fstate;
+    gallery_state *st = (gallery_state *)ctx;
+    uint32_t now_ms = im_host_now_ms(&st->host);
+    im_textbox_set_focus(&st->textbox, new_n == st->n_textbox, now_ms);
+    im_listview_set_focus(&st->listview, new_n == st->n_listview);
+}
+
+static void gallery_schedule_timers(gallery_state *st, uint32_t now_ms) {
+    bool has = false;
+    uint32_t best = 0u, d = 0u;
+    if (im_button_next_delay_ms(&st->button, now_ms, &d)) { best = d; has = true; }
+    if (im_toggle_next_delay_ms(&st->toggle, now_ms, &d)) { if (!has || d < best) best = d; has = true; }
+    if (im_textbox_next_delay_ms(&st->textbox, now_ms, &d)) { if (!has || d < best) best = d; has = true; }
+    if (has && st->window) {
+        (void)im_window_request_frame(st->window, best);
+    } else if (st->window) {
+        (void)im_window_cancel_frame(st->window);
+    }
+}
+
+static bool gallery_router_handler(im_routed_event *ev, IM_CONTEXT void *ctx) {
+    gallery_state *st = (gallery_state *)ctx;
+    if (!ev || !st) return false;
+    uint32_t now_ms = ev->input.timestamp_ms ? ev->input.timestamp_ms : im_host_now_ms(&st->host);
+    bool rep = false;
+    bool handled = false;
+    im_fixed scale = st->router.scale > 0 ? st->router.scale : IM_ONE;
+
+    if (ev->input.kind == IM_INPUT_FOCUS_LOST) {
+        (void)im_button_handle_event(&st->button, &ev->input, st->n_button->absolute_rect, scale, &st->focus, now_ms, &rep);
+        (void)im_toggle_handle_event(&st->toggle, &ev->input, st->n_toggle->absolute_rect, scale, &st->focus, now_ms, &rep);
+        (void)im_textbox_handle_event(&st->textbox, &ev->input, st->n_textbox->absolute_rect, scale, &st->focus, now_ms, &rep);
+        (void)im_listview_handle_event(&st->listview, &ev->input, st->n_listview->absolute_rect, scale, &st->focus, now_ms, &rep);
+        gallery_schedule_timers(st, now_ms);
+        return false;
+    }
+
+    if (ev->current_target == st->n_button) {
+        handled = im_button_handle_event(&st->button, &ev->input, st->n_button->absolute_rect, scale, &st->focus, now_ms, &rep);
+    } else if (ev->current_target == st->n_toggle) {
+        handled = im_toggle_handle_event(&st->toggle, &ev->input, st->n_toggle->absolute_rect, scale, &st->focus, now_ms, &rep);
+    } else if (ev->current_target == st->n_textbox) {
+        handled = im_textbox_handle_event(&st->textbox, &ev->input, st->n_textbox->absolute_rect, scale, &st->focus, now_ms, &rep);
+    } else if (ev->current_target == st->n_listview) {
+        handled = im_listview_handle_event(&st->listview, &ev->input, st->n_listview->absolute_rect, scale, &st->focus, now_ms, &rep);
+    }
+    if (rep || handled) {
+        gallery_schedule_timers(st, now_ms);
+    }
+    return handled;
+}
+
+static bool gallery_init_ui(gallery_state *st, im_window *window) {
+    if (st->initialized) return true;
+    st->window = window;
+    im_win_host_init(&st->host, window);
+    (void)im_win_host_add_clipboard(&st->host);
+
+    const im_host *active_host = &st->host;
+    if (st->use_recording_clipboard) {
+        st->walk_host = st->host;
+        st->walk_host.ctx = &st->walk_clip;
+        st->walk_host.clipboard_set_utf8 = walk_clip_set;
+        st->walk_host.clipboard_get_utf8 = walk_clip_get;
+        active_host = &st->walk_host;
+    }
+
+    if (im_win_fonts_find_family("Segoe UI", &st->font_buf) ||
+        im_win_fonts_find_family("Consolas", &st->font_buf)) {
+        if (im_font_init_face(&st->font, st->font_buf.data, st->font_buf.size, st->font_buf.face_index)) {
+            st->has_font = true;
+        } else {
+            im_win_font_buffer_free(&st->font_buf);
+        }
+    }
+
+    im_allocator alloc = im_host_allocator(&st->host);
+    im_appearance app;
+    (void)im_host_appearance(&st->host, &app);
+    if (!im_tree_init(&st->tree, alloc)) return false;
+
+    st->root = im_tree_create_node(&st->tree, IM_ELEM_GRID, "GalleryRoot");
+    st->n_button = im_tree_create_node(&st->tree, IM_ELEM_BUTTON, "GalleryButton");
+    st->n_toggle = im_tree_create_node(&st->tree, IM_ELEM_BORDER, "GalleryToggle");
+    st->n_textbox = im_tree_create_node(&st->tree, IM_ELEM_BORDER, "GalleryTextBox");
+    st->n_listview = im_tree_create_node(&st->tree, IM_ELEM_BORDER, "GalleryListView");
+    if (!st->root || !st->n_button || !st->n_toggle || !st->n_textbox || !st->n_listview) return false;
+    if (!im_tree_append_child(&st->tree, st->root, st->n_button) ||
+        !im_tree_append_child(&st->tree, st->root, st->n_toggle) ||
+        !im_tree_append_child(&st->tree, st->root, st->n_textbox) ||
+        !im_tree_append_child(&st->tree, st->root, st->n_listview)) {
+        return false;
+    }
+    st->tree.root = st->root;
+
+    /* Fixed gallery layout rectangles in logical DIPs. */
+    st->root->absolute_rect = (im_rect){ FX(0), FX(0), FX(480), FX(420) };
+    st->n_button->absolute_rect   = (im_rect){ FX(24), FX(24),  FX(184), FX(56) };
+    st->n_toggle->absolute_rect   = (im_rect){ FX(24), FX(76),  FX(144), FX(104) };
+    st->n_textbox->absolute_rect  = (im_rect){ FX(24), FX(124), FX(324), FX(156) };
+    st->n_listview->absolute_rect = (im_rect){ FX(24), FX(176), FX(324), FX(376) };
+
+    if (!im_focus_init(&st->focus, &st->tree)) return false;
+    st->focus.on_focus_changed = on_gallery_focus_changed;
+    st->focus.on_focus_ctx = st;
+    if (!im_input_router_init(&st->router, &st->tree, &st->focus, IM_ONE)) return false;
+    im_input_router_set_handler(&st->router, gallery_router_handler, st);
+
+    im_frame_init(&st->sched, 16u);
+
+    im_button_init(&st->button, IM_BUTTON_ACCENT, &app.palette);
+    im_button_attach_node(&st->button, st->n_button, &app.palette);
+    if (st->has_font) im_button_set_label(&st->button, &st->font, "Press me", 8u);
+    st->button.on_click = on_gallery_btn_click;
+    st->button.on_click_ctx = st;
+
+    im_toggle_init(&st->toggle, &app.palette);
+    im_toggle_attach_node(&st->toggle, st->n_toggle, &app.palette);
+    if (st->has_font) im_toggle_set_labels(&st->toggle, &st->font, NULL, 0u, "On", 2u, "Off", 3u);
+    st->toggle.on_toggled = on_gallery_toggle;
+    st->toggle.on_toggled_ctx = st;
+
+    if (!im_textbox_init(&st->textbox, alloc, active_host, &app.palette)) return false;
+    im_textbox_attach_node(&st->textbox, st->n_textbox, &app.palette);
+    if (st->has_font) im_textbox_set_font(&st->textbox, &st->font, FX(14));
+    im_textbox_set_labels(&st->textbox, "Type here", 9u, NULL, 0u);
+
+    if (!im_listview_init(&st->listview, alloc, &app.palette)) return false;
+    im_listview_attach_node(&st->listview, st->n_listview, &app.palette);
+    if (st->has_font) im_listview_set_font(&st->listview, &st->font);
+    im_listview_set_items(&st->listview, 100000u, gallery_row_provider, st);
+    st->listview.on_selection_changed = on_gallery_list_sel;
+    st->listview.on_selection_changed_ctx = st;
+
+    st->initialized = true;
+    return true;
+}
+
+static void gallery_destroy_ui(gallery_state *st) {
+    if (!st->initialized) return;
+    im_button_destroy(&st->button);
+    im_toggle_destroy(&st->toggle);
+    im_textbox_destroy(&st->textbox);
+    im_listview_destroy(&st->listview);
+    im_input_router_destroy(&st->router);
+    im_focus_destroy(&st->focus);
+    im_tree_destroy(&st->tree);
+    if (st->has_font) {
+        im_win_font_buffer_free(&st->font_buf);
+        st->has_font = false;
+    }
+    st->initialized = false;
+}
+
+static im_rect scale_rect(im_rect r, im_fixed scale) {
+    return (im_rect){
+        (im_fixed)(((int64_t)r.left * scale + IM_ONE / 2) >> 16),
+        (im_fixed)(((int64_t)r.top * scale + IM_ONE / 2) >> 16),
+        (im_fixed)(((int64_t)r.right * scale + IM_ONE / 2) >> 16),
+        (im_fixed)(((int64_t)r.bottom * scale + IM_ONE / 2) >> 16)
+    };
+}
+
+static void gallery_paint(im_window *window, im_canvas *canvas) {
+    gallery_state *st = (gallery_state *)window->user;
+    if (!gallery_init_ui(st, window)) return;
+    uint32_t now_ms = im_host_now_ms(&st->host);
+    im_appearance app;
+    (void)im_host_appearance(&st->host, &app);
+    im_fixed scale = (im_fixed)(canvas->scale * (float)IM_ONE + 0.5f);
+    if (scale <= 0) scale = IM_ONE;
+    st->router.scale = scale;
+
+    uint32_t bg = im_brush_over(&app.palette, IM_BRUSH_ApplicationPageBackgroundThemeBrush, 0, IM_ONE, scale);
+    int total = canvas->width * canvas->height;
+    for (int i = 0; i < total; i++) canvas->pixels[i] = bg;
+
+    im_surface surf = {
+        .pixels = canvas->pixels, .width = canvas->width, .height = canvas->height,
+        .stride = canvas->width, .scale = scale, .palette = app.palette
+    };
+    im_allocator alloc = im_host_allocator(&st->host);
+    im_button_draw(&st->button, &surf, scale_rect(st->n_button->absolute_rect, scale), alloc, now_ms);
+    im_toggle_draw(&st->toggle, &surf, scale_rect(st->n_toggle->absolute_rect, scale), alloc, now_ms);
+    im_textbox_draw(&st->textbox, &surf, scale_rect(st->n_textbox->absolute_rect, scale), now_ms);
+    im_listview_draw(&st->listview, &surf, scale_rect(st->n_listview->absolute_rect, scale), now_ms);
+}
+
+static bool gallery_event(im_window *window, const im_event *wev) {
+    gallery_state *st = (gallery_state *)window->user;
+    if (!gallery_init_ui(st, window)) return false;
+    im_input_event iev;
+    if (!im_win_event_to_input(wev, &iev)) return false;
+    im_input_result res = im_input_route(&st->router, &iev);
+    if (res.needs_repaint) {
+        (void)im_window_invalidate(window, 0, 0, 4096, 4096);
+    }
+    return res.handled;
+}
+
+static void gallery_tick(im_window *window) {
+    gallery_state *st = (gallery_state *)window->user;
+    if (!st->initialized) return;
+    uint32_t now_ms = im_host_now_ms(&st->host);
+    bool rep = false, r1 = false, r2 = false;
+    (void)im_button_step_repeat(&st->button, now_ms, &r1);
+    (void)im_textbox_step_timers(&st->textbox, now_ms, &r2);
+    rep = r1 || r2 || im_states_is_animating(&st->button.sm, now_ms) ||
+          im_states_is_animating(&st->toggle.sm, now_ms) ||
+          im_states_is_animating(&st->textbox.sm, now_ms);
+    if (rep) {
+        (void)im_window_invalidate(window, 0, 0, 4096, 4096);
+    }
+    gallery_schedule_timers(st, now_ms);
+}
+
+static bool dispatch_win(gallery_state *st, im_event wev) {
+    im_input_event iev;
+    if (!im_win_event_to_input(&wev, &iev)) return false;
+    (void)im_input_route(&st->router, &iev);
+    return true;
+}
+
+static int run_gallery_walk(bool native_clipboard) {
+    gallery_state st = {0};
+    st.use_recording_clipboard = !native_clipboard;
+    im_window window = {
+        .title = L"Impossible UI Gallery", .width = 480, .height = 420,
+        .user = &st, .paint = gallery_paint, .event = gallery_event, .tick = gallery_tick
+    };
+    if (!gallery_init_ui(&st, &window)) {
+        (void)im_print("gallery --walk: init failed\n");
+        return 1;
+    }
+
+    int fail = 0;
+    /* 1. Forward Tab walk: Button -> Toggle -> TextBox -> ListView (all IM_FOCUS_KEYBOARD). */
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_TAB, .timestamp_ms = 10u });
+    if (im_focus_current(&st.focus) != st.n_button || st.n_button->focus_state != IM_FOCUS_KEYBOARD) fail++;
+
+    /* Space press + release fires Button click once; Space + Escape cancels without click. */
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_SPACE, .timestamp_ms = 20u });
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_UP,   .key = IM_VK_SPACE, .timestamp_ms = 30u });
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_SPACE, .timestamp_ms = 40u });
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_ESCAPE, .timestamp_ms = 45u });
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_UP,   .key = IM_VK_SPACE, .timestamp_ms = 50u });
+    if (st.button_clicks != 1) fail++;
+
+    /* Tab to ToggleSwitch -> Space toggles On. */
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_TAB, .timestamp_ms = 60u });
+    if (im_focus_current(&st.focus) != st.n_toggle) fail++;
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_SPACE, .timestamp_ms = 70u });
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_UP,   .key = IM_VK_SPACE, .timestamp_ms = 80u });
+    if (!st.toggle.is_on || st.toggle_changes != 1) fail++;
+
+    /* Click-to-focus on TextBox directly (without Tab) followed immediately by typing + Ctrl+A + Ctrl+C + Ctrl+V + Ctrl+Z. */
+    dispatch_win(&st, (im_event){ .kind = IM_POINTER_DOWN, .x = 40, .y = 140, .timestamp_ms = 90u });
+    dispatch_win(&st, (im_event){ .kind = IM_POINTER_UP,   .x = 40, .y = 140, .timestamp_ms = 95u });
+    if (im_focus_current(&st.focus) != st.n_textbox || !st.textbox.focused) fail++;
+    dispatch_win(&st, (im_event){ .kind = IM_TEXT_INPUT, .codepoint = 'O', .timestamp_ms = 100u });
+    dispatch_win(&st, (im_event){ .kind = IM_TEXT_INPUT, .codepoint = 'K', .timestamp_ms = 105u });
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = 'A', .mods = IM_INPUT_MOD_CTRL, .timestamp_ms = 110u });
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = 'C', .mods = IM_INPUT_MOD_CTRL, .timestamp_ms = 115u });
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_RIGHT, .timestamp_ms = 120u });
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = 'V', .mods = IM_INPUT_MOD_CTRL, .timestamp_ms = 125u });
+    size_t tlen = 0u;
+    const char *ttxt = im_textbox_text(&st.textbox, &tlen);
+    if (!gallery_streq(ttxt, "OKOK")) fail++;
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = 'Z', .mods = IM_INPUT_MOD_CTRL, .timestamp_ms = 130u });
+    if (!gallery_streq(im_textbox_text(&st.textbox, &tlen), "OK")) fail++;
+
+    /* Tab to ListView -> End jumps to row 99,999 -> Space selects it. */
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_TAB, .timestamp_ms = 140u });
+    if (im_focus_current(&st.focus) != st.n_listview) fail++;
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_END, .timestamp_ms = 150u });
+    if (st.listview.focused_index != 99999u || !im_listview_is_selected(&st.listview, 99999u)) fail++;
+
+    /* Shift+Tab walks backward to TextBox. */
+    dispatch_win(&st, (im_event){ .kind = IM_KEY_DOWN, .key = IM_VK_TAB, .mods = IM_INPUT_MOD_SHIFT, .timestamp_ms = 160u });
+    if (im_focus_current(&st.focus) != st.n_textbox) fail++;
+
+    /* DPI change + window focus loss through production adapter. */
+    dispatch_win(&st, (im_event){ .kind = IM_DPI_CHANGED, .dpi = 144, .scale = 1.5f, .timestamp_ms = 170u });
+    if (st.router.scale != (3 * IM_ONE) / 2) fail++;
+    dispatch_win(&st, (im_event){ .kind = IM_WINDOW_FOCUS_LOST, .timestamp_ms = 180u });
+    if (st.textbox.blink.visible) fail++;
+
+    gallery_destroy_ui(&st);
+    if (fail > 0) {
+        (void)im_print("gallery --walk: FAILED\n");
+        return 1;
+    }
+    (void)im_print("gallery --walk: ok (button=1 toggle=on text=OK list=99999 dpi=144)\n");
+    return 0;
+}
+
+int im_main(void) {
+    bool one_frame = im_has_argument(L"--one-frame");
+    bool walk = im_has_argument(L"--walk");
+    bool native_clip = im_has_argument(L"--walk-native-clipboard");
+    if (walk || native_clip) {
+        return run_gallery_walk(native_clip);
+    }
+    gallery_state st = {0};
+    im_window window = {
+        .title = L"Impossible UI Gallery", .width = 480, .height = 420,
+        .user = &st, .paint = gallery_paint, .event = gallery_event, .tick = gallery_tick
+    };
+    bool ok = im_window_run(&window, one_frame);
+    gallery_destroy_ui(&st);
+    return ok ? 0 : 1;
+}

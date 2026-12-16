@@ -328,6 +328,8 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
             HWND next_hwnd = (HWND)longer;
             if (!im_win_popup_is_owned_hwnd(window, next_hwnd)) {
                 im_win_popup_dismiss_for_owner(window);
+                if (window->state) window->state->pending_high_surrogate = 0u;
+                send(window, handle, (im_event){.kind = IM_WINDOW_FOCUS_LOST});
             }
         }
         use_default = true;
@@ -505,6 +507,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
     }
     case WM_KILLFOCUS:
         if (window->state) window->state->pending_high_surrogate = 0u;
+        send(window, handle, (im_event){.kind = IM_WINDOW_FOCUS_LOST});
         break;
     case WM_DPICHANGED: {
         const RECT *best = (const RECT *)longer;

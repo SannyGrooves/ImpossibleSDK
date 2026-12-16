@@ -354,6 +354,22 @@ public static class Script
     private static string DescribeFocused(XamlRoot? root) =>
         root == null ? "none" : DescribeElement(FocusManager.GetFocusedElement(root));
 
+    private static List<int> ListViewSelectedIndices(ListView lv)
+    {
+        var indices = new List<int>();
+        if (lv.SelectedItems != null && lv.Items != null)
+        {
+            for (int i = 0; i < lv.Items.Count; i++)
+            {
+                if (lv.SelectedItems.Contains(lv.Items[i]))
+                {
+                    indices.Add(i);
+                }
+            }
+        }
+        return indices;
+    }
+
     private static string DescribeControlValue(FrameworkElement target, int clicks) =>
         target switch
         {
@@ -362,6 +378,7 @@ public static class Script
             Button => $"Clicks={clicks}",
             TextBox tb => $"Text={tb.Text};Sel={tb.SelectionStart}:{tb.SelectionLength}",
             Slider sl => $"Value={sl.Value}",
+            ListView lv => $"Mode={lv.SelectionMode};Sel={string.Join(",", ListViewSelectedIndices(lv))}",
             _ => "",
         };
 
@@ -389,6 +406,11 @@ public static class Script
                 break;
             case Slider sl:
                 snap["value"] = sl.Value;
+                break;
+            case ListView lv:
+                snap["selection_mode"] = lv.SelectionMode.ToString();
+                snap["selected_index"] = lv.SelectedIndex;
+                snap["selected_indices"] = ListViewSelectedIndices(lv);
                 break;
         }
         var focusedEl = target.XamlRoot != null ? FocusManager.GetFocusedElement(target.XamlRoot) as FrameworkElement : null;

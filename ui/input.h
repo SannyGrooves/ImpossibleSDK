@@ -65,7 +65,8 @@ typedef enum im_input_event_kind {
     IM_INPUT_KEY_UP,
     IM_INPUT_TEXT,
     IM_INPUT_DPI_CHANGED,
-    IM_INPUT_APPEARANCE_CHANGED
+    IM_INPUT_APPEARANCE_CHANGED,
+    IM_INPUT_FOCUS_LOST
 } im_input_event_kind;
 
 /* Portable input event delivered to im_input_route. */

@@ -8446,5 +8446,37 @@ class PointerAndGestureTests(unittest.TestCase):
             self.assertEqual(rr.returncode, 0, f"portable gesture failed rc={rr.returncode}")
 
 
+class FirstFourControls(unittest.TestCase):
+    def test_four_controls_manifest_and_button_replacement(self):
+        self.assertFalse((ROOT / "ui" / "button.c").exists(), "legacy ui/button.c must be deleted")
+        manifest = ui_sources.load_ui_sources(ROOT / "ui", ROOT / "parts.json")
+        for rel in ("controls/button.c", "controls/toggle.c", "controls/textbox.c", "controls/listview.c"):
+            self.assertIn(rel, manifest["portable"], f"{rel} must be classified as portable in ui/sources.json")
+        self.assertTrue((BUILD / "test" / "test-controls.exe").is_file(), "test-controls.exe must be built")
+        self.assertTrue((BUILD / "gallery.exe").is_file(), "Tier 2 gallery.exe must be built")
+
+    @unittest.skipUnless(os.name == "nt", "Windows execution of test-controls.exe and gallery.exe")
+    def test_first_four_controls_and_gallery_walk_on_windows(self):
+        tc = subprocess.run(
+            [str(BUILD / "test" / "test-controls.exe")],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(tc.returncode, 0, tc.stdout + tc.stderr)
+        self.assertIn("test-controls: ok", tc.stdout)
+
+        gw = subprocess.run(
+            [str(BUILD / "gallery.exe"), "--walk"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(gw.returncode, 0, gw.stdout + gw.stderr)
+        self.assertIn("gallery --walk: ok", gw.stdout)
+
+        gof = subprocess.run(
+            [str(BUILD / "gallery.exe"), "--one-frame"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(gof.returncode, 0, gof.stdout + gof.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

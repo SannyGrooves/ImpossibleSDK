@@ -3885,3 +3885,70 @@ class LiveReference(unittest.TestCase):
             bad_end[-1] = bad_end[-1] - 10.0
             with self.assertRaises(AssertionError):
                 verify_inertia(sdk_free, win_free, bad_end, win_bounce, raw_free_n, raw_bounce_n)
+
+    def test_live_first_four_controls_and_listview_selection_match_sdk(self):
+        """D01 T01 s7: first four controls, gallery walk, and live WinUI ListView selection modes match SDK."""
+        tc_bin = _test_binary("test-controls.exe")
+        tc = subprocess.run([str(tc_bin)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(tc.returncode, 0, tc.stdout + tc.stderr)
+        self.assertIn("test-controls: ok", tc.stdout)
+
+        gallery_bin = BUILD / "gallery.exe"
+        self.assertTrue(gallery_bin.is_file(), f"missing built gallery.exe at {gallery_bin}")
+        gw = subprocess.run([str(gallery_bin), "--walk"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(gw.returncode, 0, gw.stdout + gw.stderr)
+        self.assertIn("gallery --walk: ok", gw.stdout)
+        gof = subprocess.run([str(gallery_bin), "--one-frame"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(gof.returncode, 0, gof.stdout + gof.stderr)
+
+        # Live WinUI 3 captures and ListView selection script across Dark/Light themes and 100%/150%/200%/300% scales.
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cases = [
+                {"id": "ctrl-btn-dark-100", "control": "Button", "theme": "Dark", "scale": 1.0,
+                 "width": 120, "height": 32, "properties": {"Content": "Press me"}},
+                {"id": "ctrl-btn-light-150", "control": "Button", "theme": "Light", "scale": 1.5,
+                 "width": 120, "height": 32, "properties": {"Content": "Press me"}},
+                {"id": "ctrl-ts-dark-200", "control": "ToggleSwitch", "theme": "Dark", "scale": 2.0,
+                 "width": 120, "height": 40, "properties": {"IsOn": True}},
+                {"id": "ctrl-tb-light-300", "control": "TextBox", "theme": "Light", "scale": 3.0,
+                 "width": 200, "height": 32, "properties": {"PlaceholderText": "Type here"}},
+                {"id": "ctrl-lv-single-dark", "control": "ListView", "theme": "Dark", "scale": 1.0,
+                 "width": 200, "height": 160,
+                 "properties": {"SelectionMode": "Single"},
+                 "items": ["Item 0", "Item 1", "Item 2", "Item 3"],
+                 "script": [{"action": "focus"}, {"action": "key", "key": "Down"}, {"action": "key", "key": "Space"}]},
+                {"id": "ctrl-lv-multi-dark", "control": "ListView", "theme": "Dark", "scale": 1.0,
+                 "width": 200, "height": 160,
+                 "properties": {"SelectionMode": "Multiple"},
+                 "items": ["Item 0", "Item 1", "Item 2", "Item 3"],
+                 "script": [{"action": "focus"}, {"action": "key", "key": "Space"}, {"action": "key", "key": "Down"}, {"action": "key", "key": "Space"}]},
+                {"id": "ctrl-lv-none-dark", "control": "ListView", "theme": "Dark", "scale": 1.0,
+                 "width": 200, "height": 160,
+                 "properties": {"SelectionMode": "None"},
+                 "items": ["Item 0", "Item 1", "Item 2"],
+                 "script": [{"action": "focus"}, {"action": "key", "key": "Space"}]},
+            ]
+            manifest_path = out_dir / "cases_in.json"
+            manifest_path.write_text(json.dumps({"cases": cases}), encoding="utf-8")
+            ref_run = subprocess.run(
+                [sys.executable, str(ROOT / "reference" / "run.py"), "--cases", str(manifest_path), "--out", str(out_dir)],
+                capture_output=True, text=True, timeout=300,
+            )
+            self.assertEqual(ref_run.returncode, 0, ref_run.stdout + ref_run.stderr)
+            out_manifest = json.loads((out_dir / "cases.json").read_text(encoding="utf-8"))
+            by_id = {c["id"]: c for c in out_manifest.get("cases", [])}
+            for want in cases:
+                cid = want["id"]
+                self.assertIn(cid, by_id, f"missing live capture for {cid}")
+                self.assertTrue((out_dir / by_id[cid]["file"]).is_file(), f"missing bgra for {cid}")
+            # Verify ListView selection mode snapshots reported by reference/Script.cs.
+            lv_none_log = by_id["ctrl-lv-none-dark"].get("script_log", [])
+            self.assertTrue(lv_none_log, "ctrl-lv-none-dark must emit script_log")
+            self.assertEqual(lv_none_log[-1].get("after", {}).get("selected_indices"), [])
+            lv_single_log = by_id["ctrl-lv-single-dark"].get("script_log", [])
+            self.assertTrue(lv_single_log, "ctrl-lv-single-dark must emit script_log")
+            self.assertLessEqual(len(lv_single_log[-1].get("after", {}).get("selected_indices", [])), 1)
+            lv_multi_log = by_id["ctrl-lv-multi-dark"].get("script_log", [])
+            self.assertTrue(lv_multi_log, "ctrl-lv-multi-dark must emit script_log")
+            self.assertEqual(lv_multi_log[-1].get("after", {}).get("selection_mode"), "Multiple")

@@ -69,7 +69,8 @@ typedef enum im_event_kind {
     IM_TOUCH_CANCEL,
     IM_KEY_UP,
     IM_TEXT_INPUT,
-    IM_DPI_CHANGED
+    IM_DPI_CHANGED,
+    IM_WINDOW_FOCUS_LOST
 } im_event_kind;
 
 /* One thing the user did, where, or with which key or text scalar.

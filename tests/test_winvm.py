@@ -231,7 +231,7 @@ class LivePass(unittest.TestCase):
         test-input-focus.exe were missing), so the pack list is read from tests/test_live.py, not kept by hand."""
         root = Path(__file__).resolve().parents[1]
         wanted = live.live_test_binaries(root)
-        for name in ("control-shots.exe", "test-panels.exe", "test-resources.exe", "test-text.exe",
+        for name in ("control-shots.exe", "test-controls.exe", "test-panels.exe", "test-resources.exe", "test-text.exe",
                      "test-input-focus.exe", "test-window-input.exe"):
             self.assertIn(name, wanted)
         with tempfile.TemporaryDirectory() as td:

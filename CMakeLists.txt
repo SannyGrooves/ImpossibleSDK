@@ -4,6 +4,7 @@ include(cmake/ImpossibleSDK.cmake)
 
 impossible_add_program(hello-console CONSOLE TIER 0 SOURCES samples/console/main.c)
 impossible_add_program(hello-window WINDOW TIER 1 SOURCES samples/window/main.c)
+impossible_add_program(gallery WINDOW TIER 2 SOURCES samples/gallery/main.c)
 impossible_add_program(selftest CONSOLE TIER 0 SOURCES tests/fixtures/selftest.c)
 impossible_add_test_program(held-file CONSOLE TIER 0 SOURCES tests/fixtures/held_file.c)
 impossible_add_test_program(file-wait CONSOLE TIER 0 SOURCES tests/fixtures/file_wait.c)
@@ -47,6 +48,7 @@ impossible_add_test_program(write-tests CONSOLE TIER 0 SOURCES tests/fixtures/wr
 impossible_add_program(unicode-tests CONSOLE TIER 0 SOURCES tests/fixtures/unicode_tests.c)
 
 impossible_add_test_program(control-shots CONSOLE TIER 0 SOURCES tests/fixtures/control_shots.c)
+impossible_add_test_program(test-controls CONSOLE TIER 0 SOURCES tests/fixtures/test_controls.c)
 impossible_add_test_program(gpu-loader-test CONSOLE GPU TIER 6 SOURCES tests/fixtures/gpu_loader_test.c)
 
 # Breaks the rules on purpose, so the tests can see the check refuse it.

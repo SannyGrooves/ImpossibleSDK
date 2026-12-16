@@ -720,6 +720,36 @@ im_input_result im_input_route(im_input_router *r, const im_input_event *ev) {
         res.needs_repaint = true;
         return res;
 
+    case IM_INPUT_FOCUS_LOST: {
+        bool changed = false;
+        for (uint32_t i = 0; i < IM_INPUT_MAX_CONTACTS; i++) {
+            if (r->contacts[i].active) {
+                if (r->gesture_cancel_hook && r->contacts[i].device != IM_DEVICE_MOUSE) {
+                    r->gesture_cancel_hook(r->gesture_ctx, r->contacts[i].pointer_id, ev->timestamp_ms);
+                }
+                r->contacts[i].active = false;
+                r->contacts[i].captured = NULL;
+                r->contacts[i].original_target = NULL;
+                r->contacts[i].pointer_over = false;
+                r->contacts[i].custom_consumed = false;
+                changed = true;
+            }
+        }
+        if (r->focus && r->focus->access_key_mode) {
+            im_focus_set_access_key_mode(r->focus, false);
+            changed = true;
+        }
+        r->alt_chord_consumed = false;
+        im_node *target = (r->focus && r->focus->focused) ? r->focus->focused : r->tree->root;
+        res.original_target = target;
+        res.target = target;
+        bool bubble_handled = target ? bubble_event_guarded(r, target, ev, 0, 0, &res.target, &res.original_target) : false;
+        res.outcome = IM_INPUT_OUTCOME_CANCEL;
+        res.handled = bubble_handled || changed;
+        res.needs_repaint = bubble_handled || changed;
+        return res;
+    }
+
     case IM_INPUT_POINTER_MOVE: {
         bool gesture_consumed = (r->gesture_hook && ev->device != IM_DEVICE_MOUSE)
                                 ? r->gesture_hook(r->gesture_ctx, ev, r->scale) : false;

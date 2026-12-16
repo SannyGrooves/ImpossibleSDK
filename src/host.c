@@ -401,6 +401,9 @@ bool im_win_event_to_input(const im_event *wev, im_input_event *out) {
     case IM_THEME_CHANGED:
         out->kind = IM_INPUT_APPEARANCE_CHANGED;
         return true;
+    case IM_WINDOW_FOCUS_LOST:
+        out->kind = IM_INPUT_FOCUS_LOST;
+        return true;
     default:
         return false;
     }
