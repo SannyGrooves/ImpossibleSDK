@@ -3557,9 +3557,9 @@ public partial class App : Application
 
     private static async Task<Dictionary<string, object?>> ProbeGestureBatchAsync(Window window, Grid innerFrame)
     {
-        // Drive REAL live WinUI 3 controls (Border, Popup, ScrollViewer) via Win32 InjectTouchInput and
+        // Drive REAL live WinUI 3 controls (Border, Popup, InteractionTracker) via Win32 InjectTouchInput and
         // observe real WinUI 3 gesture events (tap, double-tap, hold, drag, two-finger pinch, two-finger
-        // cancel, pop-up two-finger delivery, and real ScrollViewer inertia + over-scroll bounce).
+        // cancel, pop-up two-finger delivery, Border ManipulationDelta free inertia, and InteractionTracker bounce).
         const uint PF_DOWN = 0x00010000;
         const uint PF_UPDATE = 0x00020000;
         const uint PF_UP = 0x00040000;
