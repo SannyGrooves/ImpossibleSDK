@@ -184,8 +184,11 @@ static void gallery_schedule_timers(gallery_state *st, uint32_t now_ms) {
     uint32_t btn_delay = 0u;
     bool has_btn = im_button_next_delay_ms(&st->button, now_ms, &btn_delay);
     bool blink_dirty = false;
-    (void)im_caret_blink_step_with_frame(&st->textbox.blink, &st->sched, NULL, animating || has_btn,
-                                         now_ms, &blink_dirty, gallery_frame_req, gallery_frame_cancel, st);
+    bool want = im_caret_blink_step_with_frame(&st->textbox.blink, &st->sched, NULL, animating || has_btn,
+                                               now_ms, &blink_dirty, gallery_frame_req, gallery_frame_cancel, st);
+    if (!want && !st->sched.pending_request && st->timer_armed) {
+        gallery_frame_cancel(st);
+    }
 }
 
 static void gallery_clear_hover_on(gallery_state *st, im_node *n, uint32_t now_ms) {
@@ -445,8 +448,7 @@ static void gallery_tick(im_window *window) {
           im_states_is_animating(&st->textbox.sm, now_ms);
     if (rep && !st->use_virtual_clock) {
         (void)im_window_invalidate(window, 0, 0, 4096, 4096);
-    }
-    if (st->use_virtual_clock) {
+    } else {
         im_frame_on_painted(&st->sched, im_frame_begin_paint(&st->sched), now_ms);
     }
     gallery_schedule_timers(st, now_ms);

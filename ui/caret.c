@@ -1063,9 +1063,6 @@ bool im_caret_blink_step_with_frame(im_caret_blink *blink, im_frame_scheduler *s
         return true;
     }
 
-    if (blink->wake_armed && !sched->pending_request && cancel_fn) {
-        cancel_fn(ctx);
-    }
     blink->wake_armed = false;
     return frame_req;
 }

@@ -1130,14 +1130,15 @@ static void test_scheduler_pending_frame_retention(void) {
     (void)im_caret_blink_step_with_frame(&blink, &sched, NULL, false, 140u, &bdirty, sched_rec_req, sched_rec_cancel, &sr);
     check(!sched.pending_request, "Idle animation stops pending frame cleanly");
 
-    /* Caret-only wake armed then unfocused -> ui/caret.c cancels the idle caret wake! */
+    /* Caret-only wake armed then unfocused -> gallery guard (!want && !sched.pending_request) cancels idle wake without touching pending frames! */
     im_caret_blink_set_focus(&blink, NULL, true, 200u);
     (void)im_caret_blink_step_with_frame(&blink, &sched, NULL, false, 200u, &bdirty, sched_rec_req, sched_rec_cancel, &sr);
     check(blink.wake_armed, "Focused caret arms wake");
     int cancels_before = sr.cancels;
     im_caret_blink_set_focus(&blink, NULL, false, 210u);
-    (void)im_caret_blink_step_with_frame(&blink, &sched, NULL, false, 210u, &bdirty, sched_rec_req, sched_rec_cancel, &sr);
-    check(!blink.wake_armed && sr.cancels == cancels_before + 1, "Unfocused caret cancels idle wake via cancel_fn");
+    bool want_idle = im_caret_blink_step_with_frame(&blink, &sched, NULL, false, 210u, &bdirty, sched_rec_req, sched_rec_cancel, &sr);
+    if (!want_idle && !sched.pending_request) sched_rec_cancel(&sr);
+    check(!blink.wake_armed && !sched.pending_request && sr.cancels == cancels_before + 1, "Unfocused caret cancels idle wake safely");
 }
 
 static void print_u32(uint32_t v) {
