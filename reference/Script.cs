@@ -486,7 +486,7 @@ public static class Script
             object activeTarget = source ?? target;
             FrameworkElement stateTarget = (source as FrameworkElement) ?? target;
             string st = DescribeControlValue(stateTarget, clicks);
-            if (string.IsNullOrEmpty(st) && !ReferenceEquals(stateTarget, target))
+            if (string.IsNullOrEmpty(st) && target is ListView && !ReferenceEquals(stateTarget, target))
             {
                 st = DescribeControlValue(target, clicks);
             }
