@@ -110,8 +110,16 @@ def load_ui_sources(ui_dir: Path, parts_path: Path | None = None) -> dict[str, l
         raw_text = manifest_path.read_text(encoding="utf-8")
     except OSError as exc:
         raise UiSourcesError(f"ui/sources.json: cannot read: {exc}") from exc
+    def _no_dup_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        obj: dict[str, object] = {}
+        for k, v in pairs:
+            if k in obj:
+                raise UiSourcesError(f"ui/sources.json: duplicate JSON key {k!r}")
+            obj[k] = v
+        return obj
+
     try:
-        data = json.loads(raw_text)
+        data = json.loads(raw_text, object_pairs_hook=_no_dup_pairs)
     except json.JSONDecodeError as exc:
         raise UiSourcesError(f"ui/sources.json: malformed JSON: {exc}") from exc
     if not isinstance(data, dict):

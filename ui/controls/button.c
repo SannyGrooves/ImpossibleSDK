@@ -230,6 +230,18 @@ bool im_button_refresh_theme(im_button *btn, const im_palette *window_palette, u
     return im_states_refresh_theme(&btn->sm, window_palette, now_ms);
 }
 
+void im_button_on_focus_lost(im_button *btn, uint32_t now_ms) {
+    if (!btn) return;
+    cancel_interaction(btn, now_ms, NULL);
+}
+
+bool im_button_set_hover(im_button *btn, bool hovered, uint32_t now_ms) {
+    if (!btn) return false;
+    bool prev = btn->pointer_over;
+    btn->pointer_over = hovered;
+    return sync_visual_state(btn, now_ms) || (prev != hovered);
+}
+
 im_button_state im_button_visual_state(const im_button *btn) {
     if (!btn) return IM_REST;
     if (!btn->is_enabled || (btn->node && !im_node_is_effectively_enabled(btn->node))) {
@@ -312,7 +324,15 @@ bool im_button_handle_event(im_button *btn, const im_input_event *ev, im_rect bo
     case IM_INPUT_POINTER_DOWN: {
         if (!rect_contains_point(bounds, lx, ly)) return false;
         if (focus && btn->node) {
+            bool destroyed = false;
+            bool *prev = btn->in_callback_destroyed;
+            btn->in_callback_destroyed = &destroyed;
             (void)im_focus_set(focus, btn->node, IM_FOCUS_POINTER);
+            if (destroyed) {
+                if (prev) *prev = true;
+                return true;
+            }
+            btn->in_callback_destroyed = prev;
         }
         btn->pointer_over = true;
         btn->pointer_pressed = true;

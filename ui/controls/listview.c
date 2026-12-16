@@ -6,6 +6,7 @@
 #include "controls/listview.h"
 #include "controls/textbox.h"
 #include "icon.h"
+#include "layer.h"
 #include "resources.h"
 #include "text.h"
 
@@ -127,6 +128,7 @@ bool im_listview_init(im_listview *lv, im_allocator alloc, const im_palette *pal
     if (palette) lv->palette = *palette;
     lv->row_height = IM_LISTVIEW_DEFAULT_ROW_HEIGHT_DIP * IM_ONE;
     lv->is_enabled = true;
+    lv->scroll_lines = IM_APPEARANCE_DEFAULT_SCROLL_LINES;
     lv->selection_mode = IM_LIST_SELECT_SINGLE;
     lv->focused_index = IM_LISTVIEW_NO_INDEX;
     lv->anchor_index = IM_LISTVIEW_NO_INDEX;
@@ -256,11 +258,27 @@ void im_listview_set_focus(im_listview *lv, bool focused) {
     }
 }
 
+void im_listview_refresh_appearance(im_listview *lv, const im_appearance *app) {
+    if (!lv || !app) return;
+    lv->palette = app->palette;
+    lv->scroll_lines = app->scroll_lines;
+}
+
+bool im_listview_set_hover(im_listview *lv, bool hovered) {
+    if (!lv || hovered) return false;
+    bool had = lv->hovered_index != IM_LISTVIEW_NO_INDEX;
+    lv->hovered_index = IM_LISTVIEW_NO_INDEX;
+    return had;
+}
+
 bool im_listview_is_selected(const im_listview *lv, uint32_t index) {
     if (!lv || index >= lv->row_count) return false;
     bool in_r = lv_in_range(lv, index);
     bool in_s = lv_sparse_find(lv, index, NULL);
-    return in_r ^ in_s;
+    if (!(in_r ^ in_s)) return false;
+    /* Disabled rows are never selectable even when inside a range selection. */
+    if (lv->has_range && lv_row_disabled(lv, index)) return false;
+    return true;
 }
 
 uint32_t im_listview_selected_count(const im_listview *lv) {
@@ -346,8 +364,9 @@ static uint32_t lv_hit_row(const im_listview *lv, im_rect bounds, im_fixed ly) {
     return (uint32_t)idx64;
 }
 
-static bool lv_apply_row_click(im_listview *lv, uint32_t idx, uint32_t mods) {
-    if (idx >= lv->row_count || lv_row_disabled(lv, idx)) return false;
+static bool lv_apply_row_click(im_listview *lv, uint32_t idx, uint32_t mods, bool known_enabled) {
+    if (idx >= lv->row_count) return false;
+    if (!known_enabled && lv_row_disabled(lv, idx)) return false;
     lv->focused_index = idx;
     bool ctrl = (mods & IM_INPUT_MOD_CTRL) != 0u;
     bool shift = (mods & IM_INPUT_MOD_SHIFT) != 0u;
@@ -360,7 +379,13 @@ static bool lv_apply_row_click(im_listview *lv, uint32_t idx, uint32_t mods) {
             im_listview_clear_selection(lv);
             return true;
         }
-        return im_listview_select_single(lv, idx);
+        lv->has_range = true;
+        lv->range_start = idx;
+        lv->range_end = idx;
+        lv->sparse_count = 0u;
+        lv->anchor_index = idx;
+        lv->focused_index = idx;
+        return true;
     case IM_LIST_SELECT_MULTIPLE:
         lv->anchor_index = idx;
         return lv_sparse_toggle(lv, idx);
@@ -372,7 +397,13 @@ static bool lv_apply_row_click(im_listview *lv, uint32_t idx, uint32_t mods) {
             lv->anchor_index = idx;
             return lv_sparse_toggle(lv, idx);
         }
-        return im_listview_select_single(lv, idx);
+        lv->has_range = true;
+        lv->range_start = idx;
+        lv->range_end = idx;
+        lv->sparse_count = 0u;
+        lv->anchor_index = idx;
+        lv->focused_index = idx;
+        return true;
     default:
         return false;
     }
@@ -385,6 +416,10 @@ bool im_listview_handle_event(im_listview *lv, const im_input_event *ev, im_rect
     if (!lv || !ev) return false;
 
     if (ev->kind == IM_INPUT_FOCUS_LOST || ev->kind == IM_INPUT_POINTER_CANCEL) {
+        if (ev->kind == IM_INPUT_POINTER_CANCEL && (lv->pointer_pressed || lv->touch_dragging) &&
+            ev->pointer_id != lv->active_pointer_id) {
+            return false;
+        }
         bool had = lv->pointer_pressed || lv->touch_dragging;
         lv->pointer_pressed = false;
         lv->touch_dragging = false;
@@ -406,23 +441,26 @@ bool im_listview_handle_event(im_listview *lv, const im_input_event *ev, im_rect
     switch (ev->kind) {
     case IM_INPUT_POINTER_WHEEL: {
         if (!lv_rect_contains(bounds, lx, ly)) return false;
-        if (lv->row_count == 0u || ev->wheel_dy == 0) return false;
+        if (lv->row_count == 0u || ev->wheel_dy == 0 || lv->scroll_lines == 0u) return false;
         int64_t prev = lv->scroll_y;
-        /* Positive wheel_dy scrolls up (decreases scroll_y). 120 = 3 rows. */
-        int64_t total_num = (int64_t)ev->wheel_dy + (int64_t)lv->wheel_rem_y;
-        int64_t step_px = (total_num * 3 * (int64_t)lv->row_height) / 120;
+        /* Positive wheel_dy scrolls up (decreases scroll_y). Honours scroll_lines and preserves fractional remainders. */
+        int64_t step_unit = (lv->scroll_lines == IM_APPEARANCE_SCROLL_PAGE)
+                          ? (int64_t)(vp_h > lv->row_height ? vp_h : lv->row_height)
+                          : ((int64_t)lv->scroll_lines * (int64_t)lv->row_height);
         if (ev->wheel_is_precise) {
+            int64_t num = (int64_t)ev->wheel_dy * step_unit + lv->wheel_rem_y;
+            int64_t step_px = num / 120;
+            lv->wheel_rem_y = num - step_px * 120;
             lv->scroll_y -= step_px;
-            lv->wheel_rem_y = 0;
         } else {
+            int64_t total_num = (int64_t)ev->wheel_dy + lv->wheel_rem_y;
             int64_t detents = total_num / 120;
-            lv->wheel_rem_y = (int32_t)(total_num - detents * 120);
-            lv->scroll_y -= detents * 3 * (int64_t)lv->row_height;
+            lv->wheel_rem_y = total_num - detents * 120;
+            lv->scroll_y -= detents * step_unit;
         }
         lv_clamp_scroll(lv, vp_h);
         if (lv->scroll_y != prev) {
             if (out_repaint) *out_repaint = true;
-            return true;
         }
         return true;
     }
@@ -430,14 +468,14 @@ bool im_listview_handle_event(im_listview *lv, const im_input_event *ev, im_rect
     case IM_INPUT_POINTER_MOVE: {
         bool inside = lv_rect_contains(bounds, lx, ly);
         if (lv->pointer_pressed && ev->pointer_id == lv->active_pointer_id && ev->device == IM_DEVICE_TOUCH) {
-            im_fixed dy = ly - lv->touch_start_y;
-            im_fixed abs_dy = dy < 0 ? -dy : dy;
-            if (!lv->touch_dragging && abs_dy >= 4 * IM_ONE) {
+            int64_t dy64 = (int64_t)ly - (int64_t)lv->touch_start_y;
+            int64_t abs_dy64 = dy64 < 0 ? -dy64 : dy64;
+            if (!lv->touch_dragging && abs_dy64 >= (int64_t)(4 * IM_ONE)) {
                 lv->touch_dragging = true;
                 lv->pressed_index = IM_LISTVIEW_NO_INDEX;
             }
             if (lv->touch_dragging) {
-                lv->scroll_y = lv->touch_start_scroll_y - (int64_t)dy;
+                lv->scroll_y = lv->touch_start_scroll_y - dy64;
                 lv_clamp_scroll(lv, vp_h);
                 if (out_repaint) *out_repaint = true;
                 return true;
@@ -454,7 +492,15 @@ bool im_listview_handle_event(im_listview *lv, const im_input_event *ev, im_rect
     case IM_INPUT_POINTER_DOWN: {
         if (!lv_rect_contains(bounds, lx, ly)) return false;
         if (focus && lv->node) {
+            bool destroyed = false;
+            bool *prev = lv->in_callback_destroyed;
+            lv->in_callback_destroyed = &destroyed;
             (void)im_focus_set(focus, lv->node, IM_FOCUS_POINTER);
+            if (destroyed) {
+                if (prev) *prev = true;
+                return true;
+            }
+            lv->in_callback_destroyed = prev;
         }
         im_listview_set_focus(lv, true);
         uint32_t idx = lv_hit_row(lv, bounds, ly);
@@ -478,7 +524,8 @@ bool im_listview_handle_event(im_listview *lv, const im_input_event *ev, im_rect
         if (!was_drag && lv_rect_contains(bounds, lx, ly)) {
             uint32_t up_idx = lv_hit_row(lv, bounds, ly);
             if (up_idx != IM_LISTVIEW_NO_INDEX && up_idx == pressed) {
-                bool sel_changed = lv_apply_row_click(lv, up_idx, ev->mods);
+                /* pressed was already verified enabled on POINTER_DOWN; avoid redundant provider calls. */
+                bool sel_changed = lv_apply_row_click(lv, up_idx, ev->mods, true);
                 if (out_repaint) *out_repaint = true;
                 if (sel_changed) {
                     if (!lv_fire_selection_changed(lv)) return true;
@@ -521,7 +568,7 @@ bool im_listview_handle_event(im_listview *lv, const im_input_event *ev, im_rect
         case IM_VK_SPACE:
         case IM_VK_RETURN: {
             nav_key = false;
-            bool sel_ch = lv_apply_row_click(lv, cur, ev->mods);
+            bool sel_ch = lv_apply_row_click(lv, cur, ev->mods, false);
             if (out_repaint) *out_repaint = true;
             if (sel_ch) {
                 if (!lv_fire_selection_changed(lv)) return true;
@@ -579,10 +626,30 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
         lv_scaled(corner[0], s), lv_scaled(corner[1], s),
         lv_scaled(corner[2], s), lv_scaled(corner[3], s)
     };
+    const im_fixed *cb_corner = im_value(&surface->palette, IM_VALUE_ListViewItemCheckBoxCornerRadius);
+    im_radii cb_radii = {
+        lv_scaled(cb_corner[0], s), lv_scaled(cb_corner[1], s),
+        lv_scaled(cb_corner[2], s), lv_scaled(cb_corner[3], s)
+    };
     im_fixed pad_x = lv_scaled(4 * IM_ONE, s);
     im_fixed pad_y = lv_scaled(2 * IM_ONE, s);
     bool multi = (lv->selection_mode == IM_LIST_SELECT_MULTIPLE);
     bool list_en = lv_is_enabled(lv);
+
+    /* Clip partial top/bottom scrolled rows strictly to the ListView viewport bounds. */
+    im_layer_ctx local_layers;
+    bool created_layers = false;
+    bool clip_pushed = false;
+    if (bounds.right > bounds.left && bounds.bottom > bounds.top) {
+        if (!surface->layers) {
+            if (im_layer_init(&local_layers, surface, lv->alloc, 0u)) {
+                created_layers = true;
+            }
+        }
+        if (surface->layers) {
+            clip_pushed = im_layer_push_clip_rect(surface->layers, bounds);
+        }
+    }
 
     im_state_machine item_sm;
     im_states_init(&item_sm, IM_TEMPLATE_LIST_VIEW_ITEM_EXPANDED, &surface->palette);
@@ -601,7 +668,7 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
         }
         bool is_ph = !avail || item.is_placeholder;
         bool row_en = list_en && !item.disabled;
-        bool sel = !is_ph && im_listview_is_selected(lv, idx);
+        bool sel = !is_ph && row_en && (lv_in_range(lv, idx) ^ lv_sparse_find(lv, idx, NULL));
         bool hov = row_en && (idx == lv->hovered_index);
         bool prs = row_en && (idx == lv->pressed_index);
 
@@ -653,8 +720,8 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
             uint32_t cb_bg = sel ? im_brush_over(&surface->palette, IM_BRUSH_ListViewItemCheckBoxBrush, 0, IM_ONE, s)
                                  : im_brush_over(&surface->palette, IM_BRUSH_ListViewItemBackground, 0, IM_ONE, s);
             uint32_t cb_bd = im_brush_over(&surface->palette, IM_BRUSH_ListViewItemCheckBoxBorderBrush, 0, IM_ONE, s);
-            im_fill_argb(surface, cb, item_radii, cb_bg);
-            im_stroke_argb(surface, cb, item_radii, bthick, cb_bd);
+            im_fill_argb(surface, cb, cb_radii, cb_bg);
+            im_stroke_argb(surface, cb, cb_radii, bthick, cb_bd);
             if (sel) {
                 im_rect ir = im_inset(cb, lv_scaled(4 * IM_ONE, s));
                 uint32_t ck = im_brush_over(&surface->palette, IM_BRUSH_ListViewItemCheckBrush, 0, IM_ONE, s);
@@ -711,5 +778,12 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
         }
 
         lv->last_drawn_rows++;
+    }
+
+    if (clip_pushed && surface->layers) {
+        im_layer_pop_clip(surface->layers);
+    }
+    if (created_layers) {
+        im_layer_destroy(&local_layers);
     }
 }

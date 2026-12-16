@@ -6,6 +6,7 @@
    - dxaml/xcp/core/text/TextBox/PlainTextPosition.cpp */
 #include "controls/textbox.h"
 #include "icon.h"
+#include "layer.h"
 #include "resources.h"
 #include "text.h"
 
@@ -280,9 +281,10 @@ static bool tb_fire_text_changed(im_textbox *tb) {
     return true;
 }
 
-static void tb_rebuild_paragraph(im_textbox *tb, im_fixed max_width, uint32_t fg_argb) {
+static void tb_rebuild_paragraph(im_textbox *tb, im_fixed max_width, im_fixed scale, uint32_t fg_argb) {
     if (!tb->font) return;
-    if (tb->para_valid && tb->last_layout_width == max_width) return;
+    if (scale <= 0) scale = IM_ONE;
+    if (tb->para_valid && tb->last_layout_width == max_width && tb->last_layout_scale == scale) return;
     if (tb->para_valid) {
         im_paragraph_destroy(&tb->para);
         tb->para_valid = false;
@@ -292,7 +294,7 @@ static void tb_rebuild_paragraph(im_textbox *tb, im_fixed max_width, uint32_t fg
     run.byte_start = 0u;
     run.byte_end = (uint32_t)tb->text_len;
     run.font = tb->font;
-    run.font_size = tb->font_size > 0 ? tb->font_size : (14 * IM_ONE);
+    run.font_size = tb_scaled(tb->font_size > 0 ? tb->font_size : (14 * IM_ONE), scale);
     run.color = fg_argb;
     run.kerning = true;
 
@@ -304,6 +306,7 @@ static void tb_rebuild_paragraph(im_textbox *tb, im_fixed max_width, uint32_t fg
     if (im_paragraph_build(&tb->para, tb->alloc, tb->text ? tb->text : "", tb->text_len, &run, 1u, &st)) {
         tb->para_valid = true;
         tb->last_layout_width = max_width;
+        tb->last_layout_scale = scale;
     }
 }
 
@@ -439,10 +442,23 @@ static size_t tb_clamp_insert_len_max(const im_textbox *tb, uint32_t sel_start, 
 
 static bool tb_do_undo(im_textbox *tb, uint32_t now_ms) {
     if (tb->is_read_only || tb->undo_cursor == 0u) return false;
-    /* Save current state into redo slot if at tip of stack. */
-    if (tb->undo_cursor == tb->undo_count) {
-        im_textbox_snapshot cur = {0};
-        if (!tb_prepare_snapshot(tb, IM_TB_EDIT_NONE, &cur)) return false;
+    /* Allocate the restored text buffer FIRST before mutating undo_stack so OOM is 100% atomic. */
+    uint32_t target_idx = tb->undo_cursor - 1u;
+    const im_textbox_snapshot *snap = &tb->undo_stack[target_idx];
+    char *buf = (char *)tb->alloc.alloc(tb->alloc.ctx, snap->len + 1u);
+    if (!buf) return false;
+
+    /* Prepare redo snapshot BEFORE mutating undo_stack if we are at the tip. */
+    bool need_push_cur = (tb->undo_cursor == tb->undo_count);
+    im_textbox_snapshot cur = {0};
+    if (need_push_cur) {
+        if (!tb_prepare_snapshot(tb, IM_TB_EDIT_NONE, &cur)) {
+            tb->alloc.free(tb->alloc.ctx, buf, snap->len + 1u);
+            return false;
+        }
+    }
+
+    if (need_push_cur) {
         if (tb->undo_count == IM_TEXTBOX_MAX_UNDO) {
             tb_free_snapshot(tb, &tb->undo_stack[0]);
             for (uint32_t i = 1u; i < IM_TEXTBOX_MAX_UNDO; i++) {
@@ -450,14 +466,13 @@ static bool tb_do_undo(im_textbox *tb, uint32_t now_ms) {
             }
             tb->undo_count--;
             tb->undo_cursor--;
+            target_idx = tb->undo_cursor - 1u;
+            snap = &tb->undo_stack[target_idx];
         }
         tb->undo_stack[tb->undo_count] = cur;
         tb->undo_count++;
     }
-    uint32_t target_idx = tb->undo_cursor - 1u;
-    const im_textbox_snapshot *snap = &tb->undo_stack[target_idx];
-    char *buf = (char *)tb->alloc.alloc(tb->alloc.ctx, snap->len + 1u);
-    if (!buf) return false;
+
     if (snap->len > 0u && snap->text) tb_memcpy(buf, snap->text, snap->len);
     buf[snap->len] = '\0';
     if (tb->text) tb->alloc.free(tb->alloc.ctx, tb->text, tb->text_cap);
@@ -620,8 +635,10 @@ static bool tb_do_paste(im_textbox *tb, uint32_t now_ms) {
         tb->alloc.free(tb->alloc.ctx, raw, raw_alloc_sz);
         return false;
     }
+    /* Copy allocator before tb_replace_range in case on_text_changed destroys tb. */
+    im_allocator saved_alloc = tb->alloc;
     bool ok = tb_replace_range(tb, s, e, raw, fit_len, IM_TB_EDIT_PASTE, true, now_ms);
-    tb->alloc.free(tb->alloc.ctx, raw, raw_alloc_sz);
+    saved_alloc.free(saved_alloc.ctx, raw, raw_alloc_sz);
     return ok;
 }
 
@@ -708,11 +725,14 @@ static void tb_move_fallback(im_textbox *tb, im_caret_move_kind kind, bool exten
     tb->nav.has_preferred_x = false;
 }
 
-static void tb_move(im_textbox *tb, im_caret_move_kind kind, bool extend, im_rect bounds, uint32_t now_ms) {
+static void tb_move(im_textbox *tb, im_caret_move_kind kind, bool extend, im_rect bounds, im_fixed scale, uint32_t now_ms) {
     tb->coalescing_active = false;
-    im_fixed inner_w = (bounds.right - bounds.left) - 20 * IM_ONE;
+    const im_fixed *pad = im_value(&tb->sm.palette, IM_VALUE_TextControlThemePadding);
+    im_fixed pad_l = tb_scaled(pad[0], scale);
+    im_fixed pad_r = tb->delete_btn_visible ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[2], scale);
+    im_fixed inner_w = tb_scaled(bounds.right - bounds.left, scale) - pad_l - pad_r;
     if (inner_w < 16 * IM_ONE) inner_w = 16 * IM_ONE;
-    tb_rebuild_paragraph(tb, inner_w, 0xFFFFFFFFu);
+    tb_rebuild_paragraph(tb, inner_w, scale, 0xFFFFFFFFu);
     if (tb->para_valid) {
         int64_t vp_h = (int64_t)(bounds.bottom - bounds.top);
         if (!im_caret_move(&tb->para, &tb->nav, kind, extend, vp_h)) {
@@ -904,6 +924,15 @@ bool im_textbox_refresh_theme(im_textbox *tb, const im_palette *window_palette, 
     return ch;
 }
 
+bool im_textbox_set_hover(im_textbox *tb, bool hovered, uint32_t now_ms) {
+    if (!tb) return false;
+    bool prev = tb->pointer_over || tb->delete_btn_over;
+    tb->pointer_over = hovered;
+    if (!hovered) tb->delete_btn_over = false;
+    tb_sync_states(tb, now_ms);
+    return prev != hovered;
+}
+
 im_rect im_textbox_delete_button_rect(const im_textbox *tb, im_rect bounds) {
     if (!tb || !tb->delete_btn_visible) return (im_rect){ 0, 0, 0, 0 };
     im_fixed bw = 30 * IM_ONE;
@@ -914,23 +943,26 @@ im_rect im_textbox_delete_button_rect(const im_textbox *tb, im_rect bounds) {
                       bounds.right - 2 * IM_ONE, bounds.top + 2 * IM_ONE + bh };
 }
 
-static uint32_t tb_hit_pos(im_textbox *tb, im_rect bounds, im_fixed lx, im_fixed ly) {
-    im_fixed pad_l = 10 * IM_ONE;
-    im_fixed pad_t = 6 * IM_ONE;
-    im_fixed inner_w = (bounds.right - bounds.left) - 20 * IM_ONE;
+static uint32_t tb_hit_pos(im_textbox *tb, im_rect bounds, im_fixed scale, im_fixed lx, im_fixed ly) {
+    if (scale <= 0) scale = IM_ONE;
+    const im_fixed *pad = im_value(&tb->sm.palette, IM_VALUE_TextControlThemePadding);
+    im_fixed pad_l = tb_scaled(pad[0], scale);
+    im_fixed pad_t = tb_scaled(pad[1], scale);
+    im_fixed pad_r = tb->delete_btn_visible ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[2], scale);
+    im_fixed inner_w = tb_scaled(bounds.right - bounds.left, scale) - pad_l - pad_r;
     if (inner_w < 16 * IM_ONE) inner_w = 16 * IM_ONE;
-    tb_rebuild_paragraph(tb, inner_w, 0xFFFFFFFFu);
+    tb_rebuild_paragraph(tb, inner_w, scale, 0xFFFFFFFFu);
     if (tb->para_valid) {
         im_caret_hit hit;
-        int64_t px = (int64_t)(lx - (bounds.left + pad_l)) + tb->scroll_x;
-        int64_t py = (int64_t)(ly - (bounds.top + pad_t)) + tb->scroll_y;
+        int64_t px = (int64_t)(tb_scaled(lx - bounds.left, scale) - pad_l) + tb->scroll_x;
+        int64_t py = (int64_t)(tb_scaled(ly - bounds.top, scale) - pad_t) + tb->scroll_y;
         if (im_caret_hit_test(&tb->para, px, py, &hit)) {
             return hit.pos.byte_offset;
         }
     }
     /* Headless fallback when no font is attached: proportional estimate across bytes. */
     if (tb->text_len == 0u) return 0u;
-    im_fixed rel_x = lx - (bounds.left + pad_l);
+    im_fixed rel_x = lx - (bounds.left + pad[0]);
     if (rel_x <= 0) return 0u;
     im_fixed approx_char = 8 * IM_ONE;
     uint32_t est = (uint32_t)(rel_x / approx_char);
@@ -954,6 +986,9 @@ bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect b
         return false;
     }
     if (ev->kind == IM_INPUT_POINTER_CANCEL) {
+        if ((tb->pointer_selecting || tb->delete_btn_pressed) && ev->pointer_id != tb->active_pointer_id) {
+            return false;
+        }
         bool had = tb->pointer_selecting || tb->delete_btn_pressed;
         tb->pointer_selecting = false;
         tb->delete_btn_pressed = false;
@@ -976,7 +1011,7 @@ bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect b
         tb->pointer_over = inside;
         tb->delete_btn_over = over_del;
         if (tb->pointer_selecting && ev->pointer_id == tb->active_pointer_id) {
-            uint32_t pos = tb_hit_pos(tb, bounds, lx, ly);
+            uint32_t pos = tb_hit_pos(tb, bounds, scale, lx, ly);
             tb->nav.active = (im_caret_pos){ pos, IM_CARET_LEADING };
             im_caret_blink_notify_activity(&tb->blink, now_ms);
             if (out_repaint) *out_repaint = true;
@@ -990,7 +1025,15 @@ bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect b
     case IM_INPUT_POINTER_DOWN: {
         if (!tb_rect_contains(bounds, lx, ly)) return false;
         if (focus && tb->node) {
+            bool destroyed = false;
+            bool *prev = tb->in_callback_destroyed;
+            tb->in_callback_destroyed = &destroyed;
             (void)im_focus_set(focus, tb->node, IM_FOCUS_POINTER);
+            if (destroyed) {
+                if (prev) *prev = true;
+                return true;
+            }
+            tb->in_callback_destroyed = prev;
         }
         im_textbox_set_focus(tb, true, now_ms);
         del_r = im_textbox_delete_button_rect(tb, bounds);
@@ -1002,7 +1045,7 @@ bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect b
             if (out_repaint) *out_repaint = true;
             return true;
         }
-        uint32_t pos = tb_hit_pos(tb, bounds, lx, ly);
+        uint32_t pos = tb_hit_pos(tb, bounds, scale, lx, ly);
         if (ev->timestamp_ms != 0u && (uint32_t)(ev->timestamp_ms - tb->last_click_ms) <= 500u) {
             tb->click_streak = (tb->click_streak % 3u) + 1u;
         } else {
@@ -1052,6 +1095,9 @@ bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect b
     }
 
     case IM_INPUT_TEXT: {
+        if (tb->focused && !tb->blink.focused) {
+            im_caret_blink_set_focus(&tb->blink, tb->host, true, now_ms);
+        }
         if (tb->is_read_only) return false;
         uint32_t cp = ev->codepoint;
         if (cp < 0x20u || cp == 0x7Fu) return false;
@@ -1069,6 +1115,9 @@ bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect b
     }
 
     case IM_INPUT_KEY_DOWN: {
+        if (tb->focused && !tb->blink.focused) {
+            im_caret_blink_set_focus(&tb->blink, tb->host, true, now_ms);
+        }
         bool ctrl = (ev->mods & IM_INPUT_MOD_CTRL) != 0u;
         bool shift = (ev->mods & IM_INPUT_MOD_SHIFT) != 0u;
         bool alt = (ev->mods & IM_INPUT_MOD_ALT) != 0u;
@@ -1103,35 +1152,35 @@ bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect b
 
         switch (ev->key) {
         case IM_VK_LEFT:
-            tb_move(tb, ctrl ? IM_CARET_MOVE_WORD_LEFT : IM_CARET_MOVE_LEFT, shift, bounds, now_ms);
+            tb_move(tb, ctrl ? IM_CARET_MOVE_WORD_LEFT : IM_CARET_MOVE_LEFT, shift, bounds, scale, now_ms);
             if (out_repaint) *out_repaint = true;
             return true;
         case IM_VK_RIGHT:
-            tb_move(tb, ctrl ? IM_CARET_MOVE_WORD_RIGHT : IM_CARET_MOVE_RIGHT, shift, bounds, now_ms);
+            tb_move(tb, ctrl ? IM_CARET_MOVE_WORD_RIGHT : IM_CARET_MOVE_RIGHT, shift, bounds, scale, now_ms);
             if (out_repaint) *out_repaint = true;
             return true;
         case IM_VK_UP:
-            tb_move(tb, IM_CARET_MOVE_UP, shift, bounds, now_ms);
+            tb_move(tb, IM_CARET_MOVE_UP, shift, bounds, scale, now_ms);
             if (out_repaint) *out_repaint = true;
             return true;
         case IM_VK_DOWN:
-            tb_move(tb, IM_CARET_MOVE_DOWN, shift, bounds, now_ms);
+            tb_move(tb, IM_CARET_MOVE_DOWN, shift, bounds, scale, now_ms);
             if (out_repaint) *out_repaint = true;
             return true;
         case IM_VK_HOME:
-            tb_move(tb, ctrl ? IM_CARET_MOVE_DOC_HOME : IM_CARET_MOVE_LINE_HOME, shift, bounds, now_ms);
+            tb_move(tb, ctrl ? IM_CARET_MOVE_DOC_HOME : IM_CARET_MOVE_LINE_HOME, shift, bounds, scale, now_ms);
             if (out_repaint) *out_repaint = true;
             return true;
         case IM_VK_END:
-            tb_move(tb, ctrl ? IM_CARET_MOVE_DOC_END : IM_CARET_MOVE_LINE_END, shift, bounds, now_ms);
+            tb_move(tb, ctrl ? IM_CARET_MOVE_DOC_END : IM_CARET_MOVE_LINE_END, shift, bounds, scale, now_ms);
             if (out_repaint) *out_repaint = true;
             return true;
         case IM_VK_PRIOR:
-            tb_move(tb, IM_CARET_MOVE_PAGE_UP, shift, bounds, now_ms);
+            tb_move(tb, IM_CARET_MOVE_PAGE_UP, shift, bounds, scale, now_ms);
             if (out_repaint) *out_repaint = true;
             return true;
         case IM_VK_NEXT:
-            tb_move(tb, IM_CARET_MOVE_PAGE_DOWN, shift, bounds, now_ms);
+            tb_move(tb, IM_CARET_MOVE_PAGE_DOWN, shift, bounds, scale, now_ms);
             if (out_repaint) *out_repaint = true;
             return true;
         case IM_VK_BACK: {
@@ -1237,11 +1286,28 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
         im_fill_argb(surface, bar, (im_radii){ 0, 0, radii.bottom_right, radii.bottom_left }, accent);
     }
 
-    im_fixed pad_l = tb_scaled(10 * IM_ONE, s);
-    im_fixed pad_t = tb_scaled(6 * IM_ONE, s);
-    im_fixed pad_r = tb->delete_btn_visible ? tb_scaled(34 * IM_ONE, s) : tb_scaled(10 * IM_ONE, s);
+    const im_fixed *pad = im_value(&surface->palette, IM_VALUE_TextControlThemePadding);
+    im_fixed pad_l = tb_scaled(pad[0], s);
+    im_fixed pad_t = tb_scaled(pad[1], s);
+    im_fixed pad_r = tb->delete_btn_visible ? tb_scaled(34 * IM_ONE, s) : tb_scaled(pad[2], s);
     im_fixed text_w = (bounds.right - bounds.left) - pad_l - pad_r;
     if (text_w < IM_ONE) text_w = IM_ONE;
+
+    /* Clip text, selection, and caret strictly to the inner text viewport so scrolled content never overflows. */
+    im_layer_ctx local_layers;
+    bool created_layers = false;
+    bool clip_pushed = false;
+    im_rect text_clip = { bounds.left + pad_l, bounds.top + bthick, bounds.right - pad_r, bounds.bottom - bthick };
+    if (text_clip.right > text_clip.left && text_clip.bottom > text_clip.top) {
+        if (!surface->layers) {
+            if (im_layer_init(&local_layers, surface, tb->alloc, 0u)) {
+                created_layers = true;
+            }
+        }
+        if (surface->layers) {
+            clip_pushed = im_layer_push_clip_rect(surface->layers, text_clip);
+        }
+    }
 
     if (tb->font) {
         if (tb->text_len == 0u && tb->placeholder && tb->placeholder_len > 0u) {
@@ -1263,10 +1329,11 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
                 (void)im_text_layout_draw(surface, tb->alloc, &layout, &tst, bounds.left + pad_l, bounds.top + pad_t);
                 im_text_layout_destroy(&layout);
             }
-        } else if (tb->text_len > 0u) {
+        }
+        if (tb->text_len > 0u) {
             uint32_t fg = im_states_sample_color(&tb->sm, "ContentElement", "Foreground", now_ms,
                                                  im_brush_over(&surface->palette, IM_BRUSH_TextControlForeground, 0, IM_ONE, s));
-            tb_rebuild_paragraph(tb, text_w, fg);
+            tb_rebuild_paragraph(tb, text_w, s, fg);
             if (tb->para_valid) {
                 /* Scroll caret into view horizontally on single-line TextBox. */
                 im_caret_rect cr;
@@ -1293,7 +1360,7 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
                 }
             }
         } else if (tb->focused && tb->blink.visible) {
-            /* Empty focused TextBox caret. */
+            /* Empty focused TextBox caret (rendered even when PlaceholderText is also shown). */
             im_fixed cw = tb_whole(tb_scaled(IM_ONE, s));
             if (cw < IM_ONE) cw = IM_ONE;
             im_fixed ch = tb_scaled(16 * IM_ONE, s);
@@ -1301,6 +1368,13 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
             im_rect cr = { bounds.left + pad_l, bounds.top + pad_t, bounds.left + pad_l + cw, bounds.top + pad_t + ch };
             im_fill_argb(surface, cr, (im_radii){ 0, 0, 0, 0 }, fg);
         }
+    }
+
+    if (clip_pushed && surface->layers) {
+        im_layer_pop_clip(surface->layers);
+    }
+    if (created_layers) {
+        im_layer_destroy(&local_layers);
     }
 
     /* Draw nested DeleteButton when ButtonVisible. */

@@ -61,13 +61,21 @@ typedef struct gallery_state {
     im_focus_manager focus;
     im_input_router router;
     im_frame_scheduler sched;
+    bool has_tree;
+    bool has_focus;
+    bool has_router;
+    bool has_textbox;
+    bool has_listview;
     bool initialized;
+    bool init_failed;
+    im_appearance last_app;
 
     im_node *root;
     im_node *n_button;
     im_node *n_toggle;
     im_node *n_textbox;
     im_node *n_listview;
+    im_node *last_hovered;
 
     im_button button;
     im_toggle toggle;
@@ -127,25 +135,56 @@ static void on_gallery_list_sel(im_listview *lv, IM_CONTEXT void *ctx) {
     ((gallery_state *)ctx)->list_sel_changes++;
 }
 
+static void gallery_schedule_timers(gallery_state *st, uint32_t now_ms);
+
 static void on_gallery_focus_changed(im_node *old_n, im_node *new_n, im_focus_state fstate, IM_CONTEXT void *ctx) {
-    (void)old_n; (void)fstate;
+    (void)fstate;
     gallery_state *st = (gallery_state *)ctx;
     uint32_t now_ms = im_host_now_ms(&st->host);
+    if (old_n == st->n_button) im_button_on_focus_lost(&st->button, now_ms);
+    if (old_n == st->n_toggle) im_toggle_on_focus_lost(&st->toggle, now_ms);
     im_textbox_set_focus(&st->textbox, new_n == st->n_textbox, now_ms);
     im_listview_set_focus(&st->listview, new_n == st->n_listview);
+    gallery_schedule_timers(st, now_ms);
+}
+
+static bool gallery_frame_req(IM_CONTEXT void *ctx, uint32_t delay_ms) {
+    gallery_state *st = (gallery_state *)ctx;
+    return st->window ? im_window_request_frame(st->window, delay_ms) : false;
+}
+
+static void gallery_frame_cancel(IM_CONTEXT void *ctx) {
+    gallery_state *st = (gallery_state *)ctx;
+    if (st->window) (void)im_window_cancel_frame(st->window);
 }
 
 static void gallery_schedule_timers(gallery_state *st, uint32_t now_ms) {
-    bool has = false;
-    uint32_t best = 0u, d = 0u;
-    if (im_button_next_delay_ms(&st->button, now_ms, &d)) { best = d; has = true; }
-    if (im_toggle_next_delay_ms(&st->toggle, now_ms, &d)) { if (!has || d < best) best = d; has = true; }
-    if (im_textbox_next_delay_ms(&st->textbox, now_ms, &d)) { if (!has || d < best) best = d; has = true; }
-    if (has && st->window) {
-        (void)im_window_request_frame(st->window, best);
-    } else if (st->window) {
-        (void)im_window_cancel_frame(st->window);
-    }
+    bool animating = im_states_is_animating(&st->button.sm, now_ms) ||
+                     im_states_is_animating(&st->toggle.sm, now_ms) ||
+                     im_states_is_animating(&st->textbox.sm, now_ms);
+    uint32_t btn_delay = 0u;
+    bool has_btn = im_button_next_delay_ms(&st->button, now_ms, &btn_delay);
+    bool blink_dirty = false;
+    (void)im_caret_blink_step_with_frame(&st->textbox.blink, &st->sched, NULL, animating || has_btn,
+                                         now_ms, &blink_dirty, gallery_frame_req, gallery_frame_cancel, st);
+}
+
+static void gallery_clear_hover_on(gallery_state *st, im_node *n, uint32_t now_ms) {
+    if (!n) return;
+    if (n == st->n_button) (void)im_button_set_hover(&st->button, false, now_ms);
+    else if (n == st->n_toggle) (void)im_toggle_set_hover(&st->toggle, false, now_ms);
+    else if (n == st->n_textbox) (void)im_textbox_set_hover(&st->textbox, false, now_ms);
+    else if (n == st->n_listview) (void)im_listview_set_hover(&st->listview, false);
+}
+
+static void gallery_refresh_appearance(gallery_state *st, const im_appearance *app, uint32_t now_ms) {
+    if (!st || !app || im_appearance_equal(&st->last_app, app)) return;
+    st->last_app = *app;
+    (void)im_button_refresh_theme(&st->button, &app->palette, now_ms);
+    (void)im_toggle_refresh_theme(&st->toggle, &app->palette, now_ms);
+    (void)im_textbox_refresh_theme(&st->textbox, &app->palette, now_ms);
+    im_listview_refresh_appearance(&st->listview, app);
+    im_input_router_apply_appearance(&st->router, app);
 }
 
 static bool gallery_router_handler(im_routed_event *ev, IM_CONTEXT void *ctx) {
@@ -156,7 +195,21 @@ static bool gallery_router_handler(im_routed_event *ev, IM_CONTEXT void *ctx) {
     bool handled = false;
     im_fixed scale = st->router.scale > 0 ? st->router.scale : IM_ONE;
 
+    if (ev->input.kind == IM_INPUT_APPEARANCE_CHANGED) {
+        im_appearance app;
+        if (im_host_appearance(&st->host, &app) == IM_HOST_OK) {
+            gallery_refresh_appearance(st, &app, now_ms);
+        }
+        return false;
+    }
+
+    if (ev->input.kind == IM_INPUT_POINTER_MOVE && ev->current_target != st->last_hovered) {
+        gallery_clear_hover_on(st, st->last_hovered, now_ms);
+        st->last_hovered = ev->current_target;
+    }
+
     if (ev->input.kind == IM_INPUT_FOCUS_LOST) {
+        st->last_hovered = NULL;
         (void)im_button_handle_event(&st->button, &ev->input, st->n_button->absolute_rect, scale, &st->focus, now_ms, &rep);
         (void)im_toggle_handle_event(&st->toggle, &ev->input, st->n_toggle->absolute_rect, scale, &st->focus, now_ms, &rep);
         (void)im_textbox_handle_event(&st->textbox, &ev->input, st->n_textbox->absolute_rect, scale, &st->focus, now_ms, &rep);
@@ -180,8 +233,11 @@ static bool gallery_router_handler(im_routed_event *ev, IM_CONTEXT void *ctx) {
     return handled;
 }
 
+static void gallery_destroy_ui(gallery_state *st);
+
 static bool gallery_init_ui(gallery_state *st, im_window *window) {
     if (st->initialized) return true;
+    if (st->init_failed) return false;
     st->window = window;
     im_win_host_init(&st->host, window);
     (void)im_win_host_add_clipboard(&st->host);
@@ -207,19 +263,21 @@ static bool gallery_init_ui(gallery_state *st, im_window *window) {
     im_allocator alloc = im_host_allocator(&st->host);
     im_appearance app;
     (void)im_host_appearance(&st->host, &app);
-    if (!im_tree_init(&st->tree, alloc)) return false;
+    st->last_app = app;
+    if (!im_tree_init(&st->tree, alloc)) goto fail;
+    st->has_tree = true;
 
     st->root = im_tree_create_node(&st->tree, IM_ELEM_GRID, "GalleryRoot");
     st->n_button = im_tree_create_node(&st->tree, IM_ELEM_BUTTON, "GalleryButton");
     st->n_toggle = im_tree_create_node(&st->tree, IM_ELEM_BORDER, "GalleryToggle");
     st->n_textbox = im_tree_create_node(&st->tree, IM_ELEM_BORDER, "GalleryTextBox");
     st->n_listview = im_tree_create_node(&st->tree, IM_ELEM_BORDER, "GalleryListView");
-    if (!st->root || !st->n_button || !st->n_toggle || !st->n_textbox || !st->n_listview) return false;
+    if (!st->root || !st->n_button || !st->n_toggle || !st->n_textbox || !st->n_listview) goto fail;
     if (!im_tree_append_child(&st->tree, st->root, st->n_button) ||
         !im_tree_append_child(&st->tree, st->root, st->n_toggle) ||
         !im_tree_append_child(&st->tree, st->root, st->n_textbox) ||
         !im_tree_append_child(&st->tree, st->root, st->n_listview)) {
-        return false;
+        goto fail;
     }
     st->tree.root = st->root;
 
@@ -230,10 +288,12 @@ static bool gallery_init_ui(gallery_state *st, im_window *window) {
     st->n_textbox->absolute_rect  = (im_rect){ FX(24), FX(124), FX(324), FX(156) };
     st->n_listview->absolute_rect = (im_rect){ FX(24), FX(176), FX(324), FX(376) };
 
-    if (!im_focus_init(&st->focus, &st->tree)) return false;
+    if (!im_focus_init(&st->focus, &st->tree)) goto fail;
+    st->has_focus = true;
     st->focus.on_focus_changed = on_gallery_focus_changed;
     st->focus.on_focus_ctx = st;
-    if (!im_input_router_init(&st->router, &st->tree, &st->focus, IM_ONE)) return false;
+    if (!im_input_router_init(&st->router, &st->tree, &st->focus, IM_ONE)) goto fail;
+    st->has_router = true;
     im_input_router_set_handler(&st->router, gallery_router_handler, st);
 
     im_frame_init(&st->sched, 16u);
@@ -250,12 +310,14 @@ static bool gallery_init_ui(gallery_state *st, im_window *window) {
     st->toggle.on_toggled = on_gallery_toggle;
     st->toggle.on_toggled_ctx = st;
 
-    if (!im_textbox_init(&st->textbox, alloc, active_host, &app.palette)) return false;
+    if (!im_textbox_init(&st->textbox, alloc, active_host, &app.palette)) goto fail;
+    st->has_textbox = true;
     im_textbox_attach_node(&st->textbox, st->n_textbox, &app.palette);
     if (st->has_font) im_textbox_set_font(&st->textbox, &st->font, FX(14));
     im_textbox_set_labels(&st->textbox, "Type here", 9u, NULL, 0u);
 
-    if (!im_listview_init(&st->listview, alloc, &app.palette)) return false;
+    if (!im_listview_init(&st->listview, alloc, &app.palette)) goto fail;
+    st->has_listview = true;
     im_listview_attach_node(&st->listview, st->n_listview, &app.palette);
     if (st->has_font) im_listview_set_font(&st->listview, &st->font);
     im_listview_set_items(&st->listview, 100000u, gallery_row_provider, st);
@@ -264,17 +326,36 @@ static bool gallery_init_ui(gallery_state *st, im_window *window) {
 
     st->initialized = true;
     return true;
+
+fail:
+    st->init_failed = true;
+    gallery_destroy_ui(st);
+    return false;
 }
 
 static void gallery_destroy_ui(gallery_state *st) {
-    if (!st->initialized) return;
     im_button_destroy(&st->button);
     im_toggle_destroy(&st->toggle);
-    im_textbox_destroy(&st->textbox);
-    im_listview_destroy(&st->listview);
-    im_input_router_destroy(&st->router);
-    im_focus_destroy(&st->focus);
-    im_tree_destroy(&st->tree);
+    if (st->has_textbox) {
+        im_textbox_destroy(&st->textbox);
+        st->has_textbox = false;
+    }
+    if (st->has_listview) {
+        im_listview_destroy(&st->listview);
+        st->has_listview = false;
+    }
+    if (st->has_router) {
+        im_input_router_destroy(&st->router);
+        st->has_router = false;
+    }
+    if (st->has_focus) {
+        im_focus_destroy(&st->focus);
+        st->has_focus = false;
+    }
+    if (st->has_tree) {
+        im_tree_destroy(&st->tree);
+        st->has_tree = false;
+    }
     if (st->has_font) {
         im_win_font_buffer_free(&st->font_buf);
         st->has_font = false;
@@ -297,6 +378,7 @@ static void gallery_paint(im_window *window, im_canvas *canvas) {
     uint32_t now_ms = im_host_now_ms(&st->host);
     im_appearance app;
     (void)im_host_appearance(&st->host, &app);
+    gallery_refresh_appearance(st, &app, now_ms);
     im_fixed scale = (im_fixed)(canvas->scale * (float)IM_ONE + 0.5f);
     if (scale <= 0) scale = IM_ONE;
     st->router.scale = scale;

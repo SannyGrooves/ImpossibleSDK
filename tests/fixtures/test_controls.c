@@ -515,15 +515,32 @@ static void test_textbox_editing_clipboard_undo_oom(void) {
     im_textbox_destroy(&tb);
     check(g_pool.live_allocs == 0, "TextBox destroy frees all allocations (0 leaks)");
 
-    /* OOM during init and edit leaves zero leaks. */
+    /* OOM during init, edit, and undo leaves state intact and zero leaks. */
     pool_reset(0);
     check(!im_textbox_init(&tb, alloc, &host, &pal), "TextBox init fails cleanly on OOM");
     check(g_pool.live_allocs == 0, "TextBox init OOM leaks 0");
+
+    /* OOM during undo leaves text and undo_cursor intact. */
+    pool_reset(-1);
+    check(im_textbox_init(&tb, alloc, &host, &pal), "TextBox re-init for undo OOM");
+    im_textbox_set_focus(&tb, true, 10u);
+    ev = (im_input_event){ .kind = IM_INPUT_TEXT, .codepoint = 'A' };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 20u, &rep);
+    uint32_t saved_cursor = tb.undo_cursor;
+    g_pool.fail_after = 0; /* fail next alloc in tb_do_undo */
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'Z', .mods = IM_INPUT_MOD_CTRL };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 30u, &rep);
+    check(streq(im_textbox_text(&tb, &len), "A") && tb.undo_cursor == saved_cursor, "Undo OOM leaves text and undo_cursor intact");
+    g_pool.fail_after = -1;
+    im_textbox_destroy(&tb);
+    check(g_pool.live_allocs == 0, "TextBox undo OOM cleanup leaks 0");
 }
 
 /* ---- 4. Virtualized ListView tests (100,000 rows + 4 selection modes) ---- */
 typedef struct lv_provider_ctx {
     uint32_t calls;
+    uint32_t indices[32];
+    uint32_t index_count;
     uint32_t placeholder_row;
     uint32_t disabled_row;
     char buf[32];
@@ -531,6 +548,7 @@ typedef struct lv_provider_ctx {
 
 static bool lv_provider(IM_CONTEXT void *ctx, uint32_t index, im_list_item *out_item) {
     lv_provider_ctx *p = (lv_provider_ctx *)ctx;
+    if (p->index_count < 32u) p->indices[p->index_count++] = index;
     p->calls++;
     if (index == p->placeholder_row) {
         return false; /* DataPlaceholder */
@@ -568,10 +586,12 @@ static void test_listview_virtual_and_selection(void) {
     im_input_event ev = { .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_END };
     (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 10u, &rep);
     prov.calls = 0u;
+    prov.index_count = 0u;
     im_listview_draw(&lv, &surf, vp, 20u);
     check(lv.focused_index == 99999u && lv.last_first_visible == 99995u &&
-          lv.last_drawn_rows == 5u && prov.calls <= 7u,
-          "100k ListView End key scrolls via 64-bit offset to rows 99995..99999 with <=7 provider calls");
+          lv.last_drawn_rows == 5u && prov.calls <= 7u && prov.index_count == 5u &&
+          prov.indices[0] == 99995u && prov.indices[4] == 99999u,
+          "100k ListView End key scrolls via 64-bit offset to exact rows 99995..99999 with <=7 provider calls");
 
     /* Route wheel up (120 = 3 rows up) and precision touchpad fractional wheel. */
     ev = (im_input_event){ .kind = IM_INPUT_POINTER_WHEEL, .dev_x = FX(40), .dev_y = FX(40), .wheel_dy = 120 };
@@ -604,13 +624,24 @@ static void test_listview_virtual_and_selection(void) {
     (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 75u, &rep);
     check(im_listview_selected_count(&lv) == 4u && !im_listview_is_selected(&lv, 1u), "Extended Ctrl+Click deselects row 1");
 
-    /* Ctrl+A selects all 100,000 rows in O(1). */
+    /* Ctrl+A selects all 100,000 rows in O(1), while disabled row 2 still reports unselected! */
     ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'A', .mods = IM_INPUT_MOD_CTRL };
     (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 80u, &rep);
-    check(im_listview_selected_count(&lv) == 100000u, "Ctrl+A selects all 100,000 rows in O(1)");
+    check(im_listview_selected_count(&lv) == 100000u && !im_listview_is_selected(&lv, 2u),
+          "Ctrl+A selects range in O(1) while disabled row 2 is excluded");
+
+    /* Single-mode click + draw on 5-row viewport uses <= 7 provider calls (1 on down + 0 on up + 5 on draw = 6). */
+    im_listview_set_selection_mode(&lv, IM_LIST_SELECT_SINGLE);
+    im_listview_clear_selection(&lv);
+    prov.calls = 0u;
+    ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = FX(20), .dev_y = FX(10) };
+    (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 82u, &rep);
+    ev.kind = IM_INPUT_POINTER_UP;
+    (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 84u, &rep);
+    im_listview_draw(&lv, &surf, vp, 86u);
+    check(prov.calls <= 7u && im_listview_is_selected(&lv, 0u), "Single-mode click+draw uses <= 7 provider calls");
 
     /* Disabled row 2 cannot be selected in Single mode. */
-    im_listview_set_selection_mode(&lv, IM_LIST_SELECT_SINGLE);
     im_listview_clear_selection(&lv);
     check(!im_listview_select_single(&lv, 2u) && im_listview_selected_count(&lv) == 0u, "Disabled row 2 refuses selection");
 

@@ -103,6 +103,7 @@ class Portable(unittest.TestCase):
                 '{"portable": ["/etc/passwd.c"], "optional": []}',
                 '{"portable": ["accent.c", "accent.c"], "optional": ["simd/draw_sse2.c"]}',
                 '{"portable": ["missing_file.c"], "optional": ["simd/draw_sse2.c"]}',
+                '{"portable": ["../bad.c"], "portable": ["accent.c"], "optional": ["simd/draw_sse2.c"]}',
             ):
                 (ui_copy / "sources.json").write_text(bad_content, encoding="utf-8")
                 with self.assertRaises(ui_sources.UiSourcesError):

@@ -69,6 +69,7 @@ typedef struct im_textbox {
     im_paragraph para;
     bool para_valid;
     im_fixed last_layout_width;
+    im_fixed last_layout_scale;
 
     char *text;
     size_t text_len;
@@ -160,6 +161,9 @@ void im_textbox_set_focus(im_textbox *tb, bool focused, uint32_t now_ms);
 
 /* Refresh palette after a window theme or accent change. */
 bool im_textbox_refresh_theme(im_textbox *tb, const im_palette *window_palette, uint32_t now_ms);
+
+/* Clear or set pointer hover state when the pointer moves to another control. */
+bool im_textbox_set_hover(im_textbox *tb, bool hovered, uint32_t now_ms);
 
 /* Process one portable input event for the TextBox; returns true if consumed. */
 bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect bounds, im_fixed scale,

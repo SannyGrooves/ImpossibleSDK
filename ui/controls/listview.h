@@ -78,7 +78,8 @@ typedef struct im_listview {
 
     /* 48.16 logical vertical scroll offset so 100,000+ rows never overflow signed 16.16. */
     int64_t scroll_y;
-    int32_t wheel_rem_y;
+    int64_t wheel_rem_y;
+    uint32_t scroll_lines; /* 0 = off, IM_APPEARANCE_SCROLL_PAGE = page, default 3 */
 
     /* Per-frame virtualization telemetry for falsifiable tests. */
     uint32_t last_first_visible;
@@ -122,6 +123,12 @@ void im_listview_set_enabled(im_listview *lv, bool enabled);
 
 /* Update keyboard focus state on the ListView. */
 void im_listview_set_focus(im_listview *lv, bool focused);
+
+/* Refresh palette and wheel scroll-lines preference after an appearance change. */
+void im_listview_refresh_appearance(im_listview *lv, const im_appearance *app);
+
+/* Clear or set pointer hover state when the pointer moves to another control. */
+bool im_listview_set_hover(im_listview *lv, bool hovered);
 
 /* Return true if row index is currently selected (O(log sparse_count)). */
 bool im_listview_is_selected(const im_listview *lv, uint32_t index);

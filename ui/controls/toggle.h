@@ -80,6 +80,12 @@ void im_toggle_set_rtl(im_toggle *t, bool rtl);
 /* Refresh the toggle's palette after a window theme or accent change. */
 bool im_toggle_refresh_theme(im_toggle *t, const im_palette *window_palette, uint32_t now_ms);
 
+/* Cancel active keyboard/pointer press and drag when focus moves to another control. */
+void im_toggle_on_focus_lost(im_toggle *t, uint32_t now_ms);
+
+/* Clear or set pointer hover state when the pointer moves to another control. */
+bool im_toggle_set_hover(im_toggle *t, bool hovered, uint32_t now_ms);
+
 /* Process one portable input event for the toggle switch; returns true if consumed. */
 bool im_toggle_handle_event(im_toggle *t, const im_input_event *ev, im_rect bounds, im_fixed scale,
                             im_focus_manager *focus, uint32_t now_ms, bool *out_repaint);

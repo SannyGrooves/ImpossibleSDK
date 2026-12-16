@@ -84,6 +84,12 @@ void im_button_set_click_mode(im_button *btn, im_button_click_mode mode);
 /* Refresh the button's palette after a window theme or accent change. */
 bool im_button_refresh_theme(im_button *btn, const im_palette *window_palette, uint32_t now_ms);
 
+/* Cancel active keyboard/pointer press and repeat when focus moves to another control. */
+void im_button_on_focus_lost(im_button *btn, uint32_t now_ms);
+
+/* Clear or set pointer hover state when the pointer moves to another control. */
+bool im_button_set_hover(im_button *btn, bool hovered, uint32_t now_ms);
+
 /* Process one portable input event for the button; returns true if the event was consumed. */
 bool im_button_handle_event(im_button *btn, const im_input_event *ev, im_rect bounds, im_fixed scale,
                             im_focus_manager *focus, uint32_t now_ms, bool *out_repaint);

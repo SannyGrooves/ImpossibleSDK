@@ -183,6 +183,18 @@ bool im_toggle_refresh_theme(im_toggle *t, const im_palette *window_palette, uin
     return im_states_refresh_theme(&t->sm, window_palette, now_ms);
 }
 
+void im_toggle_on_focus_lost(im_toggle *t, uint32_t now_ms) {
+    if (!t) return;
+    tg_cancel_interaction(t, now_ms, NULL);
+}
+
+bool im_toggle_set_hover(im_toggle *t, bool hovered, uint32_t now_ms) {
+    if (!t) return false;
+    bool prev = t->pointer_over;
+    t->pointer_over = hovered;
+    return tg_sync_common(t, now_ms) || (prev != hovered);
+}
+
 bool im_toggle_handle_event(im_toggle *t, const im_input_event *ev, im_rect bounds, im_fixed scale,
                             im_focus_manager *focus, uint32_t now_ms, bool *out_repaint) {
     if (out_repaint) *out_repaint = false;
@@ -216,17 +228,17 @@ bool im_toggle_handle_event(im_toggle *t, const im_input_event *ev, im_rect boun
         bool prev_over = t->pointer_over;
         t->pointer_over = inside;
         if (t->pointer_pressed && ev->pointer_id == t->active_pointer_id) {
-            im_fixed dx = lx - t->press_logical_x;
-            if (tg_is_rtl(t)) dx = -dx;
-            im_fixed abs_dx = dx < 0 ? -dx : dx;
-            if (!t->dragging && abs_dx >= threshold) {
+            int64_t dx64 = (int64_t)lx - (int64_t)t->press_logical_x;
+            if (tg_is_rtl(t)) dx64 = -dx64;
+            int64_t abs_dx64 = dx64 < 0 ? -dx64 : dx64;
+            if (!t->dragging && abs_dx64 >= (int64_t)threshold) {
                 t->dragging = true;
             }
             if (t->dragging) {
-                im_fixed next_off = t->drag_start_offset + dx;
-                if (next_off < 0) next_off = 0;
-                if (next_off > travel) next_off = travel;
-                t->drag_offset = next_off;
+                int64_t next64 = (int64_t)t->drag_start_offset + dx64;
+                if (next64 < 0) next64 = 0;
+                if (next64 > (int64_t)travel) next64 = (int64_t)travel;
+                t->drag_offset = (im_fixed)next64;
                 (void)tg_sync_toggle_and_content(t, now_ms);
                 if (out_repaint) *out_repaint = true;
             }
@@ -242,7 +254,15 @@ bool im_toggle_handle_event(im_toggle *t, const im_input_event *ev, im_rect boun
     case IM_INPUT_POINTER_DOWN: {
         if (!tg_rect_contains(bounds, lx, ly)) return false;
         if (focus && t->node) {
+            bool destroyed = false;
+            bool *prev = t->in_callback_destroyed;
+            t->in_callback_destroyed = &destroyed;
             (void)im_focus_set(focus, t->node, IM_FOCUS_POINTER);
+            if (destroyed) {
+                if (prev) *prev = true;
+                return true;
+            }
+            t->in_callback_destroyed = prev;
         }
         t->pointer_over = true;
         t->pointer_pressed = true;
@@ -363,7 +383,12 @@ void im_toggle_draw(const im_toggle *t, im_surface *surface, im_rect bounds,
     if (show_on) {
         uint32_t fill_on = im_states_sample_color(&t->sm, "SwitchKnobBounds", "Fill", now_ms,
                                                   im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchFillOn, 0, IM_ONE, s));
+        uint32_t stroke_on = im_states_sample_color(&t->sm, "SwitchKnobBounds", "Stroke", now_ms,
+                                                    im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchStrokeOn, 0, IM_ONE, s));
         im_fill_argb(surface, pill, track_radii, fill_on);
+        if ((stroke_on >> 24) > 0u) {
+            im_stroke_argb(surface, pill, track_radii, border_thick, stroke_on);
+        }
     } else {
         uint32_t fill_off = im_states_sample_color(&t->sm, "OuterBorder", "Fill", now_ms,
                                                    im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchFillOff, 0, IM_ONE, s));

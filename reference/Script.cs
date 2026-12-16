@@ -357,15 +357,22 @@ public static class Script
     private static List<int> ListViewSelectedIndices(ListView lv)
     {
         var indices = new List<int>();
-        if (lv.SelectedItems != null && lv.Items != null)
+        var ranges = lv.SelectedRanges;
+        if (ranges != null && ranges.Count > 0)
         {
-            for (int i = 0; i < lv.Items.Count; i++)
+            foreach (var r in ranges)
             {
-                if (lv.SelectedItems.Contains(lv.Items[i]))
+                int first = r.FirstIndex;
+                int count = (int)Math.Min(r.Length, 256u);
+                for (int i = 0; i < count; i++)
                 {
-                    indices.Add(i);
+                    indices.Add(first + i);
                 }
             }
+        }
+        else if (lv.SelectedIndex >= 0)
+        {
+            indices.Add(lv.SelectedIndex);
         }
         return indices;
     }
