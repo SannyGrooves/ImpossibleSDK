@@ -3920,25 +3920,36 @@ class LiveReference(unittest.TestCase):
         tb_sdk = json.loads(subprocess.run([str(tc_bin), "--textbox-script"], capture_output=True, text=True, check=True, timeout=60).stdout)
         lv_sdk = json.loads(subprocess.run([str(tc_bin), "--listview-script"], capture_output=True, text=True, check=True, timeout=60).stdout)
         sdk_bgra = json.loads(subprocess.run([str(tc_bin), "--render-bgra"], capture_output=True, text=True, check=True, timeout=60).stdout)
-        self.assertEqual(tb_sdk["clipboard"], "Hello")
+        self.assertEqual(tb_sdk["clipboard"], "ell")
         self.assertEqual(lv_sdk["None"]["selected_indices"], [])
+        self.assertEqual(lv_sdk["None"]["steps"], [])
         self.assertEqual(lv_sdk["Single"]["selected_indices"], [1])
         self.assertEqual(lv_sdk["Multiple"]["selected_indices"], [0, 1])
         self.assertEqual(lv_sdk["Extended"]["selected_indices"], [0, 1])
+
+        def clear_windows_clipboard():
+            import ctypes
+            u32 = ctypes.windll.user32
+            if u32.OpenClipboard(0):
+                try:
+                    u32.EmptyClipboard()
+                finally:
+                    u32.CloseClipboard()
 
         gallery_bin = _sample_binary("gallery.exe")
         self.assertTrue(gallery_bin.is_file(), f"missing built gallery.exe at {gallery_bin}")
         gw = subprocess.run([str(gallery_bin), "--walk-native-clipboard"], capture_output=True, text=True, timeout=60)
         self.assertEqual(gw.returncode, 0, gw.stdout + gw.stderr)
         self.assertIn("gallery --walk: ok", gw.stdout)
-        # Production Windows timer delivery walk (real im_window_run + WM_TIMER + im_window_cancel_frame).
+        # Production Windows timer delivery walk (real im_window_run + WM_TIMER + im_window_cancel_frame, zero injected fallback timers).
         gt = subprocess.run([str(gallery_bin), "--walk-timed"], capture_output=True, text=True, timeout=60)
         self.assertEqual(gt.returncode, 0, gt.stdout + gt.stderr)
         self.assertIn("gallery --walk-timed: ok", gt.stdout)
         gof = subprocess.run([str(gallery_bin), "--one-frame"], capture_output=True, text=True, timeout=60)
         self.assertEqual(gof.returncode, 0, gof.stdout + gof.stderr)
 
-        # Dedicated native Windows clipboard probe (5-payload matrix): SDK vs real WinUI 3 TextBox (NO SelectedText interception!).
+        # Dedicated native Windows clipboard probe (5-payload matrix incl. empty clipboard): SDK vs real WinUI 3 TextBox.
+        clear_windows_clipboard()
         sdk_native_clip = json.loads(subprocess.run([str(gallery_bin), "--textbox-native-probe"], capture_output=True, text=True, encoding="utf-8", check=True, timeout=60).stdout)
 
         # Live WinUI 3 captures + 13-case state matrix + 4-mode ListView selection script + native clipboard probe + 4-control HighContrast probe.
@@ -3956,7 +3967,8 @@ class LiveReference(unittest.TestCase):
             hc_dir.mkdir(parents=True, exist_ok=True)
             exe = self._ref_exe
 
-            # 1. Native WinUI 3 clipboard probe (real Windows clipboard, ordered exact 9-step comparison + planted order-swap check).
+            # 1. Native WinUI 3 clipboard probe (real Windows clipboard incl. empty clipboard, ordered exact 9-step comparison + planted order-swap check).
+            clear_windows_clipboard()
             clip_res = subprocess.run([str(exe), str(clip_dir), "--native-clipboard-probe"], capture_output=True, text=True, timeout=120)
             self.assertEqual(clip_res.returncode, 0, clip_res.stdout + clip_res.stderr)
             win_native_clip = json.loads((clip_dir / "native_clipboard.json").read_text(encoding="utf-8"))
@@ -3978,10 +3990,10 @@ class LiveReference(unittest.TestCase):
             self.assertEqual(hc_res.returncode, 0, hc_res.stdout + hc_res.stderr)
             hc_info = json.loads((hc_dir / "contrast_four.json").read_text(encoding="utf-8"))
             self.assertTrue(hc_info.get("restored"), f"HighContrast was not restored: {hc_info}")
+            hc_win_buffers = {}
             for hcid in ("hc-btn", "hc-ts", "hc-tb", "hc-lv"):
                 self.assertIn(hcid, hc_info.get("captures", {}), f"missing HighContrast capture {hcid}")
-                hc_bytes = (hc_dir / hc_info["captures"][hcid]["file"]).read_bytes()
-                self.assertGreater(len(set(hc_bytes[i:i+4] for i in range(0, len(hc_bytes), 16))), 2, f"blank HC capture {hcid}")
+                hc_win_buffers[hcid] = (hc_dir / hc_info["captures"][hcid]["file"]).read_bytes()
 
             cases = [
                 {"id": "ctrl-btn-dark-100", "control": "Button", "theme": "Dark", "scale": 1.0,
@@ -4019,6 +4031,11 @@ class LiveReference(unittest.TestCase):
                  "properties": {"Width": 200, "Height": 32, "Text": "Hello", "HorizontalAlignment": "Center", "VerticalAlignment": "Center"},
                  "script": [
                      {"action": "focus"},
+                     {"action": "key_press", "key": "End"},
+                     {"action": "key_press", "key": "Left", "modifiers": ["Shift"]},
+                     {"action": "key_press", "key": "Back"},
+                     {"action": "key_press", "key": "Home"},
+                     {"action": "key_press", "key": "Delete"},
                      {"action": "key_press", "key": "A", "modifiers": ["Control"]},
                      {"action": "key_press", "key": "X", "modifiers": ["Control"]},
                      {"action": "key_press", "key": "V", "modifiers": ["Control"]},
@@ -4056,33 +4073,49 @@ class LiveReference(unittest.TestCase):
             out_manifest = json.loads((out_dir / "cases.json").read_text(encoding="utf-8"))
             by_id = {c["id"]: c for c in out_manifest.get("cases", [])}
 
-            # Full 3-channel RGB (B, G, R) pixel comparison (dimensions, backdrop parity, foreground occupancy, 3-channel RGB mean diff).
-            def compare_bgra_buffers(cid, win_bytes, sdk_bytes):
+            # Full 3-channel RGB (B, G, R) + spatial foreground-IoU pixel comparison (rejects disjoint foregrounds and G/R-only corruption).
+            def compare_bgra_buffers(cid, win_bytes, sdk_bytes, check_backdrop=True):
                 self.assertEqual(len(win_bytes), len(sdk_bytes), f"{cid}: byte length mismatch")
                 win_bg = win_bytes[:4]
                 sdk_bg = sdk_bytes[:4]
-                bg_diff = max(abs(win_bg[k] - sdk_bg[k]) for k in range(3))
-                self.assertLessEqual(bg_diff, 16, f"{cid}: backdrop color diverged win={list(win_bg)} sdk={list(sdk_bg)}")
-                win_fg = sum(1 for i in range(0, len(win_bytes), 4) if max(abs(win_bytes[i + k] - win_bg[k]) for k in range(3)) > 6)
-                sdk_fg = sum(1 for i in range(0, len(sdk_bytes), 4) if max(abs(sdk_bytes[i + k] - sdk_bg[k]) for k in range(3)) > 6)
-                self.assertGreater(win_fg, 100, f"{cid}: live WinUI capture blank")
-                self.assertGreater(sdk_fg, 100, f"{cid}: SDK capture blank")
-                total_rgb = sum(
-                    abs(win_bytes[i + k] - sdk_bytes[i + k])
-                    for i in range(0, len(win_bytes), 4)
-                    for k in range(3)
-                )
+                if check_backdrop:
+                    bg_diff = max(abs(win_bg[k] - sdk_bg[k]) for k in range(3))
+                    self.assertLessEqual(bg_diff, 16, f"{cid}: backdrop color diverged win={list(win_bg)} sdk={list(sdk_bg)}")
+                win_fg_count = 0
+                sdk_fg_count = 0
+                inter_fg = 0
+                union_fg = 0
+                total_rgb = 0
+                for i in range(0, len(win_bytes), 4):
+                    w_fg = max(abs(win_bytes[i + k] - win_bg[k]) for k in range(3)) > 6
+                    s_fg = max(abs(sdk_bytes[i + k] - sdk_bg[k]) for k in range(3)) > 6
+                    if w_fg:
+                        win_fg_count += 1
+                    if s_fg:
+                        sdk_fg_count += 1
+                    if w_fg and s_fg:
+                        inter_fg += 1
+                    if w_fg or s_fg:
+                        union_fg += 1
+                    total_rgb += abs(win_bytes[i] - sdk_bytes[i]) + abs(win_bytes[i + 1] - sdk_bytes[i + 1]) + abs(win_bytes[i + 2] - sdk_bytes[i + 2])
+                self.assertGreater(win_fg_count, 100, f"{cid}: live WinUI capture blank")
+                self.assertGreater(sdk_fg_count, 100, f"{cid}: SDK capture blank")
+                fg_iou = inter_fg / float(union_fg) if union_fg else 0.0
+                fg_overlap = inter_fg / float(min(win_fg_count, sdk_fg_count))
+                self.assertGreaterEqual(fg_iou, 0.20, f"{cid}: foreground shapes disjoint/misaligned (IoU={fg_iou:.3f}, win_fg={win_fg_count}, sdk_fg={sdk_fg_count})")
+                self.assertGreaterEqual(fg_overlap, 0.35, f"{cid}: foreground overlap too low ({fg_overlap:.3f})")
                 mean_rgb = total_rgb / (3.0 * (len(win_bytes) // 4))
                 self.assertLess(mean_rgb, 48.0, f"{cid}: RGB pixel buffer diverged (mean RGB diff={mean_rgb:.1f})")
 
             for cid, entry in sdk_bgra.items():
-                if cid == "ctrl-hc-btn-100":
-                    continue
-                self.assertIn(cid, by_id, f"missing live capture for {cid}")
-                win_bytes = (out_dir / by_id[cid]["file"]).read_bytes()
                 sdk_bytes = bytes.fromhex(entry["bgra"])
-                compare_bgra_buffers(cid, win_bytes, sdk_bytes)
-            # Planted divergence checks: (a) inverted buffer, AND (b) Green+Red-only corruption with identical Blue!
+                if cid in hc_win_buffers:
+                    compare_bgra_buffers(cid, hc_win_buffers[cid], sdk_bytes, check_backdrop=False)
+                else:
+                    self.assertIn(cid, by_id, f"missing live capture for {cid}")
+                    win_bytes = (out_dir / by_id[cid]["file"]).read_bytes()
+                    compare_bgra_buffers(cid, win_bytes, sdk_bytes)
+            # Planted divergence checks: (a) inverted buffer, (b) Green+Red-only corruption (Blue untouched), AND (c) disjoint 800-px foregrounds!
             sample_cid = "ctrl-btn-dark-100"
             sample_win = (out_dir / by_id[sample_cid]["file"]).read_bytes()
             sample_sdk = bytes.fromhex(sdk_bgra[sample_cid]["bgra"])
@@ -4095,23 +4128,34 @@ class LiveReference(unittest.TestCase):
                 gr_corrupted[i + 2] = 255 - gr_corrupted[i + 2]  # R (B untouched!)
             with self.assertRaises(AssertionError):
                 compare_bgra_buffers(sample_cid, sample_win, bytes(gr_corrupted))
+            disjoint_a = bytearray(b"\x20\x20\x20\xff" * (160 * 64))
+            disjoint_b = bytearray(b"\x20\x20\x20\xff" * (160 * 64))
+            for y in range(10, 30):
+                for x in range(10, 50):
+                    off = (y * 160 + x) * 4
+                    disjoint_a[off:off + 4] = b"\xff\xff\xff\xff"
+                    off2 = ((y + 24) * 160 + (x + 80)) * 4
+                    disjoint_b[off2:off2 + 4] = b"\xff\xff\xff\xff"
+            with self.assertRaises(AssertionError):
+                compare_bgra_buffers("planted-disjoint", bytes(disjoint_a), bytes(disjoint_b))
 
-            # Ordered exact TextBox intermediate state sequence verification (no out-of-order acceptance!).
+            # Ordered exact TextBox intermediate state sequence verification across all 10 editing/navigation/clipboard/undo/redo steps.
             tb_events = [ev.get("State", "") for ev in by_id["ctrl-tb-script-light-300"]["script_log"]["Events"]]
             tb_final = by_id["ctrl-tb-script-light-300"]["script_log"]["FinalState"]
             dedup_tb = []
             for st_s in tb_events:
                 if st_s and (not dedup_tb or dedup_tb[-1] != st_s):
                     dedup_tb.append(st_s)
+            if dedup_tb and dedup_tb[0] == "Text=Hello;Sel=0:0":
+                dedup_tb = dedup_tb[1:]
 
             def verify_tb_steps(sdk_steps):
-                self.assertEqual(len(sdk_steps), 5)
+                self.assertEqual(len(sdk_steps), 10)
                 expected = [f"Text={step['text']};Sel={step['sel_start']}:{step['sel_len']}" for step in sdk_steps]
-                self.assertGreaterEqual(len(dedup_tb), 5, f"too few TextBox transitions: {dedup_tb}")
-                self.assertEqual(dedup_tb[-5:], expected, f"ordered TextBox transitions mismatch win={dedup_tb} sdk={expected}")
-                self.assertEqual(tb_final["text"], sdk_steps[4]["text"])
-                self.assertEqual(tb_final["selection_start"], sdk_steps[4]["sel_start"])
-                self.assertEqual(tb_final["selection_length"], sdk_steps[4]["sel_len"])
+                self.assertEqual(dedup_tb, expected, f"ordered TextBox transitions mismatch win={dedup_tb} sdk={expected}")
+                self.assertEqual(tb_final["text"], sdk_steps[-1]["text"])
+                self.assertEqual(tb_final["selection_start"], sdk_steps[-1]["sel_start"])
+                self.assertEqual(tb_final["selection_length"], sdk_steps[-1]["sel_len"])
 
             verify_tb_steps(tb_sdk["steps"])
             bad_tb = list(tb_sdk["steps"])
@@ -4119,7 +4163,7 @@ class LiveReference(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 verify_tb_steps(bad_tb)
 
-            # Ordered exact ListView SelectionChanged event + FinalState comparison across all 4 modes (NO substring matching!).
+            # Ordered exact ListView SelectionChanged callback + FinalState (incl. focused_index) comparison across all 4 modes.
             def parse_lv_sel(state_str, expected_mode):
                 prefix = f"Mode={expected_mode};Sel="
                 if not state_str.startswith(prefix):
@@ -4139,18 +4183,16 @@ class LiveReference(unittest.TestCase):
                     self.assertEqual(final.get("selection_mode"), mode)
                     win_sel = final.get("selected_indices", [])
                     self.assertEqual(win_sel, sdk_map[mode]["selected_indices"], f"{cid}: win={win_sel} sdk={sdk_map[mode]}")
+                    self.assertEqual(final.get("focused_index"), sdk_map[mode]["focused_index"], f"{cid}: focused_index mismatch win={final.get('focused_index')} sdk={sdk_map[mode]['focused_index']}")
                     sel_changes = [
                         parse_lv_sel(ev.get("State", ""), mode)
                         for ev in slog.get("Events", [])
                         if ev.get("Event") == "SelectionChanged"
                     ]
-                    if mode == "None":
-                        self.assertEqual(sel_changes, [], f"{cid}: None mode must emit 0 SelectionChanged events")
-                    else:
-                        self.assertEqual(sel_changes, sdk_map[mode]["steps"], f"{cid}: ordered SelectionChanged mismatch win={sel_changes} sdk={sdk_map[mode]['steps']}")
+                    self.assertEqual(sel_changes, sdk_map[mode]["steps"], f"{cid}: ordered SelectionChanged mismatch win={sel_changes} sdk={sdk_map[mode]['steps']}")
 
             verify_lv_modes(lv_sdk)
-            # Planted mismatches for BOTH final selections AND intermediate ordered step sequences across all 4 modes!
+            # Planted mismatches for final selections, intermediate notification order, AND focused_index across all 4 modes!
             for bad_mode, wrong_sel in (("None", [0]), ("Single", [0]), ("Multiple", [0]), ("Extended", [0])):
                 bad_sdk = {k: dict(v) for k, v in lv_sdk.items()}
                 bad_sdk[bad_mode]["selected_indices"] = wrong_sel
@@ -4161,3 +4203,7 @@ class LiveReference(unittest.TestCase):
                 bad_seq[bad_mode]["steps"] = list(reversed(lv_sdk[bad_mode]["steps"]))
                 with self.assertRaises(AssertionError):
                     verify_lv_modes(bad_seq)
+            bad_focus = {k: dict(v) for k, v in lv_sdk.items()}
+            bad_focus["Extended"]["focused_index"] = 0
+            with self.assertRaises(AssertionError):
+                verify_lv_modes(bad_focus)

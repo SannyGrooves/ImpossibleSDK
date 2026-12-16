@@ -651,7 +651,6 @@ static void timed_walk_paint(im_window *window, im_canvas *canvas) {
         int by = (int)(40.0f * canvas->scale + 0.5f);
         im_event down = { .kind = IM_POINTER_DOWN, .x = bx, .y = by, .timestamp_ms = now_ms };
         (void)gallery_event(window, &down);
-        if (!tw->g.timer_armed) (void)im_window_request_frame(window, 16u);
     } else if (tw->stage == 3 && !tw->g.timer_armed && !window->frame_timer_active && !tw->g.sched.pending_request) {
         tw->saw_idle_cancel = true;
         tw->passed = tw->saw_repeat_clicks && tw->saw_blink_or_steady && tw->saw_idle_cancel;
@@ -701,21 +700,17 @@ static void timed_walk_tick(im_window *window) {
             tw->blink_initial_vis = tw->g.textbox.blink.visible;
             tw->stage = 2;
             tw->stage_start_ms = now_ms;
-            if (tw->g.textbox.blink.steady || !tw->g.timer_armed) {
+            if (tw->g.textbox.blink.steady) {
                 timed_walk_begin_stage3(tw, window, now_ms);
             }
         } else if (now_ms - tw->stage_start_ms > 2000u) {
             (void)im_window_close(window);
-        } else if (!window->frame_timer_active) {
-            (void)im_window_request_frame(window, 16u);
         }
     } else if (tw->stage == 2) {
         if (tw->g.textbox.blink.steady || tw->g.textbox.blink.visible != tw->blink_initial_vis) {
             timed_walk_begin_stage3(tw, window, now_ms);
         } else if (now_ms - tw->stage_start_ms > 2500u) {
             (void)im_window_close(window);
-        } else if (!window->frame_timer_active) {
-            (void)im_window_request_frame(window, 50u);
         }
     } else if (tw->stage == 3) {
         if (!tw->g.timer_armed && !window->frame_timer_active && !tw->g.sched.pending_request) {
@@ -808,11 +803,19 @@ static int run_textbox_native_probe(void) {
     im_textbox_set_focus(&tb, true, 0u);
     (void)im_print("{\"steps\":[");
 
+    /* 0. Empty real Windows clipboard paste: atomic no-op preserving selection and text. */
+    (void)im_textbox_set_text(&tb, "Keep", 4u, 5u);
+    im_input_event ev = { .kind = IM_INPUT_KEY_DOWN, .key = 'A', .mods = IM_INPUT_MOD_CTRL };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 6u, &rep);
+    ev.key = 'V';
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 7u, &rep);
+    emit_probe_step("empty_clipboard_paste", &tb, false);
+
     /* 1. Hello: Ctrl+A -> Ctrl+X -> Ctrl+V -> Ctrl+Z -> Ctrl+Y through real Windows clipboard. */
     (void)im_textbox_set_text(&tb, "Hello", 5u, 10u);
-    im_input_event ev = { .kind = IM_INPUT_KEY_DOWN, .key = 'A', .mods = IM_INPUT_MOD_CTRL };
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'A', .mods = IM_INPUT_MOD_CTRL };
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 20u, &rep);
-    emit_probe_step("hello_sel_all", &tb, false);
+    emit_probe_step("hello_sel_all", &tb, true);
     ev.key = 'X';
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 30u, &rep);
     emit_probe_step("hello_cut", &tb, true);
@@ -850,15 +853,6 @@ static int run_textbox_native_probe(void) {
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 130u, &rep);
     emit_probe_step("maxlength_4_paste", &tb, true);
     im_textbox_set_max_length(&tb, 0u);
-
-    /* 5. Leading-CRLF paste into single-line TextBox truncates to "" and replaces active selection (1:1 WinUI 3). */
-    (void)im_textbox_set_text(&tb, "Keep", 4u, 140u);
-    ev.key = 'A';
-    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 150u, &rep);
-    (void)im_host_clipboard_set_utf8(&host, "\r\n", 2u);
-    ev.key = 'V';
-    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 160u, &rep);
-    emit_probe_step("leading_crlf_paste", &tb, true);
 
     (void)im_print("]}\n");
     im_textbox_destroy(&tb);

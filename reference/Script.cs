@@ -418,6 +418,21 @@ public static class Script
                 snap["selection_mode"] = lv.SelectionMode.ToString();
                 snap["selected_index"] = lv.SelectedIndex;
                 snap["selected_indices"] = ListViewSelectedIndices(lv);
+                int lvFocusedIdx = -1;
+                if (lv.XamlRoot != null && FocusManager.GetFocusedElement(lv.XamlRoot) is DependencyObject fObj)
+                {
+                    DependencyObject? cur = fObj;
+                    while (cur != null)
+                    {
+                        if (cur is ListViewItem lvi)
+                        {
+                            lvFocusedIdx = lv.IndexFromContainer(lvi);
+                            break;
+                        }
+                        cur = VisualTreeHelper.GetParent(cur);
+                    }
+                }
+                snap["focused_index"] = lvFocusedIdx;
                 break;
         }
         var focusedEl = target.XamlRoot != null ? FocusManager.GetFocusedElement(target.XamlRoot) as FrameworkElement : null;

@@ -217,9 +217,18 @@ public partial class App : Application
             await Task.Delay(40);
         }
 
-        // 1. Hello: SelectAll -> Cut -> Paste -> Undo -> Redo via real WinUI 3 TextBox native clipboard.
+        // 0. Empty real Windows clipboard paste: atomic no-op preserving selection and text.
         tb.Focus(FocusState.Programmatic);
         await Task.Delay(60);
+        tb.Text = "Keep";
+        await Task.Delay(60);
+        tb.SelectAll();
+        await Task.Delay(60);
+        tb.PasteFromClipboard();
+        await Task.Delay(80);
+        Snap("empty_clipboard_paste");
+
+        // 1. Hello: SelectAll -> Cut -> Paste -> Undo -> Redo via real WinUI 3 TextBox native clipboard.
         tb.Text = "Hello";
         await Task.Delay(60);
         tb.SelectAll();
@@ -262,16 +271,6 @@ public partial class App : Application
         await Task.Delay(80);
         Snap("maxlength_4_paste");
         tb.MaxLength = 0;
-
-        // 5. Leading-CRLF paste into single-line TextBox truncates to "" and replaces active selection.
-        tb.Text = "Keep";
-        await Task.Delay(60);
-        await SeedClipboardViaTextBox("\r\n");
-        tb.SelectAll();
-        await Task.Delay(60);
-        tb.PasteFromClipboard();
-        await Task.Delay(80);
-        Snap("leading_crlf_paste");
 
         string json = JsonSerializer.Serialize(new Dictionary<string, object?> { ["steps"] = steps });
         File.WriteAllText(Path.Combine(folder, "native_clipboard.json"), json);

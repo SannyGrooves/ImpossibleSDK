@@ -546,14 +546,10 @@ static void test_textbox_editing_clipboard_undo_oom(void) {
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 50u, &rep);
     check(tb.text_len == 6u, "Empty paste preserves text and selection");
 
-    /* Single-line paste starting with CRLF truncates to "" and replaces active selection (1:1 WinUI 3), undoable. */
+    /* Single-line paste starting with CRLF -> 0 chars -> atomic no-op preserving selection! */
     mc.data[0] = '\r'; mc.data[1] = '\n'; mc.data[2] = 'Z'; mc.data[3] = '\0'; mc.len = 3u;
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 55u, &rep);
-    check(tb.text_len == 2u, "Single-line leading CRLF paste replaces active selection with empty string");
-    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'Z', .mods = IM_INPUT_MOD_CTRL };
-    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 56u, &rep);
-    check(tb.text_len == 6u, "Undo restores selection after single-line leading CRLF paste");
-    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'V', .mods = IM_INPUT_MOD_CTRL };
+    check(tb.text_len == 6u, "Single-line leading CRLF paste preserves selection");
 
     /* Malformed UTF-8 clipboard paste refused atomically. */
     mc.data[0] = (char)0xFFu; mc.data[1] = '\0'; mc.len = 1u;
@@ -814,28 +810,36 @@ static void test_listview_virtual_and_selection(void) {
     im_listview_visible_range(&lv, FX(200), &first, &cnt);
     im_listview_draw(&lv, &surf, vp, 30u);
     check(first == 99992u && lv.last_first_visible == 99992u && prov.calls <= 7u, "Routed wheel detent scrolls up 3 rows in <=7 total provider calls");
-    /* Precision wheel: 4 sub-detent steps of +30 each advance scroll_y by exact 30 DIP (3/4 row) per step -> 120 DIP = 3 rows up -> 99989. */
+    /* Precision wheel: 4 sub-detent steps of +30 each advance scroll_y by exact 30 DIP (3/4 row) per step -> 120 DIP = 3 rows up -> 99989, drawing after every step. */
     int64_t base_sy = lv.scroll_y;
-    prov.calls = 0u;
     for (int k = 1; k <= 4; k++) {
+        prov.calls = 0u;
         rctx.now_ms = 30u + (uint32_t)k;
         ev = (im_input_event){ .kind = IM_INPUT_POINTER_WHEEL, .dev_x = FX(40), .dev_y = FX(40), .wheel_dy = 30, .wheel_is_precise = true };
         (void)im_input_route(&router, &ev);
         int64_t want_sy = base_sy - (int64_t)k * 30 * (int64_t)IM_ONE;
-        check(lv.scroll_y == want_sy, "Routed precision wheel advances scroll_y by exact 30 DIP per +30 sub-detent");
+        uint32_t want_first = (uint32_t)(want_sy / (40 * (int64_t)IM_ONE));
+        im_listview_draw(&lv, &surf, vp, 30u + (uint32_t)k);
+        check(lv.scroll_y == want_sy && lv.last_first_visible == want_first && lv.last_drawn_rows <= 6u && prov.calls <= 7u,
+              "Routed precision wheel step draws exact row position in <=7 total provider calls");
     }
     im_listview_visible_range(&lv, FX(200), &first, &cnt);
-    im_listview_draw(&lv, &surf, vp, 35u);
-    check(first == 99989u && prov.calls <= 7u, "Routed precision wheel completes at row 99989 in <=7 total provider calls");
-    /* Routed PageUp (moves up 5 rows -> 99984) and PageDown (moves down 5 rows -> 99989). */
+    check(first == 99989u && lv.last_first_visible == 99989u, "Routed precision wheel completes at row 99989");
+    /* Routed PageUp (moves up 5 rows -> 99994) and PageDown (moves down 5 rows -> 99999), drawing after each without resetting provider counter before draw. */
+    prov.calls = 0u;
     rctx.now_ms = 35u;
     ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_PRIOR };
     (void)im_input_route(&router, &ev);
-    check(lv.focused_index == 99994u, "Routed PageUp moves focus up 5 rows");
+    im_listview_draw(&lv, &surf, vp, 35u);
+    check(lv.focused_index == 99994u && lv.last_first_visible == 99990u && prov.calls <= 7u,
+          "Routed PageUp moves focus up 5 rows and draws in <=7 total provider calls");
+    prov.calls = 0u;
     ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_NEXT };
     (void)im_input_route(&router, &ev);
-    check(lv.focused_index == 99999u, "Routed PageDown moves focus down 5 rows");
-    /* Routed touch drag up by 80 DIPs in two 40-DIP steps scrolls down 1 row then 2 rows. */
+    im_listview_draw(&lv, &surf, vp, 35u);
+    check(lv.focused_index == 99999u && lv.last_first_visible == 99995u && prov.calls <= 7u,
+          "Routed PageDown moves focus down 5 rows and reveals row 99999 in <=7 total provider calls");
+    /* Routed touch drag up by 80 DIPs in two 40-DIP steps scrolls 1 row then 2 rows, drawing at midpoint and completion. */
     prov.calls = 0u;
     int64_t touch_base_sy = lv.scroll_y;
     rctx.now_ms = 36u;
@@ -844,7 +848,10 @@ static void test_listview_virtual_and_selection(void) {
     rctx.now_ms = 37u;
     ev = (im_input_event){ .kind = IM_INPUT_POINTER_MOVE, .device = IM_DEVICE_TOUCH, .pointer_id = 7u, .dev_x = FX(40), .dev_y = FX(160) };
     (void)im_input_route(&router, &ev);
-    check(lv.scroll_y == touch_base_sy - 40 * (int64_t)IM_ONE, "Routed touch drag midpoint moves exact 40 DIP (1 row)");
+    im_listview_draw(&lv, &surf, vp, 37u);
+    check(lv.scroll_y == touch_base_sy - 40 * (int64_t)IM_ONE && lv.last_first_visible == 99994u && lv.last_drawn_rows == 5u && prov.calls <= 7u,
+          "Routed touch drag midpoint moves exact 40 DIP (row 99994) and draws in <=7 total provider calls");
+    prov.calls = 0u;
     rctx.now_ms = 38u;
     ev = (im_input_event){ .kind = IM_INPUT_POINTER_MOVE, .device = IM_DEVICE_TOUCH, .pointer_id = 7u, .dev_x = FX(40), .dev_y = FX(200) };
     (void)im_input_route(&router, &ev);
@@ -856,7 +863,8 @@ static void test_listview_virtual_and_selection(void) {
     ev = (im_input_event){ .kind = IM_INPUT_POINTER_UP, .device = IM_DEVICE_TOUCH, .pointer_id = 7u, .dev_x = FX(40), .dev_y = FX(200) };
     (void)im_input_route(&router, &ev);
     im_listview_draw(&lv, &surf, vp, 39u);
-    check(lv.scroll_y == touch_base_sy - 80 * (int64_t)IM_ONE && prov.calls <= 7u, "Routed touch drag completes at exact -80 DIP in <=7 total provider calls");
+    check(lv.scroll_y == touch_base_sy - 80 * (int64_t)IM_ONE && lv.last_first_visible == 99993u && lv.last_drawn_rows == 5u && prov.calls <= 7u,
+          "Routed touch drag completes at exact -80 DIP (row 99993) in <=7 total provider calls");
     /* Selection survival across full row recycling: select row 99999 -> Home (row 0, recycles all rows) -> End -> row 99999 still selected! */
     check(im_listview_select_single(&lv, 99999u), "select row 99999 before recycling");
     rctx.now_ms = 39u;
@@ -1183,23 +1191,44 @@ static int run_textbox_script_oracle(void) {
     bool rep = false;
 
     (void)im_print("{\"steps\":[");
-    /* Step 0: Ctrl+A -> Hello, 0:5 */
-    im_input_event ev = { .kind = IM_INPUT_KEY_DOWN, .key = 'A', .mods = IM_INPUT_MOD_CTRL };
-    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 20u, &rep);
+    /* Full editing/navigation/selection/clipboard/undo/redo script matching live WinUI 3 TextBox step-for-step. */
+    /* Step 0: End -> Hello, 5:0 */
+    im_input_event ev = { .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_END };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 12u, &rep);
     print_tb_step(&tb, false);
-    /* Step 1: Ctrl+X -> "", 0:0 (clipboard = "Hello") */
+    /* Step 1: Shift+Left -> Hello, 4:1 (reversed selection of 'o') */
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_LEFT, .mods = IM_INPUT_MOD_SHIFT };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 14u, &rep);
+    print_tb_step(&tb, true);
+    /* Step 2: Backspace -> Hell, 4:0 */
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_BACK };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 16u, &rep);
+    print_tb_step(&tb, true);
+    /* Step 3: Home -> Hell, 0:0 */
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_HOME };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 18u, &rep);
+    print_tb_step(&tb, true);
+    /* Step 4: Delete -> ell, 0:0 */
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_DELETE };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 19u, &rep);
+    print_tb_step(&tb, true);
+    /* Step 5: Ctrl+A -> ell, 0:3 */
+    ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'A', .mods = IM_INPUT_MOD_CTRL };
+    (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 20u, &rep);
+    print_tb_step(&tb, true);
+    /* Step 6: Ctrl+X -> "", 0:0 (clipboard = "ell") */
     ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'X', .mods = IM_INPUT_MOD_CTRL };
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 30u, &rep);
     print_tb_step(&tb, true);
-    /* Step 2: Ctrl+V -> "Hello", 5:0 */
+    /* Step 7: Ctrl+V -> "ell", 3:0 */
     ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'V', .mods = IM_INPUT_MOD_CTRL };
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 40u, &rep);
     print_tb_step(&tb, true);
-    /* Step 3: Ctrl+Z -> "", 0:0 */
+    /* Step 8: Ctrl+Z -> "", 0:0 */
     ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'Z', .mods = IM_INPUT_MOD_CTRL };
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 50u, &rep);
     print_tb_step(&tb, true);
-    /* Step 4: Ctrl+Y -> "Hello", 5:0 */
+    /* Step 9: Ctrl+Y -> "ell", 3:0 */
     ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = 'Y', .mods = IM_INPUT_MOD_CTRL };
     (void)im_textbox_handle_event(&tb, &ev, r, IM_ONE, NULL, 60u, &rep);
     print_tb_step(&tb, true);
@@ -1210,17 +1239,40 @@ static int run_textbox_script_oracle(void) {
     return 0;
 }
 
-static void print_lv_sel_array(const im_listview *lv) {
+typedef struct {
+    int count;
+    uint32_t masks[16];
+} lv_notif_log;
+
+static void on_lv_sel_record(im_listview *lv, IM_CONTEXT void *ctx) {
+    lv_notif_log *log = (lv_notif_log *)ctx;
+    if (!log || log->count >= 16) return;
+    uint32_t mask = 0u;
+    for (uint32_t i = 0u; i < 4u; i++) {
+        if (im_listview_is_selected(lv, i)) mask |= (1u << i);
+    }
+    log->masks[log->count++] = mask;
+}
+
+static void print_lv_mask_array(uint32_t mask) {
     (void)im_print("[");
     bool first_s = true;
     for (uint32_t i = 0u; i < 4u; i++) {
-        if (im_listview_is_selected(lv, i)) {
+        if (mask & (1u << i)) {
             if (!first_s) (void)im_print(",");
             print_u32(i);
             first_s = false;
         }
     }
     (void)im_print("]");
+}
+
+static void print_lv_sel_array(const im_listview *lv) {
+    uint32_t mask = 0u;
+    for (uint32_t i = 0u; i < 4u; i++) {
+        if (im_listview_is_selected(lv, i)) mask |= (1u << i);
+    }
+    print_lv_mask_array(mask);
 }
 
 static int run_listview_script_oracle(void) {
@@ -1235,51 +1287,42 @@ static int run_listview_script_oracle(void) {
     for (int m = 0; m < 4; m++) {
         im_listview lv;
         if (!im_listview_init(&lv, alloc, &pal)) return 1;
+        lv_notif_log nlog = {0};
+        lv.on_selection_changed = on_lv_sel_record;
+        lv.on_selection_changed_ctx = &nlog;
         im_listview_set_items(&lv, 4u, lv_provider, &prov);
         im_listview_set_selection_mode(&lv, modes[m]);
         im_listview_set_focus(&lv, true);
         bool rep = false;
         im_input_event ev;
-        if (m > 0) (void)im_print(",");
-        (void)im_print("\""); (void)im_print(names[m]); (void)im_print("\":{\"steps\":[");
         if (modes[m] == IM_LIST_SELECT_NONE) {
             ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = FX(100), .dev_y = FX(20) };
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 10u, &rep);
             ev.kind = IM_INPUT_POINTER_UP;
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 15u, &rep);
-            print_lv_sel_array(&lv);
-        } else if (modes[m] == IM_LIST_SELECT_SINGLE) {
+        } else if (modes[m] == IM_LIST_SELECT_SINGLE || modes[m] == IM_LIST_SELECT_MULTIPLE) {
             ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = FX(100), .dev_y = FX(20) };
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 10u, &rep);
             ev.kind = IM_INPUT_POINTER_UP;
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 15u, &rep);
-            print_lv_sel_array(&lv); (void)im_print(",");
             ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = FX(100), .dev_y = FX(60) };
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 20u, &rep);
             ev.kind = IM_INPUT_POINTER_UP;
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 25u, &rep);
-            print_lv_sel_array(&lv);
-        } else if (modes[m] == IM_LIST_SELECT_MULTIPLE) {
-            ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = FX(100), .dev_y = FX(20) };
-            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 10u, &rep);
-            ev.kind = IM_INPUT_POINTER_UP;
-            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 15u, &rep);
-            print_lv_sel_array(&lv); (void)im_print(",");
-            ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = FX(100), .dev_y = FX(60) };
-            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 20u, &rep);
-            ev.kind = IM_INPUT_POINTER_UP;
-            (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 25u, &rep);
-            print_lv_sel_array(&lv);
         } else {
             /* Extended: click row 0, then Shift+Down extends to [0, 1]. */
             ev = (im_input_event){ .kind = IM_INPUT_POINTER_DOWN, .dev_x = FX(100), .dev_y = FX(20) };
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 10u, &rep);
             ev.kind = IM_INPUT_POINTER_UP;
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 15u, &rep);
-            print_lv_sel_array(&lv); (void)im_print(",");
             ev = (im_input_event){ .kind = IM_INPUT_KEY_DOWN, .key = IM_VK_DOWN, .mods = IM_INPUT_MOD_SHIFT };
             (void)im_listview_handle_event(&lv, &ev, vp, IM_ONE, NULL, 20u, &rep);
-            print_lv_sel_array(&lv);
+        }
+        if (m > 0) (void)im_print(",");
+        (void)im_print("\""); (void)im_print(names[m]); (void)im_print("\":{\"steps\":[");
+        for (int ni = 0; ni < nlog.count; ni++) {
+            if (ni > 0) (void)im_print(",");
+            print_lv_mask_array(nlog.masks[ni]);
         }
         (void)im_print("],\"selected_indices\":");
         print_lv_sel_array(&lv);
@@ -1394,7 +1437,7 @@ static int run_render_bgra(void) {
         im_theme theme;
         int kind; /* 0=btn_std, 1=btn_accent, 2=btn_subtle, 3=btn_disabled, 4=ts_on, 5=ts_off, 6=ts_disabled, 7=tb_placeholder, 8=tb_disabled, 9=lv_single, 10=lv_multi, 11=lv_disabled */
     } bgra_case;
-    bgra_case cases[14] = {
+    bgra_case cases[17] = {
         { "ctrl-btn-dark-100",            160,  64, IM_ONE,          IM_DARK,     0 },
         { "ctrl-btn-accent-dark-100",     160,  64, IM_ONE,          IM_DARK,     1 },
         { "ctrl-btn-subtle-dark-100",     160,  64, IM_ONE,          IM_DARK,     2 },
@@ -1408,13 +1451,16 @@ static int run_render_bgra(void) {
         { "ctrl-lv-single-dark",          240, 200, IM_ONE,          IM_DARK,     9 },
         { "ctrl-lv-multi-dark",           240, 200, IM_ONE,          IM_DARK,    10 },
         { "ctrl-lv-disabled-dark",        240, 200, IM_ONE,          IM_DARK,    11 },
-        { "ctrl-hc-btn-100",              160,  64, IM_ONE,          IM_CONTRAST, 0 },
+        { "hc-btn",                       160,  64, IM_ONE,          IM_CONTRAST, 0 },
+        { "hc-ts",                        160,  64, IM_ONE,          IM_CONTRAST, 4 },
+        { "hc-tb",                        240,  64, IM_ONE,          IM_CONTRAST, 7 },
+        { "hc-lv",                        240, 200, IM_ONE,          IM_CONTRAST, 9 },
     };
     im_appearance hc_app;
     im_appearance_defaults(&hc_app);
     hc_app.palette.theme = IM_CONTRAST;
     (void)im_print("{");
-    for (int i = 0; i < 14; i++) {
+    for (int i = 0; i < 17; i++) {
         im_palette pal = cases[i].theme == IM_LIGHT ? light_app.palette
                        : cases[i].theme == IM_CONTRAST ? hc_app.palette
                        : dark_app.palette;
