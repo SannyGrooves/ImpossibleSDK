@@ -3820,7 +3820,7 @@ class LiveReference(unittest.TestCase):
             self.assertEqual(len(win_bounce), 10)
 
             rel_free = [max(0, t - win_times[0]) for t in win_times]
-            rel_bounce = [max(0, t - win_btimes[0]) for t in win_btimes]
+            rel_bounce = [max(0, t) for t in win_btimes]
             free_vel = float(gb["free_flick_vel"])
             bounce_vel = float(gb["bounce_flick_vel"])
 
@@ -3841,7 +3841,7 @@ class LiveReference(unittest.TestCase):
                 self.fail(f"missing FREE line in --probe-inertia output: {sr.stdout}")
 
             sdk_free = probe_sdk_inertia(win_free[0], free_vel, 0.0, max_h, rel_free)
-            sdk_bounce = probe_sdk_inertia(win_bounce[0], bounce_vel, 0.0, max_h, rel_bounce)
+            sdk_bounce = probe_sdk_inertia(max_h, bounce_vel, 0.0, max_h, rel_bounce)
 
             def verify_inertia(s_free, w_free, s_bounce, w_bounce, n_free=10, n_bounce=10):
                 self.assertGreaterEqual(n_free, 10, f"fewer than 10 real free-motion observations: {n_free}")

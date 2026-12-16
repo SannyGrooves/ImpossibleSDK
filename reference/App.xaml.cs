@@ -4021,13 +4021,22 @@ public partial class App : Application
         var bounceTimes = new List<int>();
         var bounceOffsets = new List<double>();
         double bounceFlickVel = Math.Max(400.0, freeFlickVel);
-        var bounceSw = System.Diagnostics.Stopwatch.StartNew();
-        bounceOwner.Sw = bounceSw;
-        bounceOwner.Recording = true;
-        tracker.TryUpdatePositionWithAdditionalVelocity(new System.Numerics.Vector3(0f, (float)bounceFlickVel, 0f));
-        await Task.Delay(800);
-        bounceOwner.Recording = false;
-        var rawBounce = bounceOwner.Samples;
+        var rawBounce = new List<(double t, double y)>();
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            bounceOwner.Samples.Clear();
+            tracker.TryUpdatePosition(new System.Numerics.Vector3(0f, 2000f, 0f));
+            await Task.Delay(50);
+            var bounceSw = System.Diagnostics.Stopwatch.StartNew();
+            bounceOwner.Sw = bounceSw;
+            bounceOwner.Recording = true;
+            tracker.TryUpdatePositionWithAdditionalVelocity(new System.Numerics.Vector3(0f, (float)bounceFlickVel, 0f));
+            await Task.Delay(800);
+            bounceOwner.Recording = false;
+            rawBounce = new List<(double t, double y)>(bounceOwner.Samples);
+            // Retry if the compositor dropped the first 60 Hz frame (> 22 ms before first sample).
+            if (rawBounce.Count >= 10 && rawBounce[0].t <= 22.0) break;
+        }
         for (int i = 0; i < 10 && rawBounce.Count >= 10; i++)
         {
             int pick = (int)Math.Round(i * (rawBounce.Count - 1) / 9.0);
