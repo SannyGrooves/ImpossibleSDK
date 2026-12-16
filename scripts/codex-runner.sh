@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# The Codex runner works in the main checkout on main. Only the operator starts it.
+# The Codex runner works in the main checkout on main. The operator starts it, or the on-call service below.
 #   bash scripts/codex-runner.sh start      # fast-forward main, start or attach
 #   bash scripts/codex-runner.sh attach     # attach to the live session
 #   bash scripts/codex-runner.sh stop       # end the session and preserve its work
 #   bash scripts/codex-runner.sh status
+#   bash scripts/codex-runner.sh free       # exit 0 when nothing works in this checkout, so a start could begin
+# CODEX_RUNNER_ON_CALL=1 marks a start by Impossible OS's on-call service, for an open request from another project
+# (operator, 2026-12-16): detached, for those requests only, and the only kind of session that service may stop.
 #   bash scripts/codex-runner.sh install    # install the Windows shortcut
 set -uo pipefail
 # Run from a copy because the fast-forward can replace this script.
@@ -37,6 +40,9 @@ session() {
   esac
   echo "could not ask tmux about $SESSION: ${err:-no answer}" >&2; return 2
 }
+
+# Whether the live session SID is one the on-call service started. That service may stop no other.
+started_on_call() { [ "$(T show-environment -t "$SID" CODEX_RUNNER_ON_CALL 2>/dev/null)" = CODEX_RUNNER_ON_CALL=1 ]; }
 
 main_checkout() {
   if [ "$HERE" != "$ROOT/scripts" ] || [ "$(git -C "$ROOT" symbolic-ref -q HEAD)" != refs/heads/main ]; then
@@ -109,6 +115,12 @@ prepare_main() {
     return 1
   fi
   git -C "$ROOT" fetch -q origin main || return 1
+  # An on-call start resumes nothing: that is the operator's start.
+  if [ -n "${CODEX_RUNNER_ON_CALL:-}" ] && { [ -s "$ROOT/.git/codex-runner-row" ] \
+       || [ -n "$(git -C "$ROOT" status --porcelain || echo unreadable)" ] \
+       || [ -n "$(git -C "$ROOT" rev-list -1 HEAD --not origin/main || echo unreadable)" ]; }; then
+    echo "unfinished work in $ROOT: not started on call" >&2; return 1
+  fi
   if git -C "$ROOT" merge-base --is-ancestor HEAD origin/main; then
     git -C "$ROOT" merge --ff-only --no-overwrite-ignore origin/main
   elif git -C "$ROOT" merge-base --is-ancestor origin/main HEAD; then
@@ -170,6 +182,7 @@ case "${1:-}" in
   start)
     session; alive=$?
     [ "$alive" = 2 ] && exit 1
+    [ "$alive" = 0 ] && [ -n "${CODEX_RUNNER_ON_CALL:-}" ] && { echo "already running ($SESSION)" >&2; exit 1; }
     if [ "$alive" = 1 ]; then
       main_checkout || exit 1
       # Serialize admission with other starts until the new session is visible.
@@ -177,19 +190,31 @@ case "${1:-}" in
       exec 9>>"$ROOT/build/unattended-launch.lock" || exit 1
       flock -n 9 || { echo "Another writer launch is in progress in $ROOT" >&2; exit 1; }
       check_writers && prepare_main || exit 1
+      # The fetch takes a while: a writer may have come since.
+      [ -z "${CODEX_RUNNER_ON_CALL:-}" ] || check_writers || exit 1
       [ -f "$ROOT/$BRIEF" ] || { echo "no brief in the main checkout: $ROOT/$BRIEF" >&2; exit 2; }
       # --no-daemon: without it Codex runs this session's commands through a shared app-server started by whichever
       # Codex session came first, in that session's environment, so they see no TMUX_PANE, no CODEX_RUNNER_SESSION and
       # the first session's HELIO_AS (2026-12-13: a runner halted on its own session, and commands carried another
       # project's helio identity).
+      PROMPT="Read $BRIEF and work as it says."
+      if [ -n "${CODEX_RUNNER_ON_CALL:-}" ]; then
+        PROMPT="You are on call. Read $BRIEF, its On call section first, and work the open Heliograph requests only."
+      fi
       SID=$(T new-session -d -P -F '#{session_id}' -s "$SESSION" -x 200 -y 50 -c "$ROOT" \
         -e RUN_ENGINE=codex -e "CODEX_RUNNER_ROOT=$ROOT" -e "CODEX_RUNNER_SESSION=$SESSION" \
-        -e HELIO_AS=impossible/apps -e "HELIO_SESSION=$SESSION" \
-        "unset HELIO_STORE; exec codex --no-daemon 'Read $BRIEF and work as it says.'" 9>&-) || exit 1
+        -e HELIO_AS=impossible/apps -e "HELIO_SESSION=$SESSION" -e "CODEX_RUNNER_ON_CALL=${CODEX_RUNNER_ON_CALL:-}" \
+        "unset HELIO_STORE; exec codex --no-daemon '$PROMPT'" 9>&-) || exit 1
       exec 9>&-
       [[ $SID =~ ^\$[0-9]+$ ]] || { echo "tmux returned no session id" >&2; exit 1; }
+      # Impossible OS's watcher types only into the pane a launcher recorded here.
+      T set-environment -t "$SID" -F IMPOSSIBLE_OS_WRITER_PANE '#{pane_id}' \
+        || echo "the writer pane was not recorded: the watcher cannot reach this session" >&2
     fi
+    [ -n "${CODEX_RUNNER_ON_CALL:-}" ] && exit 0
     T attach -t "$SID" ;;
+  free)
+    session; [ $? = 1 ] && main_checkout && check_writers ;;
   attach)
     session; alive=$?
     [ "$alive" = 1 ] && { echo "the Codex runner is not running ($SESSION)" >&2; exit 1; }
@@ -198,12 +223,14 @@ case "${1:-}" in
   stop)
     session; alive=$?
     if [ "$alive" = 1 ]; then echo "the Codex runner is not running ($SESSION)"
+    elif [ "$alive" = 0 ] && [ -n "${CODEX_RUNNER_ON_CALL:-}" ] && ! started_on_call; then
+      echo "the operator's own session ($SESSION): left alone" >&2; exit 1
     elif [ "$alive" = 0 ] && T kill-session -t "$SID"; then echo "the Codex runner stopped (checkout: $ROOT)"
     else echo "could not stop the Codex runner ($SESSION)" >&2; exit 1; fi ;;
   status)
     session; alive=$?
-    case $alive in 0) echo "session: alive ($SESSION)" ;; 1) echo "session: dead ($SESSION)" ;; *) exit 1 ;; esac
+    case $alive in 0) echo "session: alive ($SESSION)"; if started_on_call; then echo "started: on call"; fi ;; 1) echo "session: dead ($SESSION)" ;; *) exit 1 ;; esac
     echo "checkout: $ROOT at $(git -C "$ROOT" log --oneline -1)" ;;
   install) install ;;
-  *) sed -n 2,7p "$CODEX_RUNNER_HERE/codex-runner.sh"; exit 2 ;;
+  *) sed -n 2,10p "$CODEX_RUNNER_HERE/codex-runner.sh"; exit 2 ;;
 esac

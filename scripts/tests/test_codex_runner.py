@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+import unittest.mock
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "codex-runner.sh"
 
@@ -18,7 +19,9 @@ FAKE_TMUX = textwrap.dedent('''\
     case "$FAKE_TMUX:$3" in
       alive:has-session|alive:kill-session|killfail:has-session|foreign:has-session) exit 0 ;;
       alive:display-message|killfail:display-message|foreign:display-message) echo '$7'; exit 0 ;;
-      alive:show-environment|killfail:show-environment) echo "CODEX_RUNNER_ROOT=$CODEX_RUNNER_ROOT"; exit 0 ;;
+      alive:show-environment|killfail:show-environment)
+        if [ "$6" = CODEX_RUNNER_ON_CALL ]; then echo "CODEX_RUNNER_ON_CALL=$FAKE_ON_CALL"; exit 0; fi
+        echo "CODEX_RUNNER_ROOT=$CODEX_RUNNER_ROOT"; exit 0 ;;
       foreign:show-environment) echo "-CODEX_RUNNER_ROOT"; exit 1 ;;
       dead:has-session) echo "can't find session: x" >&2; exit 1 ;;
       noserver:has-session) echo "no server running on /tmp/tmux-1000/default" >&2; exit 1 ;;
@@ -78,6 +81,17 @@ class SessionControl(unittest.TestCase):
                 self.assertNotIn("kill-session", self.log.read_text())
         code, out, err = self.run_runner("foreign", "stop")
         self.assertIn("is not this runner's", err)
+
+    def test_the_on_call_service_stops_only_a_session_it_started(self):
+        with unittest.mock.patch.dict(os.environ, CODEX_RUNNER_ON_CALL="1", FAKE_ON_CALL=""):
+            self.assertEqual(self.run_runner("alive", "stop")[0], 1)
+            self.assertEqual(self.run_runner("alive", "start")[0], 1)         # never adopts a live session
+            self.assertNotIn("on call", self.run_runner("alive", "status")[1])
+            self.assertNotIn("kill-session", self.log.read_text())
+        with unittest.mock.patch.dict(os.environ, CODEX_RUNNER_ON_CALL="1", FAKE_ON_CALL="1"):
+            self.assertIn("started: on call", self.run_runner("alive", "status")[1])
+            self.assertEqual(self.run_runner("alive", "stop")[0], 0)
+            self.assertIn("kill-session", self.log.read_text())
 
     def test_stop_of_a_dead_session_says_so(self):
         for state in ("dead", "noserver"):
@@ -172,7 +186,8 @@ esac
     def start(self, state="dead", cwd=None, action="start"):
         env = dict(os.environ, PATH=f"{self.dir / 'bin'}:{os.environ['PATH']}", FAKE_TMUX_LOG=str(self.log),
                    CODEX_RUNNER_SESSION="runner-test", TMUX_PANE="%42", CODEX_RUNNER_WORKTREE=str(self.dir / "stale"),
-                   FAKE_TMUX=state, FAKE_ROOT=str(self.repo))
+                   FAKE_TMUX=state, FAKE_ROOT=str(self.repo), CODEX_RUNNER_ON_CALL="")
+        env.update(getattr(self, "extra", {}))
         command = ["bash", "scripts/codex-runner.sh", action]
         if state in ("self", "peer", "outside"):
             parent = self.dir / "bin/codex"
@@ -240,6 +255,38 @@ esac
         self.assertNotIn(str(self.dir / "stale"), self.calls())
         self.assertIn("attach -t $42", self.calls())
         self.assertEqual(self.git("worktree", "list", cwd=self.repo).stdout.count(b"\n"), 1)
+
+    def test_on_call_start_is_detached_and_told_to_work_requests_only(self):
+        self.extra = {"CODEX_RUNNER_ON_CALL": "1"}
+        code, output = self.start()
+        self.assertEqual(code, 0, output)
+        self.assertIn("-e CODEX_RUNNER_ON_CALL=1", self.calls())
+        self.assertIn("work the open Heliograph requests only", self.calls())
+        self.assertNotIn("attach", self.calls())
+
+    def test_on_call_start_resumes_no_unfinished_work(self):
+        self.extra = {"CODEX_RUNNER_ON_CALL": "1"}
+        (self.repo / "half").write_text("done")
+        code, output = self.start()
+        self.assertEqual(code, 1, output)
+        self.assertNotIn("new-session", self.calls())
+
+    def test_on_call_start_looks_for_writers_again_after_the_fetch(self):
+        self.extra = {"CODEX_RUNNER_ON_CALL": "1"}
+        self.start()
+        self.assertEqual(self.calls().count("list-panes"), 2)
+
+    def test_an_ordinary_start_is_not_on_call_and_records_its_pane(self):
+        code, output = self.start()
+        self.assertEqual(code, 0, output)
+        self.assertIn("and work as it says.'", self.calls())
+        self.assertNotIn("CODEX_RUNNER_ON_CALL=1", self.calls())
+        self.assertIn("set-environment -t $42 -F IMPOSSIBLE_OS_WRITER_PANE #{pane_id}", self.calls())
+
+    def test_free_starts_nothing_and_fails_beside_a_writer(self):
+        self.assertEqual(self.start(action="free")[0], 0)
+        self.assertEqual(self.start("writer", action="free")[0], 1)
+        self.assertNotIn("new-session", self.calls())
 
     def test_runner_excludes_its_own_pane_and_process(self):
         code, output = self.start("self")
