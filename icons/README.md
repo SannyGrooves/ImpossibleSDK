@@ -19,7 +19,7 @@ Version 2 replaced the Phase A set the operator rejected on 2026-12-09: parts ov
   - `approved/`: the exact SVGs the operator approved, for symbols designed in an attended session (`docs/glyph-design.md`). `glyph(..., approved=...)` skips `core.finish`.
   - `run.py check|review <names|all>`, `export.py`, `sheets.py`.
   - Needs `resvg-py` and `pillow`.
-- `review/`: every review round's verdicts (version 2: `round*.txt`; version 3: `2026-12-15-round1.txt` to `round5.txt`), the latest verdict per glyph (`astra-verdicts.json`), who drew each glyph (`artists.json`) and the gate run over the final set (`gates.txt`: 203 of 203 pass).
+- `review/`: every review round's verdicts (version 2: `round*.txt`; version 3: `2026-12-15-round1.txt` to `round5.txt`), the latest verdict per glyph (`astra-verdicts.json`), who drew each glyph (`artists.json`) and the gate run over the final set (`gates.txt`: 204 of 204 pass).
 
 ## The gates every glyph passes, at 16 and 20 px
 

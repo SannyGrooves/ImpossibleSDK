@@ -37,4 +37,4 @@ Drawings are original. Never trace or copy Microsoft's font or another icon set.
 
 ## Waiting
 
-Nothing by name on 2026-12-16. CalculatorBackspace (U+E94F) was redrawn with the operator as B1, which replaces the approved design B of message `1797449238333856-9e0073`. The operator chose the same drawing for `E750`, `E925`, `E926` and `EB96`; those code points come with the Phase B batch.
+No design is waiting on 2026-12-17. Delivery of CalculatorBackspace (U+E94F) is open until its item in D01 T02 §15 is ticked: it must be green on `main`, with the commit sent to Fonts and Calculator. It was redrawn with the operator as B1, which replaces the approved design B of message `1797449238333856-9e0073`. The operator chose the same drawing for `E750`, `E925`, `E926` and `EB96`; those code points come with the Phase B batch.

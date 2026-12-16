@@ -201,3 +201,4 @@ AlignCenter      gates: OK
 AlignRight       gates: OK
 FontSize         gates: OK
 Highlight        gates: OK
+CalculatorBackspace gates: OK
