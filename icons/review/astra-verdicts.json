@@ -856,5 +856,9 @@
    "Regular and accent at 16 px: the hollow marker tip collapses to a narrow, partially grey opening below the 2 px counter minimum. Broaden the tip and move the diagonal divider back to preserve a clear 2 px opening.",
    "Filled at 16 and 20 px: the diagonal knockout separating the tip from the barrel terminates in grey pixels at both edges. Align its ends to pixel centres and cut through the silhouette cleanly."
   ]
+ },
+ "CalculatorBackspace": {
+  "verdict": "PASS",
+  "defects": []
  }
 }

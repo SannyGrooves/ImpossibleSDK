@@ -121,8 +121,8 @@ static void test_codepoints_and_enums(void) {
     CHECK(IM_ICON_WINDOW_MAXIMIZE == 3, "IM_ICON_WINDOW_MAXIMIZE == 3");
     CHECK(IM_ICON_WINDOW_RESTORE == 4, "IM_ICON_WINDOW_RESTORE == 4");
     CHECK(IM_ICON_CANCEL != IM_ICON_DISMISS && IM_ICON_CANCEL > 4, "IM_ICON_CANCEL distinct from IM_ICON_DISMISS");
-    CHECK(IM_ICON_COUNT == 204, "IM_ICON_COUNT == 204 (NONE + 203 glyphs)");
-    CHECK(IM_ICON_CODEPOINT_COUNT == 216, "IM_ICON_CODEPOINT_COUNT == 216 (203 + 13 legacy aliases)");
+    CHECK(IM_ICON_COUNT == 205, "IM_ICON_COUNT == 205 (NONE + 204 glyphs)");
+    CHECK(IM_ICON_CODEPOINT_COUNT == 217, "IM_ICON_CODEPOINT_COUNT == 217 (204 + 13 legacy aliases)");
 
     /* Every codepoint table entry must round-trip through binary search lookup (both public names). */
     for (uint32_t i = 0; i < IM_ICON_CODEPOINT_COUNT; i++) {
@@ -196,7 +196,7 @@ static void test_unavailable_style_fallback(im_allocator alloc) {
             }
         }
     }
-    CHECK(unavail_count == 200, "200 unavailable (icon, style) pairs (400 across 16/20 grids)");
+    CHECK(unavail_count == 202, "202 unavailable (icon, style) pairs (404 across 16/20 grids)");
 }
 
 static void test_dpi_grid_and_rectangular_slot(im_allocator alloc) {

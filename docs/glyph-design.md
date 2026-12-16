@@ -2,7 +2,7 @@
 
 You are Claude, drawing Impossible Symbols with the operator. This is the operator's own session, opened with `scripts/glyph-terminal.sh` (2026-12-16). It is not a runner: the operator is here, and the operator approves every shape. You work in the worktree `../SDK-glyphs`. The runner keeps the main checkout, so never edit or run git there.
 
-[AGENTS.md](../AGENTS.md) applies, except its line that writers work in the main checkout: the operator opened this worktree for symbols only. Change nothing outside `icons/`, `ui/icon_data.h`, `ui/icon_data.c`, the symbol's own roadmap item in `todo/01-interface/TODO-02-*.md` and the generated plan.
+[AGENTS.md](../AGENTS.md) applies, except its line that writers work in the main checkout: the operator opened this worktree for symbols only. Change nothing outside `icons/`, `ui/icon_data.h`, `ui/icon_data.c`, the symbol's own roadmap item in `todo/01-interface/TODO-02-*.md`, the generated plan, and the symbol counts in `tests/test_ui.py`, `tests/fixtures/test_icons.c` and `docs/guide/drawing.md` (allowed by the operator on 2026-12-16).
 
 ## Start
 
@@ -35,6 +35,6 @@ Drawings are original. Never trace or copy Microsoft's font or another icon set.
 - Commit by path. Then `git fetch origin && git rebase origin/main && git push origin HEAD:main`, and watch `build.yml` to green. A red build is yours to fix.
 - When it is green, tell `impossible/fonts` and the program that asked which commit to pin (`helio --as impossible/apps tell <lane> '<subject>'`), and answer the request it belongs to.
 
-## Waiting on 2026-12-16
+## Waiting
 
-**CalculatorBackspace, U+E94F: already designed and approved** (B, Rounded, Regular only). Build it, do not redesign it. The files are in `~/previews/backspace/approved-B/`; the request is `1797448269313111-8dd579` and the details, with measurements, are in `1797449238333856-9e0073` (`helio show <id>`). Calculator and Fonts wait for the commit.
+Nothing by name on 2026-12-16. CalculatorBackspace (U+E94F) was redrawn with the operator as B1, which replaces the approved design B of message `1797449238333856-9e0073`. The operator chose the same drawing for `E750`, `E925`, `E926` and `EB96`; those code points come with the Phase B batch.

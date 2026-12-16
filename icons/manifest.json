@@ -2031,5 +2031,14 @@
    "accent"
   ],
   "mirror": false
+ },
+ {
+  "name": "CalculatorBackspace",
+  "codepoint": "U+E94F",
+  "meaning": "backspace, delete the last digit",
+  "styles": [
+   "regular"
+  ],
+  "mirror": false
  }
 ]

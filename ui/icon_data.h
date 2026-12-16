@@ -215,7 +215,8 @@ typedef enum im_icon_id {
     IM_ICON_ALIGN_RIGHT = 201,
     IM_ICON_FONT_SIZE = 202,
     IM_ICON_HIGHLIGHT = 203,
-    IM_ICON_COUNT = 204,
+    IM_ICON_CALCULATOR_BACKSPACE = 204,
+    IM_ICON_COUNT = 205,
     IM_ICON_CHECK_MARK = IM_ICON_CHECKMARK,
     IM_ICON_CHROME_MAXIMIZE = IM_ICON_WINDOW_MAXIMIZE,
     IM_ICON_CHROME_RESTORE = IM_ICON_WINDOW_RESTORE,
@@ -277,7 +278,7 @@ typedef struct im_icon_codepoint_entry {
 } im_icon_codepoint_entry;
 
 /* Total number of Segoe Fluent and legacy alias codepoints in im_icon_codepoints. */
-#define IM_ICON_CODEPOINT_COUNT 216u
+#define IM_ICON_CODEPOINT_COUNT 217u
 
 /* Number of compiled path segments in im_icon_path_segs. */
 extern const uint32_t im_icon_path_seg_count;

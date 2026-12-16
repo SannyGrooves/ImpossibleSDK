@@ -13,9 +13,13 @@ from core import Part, Path, Grid, circle, rrect, arc, poly, finish
 GLYPHS = {}
 
 
-def glyph(name, meaning, small=False, offcentre=False, styles=("regular", "filled")):
+def glyph(name, meaning, small=False, offcentre=False, styles=("regular", "filled"), approved=""):
+    """approved: who approved this exact drawing and when. Its geometry is the specification (source/approved/),
+    so finish() leaves it alone."""
     def deco(fn):
-        GLYPHS[name] = {"fn": (lambda n, fn=fn: finish(fn(n), n)), "meaning": meaning, "small": small, "offcentre": offcentre, "styles": styles}
+        draw = fn if approved else (lambda n, fn=fn: finish(fn(n), n))
+        GLYPHS[name] = {"fn": draw, "meaning": meaning, "small": small, "offcentre": offcentre, "styles": styles,
+                        "approved": approved}
         return fn
     return deco
 
@@ -2022,3 +2026,15 @@ def highlight(n):
             Part(poly(tip, closed=True), name="tip", fill=True, closed=True, join=("body", "seam")),
             Part(poly(list(seam)), name="seam", inner=True, join=("body", "tip")),
             Part(Path().M(ul[1], ul[0]).H(ul[2]).s(), name="ink", acc=True)]
+
+
+@glyph("CalculatorBackspace", "backspace, delete the last digit", styles=("regular",), approved="the operator, 2026-12-16")
+def calculator_backspace(n):
+    # Design B1, Rounded. The approved quadratic curves are written as the same curves in cubic form.
+    if n == 16:
+        body = "M2 7L5.5 3.5C6.166667 2.833333 7 2.5 8 2.5H12A2.5 2.5 0 0 1 14.5 5V11A2.5 2.5 0 0 1 12 13.5H8C7 13.5 6.166667 13.166667 5.5 12.5L2 9C1.333333 8.333333 1.333333 7.666667 2 7Z"
+        cross = "M7.25 6.25L10.75 9.75M10.75 6.25L7.25 9.75"
+    else:
+        body = "M2 9L6.5 4.5C7.166667 3.833333 8 3.5 9 3.5H15.5A3 3 0 0 1 18.5 6.5V13.5A3 3 0 0 1 15.5 16.5H9C8 16.5 7.166667 16.166667 6.5 15.5L2 11C1.333333 10.333333 1.333333 9.666667 2 9Z"
+        cross = "M9.25 7.25L14.75 12.75M14.75 7.25L9.25 12.75"
+    return [Part(body, name="body", closed=True), Part(cross, name="cross")]

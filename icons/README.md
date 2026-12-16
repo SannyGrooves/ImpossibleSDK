@@ -6,7 +6,7 @@ Version 2 replaced the Phase A set the operator rejected on 2026-12-09: parts ov
 
 ## What is here
 
-- `regular/`, `filled/`, `accent/`: 203 glyphs, 818 SVGs.
+- `regular/`, `filled/`, `accent/`: 204 glyphs, 820 SVGs.
   - `Name.svg` is the 16 px drawing and `Name.20.svg` is the 20 px drawing. Each is drawn for its own grid, not scaled.
   - Accent paths carry `data-layer="accent"` (COLR palette entry 1).
   - A style is present only where the glyph has it: Accent only where one part names the action, Filled only where there is a selected state.
@@ -16,9 +16,10 @@ Version 2 replaced the Phase A set the operator rejected on 2026-12-09: parts ov
   - `core.py`: exact geometry (true arcs, exact corner fillets, pixel-grid helpers).
   - `glyphs2.py`: one definition per glyph and grid.
   - `checks.py`: the gates. `card.py`: review cards. `review.sh`: the Astra review.
+  - `approved/`: the exact SVGs the operator approved, for symbols designed in an attended session (`docs/glyph-design.md`). `glyph(..., approved=...)` skips `core.finish`.
   - `run.py check|review <names|all>`, `export.py`, `sheets.py`.
   - Needs `resvg-py` and `pillow`.
-- `review/`: every review round's verdicts (version 2: `round*.txt`; version 3: `2026-12-15-round1.txt` to `round5.txt`), the latest verdict per glyph (`astra-verdicts.json`) and the gate run over the final set (`gates.txt`: 203 of 203 pass).
+- `review/`: every review round's verdicts (version 2: `round*.txt`; version 3: `2026-12-15-round1.txt` to `round5.txt`), the latest verdict per glyph (`astra-verdicts.json`), who drew each glyph (`artists.json`) and the gate run over the final set (`gates.txt`: 203 of 203 pass).
 
 ## The gates every glyph passes, at 16 and 20 px
 
@@ -41,6 +42,7 @@ Version 2 replaced the Phase A set the operator rejected on 2026-12-09: parts ov
   - **Info:** kept. Its 2 px stem has a 0.25 corner; a square stem would read as a bar, not an i.
   - **ActionCenter:** kept. The bubble's tail tip is a closed outline's acute corner, which resvg never inks fully.
   - **Edit, Highlight, Repair:** kept as version 2 decided (the chisel nib, and the handle that stops short of the box to stay on the grid). Their remaining findings, the Filled knockout seam and the counter width across a diagonal tool body, were not redrawn in version 3.
+- **CalculatorBackspace** passed on its first review as design B1 (Rounded, Regular only), chosen by the operator on 2026-12-16 (Heliograph request `1797448269313111-8dd579`). B1 is the first approved design B moved onto the pixel grid. The approved quadratic curves are stored as the same curves in cubic form: the exported SVG matches the approved one at 2x, and differs by at most 48 of 255 on edge pixels at 1x and 16 at 64x.
 - Rules recorded as fixed decisions, so they are not reported as defects:
   - Single-stroke and single-apex glyphs (plus, arrows, chevrons, brightness, refresh) sit 1 px above-left of true centre, because a 1 px line cannot sit on the centre of an even grid.
   - A round cap on a 1 px stroke renders as a square pixel end.
