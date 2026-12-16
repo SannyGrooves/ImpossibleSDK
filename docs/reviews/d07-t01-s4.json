@@ -1,0 +1,89 @@
+{
+  "ref": "D07 T01 \u00a74",
+  "title": "Touch, pen and touchpad",
+  "implementation_sha": "a751f93bc3d43b771836a5b61d492ba11656c749",
+  "date": "2026-12-16",
+  "reviews": [
+    {
+      "round": 1,
+      "report": "docs/reviews/07-windows/D07-T01-s4.md",
+      "verdict": "fixed"
+    }
+  ],
+  "checks": [
+    "WSL full proof: bosun run -- python3 tools/build.py (298/299 + 2/2 icon rerun OK); targeted rerun on e0a8ffd: PointerAndGestureTests (2/2 OK); Build 49740046482 (5/5 green incl live 153226300473) and Site 49740046557 (green) on a751f93bc3d43b771836a5b61d492ba11656c749"
+  ],
+  "completion": {
+    "report": "docs/reviews/07-windows/D07-T01-s4.md",
+    "verdict": "filed",
+    "candidate": "a751f93bc3d43b771836a5b61d492ba11656c749",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "filed": [
+      "D07 T01 \u00a75"
+    ]
+  },
+  "rounds_spent": 1,
+  "round_cap": 33,
+  "plan": {
+    "report": "docs/reviews/07-windows/D07-T01-s4.md",
+    "candidate": "5c5a918fd7fdad464f4afad05f69591e07320fd4",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "effort": "medium",
+    "lenses": [
+      "plan"
+    ]
+  },
+  "schedule_sha": "5c5a918fd7fdad464f4afad05f69591e07320fd4",
+  "schedule": {
+    "policy": "three-pass",
+    "pass_cap": 33,
+    "blocking": [
+      "P1",
+      "P2"
+    ],
+    "plan": {
+      "effort": "medium",
+      "lenses": [
+        "plan"
+      ]
+    },
+    "rounds": [
+      {
+        "effort": "medium",
+        "lenses": [
+          "adversarial",
+          "integration",
+          "source-defect",
+          "consistency",
+          "quality",
+          "optimization",
+          "design"
+        ]
+      }
+    ],
+    "completion": {
+      "effort": "low",
+      "lenses": [
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "reconciliation": {
+      "effort": "low",
+      "lenses": [
+        "adversarial",
+        "integration",
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "lenses": {
+      "thread-safety": "Which state is reached from two threads (UI, worker, callback, timer) without one lock or atomic owning it, and which lock order, wait, cancellation or teardown can deadlock or run after its owner is gone?",
+      "memory-safety": "Which pointer, reference, view, handle or iterator can outlive what it refers to, and which size, index or cast is trusted unchecked?"
+    }
+  },
+  "passes_spent": 14,
+  "pass_cap": 33
+}

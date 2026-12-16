@@ -35,7 +35,7 @@ title: "TODO-01 -- Windows Services"
 | 1 | §1 | Several windows and pop-up windows | D01 T01 §6 | [x] |
 | 2 | §2 | Clipboard | D01 T01 §8 | [x] |
 | 3 | §3 | System appearance and user settings | D01 T01 §8, D01 T01 §14 | [x] |
-| 4 | §4 | Touch, pen and touchpad | D01 T01 §6 | [ ] |
+| 4 | §4 | Touch, pen and touchpad | D01 T01 §6 | [x] |
 | 5 | §5 | Input methods | D01 T01 §7 | [ ] |
 | 6 | §6 | Dropping into a window | §1 | [ ] |
 | 7 | §7 | Dragging out of a window | §2, §6 | [ ] |
@@ -168,9 +168,12 @@ Contacts, pressure and precise scrolling reach the engine as one kind of event.
 - [x] Recognise tap, double tap, hold (with host-scheduled deadline timer), drag and pinch in `ui/gesture.c`, arbitrated with `im_input_router` so consumed hold/drag/pinch suppress ordinary clicks. Done when: recorded scripts give real WinUI's gestures and times in `tests/test_live.py`. Cheaper substitute: tap only.
 - [x] Run scroll inertia and its over-scroll bounce in `ui/gesture.c` driven by host frame callbacks with bounds, interruption on fresh input and clean settle. Done when: positions at 10 instants agree with real WinUI within 2 units in `tests/test_live.py`. Cheaper substitute: stopping at once.
 - [x] Cancel a contact cleanly when the system takes it (`POINTER_MESSAGE_FLAG_CANCELED` on update or up, `WM_POINTERCAPTURECHANGED`, or target removal), in `src/pointer.c`, `ui/input.c` and `ui/gesture.c`, preserving any other simultaneous contact. Done when: no control stays pressed, no late click/hold/inertia fires, and the remaining contact and next interaction work. Cheaper substitute: waiting for up.
-- [ ] Commit: `windows: touch, pen and touchpad`
+- [x] Commit: `windows: touch, pen and touchpad`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+
+> **Verified:** 2026-12-16 | §4 | a751f93bc3d43b771836a5b61d492ba11656c749
+> **Review:** `docs/reviews/d07-t01-s4.json`
 
 ## 5. Input methods
 

@@ -50,7 +50,7 @@ Sections: 6 | Checklist items: 42
 | [ ]    | D01 T01 §7 | Button, toggle switch, text box and list view | windows-host, display-session | 8     |
 | [ ]    | D06 T01 §1 | A host's own engine                           | none                          | 4     |
 | [x]    | D07 T01 §3 | System appearance and user settings           | windows-host, display-session | 6     |
-| [ ]    | D07 T01 §4 | Touch, pen and touchpad                       | windows-host, display-session | 8     |
+| [x]    | D07 T01 §4 | Touch, pen and touchpad                       | windows-host, display-session | 8     |
 
 ### Phase 3: All controls
 
@@ -313,6 +313,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 65/251 verified sections, 33 ready to run now.
+Progress: 66/251 verified sections, 33 ready to run now.
 
-Checklist: 365/1878 items completed (includes Commit items).
+Checklist: 366/1878 items completed (includes Commit items).
