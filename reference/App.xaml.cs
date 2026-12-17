@@ -2891,6 +2891,7 @@ public partial class App : Application
                 int regRc = 0;
                 uint cb = 0;
                 bool forcedCommit = false;
+                bool paletteUpdated = false;
                 for (int attempt = 0; attempt < 240; attempt++)
                 {
                     cb = (uint)palBuf.Length;
@@ -2908,6 +2909,7 @@ public partial class App : Application
                     }
                     if (!hasPrev || rgb == prevRgb || !palBuf.AsSpan(0, 28).SequenceEqual(prevPalBuf.AsSpan(0, 28)))
                     {
+                        paletteUpdated = true;
                         break;
                     }
                     if (!forcedCommit && attempt == 40)
@@ -2931,6 +2933,12 @@ public partial class App : Application
                 {
                     ok = false;
                     err = $"AccentPalette read failed at i={i}: rc={regRc} cb={cb}";
+                    break;
+                }
+                if (!paletteUpdated)
+                {
+                    ok = false;
+                    err = $"AccentPalette remained stale after 240 polls at i={i}: rgb=#{rgb:X6}";
                     break;
                 }
                 Buffer.BlockCopy(palBuf, 0, prevPalBuf, 0, 28);
