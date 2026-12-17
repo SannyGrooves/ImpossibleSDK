@@ -596,7 +596,6 @@ Filed from `D07 T01 §2` reconciliation (`docs/reviews/07-windows/D07-T01-s2.md`
 **Test checkpoint:** `python3 -B -m unittest tests.test_ui.ClipboardTests` exits 0 and `python3 scripts/todo-graph.py validate` exits 0.
 
 ## 22. Window activation state and redraw on changes
-> **Started:** 2026-12-17T14:15Z
 
 Expose native window active/inactive state on `im_window` at first paint and on both activate and deactivate edges with redraw events, including owned pop-up behaviour, so programs can draw inactive surfaces and captions without calling Windows directly.
 

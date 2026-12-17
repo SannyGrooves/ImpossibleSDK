@@ -1490,6 +1490,7 @@ static void test_after_show_cb(im_window *w, HWND hwnd, void *user) {
     if (!ctx) return;
     LONG_PTR st = GetWindowLongPtrW(hwnd, GWL_STYLE);
     if (ctx->kind == 0) {
+        /* Win32 NtUserShowWindow ignores STARTUPINFO.wShowWindow on SW_SHOWNOACTIVATE; enforce minimized style here. */
         if ((st & WS_MINIMIZE) == 0) {
             ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
             st = GetWindowLongPtrW(hwnd, GWL_STYLE);
