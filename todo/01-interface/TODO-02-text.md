@@ -294,6 +294,8 @@ UAX 9 order for drawing, the caret and selection.
 
 ## 10. Glyph substitution
 
+> **Started:** 2026-12-17T00:25Z
+
 OpenType GSUB for ligatures, alternates and the shapes other scripts need.
 
 **Corrected 2026-12-17 (plan review):** Folds all 9 GPT-6.3 Astra plan-review findings from `docs/reviews/01-interface/D01-T02-s10.md`:
