@@ -55,6 +55,7 @@ title: "TODO-01 -- Windows Services"
 | 21 | §21 | Clipboard fixture P3 polish | §2 | [ ] |
 | 22 | §22 | Window activation state and redraw on changes | §1 | [x] |
 | 23 | §23 | Per-user storage, file guard and read OOM | -- | [ ] |
+| 24 | §24 | Retain logical client size across monitor DPI moves | §1 | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -641,6 +642,26 @@ Provide per-user local application data folder resolution/creation, a cross-proc
 - [ ] Commit: `base: per-user storage, exclusive file transaction guard and read OOM status`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and each planted fault (OOM collapsing to `IM_FAILED`, dropped lock serialization, unrecovered abandoned write, or bypassed flush/replace fault boundary) fails its test.
+
+## 24. Retain logical client size across monitor DPI moves
+
+Round DPI-scaled client extents cleanly instead of truncating in `src/window.c`, and preserve the requested logical DIP client size across monitor DPI moves (`WM_DPICHANGED`) while honouring user resizes, maximisation, and restored state.
+
+**Requested-by:** impossible/minesweeper 1797546811518384-1957c0
+**Phase:** 2
+**Needs:** windows-host
+**Surface:** no
+
+**Build order:**
+
+1. Fix DPI client-size rounding and logical client-extent preservation in `src/window.c` (rounding scaled client sizes at edges instead of truncating, and recomputing the target outer rect on `WM_DPICHANGED` from the preserved logical DIP client extent rather than blindly accepting the suggested outer rect, while updating the tracked logical extent on user resizes and preserving maximised/restored state). Done when: moving a window with an odd DIP size (such as 427 by 541 DIP) across 144 -> 96 -> 144 DPI preserves the logical client extent without drifting down.
+2. Add regression tests in `tests/fixtures/test_windows.c` and `tests/test_ui.py` exercising odd logical DIP sizes across 144, 96, and 144 DPI via `GetClientRect` plus user resize, maximisation, and restored state. Done when: tests pass and fail when truncation or raw `WM_DPICHANGED` suggested-rect acceptance is restored.
+
+- [ ] Round scaled client extents at edges and preserve the logical DIP client extent across `WM_DPICHANGED` monitor moves in `src/window.c` while honouring user resizes, maximisation, and restored state. Done when: moving a 427 by 541 DIP window across 144 -> 96 -> 144 DPI preserves the logical client extent (`GetClientRect`) without drifting to 425 by 539 at 96 DPI. Cheaper substitute: accepting the suggested outer rect verbatim or truncating scaled DIPs.
+- [ ] Add regression tests in `tests/fixtures/test_windows.c` and `tests/test_ui.py` covering odd logical client sizes across 144, 96, and 144 DPI, user resizes, and maximised/restored transitions. Done when: `python3 tools/build.py` exits 0 and reverting the fix fails the test. Cheaper substitute: testing even 96-DPI-only sizes.
+- [ ] Commit: `win: retain logical client size across monitor DPI moves`
+
+**Test checkpoint:** `python3 tools/build.py` exits 0 and the DPI move regression test fails when `src/window.c` truncates scaled client sizes or accepts the raw `WM_DPICHANGED` suggested rect.
 
 ## Verification
 

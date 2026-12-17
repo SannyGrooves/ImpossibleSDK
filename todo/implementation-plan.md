@@ -41,18 +41,19 @@ Sections: 26 | Checklist items: 142
 
 ### Phase 2: First controls
 
-Sections: 8 | Checklist items: 51
+Sections: 9 | Checklist items: 54
 
-| Status | Reference   | Deliverable                                   | Needs                         | Items |
-| ------ | ----------- | --------------------------------------------- | ----------------------------- | ----- |
-| [x]    | D07 T01 §1  | Several windows and pop-up windows            | windows-host, display-session | 8     |
-| [x]    | D07 T01 §2  | Clipboard                                     | windows-host, display-session | 8     |
-| [x]    | D01 T01 §7  | Button, toggle switch, text box and list view | windows-host, display-session | 8     |
-| [ ]    | D06 T01 §1  | A host's own engine                           | none                          | 4     |
-| [x]    | D07 T01 §3  | System appearance and user settings           | windows-host, display-session | 6     |
-| [x]    | D07 T01 §4  | Touch, pen and touchpad                       | windows-host, display-session | 8     |
-| [x]    | D07 T01 §22 | Window activation state and redraw on changes | windows-host, display-session | 4     |
-| [ ]    | D07 T01 §23 | Per-user storage, file guard and read OOM     | windows-host                  | 5     |
+| Status | Reference   | Deliverable                                         | Needs                         | Items |
+| ------ | ----------- | --------------------------------------------------- | ----------------------------- | ----- |
+| [x]    | D07 T01 §1  | Several windows and pop-up windows                  | windows-host, display-session | 8     |
+| [x]    | D07 T01 §2  | Clipboard                                           | windows-host, display-session | 8     |
+| [x]    | D01 T01 §7  | Button, toggle switch, text box and list view       | windows-host, display-session | 8     |
+| [ ]    | D06 T01 §1  | A host's own engine                                 | none                          | 4     |
+| [x]    | D07 T01 §3  | System appearance and user settings                 | windows-host, display-session | 6     |
+| [x]    | D07 T01 §4  | Touch, pen and touchpad                             | windows-host, display-session | 8     |
+| [x]    | D07 T01 §22 | Window activation state and redraw on changes       | windows-host, display-session | 4     |
+| [ ]    | D07 T01 §23 | Per-user storage, file guard and read OOM           | windows-host                  | 5     |
+| [ ]    | D07 T01 §24 | Retain logical client size across monitor DPI moves | windows-host                  | 3     |
 
 ### Phase 3: All controls
 
@@ -317,6 +318,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 69/255 verified sections, 37 ready to run now.
+Progress: 69/256 verified sections, 38 ready to run now.
 
-Checklist: 387/1895 items completed (includes Commit items).
+Checklist: 387/1898 items completed (includes Commit items).
