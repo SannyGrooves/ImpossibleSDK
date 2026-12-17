@@ -1,0 +1,96 @@
+{
+  "ref": "D01 T02 \u00a710",
+  "title": "Glyph substitution",
+  "implementation_sha": "705f8f12f10db75b59525d7ca8c072e89e776dce",
+  "date": "2026-12-17",
+  "reviews": [
+    {
+      "round": 1,
+      "report": "docs/reviews/01-interface/D01-T02-s10.md",
+      "verdict": "fixed",
+      "writer_model": "gemini-4-neon-medium"
+    }
+  ],
+  "checks": [
+    "CI Build 50050400674 (5/5: live, ubuntu-latest 1/2 & 2/2, windows-latest 1/2 & 2/2), Site 50050400689 green on f28a9b2; native 123s libFuzzer+ASan+UBSan (33524 runs, 859 new units, RC 0); planted-reversion proofs for all 3 Round 1 fixes recorded in 705f8f1 (caught at lines 889, 1307/1311, 932; restored clean test_gsub: OK)"
+  ],
+  "completion": {
+    "report": "docs/reviews/01-interface/D01-T02-s10.md",
+    "verdict": "completed",
+    "candidate": "f28a9b2f49edfd1d398d047bb436029df8f00b8b",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "filed": [],
+    "writer_model": "gemini-4-neon-medium"
+  },
+  "rounds_spent": 1,
+  "round_cap": 33,
+  "plan": {
+    "report": "docs/reviews/01-interface/D01-T02-s10.md",
+    "candidate": "b22ebd41012f93db1a57a89a6ab9d21a47cd5517",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "effort": "medium",
+    "lenses": [
+      "plan"
+    ],
+    "writer_model": "gemini-4-neon-medium"
+  },
+  "schedule_sha": "b22ebd41012f93db1a57a89a6ab9d21a47cd5517",
+  "schedule": {
+    "policy": "three-pass",
+    "pass_cap": 33,
+    "blocking": [
+      "P1",
+      "P2"
+    ],
+    "finding_classes": true,
+    "recurrence_cap": 3,
+    "replan_cap": 2,
+    "threat_model": true,
+    "plan": {
+      "effort": "medium",
+      "lenses": [
+        "plan"
+      ]
+    },
+    "rounds": [
+      {
+        "effort": "medium",
+        "lenses": [
+          "adversarial",
+          "integration",
+          "source-defect",
+          "consistency",
+          "quality",
+          "optimization",
+          "design"
+        ]
+      }
+    ],
+    "completion": {
+      "effort": "low",
+      "lenses": [
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "reconciliation": {
+      "effort": "low",
+      "lenses": [
+        "adversarial",
+        "integration",
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "lenses": {
+      "thread-safety": "Which state is reached from two threads (UI, worker, callback, timer) without one lock or atomic owning it, and which lock order, wait, cancellation or teardown can deadlock or run after its owner is gone?",
+      "memory-safety": "Which pointer, reference, view, handle or iterator can outlive what it refers to, and which size, index or cast is trusted unchecked?"
+    }
+  },
+  "passes_spent": 3,
+  "pass_cap": 33,
+  "writer_model": "gemini-4-neon-medium",
+  "reconciliations": []
+}

@@ -41,7 +41,7 @@ title: "TODO-02 -- Text Engine"
 | 7 | §7 | Variable fonts | §1 | [ ] |
 | 8 | §8 | Font fallback | §1, D06 T01 §5 | [ ] |
 | 9 | §9 | Right-to-left and mixed direction text | §4, §5, D06 T01 §5 | [ ] |
-| 10 | §10 | Glyph substitution | §4 | [ ] |
+| 10 | §10 | Glyph substitution | §4 | [x] |
 | 11 | §11 | Glyph positioning | §10 | [ ] |
 | 12 | §12 | Joining scripts | §9, §10, §11 | [ ] |
 | 13 | §13 | Indic and Southeast Asian scripts | §10, §11 | [ ] |
@@ -336,6 +336,9 @@ OpenType GSUB for ligatures, alternates and the shapes other scripts need.
 - [x] Commit: `ui: glyph substitution`
 
 **Test checkpoint:** `python3 tools/build.py` (including `tests/test_text.py`, `tests/test_ui.py`, `tools/bootstrap.py --verify-fonts`, and `tools/site/build.py --check`) and GitHub Actions `Build` (including `live` ligature caret parity) exit 0, native 120-second ASan/UBSan fuzzing of `tests/fixtures/fuzz_gsub.c` passes with zero findings, and the new tests fail when their production change is reverted.
+
+> **Verified:** 2026-12-17 | §10 | 705f8f12f10db75b59525d7ca8c072e89e776dce
+> **Review:** `docs/reviews/d01-t02-s10.json`
 
 ## 11. Glyph positioning
 

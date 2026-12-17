@@ -63,7 +63,7 @@ Sections: 106 | Checklist items: 1095
 | [ ]    | D01 T02 §7  | Variable fonts                                      | windows-host                  | 5     |
 | [ ]    | D01 T02 §8  | Font fallback                                       | windows-host                  | 5     |
 | [ ]    | D01 T02 §9  | Right-to-left and mixed direction text              | windows-host, display-session | 6     |
-| [ ]    | D01 T02 §10 | Glyph substitution                                  | windows-host                  | 6     |
+| [x]    | D01 T02 §10 | Glyph substitution                                  | windows-host                  | 6     |
 | [ ]    | D01 T02 §11 | Glyph positioning                                   | windows-host                  | 5     |
 | [ ]    | D01 T02 §12 | Joining scripts                                     | windows-host                  | 5     |
 | [ ]    | D01 T02 §13 | Indic and Southeast Asian scripts                   | windows-host                  | 5     |
@@ -317,6 +317,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 67/255 verified sections, 38 ready to run now.
+Progress: 68/255 verified sections, 38 ready to run now.
 
 Checklist: 380/1895 items completed (includes Commit items).
