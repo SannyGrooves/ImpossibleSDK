@@ -3311,10 +3311,15 @@ class LiveReference(unittest.TestCase):
                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
             )
             self.assertEqual(cr.returncode, 0, cr.stdout + cr.stderr)
-            g_lines = [ln[2:].split(",") for ln in cr.stdout.splitlines() if ln.startswith("G ")]
+            g_lines = [
+                [int(x) for x in ln[2:].split(",") if x]
+                for ln in cr.stdout.splitlines() if ln.startswith("G ")
+            ]
             self.assertEqual(len(g_lines), 2)
             self.assertEqual(len(g_lines[0]), 1, f"expected 'fi' to ligate to 1 glyph, got {g_lines[0]}")
+            self.assertGreater(g_lines[0][0], 0, f"expected non-zero glyph ID for 'fi', got {g_lines[0]}")
             self.assertEqual(len(g_lines[1]), 1, f"expected 'ffi' to ligate to 1 glyph, got {g_lines[1]}")
+            self.assertGreater(g_lines[1][0], 0, f"expected non-zero glyph ID for 'ffi', got {g_lines[1]}")
 
             wspec = build_tmp / "winui_lig_caret.txt"
             sspec = build_tmp / "sdk_lig_caret.txt"

@@ -1229,14 +1229,19 @@ static int run_shape_batch(const char *font_path, const char *batch_path) {
         ts.script_tag = script_tag;
 
         im_text_layout lo;
-        out_s("G ");
-        if (im_text_layout_build(&lo, alloc, utf8, ulen, &ts)) {
-            for (uint32_t i = 0; i < lo.glyph_count; ++i) {
-                if (i > 0u) out_s(",");
-                out_u64((uint64_t)lo.glyphs[i].glyph_id);
-            }
-            im_text_layout_destroy(&lo);
+        if (!im_text_layout_build(&lo, alloc, utf8, ulen, &ts)) {
+            im_free(utf8);
+            im_free(fdata);
+            im_free(bdata);
+            err_s("im_text_layout_build failed in --shape-batch\n");
+            return 4;
         }
+        out_s("G ");
+        for (uint32_t i = 0; i < lo.glyph_count; ++i) {
+            if (i > 0u) out_s(",");
+            out_u64((uint64_t)lo.glyphs[i].glyph_id);
+        }
+        im_text_layout_destroy(&lo);
         out_s("\n");
         im_free(utf8);
     }

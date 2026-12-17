@@ -1306,10 +1306,11 @@ public static class DWriteProbe {
                     )
                     self.assertEqual(res.returncode, 0, f"hostile blob {bp.name} failed: {res.stdout}{res.stderr}")
 
-            # 2) On Linux/WSL with host clang (including ubuntu-latest CI), compile fuzz_gsub.c with ASan+UBSan
-            #    and run a standalone driver over all structured bundled fonts + hostile corpus.
-            clang = shutil.which("clang")
-            if os.name != "nt" and clang:
+            # 2) On Linux/WSL (including ubuntu-latest CI), require clang and compile fuzz_gsub.c with ASan+UBSan,
+            #    run over all structured bundled fonts + hostile corpus, and verify planted ASan faults fail closed.
+            if os.name != "nt":
+                clang = shutil.which("clang")
+                self.assertIsNotNone(clang, "clang is required on Linux/WSL for ASan/UBSan GSUB proof")
                 driver = td_p / "san_driver.c"
                 driver.write_text(
                     "#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\n"
@@ -1346,6 +1347,23 @@ public static class DWriteProbe {
                 ] + [str(bp) for bp in blob_paths]
                 run_san = subprocess.run([str(san_bin), *seed_files], capture_output=True, text=True, timeout=60)
                 self.assertEqual(run_san.returncode, 0, f"ASan/UBSan failure:\n{run_san.stdout}{run_san.stderr}")
+
+                # Prove sanitizer failure propagation with a planted out-of-bounds read under the exact same flags.
+                planted_c = td_p / "planted_oob.c"
+                planted_bin = td_p / "planted_oob"
+                planted_c.write_text(
+                    "#include <stdlib.h>\n#include <stdint.h>\n"
+                    "int main(void) { volatile uint8_t *p = (volatile uint8_t*)malloc(4); uint8_t v = p[8]; free((void*)p); return (int)v; }\n",
+                    encoding="utf-8",
+                )
+                p_comp = subprocess.run(
+                    [clang, "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                     str(planted_c), "-o", str(planted_bin)],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(p_comp.returncode, 0, p_comp.stderr)
+                p_run = subprocess.run([str(planted_bin)], capture_output=True, text=True, timeout=15)
+                self.assertNotEqual(p_run.returncode, 0, "planted ASan OOB fault must fail the sanitizer check")
 
 
 if __name__ == "__main__":
