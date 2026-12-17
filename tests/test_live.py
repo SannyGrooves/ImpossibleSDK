@@ -3368,11 +3368,19 @@ class LiveReference(unittest.TestCase):
                     self.assertEqual(int(b_s), int(w_bytes[bi]), f"lig_caret[{idx}][{bi}] byte mismatch")
                     self.assertAlmostEqual(int(x_s) / 65536.0, float(w_xs[bi]), delta=1.5, msg=f"lig_caret[{idx}][{bi}] x")
 
-            # 2) Pixel-by-pixel hit test across "a->b ===" (allowing +/-1 px boundary tolerance at exact midpoints).
+            # 2) Pixel-by-pixel hit test across "office fi" (allowing +/-1 px boundary tolerance at exact midpoints
+            # and <= 2 px sweep-length delta matching the 1.5 px width tolerance on ceil(width) + 4).
             sdk_hits = [int(tok.split(":")[1]) for tok in sdk_out[len(lig_strings)].split()[1:]]
             win_hits = [int(v) for v in meta["hit"][0]["hits"]]
-            self.assertEqual(len(sdk_hits), len(win_hits), f"lig_hit len sdk={len(sdk_hits)} win={len(win_hits)}")
-            for px in range(1, len(sdk_hits) - 1):
+            self.assertLessEqual(
+                abs(len(sdk_hits) - len(win_hits)),
+                2,
+                f"lig_hit len sdk={len(sdk_hits)} win={len(win_hits)}",
+            )
+            self.assertEqual(sdk_hits[-1], len(hit_s.encode("utf-8")))
+            self.assertEqual(win_hits[-1], len(hit_s.encode("utf-8")))
+            common_len = min(len(sdk_hits), len(win_hits))
+            for px in range(1, common_len - 1):
                 if sdk_hits[px] != win_hits[px]:
                     self.assertIn(
                         sdk_hits[px],
