@@ -603,6 +603,7 @@ Expose native window active/inactive state on `im_window` at first paint and on 
 **Phase:** 2
 **Needs:** windows-host, display-session
 **Surface:** no
+**Threat model:** Windows 10/11 x64 (`user32.dll` Tier 1, single UI thread) with C23/C++23 callers; no filesystem objects or concurrent writers; inputs are native Win32 `WM_ACTIVATE` / `ShowWindow` messages (including cross-process foreground switches, minimized `WA_ACTIVE` with `HIWORD(wParam) != 0`, non-activating owned pop-up HWNDs, re-entrant `im_window_close` from `event`, and NULL or closed `im_window *` pointers).
 
 **Build order:**
 
