@@ -53,7 +53,7 @@ title: "TODO-01 -- Windows Services"
 | 19 | §19 | Services sample program | §18 | [ ] |
 | 20 | §20 | Streaming file reader with sharing-violation status | -- | [x] |
 | 21 | §21 | Clipboard fixture P3 polish | §2 | [ ] |
-| 22 | §22 | Window activation state and redraw on changes | §1 | [ ] |
+| 22 | §22 | Window activation state and redraw on changes | §1 | [x] |
 | 23 | §23 | Per-user storage, file guard and read OOM | -- | [ ] |
 
 ## 1. Several windows and pop-up windows
@@ -616,6 +616,9 @@ Expose native window active/inactive state on `im_window` at first paint and on 
 - [x] Commit: `windows: expose window activation state and redraw on changes`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the activation test in `tests/fixtures/test_windows.c` fails when either deactivate or reactivate redraw is suppressed.
+
+> **Verified:** 2026-12-18 | §22 | 9f72dbdc50ec3501b345be430a5434664851a5e1
+> **Review:** `docs/reviews/d07-t01-s22.json`
 
 ## 23. Per-user storage, file guard and read OOM
 
