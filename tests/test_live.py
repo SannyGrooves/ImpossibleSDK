@@ -3252,17 +3252,21 @@ class LiveReference(unittest.TestCase):
             shutil.rmtree(build_tmp, ignore_errors=True)
 
     def test_live_ligature_caret_matches_winui(self):
-        """D01 T02 s10: real WinUI 3 ligature interior caret rects, hit test, key steps, and selection rects (Cascadia Code)."""
+        """D01 T02 s10: real WinUI 3 ligature interior caret rects, hit test, key steps, and selection rects (Lato Regular)."""
         sys.path.insert(0, str(ROOT / "reference"))
         import run as ref_run
 
         test_caret = _test_binary("test-caret.exe")
+        test_gsub = _test_binary("test-gsub.exe")
         if not test_caret.exists():
             self.fail(f"missing {test_caret}; build test-caret first")
-        cascadia_src = ROOT / "fonts" / "CascadiaCode-Regular.ttf"
-        self.assertTrue(cascadia_src.is_file(), f"missing {cascadia_src}")
+        if not test_gsub.exists():
+            self.fail(f"missing {test_gsub}; build test-gsub first")
+        lato_src = ROOT / "fonts" / "Lato-Regular.ttf"
+        self.assertTrue(lato_src.is_file(), f"missing {lato_src}")
 
-        lig_strings = ["a->b", "===", "x=>y", "a!==b", "a->b ==="]
+        # Lato Regular merges "fi", "fl", "ffi" into single multi-component ligature glyphs (verified below).
+        lig_strings = ["fi", "fl", "ffi", "office", "caf\u00e9 fi"]
         winui_lines = []
         sdk_lines = []
         for s in lig_strings:
@@ -3270,31 +3274,47 @@ class LiveReference(unittest.TestCase):
             winui_lines.append(f"CARET 0 16 {hx}")
             sdk_lines.append(f"C 0 {16 * 65536} {hx}")
 
-        hit_s = "a->b ==="
+        hit_s = "office fi"
         winui_lines.append(f"HIT 0 16 1 {hit_s.encode('utf-8').hex()}")
         sdk_lines.append(f"H 0 {16 * 65536} {65536} {hit_s.encode('utf-8').hex()}")
 
         sel_cases = [
-            ("a->b", 1, 2),
-            ("a->b", 2, 3),
-            ("===", 0, 1),
-            ("===", 1, 2),
-            ("a->b ===", 2, 6),
+            ("fi", 0, 1),
+            ("fi", 1, 2),
+            ("ffi", 0, 1),
+            ("ffi", 1, 2),
+            ("caf\u00e9 fi", 3, 7),
         ]
         for stxt, a, b in sel_cases:
             hx = stxt.encode("utf-8").hex()
             winui_lines.append(f"SEL 0 16 {a} {b} {hx}")
             sdk_lines.append(f"S 0 {16 * 65536} {a} {b} {hx}")
 
-        key_hx = "a->b".encode("utf-8").hex()
-        winui_lines.append(f"KEY 0 16 160 {key_hx} R,R,R,R,L,L,S+L,S+L")
-        sdk_lines.append(f"K 0 {16 * 65536} {160 * 65536} {key_hx} R,R,R,R,L,L,S+L,S+L")
+        key_hx = "ffi".encode("utf-8").hex()
+        winui_lines.append(f"KEY 0 16 160 {key_hx} R,R,R,L,L,S+L")
+        sdk_lines.append(f"K 0 {16 * 65536} {160 * 65536} {key_hx} R,R,R,L,L,S+L")
 
         build_tmp = Path(tempfile.mkdtemp(prefix="lig-caret-live-", dir=ref_run.host_temp_root()))
         try:
-            cas_copy = build_tmp / "CascadiaCode-Regular.ttf"
-            shutil.copy2(cascadia_src, cas_copy)
-            cas_win = ref_run.to_win_path(cas_copy)
+            lato_copy = build_tmp / "Lato-Regular.ttf"
+            shutil.copy2(lato_src, lato_copy)
+            lato_win = ref_run.to_win_path(lato_copy)
+
+            # Confirm Lato Regular actually merges "fi" (2->1) and "ffi" (3->1) into single ligature glyphs.
+            check_batch = build_tmp / "confirm_lig.txt"
+            check_batch.write_text(
+                f"auto none {'fi'.encode('utf-8').hex()}\nauto none {'ffi'.encode('utf-8').hex()}\n",
+                encoding="utf-8",
+            )
+            cr = subprocess.run(
+                [str(test_gsub), "--shape-batch", lato_win, ref_run.to_win_path(check_batch)],
+                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
+            )
+            self.assertEqual(cr.returncode, 0, cr.stdout + cr.stderr)
+            g_lines = [ln[2:].split(",") for ln in cr.stdout.splitlines() if ln.startswith("G ")]
+            self.assertEqual(len(g_lines), 2)
+            self.assertEqual(len(g_lines[0]), 1, f"expected 'fi' to ligate to 1 glyph, got {g_lines[0]}")
+            self.assertEqual(len(g_lines[1]), 1, f"expected 'ffi' to ligate to 1 glyph, got {g_lines[1]}")
 
             wspec = build_tmp / "winui_lig_caret.txt"
             sspec = build_tmp / "sdk_lig_caret.txt"
@@ -3302,7 +3322,7 @@ class LiveReference(unittest.TestCase):
             sspec.write_text("\n".join(sdk_lines) + "\n", encoding="utf-8")
 
             sr = subprocess.run(
-                [str(test_caret), "--probe", ref_run.to_win_path(sspec), cas_win, cas_win],
+                [str(test_caret), "--probe", ref_run.to_win_path(sspec), lato_win, lato_win],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
             )
             self.assertEqual(sr.returncode, 0, sr.stdout + sr.stderr)
@@ -3317,7 +3337,7 @@ class LiveReference(unittest.TestCase):
                 "scale": 1.0,
                 "frame": {"width": 520, "height": 260, "background": "#FF202020"},
                 "para_file": ref_run.to_win_path(wspec),
-                "font_family": f"{cas_win}#Cascadia Code",
+                "font_family": f"{lato_win}#Lato",
             }]
             cf = build_tmp / "lig_caret_cases.json"
             cf.write_text(json.dumps({"cases": cases}), encoding="utf-8")

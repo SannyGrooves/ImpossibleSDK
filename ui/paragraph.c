@@ -298,6 +298,7 @@ static int64_t glyph_step_advance(const span_item *a, const span_item *next_or_n
         }
     }
     if (adv < 0) adv = 0;
+    if (adv > INT32_MAX) adv = INT32_MAX;
     return adv;
 }
 
@@ -869,11 +870,16 @@ static bool decode_slice(im_allocator alloc, const char *text, size_t text_len,
     return true;
 }
 
-static bool runs_shaping_compatible(const im_para_run *a, const im_para_run *b) {
+static bool runs_identical_style(const im_para_run *a, const im_para_run *b) {
     if (a == b) return true;
-    if (a->font != b->font || a->font_size != b->font_size) return false;
-    if (a->script_tag != b->script_tag || a->lang_tag != b->lang_tag) return false;
-    if (a->feature_count != b->feature_count) return false;
+    if (a->font != b->font || a->font_size != b->font_size ||
+        a->color != b->color || a->highlight_color != b->highlight_color ||
+        a->decorations != b->decorations || a->kerning != b->kerning ||
+        a->letter_spacing != b->letter_spacing ||
+        a->script_tag != b->script_tag || a->lang_tag != b->lang_tag ||
+        a->feature_count != b->feature_count) {
+        return false;
+    }
     for (uint32_t i = 0u; i < a->feature_count; ++i) {
         if (a->features[i].tag != b->features[i].tag ||
             a->features[i].value != b->features[i].value) {
@@ -1044,7 +1050,7 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
         size_t seg_end = pos + 1u;
         while (seg_end < raw_count &&
                !is_gsub_boundary_item(raw_items, raw_lbreaks, raw_count, seg_end) &&
-               runs_shaping_compatible(r, &runs[raw_items[seg_end].run_idx])) {
+               raw_items[seg_end].run_idx == ridx) {
             ++seg_end;
         }
 
@@ -1672,25 +1678,36 @@ static bool splice_runs(im_allocator alloc, const im_para_run *old_runs, uint32_
         }
     }
 
-    /* Inserted runs. */
+    /* Inserted runs (coalesce with preceding identical run so inherited edits keep single-run shaping). */
     if (new_len > 0) {
         if (new_run_count > 0) {
             for (uint32_t i = 0; i < new_run_count; ++i) {
                 im_para_run r = new_runs[i];
                 r.byte_start += byte_start;
                 r.byte_end += byte_start;
-                if (r.byte_end > r.byte_start) res[rc++] = r;
+                if (r.byte_end > r.byte_start) {
+                    if (rc > 0 && res[rc - 1u].byte_end == r.byte_start && runs_identical_style(&res[rc - 1u], &r)) {
+                        res[rc - 1u].byte_end = r.byte_end;
+                    } else {
+                        res[rc++] = r;
+                    }
+                }
             }
         } else {
             im_para_run r = inherit_style;
             r.byte_start = byte_start;
             r.byte_end = byte_start + new_len;
-            res[rc++] = r;
+            if (rc > 0 && res[rc - 1u].byte_end == r.byte_start && runs_identical_style(&res[rc - 1u], &r)) {
+                res[rc - 1u].byte_end = r.byte_end;
+            } else {
+                res[rc++] = r;
+            }
         }
     }
 
     uint32_t suffix_new_start = rc;
-    /* Suffix runs strictly after byte_end. */
+    bool suffix_started = false;
+    /* Suffix runs strictly after byte_end (coalesce first suffix run if identical, updating suffix_new_start). */
     for (uint32_t i = first_suffix_old; i < old_count; ++i) {
         im_para_run r = old_runs[i];
         uint32_t s = (r.byte_start < byte_end) ? byte_end : r.byte_start;
@@ -1698,7 +1715,15 @@ static bool splice_runs(im_allocator alloc, const im_para_run *old_runs, uint32_
         if (e > s) {
             r.byte_start = (uint32_t)((int64_t)s + delta);
             r.byte_end = (uint32_t)((int64_t)e + delta);
-            res[rc++] = r;
+            if (!suffix_started && rc > 0 && res[rc - 1u].byte_end == r.byte_start &&
+                runs_identical_style(&res[rc - 1u], &r)) {
+                res[rc - 1u].byte_end = r.byte_end;
+                suffix_new_start = rc - 1u;
+            } else {
+                if (!suffix_started) suffix_new_start = rc;
+                res[rc++] = r;
+            }
+            suffix_started = true;
         }
     }
 

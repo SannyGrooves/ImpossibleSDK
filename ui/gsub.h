@@ -26,8 +26,10 @@ enum {
 /* Hard safety bounds for untrusted GSUB tables. */
 enum {
     IM_GSUB_MAX_RECURSION = 8u,
-    IM_GSUB_MIN_OP_BUDGET = 4096u,
-    IM_GSUB_MAX_EXPANSION_PAD = 64u
+    IM_GSUB_MIN_OP_BUDGET = 65536u,
+    IM_GSUB_MAX_EXPANSION_PAD = 64u,
+    IM_GSUB_MAX_ACTIVE_LOOKUPS = 512u,
+    IM_GSUB_MAX_COMPONENTS = 32u
 };
 
 /* Caller-supplied OpenType feature override.
@@ -69,10 +71,11 @@ uint16_t im_gdef_glyph_class(const im_font *font, uint16_t glyph_id);
 /* Return the OpenType 4-byte script tag for a Unicode scalar value (e.g. 'latn', 'arab', 'deva', 'DFLT'). */
 uint32_t im_gsub_detect_script(uint32_t codepoint);
 
-/* Execute OpenType GSUB lookups for (script_tag, lang_tag) with default features (ccmp, locl, rlig, liga, clig, calt)
-   and caller overrides on buf in ascending LookupList order.
-   Returns true when shaping succeeds (including fonts without GSUB or deterministic cap exhaustion); returns false
-   only on invalid arguments or allocator failure (leaving buf untouched on OOM when possible). */
+/* Execute OpenType GSUB lookups for (script_tag, lang_tag) with default features
+   (ccmp, locl, rvrn, rlig, rclt, liga, clig, calt) and caller overrides on buf in ascending LookupList order.
+   Returns true when shaping succeeds (including fonts without GSUB or deterministic cap exhaustion, which
+   atomically restores buf to its original input glyphs with buf->budget_exhausted = true); returns false
+   only on invalid arguments or allocator failure (leaving buf untouched on OOM). */
 bool im_gsub_shape(const im_font *font, uint32_t script_tag, uint32_t lang_tag,
                    const im_opentype_feature *features, uint32_t feature_count,
                    im_allocator alloc, im_gsub_buffer *buf);

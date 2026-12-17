@@ -1264,6 +1264,89 @@ public static class DWriteProbe {
             f"{len(mismatches)}/300 DirectWrite glyph mismatches:\n" + "\n".join(mismatches[:20]),
         )
 
+    def test_gsub_hostile_corpus_and_sanitizer_proof(self):
+        """D01 T02 s10: deterministic hostile GSUB/GDEF corpus + native ASan/UBSan sanitizer sweep when clang is available."""
+        import shutil
+        import struct
+
+        # Build deterministic hostile GSUB/GDEF payloads (truncated headers, huge counts, self-referential extension,
+        # cyclic offsets, and mutated real Cascadia/Lato bytes).
+        hostile_blobs: list[tuple[str, bytes]] = [
+            ("truncated_hdr", b"\x00\x01\x00\x00\x00\x0a"),
+            ("huge_counts", struct.pack(">IHHHHH", 0x00010000, 10, 10, 10, 0xFFFF, 0xFFFF) + b"\x00" * 64),
+            ("oob_offsets", struct.pack(">IHHH", 0x00010000, 0xFFFE, 0xFFFE, 0xFFFE) + b"\xff" * 48),
+            ("self_ref_ext", struct.pack(">IHHHHHHH", 0x00010000, 10, 20, 30, 1, 0x6C61, 0x746E, 8) + b"\x00\x07\x00\x00" * 16),
+            ("all_ff", b"\xff" * 256),
+            ("all_zero", b"\x00" * 128),
+        ]
+        # Add mutated slices of real Lato-Regular.ttf and CascadiaCode-Regular.ttf (structured SFNT seeds).
+        for fname in ("Lato-Regular.ttf", "CascadiaCode-Regular.ttf"):
+            raw = bytearray((ROOT / "fonts" / fname).read_bytes())
+            mut = bytearray(raw)
+            for off in range(0, min(len(mut), 4096), 257):
+                mut[off] ^= 0xFF
+            hostile_blobs.append((f"mut_{fname}", bytes(mut)))
+
+        with tempfile.TemporaryDirectory(prefix="gsub-hostile-") as td:
+            td_p = Path(td)
+            blob_paths = []
+            for name, data in hostile_blobs:
+                bp = td_p / f"{name}.bin"
+                bp.write_bytes(data)
+                blob_paths.append(bp)
+
+            # 1) Run every hostile blob through test-gsub.exe --fuzz-file when Windows/WSL interop is available.
+            if _can_run_windows_exe():
+                exe = BUILD / "test" / "test-gsub.exe"
+                self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
+                for bp in blob_paths:
+                    res = subprocess.run(
+                        [str(exe), "--fuzz-file", _win_path(bp)],
+                        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
+                    )
+                    self.assertEqual(res.returncode, 0, f"hostile blob {bp.name} failed: {res.stdout}{res.stderr}")
+
+            # 2) On Linux/WSL with host clang (including ubuntu-latest CI), compile fuzz_gsub.c with ASan+UBSan
+            #    and run a standalone driver over all structured bundled fonts + hostile corpus.
+            clang = shutil.which("clang")
+            if os.name != "nt" and clang:
+                driver = td_p / "san_driver.c"
+                driver.write_text(
+                    "#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\n"
+                    "int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);\n"
+                    "int main(int argc, char **argv) {\n"
+                    "  for (int i = 1; i < argc; ++i) {\n"
+                    "    FILE *f = fopen(argv[i], \"rb\"); if (!f) return 2;\n"
+                    "    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);\n"
+                    "    if (n <= 0) { fclose(f); continue; }\n"
+                    "    uint8_t *b = (uint8_t*)malloc((size_t)n);\n"
+                    "    if (fread(b, 1, (size_t)n, f) != (size_t)n) { free(b); fclose(f); return 3; }\n"
+                    "    fclose(f); LLVMFuzzerTestOneInput(b, (size_t)n); free(b);\n"
+                    "  }\n"
+                    "  return 0;\n"
+                    "}\n",
+                    encoding="utf-8",
+                )
+                san_bin = td_p / "san_gsub"
+                ui_c = sorted(str(p) for p in (ROOT / "ui").glob("*.c"))
+                ctrl_c = sorted(str(p) for p in (ROOT / "ui" / "controls").glob("*.c"))
+                uni_c = sorted(str(p) for p in (ROOT / "parts" / "unicode").glob("*.c"))
+                cmd = [
+                    clang, "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                    f"-I{ROOT}", f"-I{ROOT / 'ui'}", f"-I{ROOT / 'parts' / 'unicode'}",
+                    str(driver), str(ROOT / "tests" / "fixtures" / "fuzz_gsub.c"),
+                    *ui_c, *ctrl_c, *uni_c, "-o", str(san_bin),
+                ]
+                comp = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+                self.assertEqual(comp.returncode, 0, f"ASan/UBSan compile failed:\n{comp.stderr}")
+
+                seed_files = [
+                    str(ROOT / "fonts" / fn)
+                    for fn in ("CascadiaCode-Regular.ttf", "Lato-Regular.ttf", "selawk.ttf", "LiberationSans-Bold.ttf")
+                ] + [str(bp) for bp in blob_paths]
+                run_san = subprocess.run([str(san_bin), *seed_files], capture_output=True, text=True, timeout=60)
+                self.assertEqual(run_san.returncode, 0, f"ASan/UBSan failure:\n{run_san.stdout}{run_san.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main()

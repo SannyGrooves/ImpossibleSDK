@@ -271,8 +271,9 @@ bool im_gsub_ligature_caret_x(const im_font *font, uint16_t glyph_id, im_fixed s
                                     (cv_fmt == 1u || cv_fmt == 3u) &&
                                     rd_i16(font->data, end, cv_off + 2u, &coord)) {
                                     im_fixed x = im_font_scale_units(font, (int32_t)coord, size_px);
+                                    im_fixed max_adv = (glyph_advance > 0) ? glyph_advance : 0;
                                     if (x < 0) x = 0;
-                                    if (glyph_advance > 0 && x > glyph_advance) x = glyph_advance;
+                                    if (x > max_adv) x = max_adv;
                                     *out_x = x;
                                     return true;
                                 }
@@ -321,13 +322,19 @@ typedef struct gsub_ctx {
     bool oom;
 } gsub_ctx;
 
-static bool consume_op(gsub_ctx *ctx) {
-    if (ctx->ops_executed >= ctx->op_budget) {
+static bool consume_ops(gsub_ctx *ctx, size_t n) {
+    if (n == 0u) return true;
+    if (ctx->ops_executed >= ctx->op_budget || n > (size_t)(ctx->op_budget - ctx->ops_executed)) {
+        ctx->ops_executed = ctx->op_budget;
         ctx->budget_exhausted = true;
         return false;
     }
-    ctx->ops_executed++;
+    ctx->ops_executed += (uint32_t)n;
     return true;
+}
+
+static bool consume_op(gsub_ctx *ctx) {
+    return consume_ops(ctx, 1u);
 }
 
 static bool glyph_ignored(const gsub_ctx *ctx, uint16_t gid, uint16_t lookup_flag,
@@ -336,15 +343,15 @@ static bool glyph_ignored(const gsub_ctx *ctx, uint16_t gid, uint16_t lookup_fla
     uint16_t cls = im_gdef_glyph_class(ctx->font, gid);
     if ((lookup_flag & 0x0002u) && cls == IM_GDEF_CLASS_BASE) return true;
     if ((lookup_flag & 0x0004u) && cls == IM_GDEF_CLASS_LIGATURE) return true;
-    if ((lookup_flag & 0x0008u) && cls == IM_GDEF_CLASS_MARK) return true;
     if (cls == IM_GDEF_CLASS_MARK) {
+        /* OpenType LookupFlag precedence: IGNORE_MARKS > USE_MARK_FILTERING_SET > MARK_ATTACHMENT_TYPE. */
+        if (lookup_flag & 0x0008u) return true;
+        if (has_mark_filter) {
+            return !gdef_mark_glyph_set_contains(ctx->font, mark_filter_set, gid);
+        }
         uint16_t mat = (uint16_t)(lookup_flag >> 8);
         if (mat != 0u) {
-            uint16_t gmat = gdef_mark_attach_class(ctx->font, gid);
-            if (gmat != mat) return true;
-        }
-        if (has_mark_filter && !gdef_mark_glyph_set_contains(ctx->font, mark_filter_set, gid)) {
-            return true;
+            return gdef_mark_attach_class(ctx->font, gid) != mat;
         }
     }
     return false;
@@ -436,6 +443,7 @@ static bool apply_multiple(gsub_ctx *ctx, size_t sub_off, size_t pos, size_t *ou
         }
         size_t tail = ctx->buf->count - (pos + 1u);
         if (tail > 0u) {
+            if (!consume_ops(ctx, tail)) return false;
             move_mem(&ctx->buf->items[pos + gcnt], &ctx->buf->items[pos + 1u], tail * sizeof(im_gsub_glyph));
         }
         ctx->buf->count += (size_t)gcnt - 1u;
@@ -502,15 +510,20 @@ static bool apply_ligature(gsub_ctx *ctx, size_t sub_off, size_t pos, uint16_t f
     if (!rd_u16(d, end, set_off, &lig_cnt)) return false;
 
     for (uint16_t li = 0u; li < lig_cnt; li++) {
+        if (!consume_op(ctx)) return false;
         uint16_t lig_rel = 0u;
         size_t lig_off = 0u;
         if (!rd_u16(d, end, set_off + 2u + (size_t)li * 2u, &lig_rel) ||
             !add_off16(set_off, lig_rel, end, &lig_off)) continue;
         uint16_t lig_gid = 0u, comp_cnt = 0u;
         if (!rd_u16(d, end, lig_off, &lig_gid) || !rd_u16(d, end, lig_off + 2u, &comp_cnt)) continue;
-        if (comp_cnt < 2u || comp_cnt > 32u) continue;
+        if (comp_cnt < 2u) continue;
+        if (comp_cnt > IM_GSUB_MAX_COMPONENTS) {
+            ctx->budget_exhausted = true;
+            return false;
+        }
 
-        size_t matched[32];
+        size_t matched[IM_GSUB_MAX_COMPONENTS];
         matched[0] = pos;
         size_t cur = pos;
         bool ok = true;
@@ -549,6 +562,7 @@ static bool apply_ligature(gsub_ctx *ctx, size_t sub_off, size_t pos, uint16_t f
             size_t del = matched[ci - 1u];
             size_t tail = ctx->buf->count - (del + 1u);
             if (tail > 0u) {
+                if (!consume_ops(ctx, tail)) return false;
                 move_mem(&ctx->buf->items[del], &ctx->buf->items[del + 1u], tail * sizeof(im_gsub_glyph));
             }
             ctx->buf->count--;
@@ -566,8 +580,8 @@ static bool apply_seq_records(gsub_ctx *ctx, size_t rec_off, uint16_t rec_cnt,
     const uint8_t *d = ctx->d;
     size_t end = ctx->gsub_end;
     if (rec_off + (size_t)rec_cnt * 4u > end) return false;
-    size_t positions[32];
-    uint16_t npos = input_cnt > 32u ? 32u : input_cnt;
+    size_t positions[IM_GSUB_MAX_COMPONENTS];
+    uint16_t npos = input_cnt > IM_GSUB_MAX_COMPONENTS ? (uint16_t)IM_GSUB_MAX_COMPONENTS : input_cnt;
     for (uint16_t i = 0u; i < npos; i++) positions[i] = input_pos[i];
 
     for (uint16_t ri = 0u; ri < rec_cnt; ri++) {
@@ -583,20 +597,40 @@ static bool apply_seq_records(gsub_ctx *ctx, size_t rec_off, uint16_t rec_cnt,
         (void)apply_lookup_at(ctx, lkp_idx, p, feat_val, depth + 1u, &sub_adv);
         if (ctx->oom || ctx->budget_exhausted) return false;
         size_t after = ctx->buf->count;
-        if (after != before) {
-            int64_t delta = (int64_t)after - (int64_t)before;
-            for (uint16_t j = seq_idx + 1u; j < npos; j++) {
-                int64_t np = (int64_t)positions[j] + delta;
-                positions[j] = np >= 0 ? (size_t)np : ctx->buf->count;
+        if (after > before) {
+            /* 1->N expansion at positions[seq_idx]: insert newly generated glyph indices and shift tail. */
+            size_t add = after - before;
+            if ((size_t)npos + add > IM_GSUB_MAX_COMPONENTS) {
+                ctx->budget_exhausted = true;
+                return false;
             }
+            for (uint16_t j = npos; j > seq_idx + 1u; j--) {
+                positions[j - 1u + (uint16_t)add] = positions[j - 1u] + add;
+            }
+            for (size_t k = 1u; k <= add; k++) {
+                positions[seq_idx + (uint16_t)k] = p + k;
+            }
+            npos = (uint16_t)(npos + add);
+        } else if (after < before) {
+            /* N->1 ligature starting at positions[seq_idx]: drop consumed entries and shift remaining indices. */
+            size_t rem = before - after;
+            uint16_t dst = seq_idx + 1u;
+            uint16_t src = (uint16_t)(seq_idx + 1u + rem);
+            while (src < npos) {
+                positions[dst] = (positions[src] >= rem) ? (positions[src] - rem) : ctx->buf->count;
+                dst++;
+                src++;
+            }
+            npos = dst;
         }
     }
     *out_adv = 1u;
     return true;
 }
 
-/* Match a glyph/class/coverage sequence forward starting at start_pos (input_pos[0] = start_pos if include_first). */
-static bool match_seq_fwd(const gsub_ctx *ctx, size_t start_pos, uint16_t flag, bool has_mf, uint16_t mf_set,
+/* Match a glyph/class/coverage sequence forward starting at start_pos, enforcing anchor_run_index. */
+static bool match_seq_fwd(const gsub_ctx *ctx, size_t start_pos, uint32_t anchor_run_index,
+                          uint16_t flag, bool has_mf, uint16_t mf_set,
                           int mode, size_t list_off, uint16_t count, size_t aux_base,
                           size_t *out_positions, size_t *out_last) {
     const uint8_t *d = ctx->d;
@@ -605,6 +639,7 @@ static bool match_seq_fwd(const gsub_ctx *ctx, size_t start_pos, uint16_t flag, 
     for (uint16_t i = 0u; i < count; i++) {
         size_t idx = 0u;
         if (!next_non_ignored(ctx, cur, flag, has_mf, mf_set, &idx)) return false;
+        if (ctx->buf->items[idx].run_index != anchor_run_index) return false;
         uint16_t gid = ctx->buf->items[idx].glyph_id;
         uint16_t val = 0u;
         if (!rd_u16(d, end, list_off + (size_t)i * 2u, &val)) return false;
@@ -617,14 +652,15 @@ static bool match_seq_fwd(const gsub_ctx *ctx, size_t start_pos, uint16_t flag, 
             if (!add_off16(aux_base, val, end, &cov_off)) return false;
             if (coverage_index(d, end, cov_off, gid) < 0) return false;
         }
-        if (out_positions && i < 32u) out_positions[i] = idx;
+        if (out_positions && i < IM_GSUB_MAX_COMPONENTS) out_positions[i] = idx;
         cur = idx + 1u;
         if (out_last) *out_last = idx;
     }
     return true;
 }
 
-static bool match_seq_bwd(const gsub_ctx *ctx, size_t before_pos, uint16_t flag, bool has_mf, uint16_t mf_set,
+static bool match_seq_bwd(const gsub_ctx *ctx, size_t before_pos, uint32_t anchor_run_index,
+                          uint16_t flag, bool has_mf, uint16_t mf_set,
                           int mode, size_t list_off, uint16_t count, size_t aux_base) {
     const uint8_t *d = ctx->d;
     size_t end = ctx->gsub_end;
@@ -632,6 +668,7 @@ static bool match_seq_bwd(const gsub_ctx *ctx, size_t before_pos, uint16_t flag,
     for (uint16_t i = 0u; i < count; i++) {
         size_t idx = 0u;
         if (!prev_non_ignored(ctx, cur, flag, has_mf, mf_set, &idx)) return false;
+        if (ctx->buf->items[idx].run_index != anchor_run_index) return false;
         uint16_t gid = ctx->buf->items[idx].glyph_id;
         uint16_t val = 0u;
         if (!rd_u16(d, end, list_off + (size_t)i * 2u, &val)) return false;
@@ -657,6 +694,7 @@ static bool apply_context(gsub_ctx *ctx, size_t sub_off, size_t pos, uint16_t fl
     uint16_t fmt = 0u;
     if (!rd_u16(d, end, sub_off, &fmt)) return false;
 
+    uint32_t anchor_run = ctx->buf->items[pos].run_index;
     if (fmt == 1u || fmt == 2u) {
         uint16_t cov_rel = 0u;
         size_t cov_off = 0u;
@@ -685,17 +723,19 @@ static bool apply_context(gsub_ctx *ctx, size_t sub_off, size_t pos, uint16_t fl
         uint16_t rule_cnt = 0u;
         if (!rd_u16(d, end, set_off, &rule_cnt)) return false;
         for (uint16_t ri = 0u; ri < rule_cnt; ri++) {
+            if (!consume_op(ctx)) return false;
             uint16_t rrel = 0u;
             size_t roff = 0u;
             if (!rd_u16(d, end, set_off + 2u + (size_t)ri * 2u, &rrel) ||
                 !add_off16(set_off, rrel, end, &roff)) continue;
             uint16_t gcnt = 0u, lcnt = 0u;
             if (!rd_u16(d, end, roff, &gcnt) || !rd_u16(d, end, roff + 2u, &lcnt)) continue;
-            if (gcnt == 0u || gcnt > 32u) continue;
-            size_t in_pos[32];
+            if (gcnt == 0u) continue;
+            if (gcnt > IM_GSUB_MAX_COMPONENTS) { ctx->budget_exhausted = true; return false; }
+            size_t in_pos[IM_GSUB_MAX_COMPONENTS];
             in_pos[0] = pos;
             if (gcnt > 1u) {
-                if (!match_seq_fwd(ctx, pos + 1u, flag, has_mf, mf_set,
+                if (!match_seq_fwd(ctx, pos + 1u, anchor_run, flag, has_mf, mf_set,
                                    fmt == 1u ? 0 : 1, roff + 4u, (uint16_t)(gcnt - 1u),
                                    cd_off, &in_pos[1], NULL)) continue;
             }
@@ -708,9 +748,10 @@ static bool apply_context(gsub_ctx *ctx, size_t sub_off, size_t pos, uint16_t fl
     if (fmt == 3u) {
         uint16_t gcnt = 0u, lcnt = 0u;
         if (!rd_u16(d, end, sub_off + 2u, &gcnt) || !rd_u16(d, end, sub_off + 4u, &lcnt)) return false;
-        if (gcnt == 0u || gcnt > 32u) return false;
-        size_t in_pos[32];
-        if (!match_seq_fwd(ctx, pos, flag, has_mf, mf_set, 2, sub_off + 6u, gcnt, sub_off, in_pos, NULL)) {
+        if (gcnt == 0u) return false;
+        if (gcnt > IM_GSUB_MAX_COMPONENTS) { ctx->budget_exhausted = true; return false; }
+        size_t in_pos[IM_GSUB_MAX_COMPONENTS];
+        if (!match_seq_fwd(ctx, pos, anchor_run, flag, has_mf, mf_set, 2, sub_off + 6u, gcnt, sub_off, in_pos, NULL)) {
             return false;
         }
         if (in_pos[0] != pos) return false;
@@ -728,6 +769,7 @@ static bool apply_chain_context(gsub_ctx *ctx, size_t sub_off, size_t pos, uint1
     uint16_t fmt = 0u;
     if (!rd_u16(d, end, sub_off, &fmt)) return false;
 
+    uint32_t anchor_run = ctx->buf->items[pos].run_index;
     if (fmt == 1u || fmt == 2u) {
         uint16_t cov_rel = 0u;
         size_t cov_off = 0u;
@@ -759,6 +801,7 @@ static bool apply_chain_context(gsub_ctx *ctx, size_t sub_off, size_t pos, uint1
         uint16_t rule_cnt = 0u;
         if (!rd_u16(d, end, set_off, &rule_cnt)) return false;
         for (uint16_t ri = 0u; ri < rule_cnt; ri++) {
+            if (!consume_op(ctx)) return false;
             uint16_t rrel = 0u;
             size_t roff = 0u;
             if (!rd_u16(d, end, set_off + 2u + (size_t)ri * 2u, &rrel) ||
@@ -769,7 +812,8 @@ static bool apply_chain_context(gsub_ctx *ctx, size_t sub_off, size_t pos, uint1
             size_t boff = p;
             if (p + (size_t)bcnt * 2u > end) continue;
             p += (size_t)bcnt * 2u;
-            if (!rd_u16(d, end, p, &icnt) || icnt == 0u || icnt > 32u) continue;
+            if (!rd_u16(d, end, p, &icnt) || icnt == 0u) continue;
+            if (icnt > IM_GSUB_MAX_COMPONENTS) { ctx->budget_exhausted = true; return false; }
             p += 2u;
             size_t ioff = p;
             if (p + (size_t)(icnt - 1u) * 2u > end) continue;
@@ -783,13 +827,13 @@ static bool apply_chain_context(gsub_ctx *ctx, size_t sub_off, size_t pos, uint1
             size_t rec_off = p + 2u;
 
             int mode = (fmt == 1u) ? 0 : 1;
-            if (bcnt > 0u && !match_seq_bwd(ctx, pos, flag, has_mf, mf_set, mode, boff, bcnt, bcd)) continue;
-            size_t in_pos[32];
+            if (bcnt > 0u && !match_seq_bwd(ctx, pos, anchor_run, flag, has_mf, mf_set, mode, boff, bcnt, bcd)) continue;
+            size_t in_pos[IM_GSUB_MAX_COMPONENTS];
             in_pos[0] = pos;
             size_t last_in = pos;
-            if (icnt > 1u && !match_seq_fwd(ctx, pos + 1u, flag, has_mf, mf_set, mode, ioff,
+            if (icnt > 1u && !match_seq_fwd(ctx, pos + 1u, anchor_run, flag, has_mf, mf_set, mode, ioff,
                                             (uint16_t)(icnt - 1u), icd, &in_pos[1], &last_in)) continue;
-            if (lcnt > 0u && !match_seq_fwd(ctx, last_in + 1u, flag, has_mf, mf_set, mode, loff,
+            if (lcnt > 0u && !match_seq_fwd(ctx, last_in + 1u, anchor_run, flag, has_mf, mf_set, mode, loff,
                                             lcnt, lcd, NULL, NULL)) continue;
             return apply_seq_records(ctx, rec_off, scnt, in_pos, icnt, feat_val, depth, out_adv);
         }
@@ -804,7 +848,8 @@ static bool apply_chain_context(gsub_ctx *ctx, size_t sub_off, size_t pos, uint1
         size_t boff = p;
         if (p + (size_t)bcnt * 2u > end) return false;
         p += (size_t)bcnt * 2u;
-        if (!rd_u16(d, end, p, &icnt) || icnt == 0u || icnt > 32u) return false;
+        if (!rd_u16(d, end, p, &icnt) || icnt == 0u) return false;
+        if (icnt > IM_GSUB_MAX_COMPONENTS) { ctx->budget_exhausted = true; return false; }
         p += 2u;
         size_t ioff = p;
         if (p + (size_t)icnt * 2u > end) return false;
@@ -817,12 +862,12 @@ static bool apply_chain_context(gsub_ctx *ctx, size_t sub_off, size_t pos, uint1
         if (!rd_u16(d, end, p, &scnt)) return false;
         size_t rec_off = p + 2u;
 
-        if (bcnt > 0u && !match_seq_bwd(ctx, pos, flag, has_mf, mf_set, 2, boff, bcnt, sub_off)) return false;
-        size_t in_pos[32];
+        if (bcnt > 0u && !match_seq_bwd(ctx, pos, anchor_run, flag, has_mf, mf_set, 2, boff, bcnt, sub_off)) return false;
+        size_t in_pos[IM_GSUB_MAX_COMPONENTS];
         size_t last_in = pos;
-        if (!match_seq_fwd(ctx, pos, flag, has_mf, mf_set, 2, ioff, icnt, sub_off, in_pos, &last_in)) return false;
+        if (!match_seq_fwd(ctx, pos, anchor_run, flag, has_mf, mf_set, 2, ioff, icnt, sub_off, in_pos, &last_in)) return false;
         if (in_pos[0] != pos) return false;
-        if (lcnt > 0u && !match_seq_fwd(ctx, last_in + 1u, flag, has_mf, mf_set, 2, loff, lcnt, sub_off, NULL, NULL)) {
+        if (lcnt > 0u && !match_seq_fwd(ctx, last_in + 1u, anchor_run, flag, has_mf, mf_set, 2, loff, lcnt, sub_off, NULL, NULL)) {
             return false;
         }
         return apply_seq_records(ctx, rec_off, scnt, in_pos, icnt, feat_val, depth, out_adv);
@@ -858,8 +903,9 @@ static bool apply_reverse_chain_single(gsub_ctx *ctx, size_t sub_off, size_t pos
     uint16_t subst = 0u;
     if (!rd_u16(d, end, p + 2u + (size_t)cidx * 2u, &subst)) return false;
 
-    if (bcnt > 0u && !match_seq_bwd(ctx, pos, flag, has_mf, mf_set, 2, boff, bcnt, sub_off)) return false;
-    if (lcnt > 0u && !match_seq_fwd(ctx, pos + 1u, flag, has_mf, mf_set, 2, loff, lcnt, sub_off, NULL, NULL)) {
+    uint32_t anchor_run = ctx->buf->items[pos].run_index;
+    if (bcnt > 0u && !match_seq_bwd(ctx, pos, anchor_run, flag, has_mf, mf_set, 2, boff, bcnt, sub_off)) return false;
+    if (lcnt > 0u && !match_seq_fwd(ctx, pos + 1u, anchor_run, flag, has_mf, mf_set, 2, loff, lcnt, sub_off, NULL, NULL)) {
         return false;
     }
     ctx->buf->items[pos].glyph_id = subst;
@@ -941,6 +987,7 @@ static bool apply_lookup_at(gsub_ctx *ctx, uint16_t lookup_idx, size_t pos,
     if (pos >= ctx->buf->count) return false;
     if (glyph_ignored(ctx, ctx->buf->items[pos].glyph_id, lflag, has_mf, mf_set)) return false;
     for (uint16_t si = 0u; si < scnt; si++) {
+        if (si > 0u && !consume_op(ctx)) return false;
         uint16_t srel = 0u;
         size_t soff = 0u;
         if (!rd_u16(ctx->d, ctx->gsub_end, loff + 6u + (size_t)si * 2u, &srel) ||
@@ -955,24 +1002,205 @@ static bool apply_lookup_at(gsub_ctx *ctx, uint16_t lookup_idx, size_t pos,
     return false;
 }
 
+/* Linear O(N) top-level pass for LookupType 2 (Multiple) so repeated 1->N expansions never shift quadratically. */
+static void execute_multiple_linear(gsub_ctx *ctx, uint16_t ltype, uint16_t lflag, uint16_t scnt,
+                                    size_t loff, bool has_mf, uint16_t mf_set) {
+    im_gsub_buffer out = { 0 };
+    size_t in_cnt = ctx->buf->count;
+    if (!buf_reserve(&out, ctx->alloc, in_cnt)) {
+        ctx->oom = true;
+        return;
+    }
+    for (size_t pos = 0u; pos < in_cnt && !ctx->oom && !ctx->budget_exhausted; pos++) {
+        if (!consume_op(ctx)) break;
+        bool matched = false;
+        if (!glyph_ignored(ctx, ctx->buf->items[pos].glyph_id, lflag, has_mf, mf_set)) {
+            for (uint16_t si = 0u; si < scnt && !matched; si++) {
+                if (si > 0u && !consume_op(ctx)) break;
+                uint16_t srel = 0u;
+                size_t soff = 0u;
+                if (!rd_u16(ctx->d, ctx->gsub_end, loff + 6u + (size_t)si * 2u, &srel) ||
+                    !add_off16(loff, srel, ctx->gsub_end, &soff)) continue;
+                size_t sub_off = soff;
+                if (ltype == 7u) {
+                    uint16_t ef = 0u, et = 0u; uint32_t er = 0u;
+                    if (!rd_u16(ctx->d, ctx->gsub_end, soff, &ef) || ef != 1u ||
+                        !rd_u16(ctx->d, ctx->gsub_end, soff + 2u, &et) || et != 2u ||
+                        !rd_u32(ctx->d, ctx->gsub_end, soff + 4u, &er) ||
+                        !add_off32(soff, er, ctx->gsub_end, &sub_off)) continue;
+                }
+                uint16_t fmt = 0u, cov_rel = 0u, seq_cnt = 0u;
+                size_t cov_off = 0u;
+                if (!rd_u16(ctx->d, ctx->gsub_end, sub_off, &fmt) || fmt != 1u ||
+                    !rd_u16(ctx->d, ctx->gsub_end, sub_off + 2u, &cov_rel) ||
+                    !rd_u16(ctx->d, ctx->gsub_end, sub_off + 4u, &seq_cnt) ||
+                    !add_off16(sub_off, cov_rel, ctx->gsub_end, &cov_off)) continue;
+                int32_t cidx = coverage_index(ctx->d, ctx->gsub_end, cov_off, ctx->buf->items[pos].glyph_id);
+                if (cidx < 0 || (uint32_t)cidx >= (uint32_t)seq_cnt) continue;
+                uint16_t seq_rel = 0u; size_t seq_off = 0u; uint16_t gcnt = 0u;
+                if (!rd_u16(ctx->d, ctx->gsub_end, sub_off + 6u + (size_t)cidx * 2u, &seq_rel) ||
+                    !add_off16(sub_off, seq_rel, ctx->gsub_end, &seq_off) ||
+                    !rd_u16(ctx->d, ctx->gsub_end, seq_off, &gcnt) || gcnt == 0u ||
+                    seq_off + 2u + (size_t)gcnt * 2u > ctx->gsub_end) continue;
+                if (out.count + (size_t)gcnt + (in_cnt - pos - 1u) > ctx->max_glyphs) {
+                    ctx->budget_exhausted = true;
+                    break;
+                }
+                if (!buf_reserve(&out, ctx->alloc, out.count + (size_t)gcnt)) {
+                    ctx->oom = true;
+                    break;
+                }
+                im_gsub_glyph orig = ctx->buf->items[pos];
+                orig.ligature_components = 1u;
+                for (uint16_t k = 0u; k < gcnt; k++) {
+                    uint16_t gid = 0u;
+                    (void)rd_u16(ctx->d, ctx->gsub_end, seq_off + 2u + (size_t)k * 2u, &gid);
+                    im_gsub_glyph ng = orig;
+                    ng.glyph_id = gid;
+                    out.items[out.count++] = ng;
+                }
+                matched = true;
+            }
+        }
+        if (!matched && !ctx->oom && !ctx->budget_exhausted) {
+            if (!buf_reserve(&out, ctx->alloc, out.count + 1u)) {
+                ctx->oom = true;
+                break;
+            }
+            out.items[out.count++] = ctx->buf->items[pos];
+        }
+    }
+    if (!ctx->oom && !ctx->budget_exhausted) {
+        im_gsub_buffer_destroy(ctx->buf, ctx->alloc);
+        *ctx->buf = out;
+    } else {
+        im_gsub_buffer_destroy(&out, ctx->alloc);
+    }
+}
+
+/* Linear O(N) top-level pass for LookupType 4 (Ligature) using a consumed-mark array to avoid quadratic shifting. */
+static void execute_ligature_linear(gsub_ctx *ctx, uint16_t ltype, uint16_t lflag, uint16_t scnt,
+                                    size_t loff, bool has_mf, uint16_t mf_set) {
+    size_t in_cnt = ctx->buf->count;
+    uint8_t *deleted = (uint8_t *)ctx->alloc.alloc(ctx->alloc.ctx, in_cnt);
+    if (!deleted) {
+        ctx->oom = true;
+        return;
+    }
+    for (size_t i = 0u; i < in_cnt; i++) deleted[i] = 0u;
+
+    for (size_t pos = 0u; pos < in_cnt && !ctx->oom && !ctx->budget_exhausted; pos++) {
+        if (deleted[pos]) continue;
+        if (!consume_op(ctx)) break;
+        if (glyph_ignored(ctx, ctx->buf->items[pos].glyph_id, lflag, has_mf, mf_set)) continue;
+        bool matched = false;
+        for (uint16_t si = 0u; si < scnt && !matched && !ctx->budget_exhausted; si++) {
+            if (si > 0u && !consume_op(ctx)) break;
+            uint16_t srel = 0u; size_t soff = 0u;
+            if (!rd_u16(ctx->d, ctx->gsub_end, loff + 6u + (size_t)si * 2u, &srel) ||
+                !add_off16(loff, srel, ctx->gsub_end, &soff)) continue;
+            size_t sub_off = soff;
+            if (ltype == 7u) {
+                uint16_t ef = 0u, et = 0u; uint32_t er = 0u;
+                if (!rd_u16(ctx->d, ctx->gsub_end, soff, &ef) || ef != 1u ||
+                    !rd_u16(ctx->d, ctx->gsub_end, soff + 2u, &et) || et != 4u ||
+                    !rd_u32(ctx->d, ctx->gsub_end, soff + 4u, &er) ||
+                    !add_off32(soff, er, ctx->gsub_end, &sub_off)) continue;
+            }
+            uint16_t fmt = 0u, cov_rel = 0u, set_cnt = 0u; size_t cov_off = 0u;
+            if (!rd_u16(ctx->d, ctx->gsub_end, sub_off, &fmt) || fmt != 1u ||
+                !rd_u16(ctx->d, ctx->gsub_end, sub_off + 2u, &cov_rel) ||
+                !rd_u16(ctx->d, ctx->gsub_end, sub_off + 4u, &set_cnt) ||
+                !add_off16(sub_off, cov_rel, ctx->gsub_end, &cov_off)) continue;
+            int32_t cidx = coverage_index(ctx->d, ctx->gsub_end, cov_off, ctx->buf->items[pos].glyph_id);
+            if (cidx < 0 || (uint32_t)cidx >= (uint32_t)set_cnt) continue;
+            uint16_t set_rel = 0u, lig_cnt = 0u; size_t set_off = 0u;
+            if (!rd_u16(ctx->d, ctx->gsub_end, sub_off + 6u + (size_t)cidx * 2u, &set_rel) ||
+                !add_off16(sub_off, set_rel, ctx->gsub_end, &set_off) ||
+                !rd_u16(ctx->d, ctx->gsub_end, set_off, &lig_cnt)) continue;
+            for (uint16_t li = 0u; li < lig_cnt; li++) {
+                if (!consume_op(ctx)) break;
+                uint16_t lig_rel = 0u; size_t lig_off = 0u;
+                if (!rd_u16(ctx->d, ctx->gsub_end, set_off + 2u + (size_t)li * 2u, &lig_rel) ||
+                    !add_off16(set_off, lig_rel, ctx->gsub_end, &lig_off)) continue;
+                uint16_t lig_gid = 0u, comp_cnt = 0u;
+                if (!rd_u16(ctx->d, ctx->gsub_end, lig_off, &lig_gid) ||
+                    !rd_u16(ctx->d, ctx->gsub_end, lig_off + 2u, &comp_cnt) || comp_cnt < 2u) continue;
+                if (comp_cnt > IM_GSUB_MAX_COMPONENTS) { ctx->budget_exhausted = true; break; }
+                size_t mpos[IM_GSUB_MAX_COMPONENTS];
+                mpos[0] = pos;
+                size_t cur = pos;
+                bool ok = true;
+                for (uint16_t ci = 1u; ci < comp_cnt; ci++) {
+                    uint16_t want = 0u;
+                    if (!rd_u16(ctx->d, ctx->gsub_end, lig_off + 4u + (size_t)(ci - 1u) * 2u, &want)) { ok = false; break; }
+                    size_t nxt = cur + 1u;
+                    while (nxt < in_cnt && (deleted[nxt] || glyph_ignored(ctx, ctx->buf->items[nxt].glyph_id, lflag, has_mf, mf_set))) {
+                        nxt++;
+                    }
+                    if (nxt >= in_cnt || ctx->buf->items[nxt].glyph_id != want ||
+                        ctx->buf->items[nxt].run_index != ctx->buf->items[pos].run_index) {
+                        ok = false; break;
+                    }
+                    mpos[ci] = nxt;
+                    cur = nxt;
+                }
+                if (!ok) continue;
+                uint32_t min_off = ctx->buf->items[pos].byte_offset;
+                uint32_t max_end = min_off + ctx->buf->items[pos].byte_len;
+                uint32_t total_comps = ctx->buf->items[pos].ligature_components;
+                for (uint16_t ci = 1u; ci < comp_cnt; ci++) {
+                    const im_gsub_glyph *cg = &ctx->buf->items[mpos[ci]];
+                    if (cg->byte_offset < min_off) min_off = cg->byte_offset;
+                    if (cg->byte_offset + cg->byte_len > max_end) max_end = cg->byte_offset + cg->byte_len;
+                    total_comps += cg->ligature_components ? cg->ligature_components : 1u;
+                    deleted[mpos[ci]] = 1u;
+                }
+                ctx->buf->items[pos].glyph_id = lig_gid;
+                ctx->buf->items[pos].byte_offset = min_off;
+                ctx->buf->items[pos].byte_len = max_end - min_off;
+                ctx->buf->items[pos].ligature_components = (uint16_t)(total_comps > 0xFFFFu ? 0xFFFFu : total_comps);
+                matched = true;
+                break;
+            }
+        }
+    }
+    if (!ctx->oom && !ctx->budget_exhausted) {
+        size_t wr = 0u;
+        for (size_t i = 0u; i < in_cnt; i++) {
+            if (!deleted[i]) ctx->buf->items[wr++] = ctx->buf->items[i];
+        }
+        ctx->buf->count = wr;
+    }
+    ctx->alloc.free(ctx->alloc.ctx, deleted, in_cnt);
+}
+
 static void execute_lookup_pass(gsub_ctx *ctx, uint16_t lookup_idx, uint32_t feat_val) {
     uint16_t ltype = 0u, lflag = 0u, scnt = 0u, mf_set = 0u;
     size_t loff = 0u;
     bool has_mf = false;
     if (!load_lookup_header(ctx, lookup_idx, &ltype, &lflag, &scnt, &loff, &has_mf, &mf_set)) return;
 
-    /* Check if this lookup (or its Extension target) is Reverse Chaining (Type 8). */
-    bool is_reverse = (ltype == 8u);
+    /* Determine effective lookup type (unwrapping homogeneous Extension Type 7). */
+    uint16_t eff_type = ltype;
     if (ltype == 7u && scnt > 0u) {
         uint16_t srel = 0u, ext_type = 0u;
         size_t soff = 0u;
         if (rd_u16(ctx->d, ctx->gsub_end, loff + 6u, &srel) && add_off16(loff, srel, ctx->gsub_end, &soff) &&
-            rd_u16(ctx->d, ctx->gsub_end, soff + 2u, &ext_type) && ext_type == 8u) {
-            is_reverse = true;
+            rd_u16(ctx->d, ctx->gsub_end, soff + 2u, &ext_type)) {
+            eff_type = ext_type;
         }
     }
 
-    if (is_reverse) {
+    if (eff_type == 2u) {
+        execute_multiple_linear(ctx, ltype, lflag, scnt, loff, has_mf, mf_set);
+        return;
+    }
+    if (eff_type == 4u) {
+        execute_ligature_linear(ctx, ltype, lflag, scnt, loff, has_mf, mf_set);
+        return;
+    }
+    if (eff_type == 8u) {
         size_t i = ctx->buf->count;
         while (i > 0u && !ctx->oom && !ctx->budget_exhausted) {
             i--;
@@ -1074,43 +1302,51 @@ typedef struct active_lookup {
     uint32_t feat_val;
 } active_lookup;
 
-static void add_active_lookup(active_lookup *arr, size_t *cnt, size_t cap, uint16_t idx, uint32_t val) {
-    for (size_t i = 0u; i < *cnt; i++) {
-        if (arr[i].index == idx) {
-            /* Deduplicate: preserve higher/explicit alternate value if present. */
-            if (val > arr[i].feat_val) arr[i].feat_val = val;
-            return;
+static bool add_active_lookup(gsub_ctx *ctx, active_lookup *arr, size_t *cnt, size_t cap,
+                              uint16_t idx, uint32_t val) {
+    size_t lo = 0u, hi = *cnt;
+    while (lo < hi) {
+        if (!consume_op(ctx)) return false;
+        size_t mid = lo + (hi - lo) / 2u;
+        if (arr[mid].index == idx) {
+            if (val > arr[mid].feat_val) arr[mid].feat_val = val;
+            return true;
         }
+        if (arr[mid].index < idx) lo = mid + 1u;
+        else hi = mid;
     }
-    if (*cnt >= cap) return;
-    /* Insert sorted by ascending LookupList index. */
-    size_t pos = *cnt;
-    while (pos > 0u && arr[pos - 1u].index > idx) {
+    if (*cnt >= cap) {
+        ctx->budget_exhausted = true;
+        return false;
+    }
+    for (size_t pos = *cnt; pos > lo; pos--) {
         arr[pos] = arr[pos - 1u];
-        pos--;
     }
-    arr[pos].index = idx;
-    arr[pos].feat_val = val;
+    arr[lo].index = idx;
+    arr[lo].feat_val = val;
     (*cnt)++;
+    return true;
 }
 
-static void collect_feature_lookups(const uint8_t *d, size_t end, size_t fl_off, uint16_t feat_cnt,
+static bool collect_feature_lookups(gsub_ctx *ctx, const uint8_t *d, size_t end, size_t fl_off, uint16_t feat_cnt,
                                     uint16_t fidx, uint32_t feat_val, uint16_t lkp_cnt,
                                     active_lookup *arr, size_t *cnt, size_t cap) {
-    if (fidx >= feat_cnt) return;
+    if (fidx >= feat_cnt) return true;
     uint16_t frel = 0u;
     size_t foff = 0u;
     if (!rd_u16(d, end, fl_off + 2u + (size_t)fidx * 6u + 4u, &frel) ||
-        !add_off16(fl_off, frel, end, &foff)) return;
+        !add_off16(fl_off, frel, end, &foff)) return true;
     uint16_t lcnt = 0u;
-    if (!rd_u16(d, end, foff + 2u, &lcnt)) return;
+    if (!rd_u16(d, end, foff + 2u, &lcnt)) return true;
     for (uint16_t li = 0u; li < lcnt; li++) {
+        if (!consume_op(ctx)) return false;
         uint16_t lidx = 0u;
         if (!rd_u16(d, end, foff + 4u + (size_t)li * 2u, &lidx)) break;
         if (lidx < lkp_cnt) {
-            add_active_lookup(arr, cnt, cap, lidx, feat_val);
+            if (!add_active_lookup(ctx, arr, cnt, cap, lidx, feat_val)) return false;
         }
     }
+    return true;
 }
 
 bool im_gsub_shape(const im_font *font, uint32_t script_tag, uint32_t lang_tag,
@@ -1142,6 +1378,30 @@ bool im_gsub_shape(const im_font *font, uint32_t script_tag, uint32_t lang_tag,
     if (!rd_u16(d, end, fl_off, &feat_cnt) || !rd_u16(d, end, ll_off, &lkp_cnt)) return true;
     if (lkp_cnt == 0u) return true;
 
+    uint32_t op_budget = IM_GSUB_MIN_OP_BUDGET;
+    if (buf->count > (size_t)(IM_GSUB_MIN_OP_BUDGET / 256u)) {
+        size_t scaled = buf->count * 256u;
+        op_budget = scaled > 0x00FFFFFFu ? 0x00FFFFFFu : (uint32_t)scaled;
+    }
+    size_t max_glyphs = buf->count * 4u + IM_GSUB_MAX_EXPANSION_PAD;
+    if (max_glyphs < buf->count) max_glyphs = buf->count;
+
+    gsub_ctx ctx = {
+        .font = font,
+        .d = d,
+        .gsub_base = base,
+        .gsub_end = end,
+        .lookup_list_off = ll_off,
+        .lookup_count = lkp_cnt,
+        .alloc = alloc,
+        .buf = buf,
+        .max_glyphs = max_glyphs,
+        .op_budget = op_budget,
+        .ops_executed = 0u,
+        .budget_exhausted = false,
+        .oom = false
+    };
+
     /* Resolve ScriptTable: requested -> DFLT -> latn -> first entry. */
     size_t sc_off = 0u;
     uint32_t want_script = script_tag ? script_tag : IM_OT_TAG('l', 'a', 't', 'n');
@@ -1167,15 +1427,15 @@ bool im_gsub_shape(const im_font *font, uint32_t script_tag, uint32_t lang_tag,
     uint16_t req_fidx = 0xFFFFu, fidx_cnt = 0u;
     if (!rd_u16(d, end, ls_off + 2u, &req_fidx) || !rd_u16(d, end, ls_off + 4u, &fidx_cnt)) return true;
 
-    enum { MAX_ACTIVE_LOOKUPS = 512u };
-    active_lookup active[MAX_ACTIVE_LOOKUPS];
+    active_lookup active[IM_GSUB_MAX_ACTIVE_LOOKUPS];
     size_t active_cnt = 0u;
 
     if (req_fidx != 0xFFFFu && req_fidx < feat_cnt) {
-        collect_feature_lookups(d, end, fl_off, feat_cnt, req_fidx, 1u, lkp_cnt,
-                                active, &active_cnt, MAX_ACTIVE_LOOKUPS);
+        (void)collect_feature_lookups(&ctx, d, end, fl_off, feat_cnt, req_fidx, 1u, lkp_cnt,
+                                      active, &active_cnt, IM_GSUB_MAX_ACTIVE_LOOKUPS);
     }
-    for (uint16_t i = 0u; i < fidx_cnt; i++) {
+    for (uint16_t i = 0u; i < fidx_cnt && !ctx.budget_exhausted; i++) {
+        if (!consume_op(&ctx)) break;
         uint16_t fidx = 0u;
         if (!rd_u16(d, end, ls_off + 6u + (size_t)i * 2u, &fidx)) break;
         if (fidx >= feat_cnt) continue;
@@ -1183,39 +1443,34 @@ bool im_gsub_shape(const im_font *font, uint32_t script_tag, uint32_t lang_tag,
         if (!rd_u32(d, end, fl_off + 2u + (size_t)fidx * 6u, &ftag)) continue;
         uint32_t fval = 0u;
         if (resolve_feature_value(ftag, fidx == req_fidx, features, feature_count, &fval)) {
-            collect_feature_lookups(d, end, fl_off, feat_cnt, fidx, fval, lkp_cnt,
-                                    active, &active_cnt, MAX_ACTIVE_LOOKUPS);
+            (void)collect_feature_lookups(&ctx, d, end, fl_off, feat_cnt, fidx, fval, lkp_cnt,
+                                          active, &active_cnt, IM_GSUB_MAX_ACTIVE_LOOKUPS);
         }
+    }
+    if (ctx.budget_exhausted) {
+        buf->ops_executed = ctx.ops_executed;
+        buf->budget_exhausted = true;
+        return true;
     }
     if (active_cnt == 0u) return true;
 
-    uint32_t op_budget = IM_GSUB_MIN_OP_BUDGET;
-    if (buf->count > (size_t)(IM_GSUB_MIN_OP_BUDGET / 64u)) {
-        size_t scaled = buf->count * 64u;
-        op_budget = scaled > 0x00FFFFFFu ? 0x00FFFFFFu : (uint32_t)scaled;
-    }
-    size_t max_glyphs = buf->count * 4u + IM_GSUB_MAX_EXPANSION_PAD;
-    if (max_glyphs < buf->count) max_glyphs = buf->count;
-
-    gsub_ctx ctx = {
-        .font = font,
-        .d = d,
-        .gsub_base = base,
-        .gsub_end = end,
-        .lookup_list_off = ll_off,
-        .lookup_count = lkp_cnt,
-        .alloc = alloc,
-        .buf = buf,
-        .max_glyphs = max_glyphs,
-        .op_budget = op_budget,
-        .ops_executed = 0u,
-        .budget_exhausted = false,
-        .oom = false
-    };
+    /* Snapshot original glyphs so budget exhaustion or OOM atomically restores the pre-shaping buffer. */
+    size_t orig_cnt = buf->count;
+    im_gsub_glyph *orig_snap = (im_gsub_glyph *)alloc.alloc(alloc.ctx, orig_cnt * sizeof(im_gsub_glyph));
+    if (!orig_snap) return false;
+    copy_mem(orig_snap, buf->items, orig_cnt * sizeof(im_gsub_glyph));
 
     for (size_t ai = 0u; ai < active_cnt && !ctx.oom && !ctx.budget_exhausted; ai++) {
         execute_lookup_pass(&ctx, active[ai].index, active[ai].feat_val);
     }
+
+    if (ctx.budget_exhausted || ctx.oom) {
+        if (buf_reserve(buf, alloc, orig_cnt)) {
+            copy_mem(buf->items, orig_snap, orig_cnt * sizeof(im_gsub_glyph));
+            buf->count = orig_cnt;
+        }
+    }
+    alloc.free(alloc.ctx, orig_snap, orig_cnt * sizeof(im_gsub_glyph));
 
     buf->ops_executed = ctx.ops_executed;
     buf->budget_exhausted = ctx.budget_exhausted;

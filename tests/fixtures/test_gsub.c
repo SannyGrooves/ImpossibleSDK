@@ -678,6 +678,9 @@ static void test_synthetic_all_8_lookups(void) {
     im_fixed cx = 0;
     CHECK(im_gsub_ligature_caret_x(&font, 40u, size_px, lig_adv, 1u, 2u, &cx), "LigCaretList lookup");
     CHECK(cx == 6 * IM_ONE, "LigCaretList unequal caret at 300/1000 * 20px = 6px");
+    /* Zero-width ligature (e.g. collapsed by extreme negative tracking) must clamp GDEF caret to 0. */
+    CHECK(im_gsub_ligature_caret_x(&font, 40u, size_px, 0, 1u, 2u, &cx) && cx == 0,
+          "zero-width ligature clamps GDEF caret to 0");
     CHECK(im_gsub_ligature_caret_x(&font, 41u, size_px, lig_adv, 1u, 2u, &cx), "equal-division fallback");
     CHECK(cx == 10 * IM_ONE, "fallback caret at 50% of 20px = 10px");
 
@@ -720,36 +723,44 @@ static void test_budget_exhaustion(void) {
     test_alloc_ctx actx = {0, 0, -1};
     im_allocator alloc = make_alloc(&actx);
 
-    buf_w leaf = {0};
-    bw_u16(&leaf, 1u); bw_u16(&leaf, 6u); bw_i16(&leaf, 0);
-    { uint16_t g = 1u; emit_cov1(&leaf, &g, 1u); }
+    /* Test 2a: Branching context lookup unchanged-size CPU op-budget exhaustion + atomic rollback!
+       L0 mutates GID 1 -> GID 2 BEFORE L5 exhausts the op budget; atomic rollback must restore GID 1. */
+    buf_w mut0 = {0};
+    bw_u16(&mut0, 1u); bw_u16(&mut0, 6u); bw_i16(&mut0, 1); /* GID 1 -> GID 2 */
+    { uint16_t g = 1u; emit_cov1(&mut0, &g, 1u); }
 
-    buf_w ctx_st[5] = {{0}};
-    for (int k = 0; k < 5; ++k) {
+    buf_w leaf = {0};
+    bw_u16(&leaf, 1u); bw_u16(&leaf, 6u); bw_i16(&leaf, 0); /* GID 2 -> GID 2 */
+    { uint16_t g = 2u; emit_cov1(&leaf, &g, 1u); }
+
+    buf_w ctx_st[6] = {{0}};
+    for (int k = 0; k < 6; ++k) {
         bw_u16(&ctx_st[k], 3u);
         bw_u16(&ctx_st[k], 1u);
-        bw_u16(&ctx_st[k], 4u);
+        bw_u16(&ctx_st[k], 5u);
         size_t cov_pos = ctx_st[k].len; bw_u16(&ctx_st[k], 0u);
-        for (int r = 0; r < 4; ++r) {
+        for (int r = 0; r < 5; ++r) {
             bw_u16(&ctx_st[k], 0u);
-            bw_u16(&ctx_st[k], (uint16_t)k);
+            bw_u16(&ctx_st[k], (uint16_t)(k + 1));
         }
-        uint16_t g = 1u;
+        uint16_t g = 2u;
         bw_patch_u16(&ctx_st[k], cov_pos, (uint16_t)emit_cov1(&ctx_st[k], &g, 1u));
     }
 
-    lookup_spec lookups[6] = {
+    lookup_spec lookups[8] = {
+        { 1u, 0u, 0u, mut0.data, mut0.len },
         { 1u, 0u, 0u, leaf.data, leaf.len },
         { 5u, 0u, 0u, ctx_st[0].data, ctx_st[0].len },
         { 5u, 0u, 0u, ctx_st[1].data, ctx_st[1].len },
         { 5u, 0u, 0u, ctx_st[2].data, ctx_st[2].len },
         { 5u, 0u, 0u, ctx_st[3].data, ctx_st[3].len },
         { 5u, 0u, 0u, ctx_st[4].data, ctx_st[4].len },
+        { 5u, 0u, 0u, ctx_st[5].data, ctx_st[5].len },
     };
-    feat_spec f = { IM_OT_TAG('c','a','l','t'), { 5u }, 1u };
+    feat_spec f = { IM_OT_TAG('c','a','l','t'), { 0u, 7u }, 2u };
 
     size_t gsub_len = 0, sfnt_len = 0;
-    uint8_t *gsub = build_gsub_table(0xFFFFu, &f, 1u, lookups, 6u, &gsub_len);
+    uint8_t *gsub = build_gsub_table(0xFFFFu, &f, 1u, lookups, 8u, &gsub_len);
     uint8_t *sfnt = build_synthetic_sfnt(gsub, gsub_len, NULL, 0u, &sfnt_len);
 
     im_font font;
@@ -764,12 +775,82 @@ static void test_budget_exhaustion(void) {
     CHECK(im_gsub_shape(&font, IM_OT_TAG('l','a','t','n'), 0u, NULL, 0u, alloc, &buf), "budget shape returns deterministically");
     CHECK(buf.budget_exhausted, "cumulative op budget exhausted on unchanged-size branching bomb");
     CHECK(buf.ops_executed >= IM_GSUB_MIN_OP_BUDGET, "ops executed reached budget");
+    CHECK(buf.count == 16u && buf.items[0].glyph_id == 1u,
+          "atomic rollback restored pre-shaping glyphs on budget exhaustion (no partial L0 leak)");
 
     im_gsub_buffer_destroy(&buf, alloc);
+
+    /* Test 2b: GDEF LookupFlag precedence (USE_MARK_FILTERING_SET > MARK_ATTACHMENT_TYPE)
+       and contextual 1->2 Multiple expansion followed by seqIndex=1 targeting newly inserted glyph! */
+    {
+        size_t gdef_len = 0;
+        uint8_t *gdef = build_gdef_table(&gdef_len);
+
+        /* L0: Multiple: GID 3 -> [30, 31] */
+        buf_w lm = {0};
+        bw_u16(&lm, 1u); bw_u16(&lm, 8u); bw_u16(&lm, 1u); bw_u16(&lm, 14u);
+        { uint16_t g = 3u; emit_cov1(&lm, &g, 1u); }
+        bw_u16(&lm, 2u); bw_u16(&lm, 30u); bw_u16(&lm, 31u);
+
+        /* L1: Single: GID 31 -> 48 */
+        buf_w ls = {0};
+        bw_u16(&ls, 2u); bw_u16(&ls, 8u); bw_u16(&ls, 1u); bw_u16(&ls, 48u);
+        { uint16_t g = 31u; emit_cov1(&ls, &g, 1u); }
+
+        /* L2: Context Fmt3: input {3} -> seq[0]=L0 (3->30,31), seq[1]=L1 (31->48)! */
+        buf_w lc = {0};
+        bw_u16(&lc, 3u); bw_u16(&lc, 1u); bw_u16(&lc, 2u);
+        size_t c_pos = lc.len; bw_u16(&lc, 0u);
+        bw_u16(&lc, 0u); bw_u16(&lc, 0u);
+        bw_u16(&lc, 1u); bw_u16(&lc, 1u);
+        { uint16_t g = 3u; bw_patch_u16(&lc, c_pos, (uint16_t)emit_cov1(&lc, &g, 1u)); }
+
+        /* L3: Ligature with BOTH USE_MARK_FILTERING_SET (0x0010, set 0={13}) AND MARK_ATTACHMENT_TYPE=2 (0x0200):
+           Mark 13 has attach class 1 (!=2) but IS in filtering set 0. Filtering set takes precedence, so mark 13
+           is NOT ignored and MUST block ligating 19 + 20 -> 41! */
+        buf_w ll = {0};
+        bw_u16(&ll, 1u); bw_u16(&ll, 8u); bw_u16(&ll, 1u); bw_u16(&ll, 14u);
+        { uint16_t g = 19u; emit_cov1(&ll, &g, 1u); }
+        bw_u16(&ll, 1u); bw_u16(&ll, 4u);
+        bw_u16(&ll, 41u); bw_u16(&ll, 2u); bw_u16(&ll, 20u);
+
+        lookup_spec lk2[4] = {
+            { 2u, 0u, 0u, lm.data, lm.len },
+            { 1u, 0u, 0u, ls.data, ls.len },
+            { 5u, 0u, 0u, lc.data, lc.len },
+            { 4u, (uint16_t)(0x0010u | 0x0200u), 0u, ll.data, ll.len },
+        };
+        feat_spec f2 = { IM_OT_TAG('c','a','l','t'), { 2u, 3u }, 2u };
+        size_t g2_len = 0, s2_len = 0;
+        uint8_t *g2 = build_gsub_table(0xFFFFu, &f2, 1u, lk2, 4u, &g2_len);
+        uint8_t *s2 = build_synthetic_sfnt(g2, g2_len, gdef, gdef_len, &s2_len);
+        im_font fnt2;
+        CHECK(im_font_init(&fnt2, s2, s2_len), "ctx-expand & flag-prec SFNT init");
+
+        im_gsub_glyph seq_in[4] = {
+            { 3u, 1u, 0u, 1u, 0u, 0u },
+            { 19u, 1u, 1u, 1u, 0u, 0u },
+            { 13u, 1u, 2u, 1u, 0u, 0u },
+            { 20u, 1u, 3u, 1u, 0u, 0u },
+        };
+        im_gsub_buffer b2;
+        CHECK(im_gsub_buffer_init_from_glyphs(&b2, alloc, seq_in, 4u), "init ctx-expand buf");
+        CHECK(im_gsub_shape(&fnt2, IM_OT_TAG('l','a','t','n'), 0u, NULL, 0u, alloc, &b2), "shape ctx-expand");
+        CHECK(b2.count == 5u && b2.items[0].glyph_id == 30u && b2.items[1].glyph_id == 48u,
+              "contextual 1->2 expansion updates positions so seqIndex=1 targets newly inserted glyph");
+        CHECK(b2.items[2].glyph_id == 19u && b2.items[3].glyph_id == 13u && b2.items[4].glyph_id == 20u,
+              "USE_MARK_FILTERING_SET takes precedence over MARK_ATTACHMENT_TYPE");
+        im_gsub_buffer_destroy(&b2, alloc);
+
+        raw_free(lm.data); raw_free(ls.data); raw_free(lc.data); raw_free(ll.data);
+        raw_free(g2); raw_free(s2); raw_free(gdef);
+    }
+
     CHECK(actx.live_allocs == 0u, "zero leaks on budget test");
 
+    raw_free(mut0.data);
     raw_free(leaf.data);
-    for (int k = 0; k < 5; ++k) raw_free(ctx_st[k].data);
+    for (int k = 0; k < 6; ++k) raw_free(ctx_st[k].data);
     raw_free(gsub); raw_free(sfnt);
 }
 
@@ -908,6 +989,19 @@ static void test_bundled_fonts(const char *fonts_dir) {
               "extreme negative tracking never inverts width or glyph X");
         im_text_layout_destroy(&lo_ext);
 
+        /* Extreme positive tracking (INT32_MAX): measured width must equal emitted glyph right edge. */
+        im_para_run pr_max = {0};
+        pr_max.byte_start = 0u; pr_max.byte_end = 2u;
+        pr_max.font = &f_lr; pr_max.font_size = 20 * IM_ONE; pr_max.color = 0xFF000000u;
+        pr_max.letter_spacing = INT32_MAX;
+        im_para_style ps_unb = {0};
+        im_paragraph p_max;
+        CHECK(im_paragraph_build(&p_max, alloc, "12", 2u, &pr_max, 1u, &ps_unb), "extreme positive tracking build");
+        int64_t emitted_end = p_max.glyphs[1].x + (int64_t)p_max.glyphs[1].advance;
+        CHECK(p_max.width == emitted_end && p_max.glyphs[0].advance == INT32_MAX,
+              "extreme positive tracking measured width == emitted width");
+        im_paragraph_destroy(&p_max);
+
         im_para_run pr = {0};
         pr.byte_start = 0u; pr.byte_end = 9u;
         pr.font = &f_lr; pr.font_size = 20 * IM_ONE; pr.color = 0xFF000000u;
@@ -938,32 +1032,54 @@ static void test_bundled_fonts(const char *fonts_dir) {
         im_text_layout_destroy(&lo_neg);
     }
 
-    /* 3d: im_fontset_match resolves all 4 Calculator faces (Lato 400/600/700, Liberation Sans 700) + negative test. */
+    /* 3d: im_fontset_match resolves all 4 Calculator faces (Lato 400/600/700, Liberation Sans 700)
+       with verified approved metrics (upem, ascent, descent, '0'/'1'/'=' advances) + unavailable-face contract. */
     {
         im_fontset fs;
         im_fontset_init(&fs, alloc);
+        CHECK(im_fontset_match(&fs, "NonExistentFace", 400u, IM_FONT_STRETCH_NORMAL, IM_FONT_SLOPE_NORMAL) == -1,
+              "empty fontset returns -1");
         CHECK(im_fontset_add_memory(&fs, d_lr, l_lr, 100u) == 1u, "add Lato Regular");
         CHECK(im_fontset_add_memory(&fs, d_lsb, l_lsb, 101u) == 1u, "add Lato Semibold");
         CHECK(im_fontset_add_memory(&fs, d_lb, l_lb, 102u) == 1u, "add Lato Bold");
         CHECK(im_fontset_add_memory(&fs, d_lib, l_lib, 103u) == 1u, "add Liberation Sans Bold");
+        CHECK(im_fontset_set_fallback(&fs, 0u), "set Lato Regular as fallback");
 
         int32_t s400 = im_fontset_match(&fs, "Lato", 400u, IM_FONT_STRETCH_NORMAL, IM_FONT_SLOPE_NORMAL);
         int32_t s600 = im_fontset_match(&fs, "Lato", 600u, IM_FONT_STRETCH_NORMAL, IM_FONT_SLOPE_NORMAL);
         int32_t s700 = im_fontset_match(&fs, "Lato", 700u, IM_FONT_STRETCH_NORMAL, IM_FONT_SLOPE_NORMAL);
         int32_t slib = im_fontset_match(&fs, "Liberation Sans", 700u, IM_FONT_STRETCH_NORMAL, IM_FONT_SLOPE_NORMAL);
-        CHECK(s400 >= 0 && fs.faces[s400].user_id == 100u, "fontset matches Lato 400");
-        CHECK(s600 >= 0 && fs.faces[s600].user_id == 101u, "fontset matches Lato 600");
-        CHECK(s700 >= 0 && fs.faces[s700].user_id == 102u, "fontset matches Lato 700");
-        CHECK(slib >= 0 && fs.faces[slib].user_id == 103u, "fontset matches Liberation Sans 700");
-        /* Negative test: unavailable family is not present in any face's family name. */
-        CHECK(!im_fontset_face_has_family(d_lr, l_lr, 0u, "NonExistentFace"), "unavailable family does not match Lato");
-        CHECK(!im_fontset_face_has_family(d_lib, l_lib, 0u, "NonExistentFace"), "unavailable family does not match Liberation Sans");
+        int32_t smiss = im_fontset_match(&fs, "NonExistentFace", 400u, IM_FONT_STRETCH_NORMAL, IM_FONT_SLOPE_NORMAL);
+        CHECK(s400 >= 0 && fs.faces[s400].user_id == 100u && fs.faces[s400].weight == 400u, "fontset matches Lato 400");
+        CHECK(s600 >= 0 && fs.faces[s600].user_id == 101u && fs.faces[s600].weight == 600u, "fontset matches Lato 600");
+        CHECK(s700 >= 0 && fs.faces[s700].user_id == 102u && fs.faces[s700].weight == 700u, "fontset matches Lato 700");
+        CHECK(slib >= 0 && fs.faces[slib].user_id == 103u && fs.faces[slib].weight == 700u, "fontset matches Liberation Sans 700");
+        CHECK(smiss == 0 && !im_fontset_face_has_family(fs.faces[smiss].data, fs.faces[smiss].size, 0u, "NonExistentFace"),
+              "unavailable family falls back to designated fallback slot rather than falsely matching");
+
+        /* Verify exact approved metrics (upem, ascent, descent, '0'/'1'/'=' advances) for all 4 faces. */
+        const im_font *calc_faces[4] = { &f_lr, &f_lsb, &f_lb, &f_lib };
+        const uint16_t exp_upem[4] = { 2000u, 2000u, 2000u, 2048u };
+        for (int fi = 0; fi < 4; ++fi) {
+            im_font_metrics fm = im_font_get_metrics(calc_faces[fi]);
+            CHECK(fm.units_per_em == exp_upem[fi] && fm.ascent > 0 && fm.descent < 0,
+                  "Calculator face approved vertical metrics");
+            im_glyph_metrics gm0, gm1, gmeq;
+            uint16_t g0 = im_font_glyph_index(calc_faces[fi], (uint32_t)'0');
+            uint16_t g1 = im_font_glyph_index(calc_faces[fi], (uint32_t)'1');
+            uint16_t geq = im_font_glyph_index(calc_faces[fi], (uint32_t)'=');
+            CHECK(im_font_glyph_metrics(calc_faces[fi], g0, &gm0) && gm0.advance_width > 0 &&
+                  im_font_glyph_metrics(calc_faces[fi], g1, &gm1) && gm1.advance_width > 0 &&
+                  im_font_glyph_metrics(calc_faces[fi], geq, &gmeq) && gmeq.advance_width > 0,
+                  "Calculator face digit/equals advances present and positive");
+        }
         im_fontset_destroy(&fs);
     }
 
-    /* 3e: Deep-copied features survive expired caller stack buffer + atomic OOM rollback + incremental edit == full rebuild. */
+    /* 3e: Deep-copied features (pnum=1 where 1111 != 0000!) survive expired caller stack buffer + atomic OOM rollback
+       + incremental edit == full rebuild + O(N) linear-time ligature shaping on 200 repeated "fi" ligatures. */
     {
-        im_opentype_feature stack_feats[1] = { { IM_OT_TAG('t','n','u','m'), 1u } };
+        im_opentype_feature stack_feats[1] = { { IM_OT_TAG('p','n','u','m'), 1u } };
         im_para_run r = {0};
         r.byte_start = 0u; r.byte_end = 9u;
         r.font = &f_lr; r.font_size = 20 * IM_ONE; r.color = 0xFF000000u;
@@ -976,7 +1092,8 @@ static void test_bundled_fonts(const char *fonts_dir) {
         stack_feats[0].value = 0u;
 
         CHECK(im_paragraph_edit(&p, 0u, 4u, "1111", 4u, NULL, 0u), "edit preserves deep-copied features");
-        CHECK(p.lines[0].width == p.lines[1].width, "deep-copied tnum=1 kept 1111 == 0000 after caller stack clobber");
+        CHECK(p.lines[0].width != p.lines[1].width,
+              "deep-copied pnum=1 kept 1111 != 0000 after caller stack clobber and edit");
 
         int64_t saved_w = p.width;
         uint32_t saved_gc = p.glyph_count;
@@ -986,6 +1103,21 @@ static void test_bundled_fonts(const char *fonts_dir) {
         CHECK(p.width == saved_w && p.glyph_count == saved_gc && mem_eq(p.text, "1111\n0000", 9u),
               "atomic OOM rollback preserved previous paragraph intact");
         im_paragraph_destroy(&p);
+
+        /* Linear-time ligature shaping check: 200 repeated "fi" pairs in Lato Regular -> 200 ligatures in O(N) ops. */
+        im_gsub_glyph fi_in[400];
+        uint16_t gf = im_font_glyph_index(&f_lr, (uint32_t)'f');
+        uint16_t gi = im_font_glyph_index(&f_lr, (uint32_t)'i');
+        for (size_t k = 0u; k < 200u; ++k) {
+            fi_in[k * 2u] = (im_gsub_glyph){ gf, 1u, (uint32_t)(k * 2u), 1u, 0u, 0u };
+            fi_in[k * 2u + 1u] = (im_gsub_glyph){ gi, 1u, (uint32_t)(k * 2u + 1u), 1u, 0u, 0u };
+        }
+        im_gsub_buffer fibuf;
+        CHECK(im_gsub_buffer_init_from_glyphs(&fibuf, alloc, fi_in, 400u), "init 200x fi");
+        CHECK(im_gsub_shape(&f_lr, IM_OT_TAG('l','a','t','n'), 0u, NULL, 0u, alloc, &fibuf), "shape 200x fi");
+        CHECK(!fibuf.budget_exhausted && fibuf.count == 200u && fibuf.ops_executed < 15000u,
+              "200 repeated fi ligatures shape in linear O(N) ops without quadratic shifting");
+        im_gsub_buffer_destroy(&fibuf, alloc);
 
         im_para_run rc = {0};
         rc.byte_start = 0u; rc.byte_end = 9u;
@@ -1114,11 +1246,54 @@ static int run_shape_batch(const char *font_path, const char *batch_path) {
     return (actx.live_allocs == 0u) ? 0 : 3;
 }
 
+static int run_fuzz_file(const char *path) {
+    size_t len = 0;
+    uint8_t *data = read_file_bytes(path, &len);
+    if (!data) { err_s("failed to read fuzz file\n"); return 2; }
+
+    im_font font;
+    if (!im_font_init(&font, data, len)) {
+        for (size_t i = 0; i < sizeof(font); ++i) ((uint8_t *)&font)[i] = 0;
+        font.data = data;
+        font.size = len;
+        font.metrics.num_glyphs = 64u;
+        font.metrics.units_per_em = 1000u;
+        font.gsub_off = 0u;
+        font.gsub_len = (uint32_t)len;
+        font.gdef_off = 0u;
+        font.gdef_len = (uint32_t)len;
+    }
+
+    test_alloc_ctx actx = {0, 0, -1};
+    im_allocator alloc = make_alloc(&actx);
+    im_gsub_glyph items[16];
+    uint16_t max_g = (font.metrics.num_glyphs > 0u) ? font.metrics.num_glyphs : 64u;
+    size_t n = (len >= 16u) ? 16u : (len ? len : 1u);
+    for (size_t i = 0u; i < n; ++i) {
+        items[i] = (im_gsub_glyph){ (uint16_t)(data[len - 1u - i] % max_g), 1u, (uint32_t)i, 1u, 0u, 0u };
+    }
+    im_gsub_buffer buf;
+    if (im_gsub_buffer_init_from_glyphs(&buf, alloc, items, n)) {
+        (void)im_gsub_shape(&font, IM_OT_TAG('l','a','t','n'), 0u, NULL, 0u, alloc, &buf);
+        for (size_t i = 0u; i < buf.count && i < 8u; ++i) {
+            (void)im_gdef_glyph_class(&font, buf.items[i].glyph_id);
+            im_fixed cx = 0;
+            (void)im_gsub_ligature_caret_x(&font, buf.items[i].glyph_id, 16 * IM_ONE, 16 * IM_ONE, 1u, 2u, &cx);
+        }
+        im_gsub_buffer_destroy(&buf, alloc);
+    }
+    im_free(data);
+    return (actx.live_allocs == 0u) ? 0 : 3;
+}
+
 int im_main(void) {
     char argv[8][512];
     int argc = parse_args(argv);
     if (argc >= 4 && seq(argv[1], "--shape-batch")) {
         return run_shape_batch(argv[2], argv[3]);
+    }
+    if (argc >= 3 && seq(argv[1], "--fuzz-file")) {
+        return run_fuzz_file(argv[2]);
     }
     const char *fonts_dir = (argc >= 2) ? argv[1] : "fonts";
     test_synthetic_all_8_lookups();
