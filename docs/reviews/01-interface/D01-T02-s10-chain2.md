@@ -314,3 +314,37 @@ LENS plan-delivery: findings
 LENS record: findings
 HIGHEST: P2
 COMPLETION: gaps
+
+- Implemented: gap 1, added vertical caret and selection geometry assertions (y and h within 2.0 px) to test_live_ligature_caret_matches_winui, in 1fcd9c6 at tests/test_live.py:3365; Build 50016606624 live job -> success (10m49s)
+- Implemented: gap 2, verified candidate-specific green GitHub Actions CI for 1fcd9c6 (including tests/fixtures/test_gsub.c negative-tracking parity from 4cdf14b), in 1fcd9c6 at tests/test_live.py:3403; Build 50016606624 (5/5 jobs: live, ubuntu-latest 1/2 & 2/2, windows-latest 1/2 & 2/2) -> success, Site 50016606715 -> success, pre-commit commits 50016606768 -> success
+
+## Reconciliation review: astra (`gpt-6.3-astra` via `codex`)
+
+- Writer: agy
+- Writer model: gemini-4-neon-medium
+- Run: 2026-12-17T10:44:30Z
+- Candidate: 1fcd9c6ba5fc50dd4fd0d5f5e889674e1510012d
+- Effort: low
+- Lenses: adversarial, integration, plan-delivery, record
+- Lines: 19
+- Digest: de012e3f96998fc7
+
+Both blocking P2 gaps are closed against candidate `1fcd9c6ba5fc50dd4fd0d5f5e889674e1510012d`.
+
+1. **closed.** Ligature rectangle parity.
+   Class: ligature-rectangle-parity
+
+   Verified `tests/test_live.py:3365-3409` compares vertical position and height for both ligature carets and selection rectangles, using the established `delta=2.0` tolerance.
+
+2. **closed.** Candidate build evidence.
+   Class: candidate-build-evidence
+
+   Verified the negative-tracking and draw-parity regression in `tests/fixtures/test_gsub.c:984-1037`. Independently confirmed all five jobs succeeded in [Build 50016606624](https://github.com/rizonesoft/ImpossibleSDK/actions/runs/50016606624), including `live` and both platform shards. Site and pre-commit also succeeded for the exact candidate.
+
+LENS adversarial: clean
+LENS integration: clean
+LENS plan-delivery: clean
+LENS record: clean
+HIGHEST: none
+RECURRING: none
+RECONCILIATION: complete
