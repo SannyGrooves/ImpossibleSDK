@@ -2845,6 +2845,23 @@ public partial class App : Application
 
         try
         {
+            uint initCb = (uint)prevPalBuf.Length;
+            int initRc = RegGetValueW(
+                HKEY_CURRENT_USER,
+                "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
+                "AccentPalette",
+                RRF_RT_REG_BINARY,
+                out _,
+                prevPalBuf,
+                ref initCb);
+            if (initRc == 0 && initCb >= 28)
+            {
+                hasPrev = true;
+                uint origR = origPref.crAccentColor & 0xFFu;
+                uint origG = (origPref.crAccentColor >> 8) & 0xFFu;
+                uint origB = (origPref.crAccentColor >> 16) & 0xFFu;
+                prevRgb = (origR << 16) | (origG << 8) | origB;
+            }
             for (int i = 0; i < 1000; i++)
             {
                 uint rgb;
@@ -2873,7 +2890,8 @@ public partial class App : Application
                 }
                 int regRc = 0;
                 uint cb = 0;
-                for (int attempt = 0; attempt < 40; attempt++)
+                bool forcedCommit = false;
+                for (int attempt = 0; attempt < 240; attempt++)
                 {
                     cb = (uint)palBuf.Length;
                     regRc = RegGetValueW(
@@ -2892,7 +2910,22 @@ public partial class App : Application
                     {
                         break;
                     }
+                    if (!forcedCommit && attempt == 40)
+                    {
+                        forcedCommit = true;
+                        hrSet = SetUserColorPreference(ref cur, true);
+                        if (hrSet != 0)
+                        {
+                            ok = false;
+                            err = $"SetUserColorPreference(force) failed at i={i}: 0x{hrSet:X8}";
+                            break;
+                        }
+                    }
                     System.Threading.Thread.Sleep(5);
+                }
+                if (!ok)
+                {
+                    break;
                 }
                 if (regRc != 0 || cb < 28)
                 {
