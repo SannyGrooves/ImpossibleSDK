@@ -40,7 +40,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     im_gsub_glyph items[16];
     uint16_t max_g = (font.metrics.num_glyphs > 0u) ? font.metrics.num_glyphs : 64u;
     for (size_t i = 0; i < n; ++i) {
-        uint16_t g = (uint16_t)(data[size - 1u - i] % max_g);
+        size_t idx0 = size - 1u - i;
+        size_t idx1 = (idx0 > 0u) ? (idx0 - 1u) : 0u;
+        uint16_t raw_g = (uint16_t)(((uint16_t)data[idx0] << 8) | (uint16_t)data[idx1]);
+        uint16_t g = (uint16_t)(raw_g % max_g);
         items[i].glyph_id = g;
         items[i].ligature_components = 1u;
         items[i].byte_offset = (uint32_t)i;
@@ -49,14 +52,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         items[i].flags = 0u;
     }
 
-    im_opentype_feature feats[2] = {
+    im_opentype_feature feats[3] = {
         { IM_OT_TAG('t', 'n', 'u', 'm'), (uint32_t)(data[0] & 3u) },
         { IM_OT_TAG('s', 'a', 'l', 't'), (uint32_t)(data[1] & 3u) },
+        { IM_OT_TAG('a', 'a', 'l', 't'), 1u + (uint32_t)((size > 2u ? data[2] : 0u) & 3u) },
     };
 
     im_gsub_buffer buf;
     if (im_gsub_buffer_init_from_glyphs(&buf, alloc, items, n)) {
-        (void)im_gsub_shape(&font, script_tag, lang_tag, feats, 2u, alloc, &buf);
+        (void)im_gsub_shape(&font, script_tag, lang_tag, feats, 3u, alloc, &buf);
         for (size_t i = 0; i < buf.count && i < 8u; ++i) {
             (void)im_gdef_glyph_class(&font, buf.items[i].glyph_id);
             im_fixed cx = 0;
