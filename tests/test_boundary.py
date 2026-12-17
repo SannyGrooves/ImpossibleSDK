@@ -1066,8 +1066,24 @@ class OpaqueWindowBoundary(unittest.TestCase):
         src = (ROOT / "src" / "window.c").read_text(encoding="utf-8")
         # Strip C block/line comments so comments mentioning InvalidateRect do not false-positive.
         stripped = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.S)
-        calls = re.findall(r"\bInvalidateRect\s*\(", stripped)
-        self.assertEqual(len(calls), 1, f"expected exactly 1 InvalidateRect( call in src/window.c, found {len(calls)}")
+        matches = list(re.finditer(r"\bInvalidateRect\s*\(", stripped))
+        self.assertEqual(len(matches), 1, f"expected exactly 1 InvalidateRect( call in src/window.c, found {len(matches)}")
+        fn = re.search(r"static\s+bool\s+window_invalidate_native\s*\([^)]*\)\s*\{", stripped)
+        self.assertIsNotNone(fn, "window_invalidate_native not found in src/window.c")
+        # Walk braces from the opening '{' of window_invalidate_native to its matching '}'.
+        depth = 0
+        fn_end = fn.end()
+        for idx in range(fn.end() - 1, len(stripped)):
+            ch = stripped[idx]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    fn_end = idx + 1
+                    break
+        self.assertGreaterEqual(matches[0].start(), fn.start(), "InvalidateRect( call is before window_invalidate_native")
+        self.assertLess(matches[0].end(), fn_end, "InvalidateRect( call is outside window_invalidate_native")
 
     def test_multi_window_popups_errors_frame_and_icons(self):
         if not _windows_host_available():

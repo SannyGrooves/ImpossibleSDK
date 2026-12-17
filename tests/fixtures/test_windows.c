@@ -984,6 +984,8 @@ typedef struct act_rec {
     bool recursive_run_res;
     im_window_error recursive_run_err;
     bool did_nested_paint_action;
+    bool post_close_active_field;
+    bool post_close_active_query;
     uint32_t paint_fill_color;
 } act_rec;
 
@@ -1120,6 +1122,13 @@ static bool act_event(im_window *w, const im_event *ev) {
     } else if (ev->kind == IM_KEY_DOWN) {
         r->key_count++;
         r->last_key_active = ev->active;
+        if (r->mode == 15) {
+            r->mode = 0;
+            im_window_close(w);
+            r->post_close_active_field = w->active;
+            r->post_close_active_query = im_window_is_active(w);
+            return false;
+        }
     } else if (ev->kind == IM_TEXT_INPUT) {
         r->text_count++;
         r->last_codepoint = ev->codepoint;
@@ -1360,8 +1369,10 @@ static void popup_act_dismiss(im_popup_handle h, void *user) {
 
 typedef struct after_show_ctx {
     int kind; /* 0=assert WS_MINIMIZE, 1=assert !WS_VISIBLE, 2=paint+activate+deactivate reversal,
-                 3=paint+resize unchanged active, 4=fail_next_draw + paint, 5=close+reopen */
+                 3=paint+resize unchanged active, 4=fail_next_draw + paint, 5=close+reopen,
+                 6=fail invalidate+post, 7=minimize, 8=hide, 9=0x0 resize, 10=opening suppression */
     bool verified;
+    fake_app_ctx *fctx;
 } after_show_ctx;
 
 static void test_after_show_cb(im_window *w, HWND hwnd, void *user) {
@@ -1406,6 +1417,12 @@ static void test_after_show_cb(im_window *w, HWND hwnd, void *user) {
     } else if (ctx->kind == 9) {
         /* Resize to 0x0 empty client area before settlement -> terminal failure in one_frame. */
         SetWindowPos(hwnd, NULL, 0, 0, 1, 1, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        ctx->verified = true;
+    } else if (ctx->kind == 10) {
+        if (ctx->fctx) ctx->fctx->light_theme = 1u;
+        SendMessageW(hwnd, WM_KILLFOCUS, 0, 0);
+        SendMessageW(hwnd, WM_KEYDOWN, 'Z', 0);
+        SendMessageW(hwnd, WM_SETTINGCHANGE, 0, 0);
         ctx->verified = true;
     }
 }
@@ -1840,6 +1857,43 @@ static int test_activation_and_redraw(void) {
         im_win_test_set_after_show_hook(test_after_show_cb, &h4);
         CHECK(!im_window_open(&wdraw, false) && im_window_last_error(&wdraw) == IM_WINDOW_ERR_DRAW_FAILED,
               "re-entrant draw failure during ShowWindow preserved IM_WINDOW_ERR_DRAW_FAILED");
+
+        /* Opening suppression: WM_KILLFOCUS, WM_KEYDOWN, and WM_SETTINGCHANGE pumped while st->opening == true
+           must deliver zero event callbacks before im_window_open returns. */
+        fake_app_ctx octx = {.light_theme = 0u};
+        im_win_appearance_ops oops = {
+            .reg_get_value = fake_reg_get, .system_parameters_info = fake_spi,
+            .get_caret_blink_time = fake_blink, .get_double_click_time = fake_dblclk, .user = &octx,
+        };
+        im_win_set_appearance_ops(&oops);
+        act_rec ropen = {0};
+        im_window wopen = {.title = L"OpenSupp", .width = 180, .height = 110, .user = &ropen, .paint = act_paint, .event = act_event};
+        after_show_ctx h10 = {.kind = 10, .fctx = &octx};
+        im_win_test_set_after_show_hook(test_after_show_cb, &h10);
+        CHECK(im_window_open(&wopen, false) && h10.verified, "open OpenSupp with opening-suppression hook");
+        CHECK(ropen.event_count == 0 && ropen.focus_lost_count == 0 && ropen.key_count == 0 && ropen.theme_count == 0,
+              "zero callbacks delivered during opening for WM_KILLFOCUS, WM_KEYDOWN, and WM_SETTINGCHANGE");
+        im_win_set_appearance_ops(NULL);
+        CHECK(im_window_close(&wopen), "close OpenSupp");
+
+        /* Re-entrant im_window_close during active event handler with owned pop-up:
+           both on_dismiss and the event handler immediately after im_window_close must see window->active == false
+           and im_window_is_active(window) == false. */
+        act_rec rrc = {.mode = 15, .post_close_active_field = true, .post_close_active_query = true};
+        im_window wrc = {.title = L"ReentClose", .width = 180, .height = 110, .user = &rrc, .paint = act_paint, .event = act_event};
+        CHECK(im_window_open(&wrc, true), "open ReentClose");
+        SendMessageW(wrc.state->native, WM_ACTIVATE, WA_ACTIVE, 0);
+        CHECK(wrc.active && im_window_is_active(&wrc), "ReentClose is active before re-entrant close");
+        popup_act_rec prc = {.owner = &wrc, .dismiss_saw_owner_active = true};
+        im_popup_config crc = pcfg; crc.user = &prc;
+        CHECK(im_popup_open(&wrc, &crc) != 0, "open popup on ReentClose");
+        SendMessageW(wrc.state->native, WM_KEYDOWN, 'Q', 0);
+        CHECK(prc.dismiss_count == 1 && !prc.dismiss_saw_owner_active,
+              "popup on_dismiss during re-entrant close saw window->active == false and im_window_is_active == false");
+        CHECK(!rrc.post_close_active_field && !rrc.post_close_active_query,
+              "event handler immediately after re-entrant im_window_close saw active == false on field and query");
+        CHECK(wrc.state == NULL && !wrc.active && !im_window_is_active(&wrc),
+              "ReentClose finished closed and inactive");
     }
 
     /* Failed InvalidateRect retry tests: direct self-scheduled PostMessageW retry, exhaustion + recovery,

@@ -311,7 +311,7 @@ static bool sync_window_palette(im_window *window, HWND handle, bool notify_if_c
     window->state->last_transparency = fresh.transparency_enabled;
     window->state->last_accent_fallback = accent_fb;
     window->state->has_palette = true;
-    if (notify_if_changed && handle && window_is_live(window)) {
+    if (notify_if_changed && handle && window_is_live(window) && !window->state->opening) {
         im_window_state *st = window->state;
         uint64_t sid = st->instance_id;
         bool prev_damaged = window->event_damaged;
@@ -536,7 +536,7 @@ static uint32_t current_mods(void) {
 }
 
 static bool send(im_window *window, HWND handle, im_event event) {
-    if (!window_is_live(window)) return false;
+    if (!window_is_live(window) || window->state->opening) return false;
     im_window_state *st = window->state;
     uint64_t sid = st->instance_id;
     uint32_t entry_epoch = st->activation_epoch;
@@ -912,6 +912,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
     case WM_DESTROY:
         if (window->state) {
             window->state->closing = true;
+            window->active = false;
             window->state->pending_high_surrogate = 0u;
             window->state->close_pending = true;
         }
@@ -1144,6 +1145,7 @@ bool im_window_close(im_window *window) {
         return false;
     }
     window->state->closing = true;
+    window->active = false;
     window->state->dispatch_depth++;
     im_win_popup_dismiss_for_owner(window);
     window->state->dispatch_depth--;
