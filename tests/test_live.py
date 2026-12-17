@@ -3364,11 +3364,15 @@ class LiveReference(unittest.TestCase):
                 sdk_toks = sdk_out[idx].split()[1:]
                 w_bytes = meta["caret"][idx]["bytes"]
                 w_xs = meta["caret"][idx]["xs"]
+                w_ys = meta["caret"][idx]["ys"]
+                w_hs = meta["caret"][idx]["hs"]
                 self.assertEqual(len(sdk_toks), len(w_bytes), f"lig_caret[{idx}] count mismatch")
                 for bi, tok in enumerate(sdk_toks):
-                    b_s, x_s, _, _, _ = tok.split(":")
+                    b_s, x_s, y_s, h_s, _ = tok.split(":")
                     self.assertEqual(int(b_s), int(w_bytes[bi]), f"lig_caret[{idx}][{bi}] byte mismatch")
                     self.assertAlmostEqual(int(x_s) / 65536.0, float(w_xs[bi]), delta=1.5, msg=f"lig_caret[{idx}][{bi}] x")
+                    self.assertAlmostEqual(int(y_s) / 65536.0, float(w_ys[bi]), delta=2.0, msg=f"lig_caret[{idx}][{bi}] y")
+                    self.assertAlmostEqual(int(h_s) / 65536.0, float(w_hs[bi]), delta=2.0, msg=f"lig_caret[{idx}][{bi}] h")
 
             # 2) Pixel-by-pixel hit test across "office fi" (allowing +/-1 px boundary tolerance at exact midpoints
             # and <= 2 px sweep-length delta matching the 1.5 px width tolerance on ceil(width) + 4).
@@ -3398,9 +3402,11 @@ class LiveReference(unittest.TestCase):
                 w_rects = meta["sel"][si]["rects"]
                 self.assertEqual(sdk_cnt, len(w_rects), f"lig_sel[{si}] rect count mismatch")
                 for ri in range(sdk_cnt):
-                    _, sx_s, _, sw_s, _ = sdk_parts[2 + ri].split(":")
+                    _, sx_s, sy_s, sw_s, sh_s = sdk_parts[2 + ri].split(":")
                     self.assertAlmostEqual(int(sx_s) / 65536.0, float(w_rects[ri]["x"]), delta=1.5, msg=f"lig_sel[{si}][{ri}] x")
+                    self.assertAlmostEqual(int(sy_s) / 65536.0, float(w_rects[ri]["y"]), delta=2.0, msg=f"lig_sel[{si}][{ri}] y")
                     self.assertAlmostEqual(int(sw_s) / 65536.0, float(w_rects[ri]["w"]), delta=1.5, msg=f"lig_sel[{si}][{ri}] w")
+                    self.assertAlmostEqual(int(sh_s) / 65536.0, float(w_rects[ri]["h"]), delta=2.0, msg=f"lig_sel[{si}][{ri}] h")
 
             # 4) Keyboard steps across "a->b".
             sdk_steps = sdk_out[sel_base + len(sel_cases)].split()[1:]
