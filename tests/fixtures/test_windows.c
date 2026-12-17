@@ -5,7 +5,49 @@
 #include <impossible/win_host.h>
 #include "../../src/window_state.h"
 #include "../../ui/popup.h"
+#include <stddef.h>
 #include <windows.h>
+
+/* D07 T01 s22: C23 compile-time ABI assertions for preserved enum values and append-only field layouts. */
+_Static_assert(IM_POINTER_MOVE == 0, "IM_POINTER_MOVE == 0");
+_Static_assert(IM_POINTER_DOWN == 1, "IM_POINTER_DOWN == 1");
+_Static_assert(IM_POINTER_UP == 2, "IM_POINTER_UP == 2");
+_Static_assert(IM_KEY_DOWN == 3, "IM_KEY_DOWN == 3");
+_Static_assert(IM_THEME_CHANGED == 4, "IM_THEME_CHANGED == 4");
+_Static_assert(IM_POINTER_CANCEL == 5, "IM_POINTER_CANCEL == 5");
+_Static_assert(IM_POINTER_WHEEL == 6, "IM_POINTER_WHEEL == 6");
+_Static_assert(IM_TOUCH_DOWN == 7, "IM_TOUCH_DOWN == 7");
+_Static_assert(IM_TOUCH_MOVE == 8, "IM_TOUCH_MOVE == 8");
+_Static_assert(IM_TOUCH_UP == 9, "IM_TOUCH_UP == 9");
+_Static_assert(IM_TOUCH_CANCEL == 10, "IM_TOUCH_CANCEL == 10");
+_Static_assert(IM_KEY_UP == 11, "IM_KEY_UP == 11");
+_Static_assert(IM_TEXT_INPUT == 12, "IM_TEXT_INPUT == 12");
+_Static_assert(IM_DPI_CHANGED == 13, "IM_DPI_CHANGED == 13");
+_Static_assert(IM_WINDOW_FOCUS_LOST == 14, "IM_WINDOW_FOCUS_LOST == 14");
+_Static_assert(IM_WINDOW_ACTIVE_CHANGED == 15, "IM_WINDOW_ACTIVE_CHANGED == 15");
+_Static_assert(offsetof(im_event, kind) == 0, "im_event.kind == 0");
+_Static_assert(offsetof(im_event, x) > offsetof(im_event, kind), "im_event.x");
+_Static_assert(offsetof(im_event, y) > offsetof(im_event, x), "im_event.y");
+_Static_assert(offsetof(im_event, key) > offsetof(im_event, y), "im_event.key");
+_Static_assert(offsetof(im_event, dx) > offsetof(im_event, key), "im_event.dx");
+_Static_assert(offsetof(im_event, dy) > offsetof(im_event, dx), "im_event.dy");
+_Static_assert(offsetof(im_event, codepoint) > offsetof(im_event, dy), "im_event.codepoint");
+_Static_assert(offsetof(im_event, pointer_id) > offsetof(im_event, codepoint), "im_event.pointer_id");
+_Static_assert(offsetof(im_event, mods) > offsetof(im_event, pointer_id), "im_event.mods");
+_Static_assert(offsetof(im_event, dpi) > offsetof(im_event, mods), "im_event.dpi");
+_Static_assert(offsetof(im_event, scale) > offsetof(im_event, dpi), "im_event.scale");
+_Static_assert(offsetof(im_event, timestamp_ms) > offsetof(im_event, scale), "im_event.timestamp_ms");
+_Static_assert(offsetof(im_event, pointer_kind) > offsetof(im_event, timestamp_ms), "im_event.pointer_kind");
+_Static_assert(offsetof(im_event, pointer_valid_mask) > offsetof(im_event, pointer_kind), "im_event.pointer_valid_mask");
+_Static_assert(offsetof(im_event, pressure) > offsetof(im_event, pointer_valid_mask), "im_event.pressure");
+_Static_assert(offsetof(im_event, tilt_x) > offsetof(im_event, pressure), "im_event.tilt_x");
+_Static_assert(offsetof(im_event, tilt_y) > offsetof(im_event, tilt_x), "im_event.tilt_y");
+_Static_assert(offsetof(im_event, pen_flags) > offsetof(im_event, tilt_y), "im_event.pen_flags");
+_Static_assert(offsetof(im_event, wheel_is_precise) > offsetof(im_event, pen_flags), "im_event.wheel_is_precise");
+_Static_assert(offsetof(im_event, active) > offsetof(im_event, wheel_is_precise), "im_event.active appended");
+_Static_assert(offsetof(im_window, title) == 0, "im_window.title == 0");
+_Static_assert(offsetof(im_window, last_error) > offsetof(im_window, title_bar_height), "im_window.last_error");
+_Static_assert(offsetof(im_window, active) > offsetof(im_window, last_error), "im_window.active appended");
 
 static void write_str(const char *s) {
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -874,13 +916,1082 @@ static int test_frame_and_icons(void) {
     return 0;
 }
 
+/* ---------- 7. D07 T01 s22: Window activation state, redraws, retries, and re-entrancy ---------- */
+
+static bool wcs_contains(const wchar_t *hay, const wchar_t *needle) {
+    if (!hay || !needle || !*needle) return false;
+    for (const wchar_t *p = hay; *p; p++) {
+        const wchar_t *a = p, *b = needle;
+        while (*a && *b && *a == *b) { a++; b++; }
+        if (!*b) return true;
+    }
+    return false;
+}
+
+static bool native_active_oracle(const im_window *w) {
+    if (!w || !w->state || !w->state->native) return false;
+    HWND hwnd = w->state->native;
+    HWND act = GetActiveWindow();
+    bool match = (act == hwnd) || im_win_popup_is_owned_hwnd(w, act);
+    return match && im_window_get_state(w) != IM_WINDOW_MINIMIZED;
+}
+
+static void drain_thread_messages(int limit) {
+    MSG msg;
+    for (int i = 0; i < limit && PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE); i++) {
+        if (msg.message == WM_QUIT) {
+            PostQuitMessage((int)msg.wParam);
+            break;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+}
+
+typedef struct act_rec {
+    int paint_count;
+    bool first_paint_active;
+    bool last_paint_active;
+    bool last_full_redraw;
+    int last_dirty_count;
+    im_dirty_rect last_dirty;
+    im_dirty_rect last_dirty0;
+    int event_count;
+    int active_changed_count;
+    bool last_active_event;
+    int focus_lost_count;
+    bool last_focus_lost_active;
+    int theme_count;
+    bool last_theme_active;
+    int pointer_count;
+    bool last_pointer_active;
+    int key_count;
+    bool last_key_active;
+    int text_count;
+    uint32_t last_codepoint;
+    int tick_count;
+    bool mismatch_seen;
+    int mode; /* 0=return false, 1=opposite-corner partial + true, 2=interior partial + true,
+                 3=close on active_changed, 4=close on focus_lost, 5=close on theme,
+                 6=reactivate on focus_lost, 7=set_title_bar_height on active_changed,
+                 8=close + drain queue on active_changed, 9=nested activation + resize in paint,
+                 10=nested partial paint in paint, 11=nested activation on theme */
+    im_window *peer;
+    bool peer_close_on_deactivate;
+    bool peer_reopen_on_deactivate;
+    bool peer_recursive_loop_on_deactivate;
+    bool recursive_loop_res;
+    bool recursive_run_res;
+    im_window_error recursive_run_err;
+    bool did_nested_paint_action;
+    uint32_t paint_fill_color;
+} act_rec;
+
+static void act_paint(im_window *w, im_canvas *c) {
+    act_rec *r = (act_rec *)w->user;
+    if (!r) return;
+    if (r->paint_count == 0) r->first_paint_active = w->active;
+    r->paint_count++;
+    r->last_paint_active = w->active;
+    r->last_full_redraw = c->full_redraw;
+    r->last_dirty_count = c->dirty_count;
+    r->last_dirty = c->dirty;
+    if (c->dirty_count > 0 && c->dirty_rects) r->last_dirty0 = c->dirty_rects[0];
+    if (w->active != im_window_is_active(w)) r->mismatch_seen = true;
+    uint32_t fill = r->paint_fill_color ? r->paint_fill_color : (w->active ? 0x00112233u : 0x00445566u);
+    if (c->pixels && c->width > 0 && c->height > 0) {
+        if (c->full_redraw) {
+            for (int i = 0; i < c->width * c->height; i++) c->pixels[i] = fill;
+        } else {
+            for (int k = 0; k < c->dirty_count; k++) {
+                im_dirty_rect d = c->dirty_rects[k];
+                for (int y = d.top; y < d.bottom && y < c->height; y++) {
+                    for (int x = d.left; x < d.right && x < c->width; x++) {
+                        c->pixels[y * c->width + x] = fill;
+                    }
+                }
+            }
+        }
+    }
+    if (r->mode == 9 && !r->did_nested_paint_action && w->state && w->state->native) {
+        r->did_nested_paint_action = true;
+        HWND hwnd = w->state->native;
+        SendMessageW(hwnd, WM_ACTIVATE, WA_INACTIVE, 0);
+        SetWindowPos(hwnd, NULL, 0, 0, 420, 320, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SendMessageW(hwnd, WM_PAINT, 0, 0);
+    } else if (r->mode == 10 && !r->did_nested_paint_action && w->state && w->state->native) {
+        r->did_nested_paint_action = true;
+        HWND hwnd = w->state->native;
+        im_window_invalidate(w, 10, 10, 30, 30);
+        SendMessageW(hwnd, WM_PAINT, 0, 0);
+    } else if (r->mode == 12 && !r->did_nested_paint_action && w->state && w->state->native) {
+        r->did_nested_paint_action = true;
+        HWND hwnd = w->state->native;
+        im_win_test_fail_next_invalidate(10);
+        im_win_test_fail_next_post(10);
+        SendMessageW(hwnd, WM_ACTIVATE, w->active ? WA_INACTIVE : WA_ACTIVE, 0);
+    } else if (r->mode == 13 && !r->did_nested_paint_action && w->state && w->state->native) {
+        r->did_nested_paint_action = true;
+        im_window_set_state(w, IM_WINDOW_MINIMIZED);
+    } else if (r->mode == 14 && !r->did_nested_paint_action && w->state && w->state->native) {
+        r->did_nested_paint_action = true;
+        ShowWindow(w->state->native, SW_HIDE);
+    }
+}
+
+static void act_tick(im_window *w) {
+    act_rec *r = (act_rec *)w->user;
+    if (r) r->tick_count++;
+}
+
+static bool act_event(im_window *w, const im_event *ev) {
+    act_rec *r = (act_rec *)w->user;
+    if (!r) return false;
+    r->event_count++;
+    if (ev->active != w->active || ev->active != im_window_is_active(w)) r->mismatch_seen = true;
+    if (ev->kind == IM_WINDOW_ACTIVE_CHANGED) {
+        r->active_changed_count++;
+        r->last_active_event = ev->active;
+        if (r->peer && !ev->active) {
+            if (r->peer_close_on_deactivate) {
+                r->peer_close_on_deactivate = false;
+                im_window_close(r->peer);
+            } else if (r->peer_reopen_on_deactivate) {
+                r->peer_reopen_on_deactivate = false;
+                im_window_close(r->peer);
+                im_window_open(r->peer, true);
+            } else if (r->peer_recursive_loop_on_deactivate) {
+                r->peer_recursive_loop_on_deactivate = false;
+                r->recursive_loop_res = im_window_run_loop();
+                im_window tmp = {.title = L"Rec", .width = 120, .height = 80, .paint = act_paint};
+                r->recursive_run_res = im_window_run(&tmp, false);
+                r->recursive_run_err = im_window_last_error(&tmp);
+            }
+        }
+        if (r->mode == 1) {
+            int cw = w->last_width > 16 ? w->last_width : 200;
+            int ch = w->last_height > 16 ? w->last_height : 120;
+            im_window_invalidate(w, 0, 0, 8, 8);
+            im_window_invalidate(w, cw - 8, ch - 8, cw, ch);
+            return true;
+        }
+        if (r->mode == 2) {
+            im_window_invalidate(w, 16, 16, 48, 48);
+            return true;
+        }
+        if (r->mode == 3) {
+            im_window_close(w);
+            return false;
+        }
+        if (r->mode == 7) {
+            im_window_set_title_bar_height(w, 32);
+            return false;
+        }
+        if (r->mode == 8) {
+            im_window_close(w);
+            drain_thread_messages(32);
+            return false;
+        }
+    } else if (ev->kind == IM_WINDOW_FOCUS_LOST) {
+        r->focus_lost_count++;
+        r->last_focus_lost_active = ev->active;
+        if (r->mode == 4) {
+            im_window_close(w);
+            return false;
+        }
+        if (r->mode == 6 && w->state && w->state->native) {
+            r->mode = 0;
+            SendMessageW(w->state->native, WM_ACTIVATE, WA_ACTIVE, 0);
+        }
+    } else if (ev->kind == IM_THEME_CHANGED) {
+        r->theme_count++;
+        r->last_theme_active = ev->active;
+        if (r->mode == 5) {
+            im_window_close(w);
+            return false;
+        }
+        if (r->mode == 11 && w->state && w->state->native) {
+            r->mode = 0;
+            SendMessageW(w->state->native, WM_ACTIVATE, WA_INACTIVE, 0);
+        }
+    } else if (ev->kind == IM_POINTER_MOVE) {
+        r->pointer_count++;
+        r->last_pointer_active = ev->active;
+    } else if (ev->kind == IM_KEY_DOWN) {
+        r->key_count++;
+        r->last_key_active = ev->active;
+    } else if (ev->kind == IM_TEXT_INPUT) {
+        r->text_count++;
+        r->last_codepoint = ev->codepoint;
+    }
+    return false;
+}
+
+typedef struct fake_app_ctx {
+    DWORD light_theme;
+    int fail_reads;
+} fake_app_ctx;
+
+static LONG fake_reg_get(void *user, HKEY key, LPCWSTR subkey, LPCWSTR value,
+                         DWORD flags, LPDWORD type, PVOID data, LPDWORD pcb) {
+    (void)key; (void)flags;
+    fake_app_ctx *ctx = (fake_app_ctx *)user;
+    if (ctx->fail_reads > 0) {
+        ctx->fail_reads--;
+        return ERROR_FILE_NOT_FOUND;
+    }
+    if (subkey && value && wcs_contains(value, L"AppsUseLightTheme")) {
+        if (type) *type = REG_DWORD;
+        if (data && pcb && *pcb >= sizeof(DWORD)) {
+            *(DWORD *)data = ctx->light_theme;
+            *pcb = sizeof(DWORD);
+        }
+        return ERROR_SUCCESS;
+    }
+    if (subkey && value && wcs_contains(value, L"EnableTransparency")) {
+        if (type) *type = REG_DWORD;
+        if (data && pcb && *pcb >= sizeof(DWORD)) {
+            *(DWORD *)data = 1u;
+            *pcb = sizeof(DWORD);
+        }
+        return ERROR_SUCCESS;
+    }
+    if (subkey && value && wcs_contains(value, L"AccentPalette")) {
+        static const uint8_t pal[32] = {
+            0x99,0xEB,0xFF,0xFF, 0x60,0xCD,0xFF,0xFF, 0x00,0x9F,0xE3,0xFF, 0x00,0x78,0xD4,0xFF,
+            0x00,0x5A,0x9E,0xFF, 0x00,0x42,0x75,0xFF, 0x00,0x2B,0x4E,0xFF, 0x00,0x19,0x2E,0xFF,
+        };
+        if (type) *type = REG_BINARY;
+        if (data && pcb && *pcb >= sizeof(pal)) {
+            for (size_t i = 0; i < sizeof(pal); i++) ((uint8_t *)data)[i] = pal[i];
+            *pcb = (DWORD)sizeof(pal);
+        }
+        return ERROR_SUCCESS;
+    }
+    if (subkey && wcs_contains(subkey, L"Colors")) {
+        static const wchar_t rgb[] = L"0 0 0";
+        if (type) *type = REG_SZ;
+        if (data && pcb && *pcb >= sizeof(rgb)) {
+            for (size_t i = 0; i < sizeof(rgb) / sizeof(rgb[0]); i++) ((wchar_t *)data)[i] = rgb[i];
+            *pcb = (DWORD)sizeof(rgb);
+        }
+        return ERROR_SUCCESS;
+    }
+    if (subkey && value && wcs_contains(value, L"Flags")) {
+        static const wchar_t fl[] = L"126";
+        if (type) *type = REG_SZ;
+        if (data && pcb && *pcb >= sizeof(fl)) {
+            for (size_t i = 0; i < sizeof(fl) / sizeof(fl[0]); i++) ((wchar_t *)data)[i] = fl[i];
+            *pcb = (DWORD)sizeof(fl);
+        }
+        return ERROR_SUCCESS;
+    }
+    if (subkey && value && wcs_contains(value, L"TextScaleFactor")) {
+        if (type) *type = REG_DWORD;
+        if (data && pcb && *pcb >= sizeof(DWORD)) {
+            *(DWORD *)data = 100u;
+            *pcb = sizeof(DWORD);
+        }
+        return ERROR_SUCCESS;
+    }
+    return ERROR_FILE_NOT_FOUND;
+}
+
+static BOOL fake_spi(void *user, UINT action, UINT param, PVOID pv, UINT win_ini) {
+    (void)user; (void)param; (void)win_ini;
+    if (action == SPI_GETHIGHCONTRAST && pv) {
+        HIGHCONTRASTW *hc = (HIGHCONTRASTW *)pv;
+        hc->dwFlags = 0;
+        return TRUE;
+    }
+    if (action == SPI_GETCLIENTAREAANIMATION && pv) {
+        *(BOOL *)pv = TRUE;
+        return TRUE;
+    }
+    if (action == SPI_GETWHEELSCROLLLINES && pv) {
+        *(UINT *)pv = 3u;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static UINT fake_blink(void *u) { (void)u; return 530u; }
+static UINT fake_dblclk(void *u) { (void)u; return 500u; }
+
+typedef struct popup_act_rec {
+    int move_count; bool move_active;
+    int down_count; bool down_active;
+    int up_count; bool up_active;
+    int cancel_count; bool cancel_active;
+    int wheel_count; bool wheel_active;
+    int paint_count;
+    int dismiss_count;
+    bool dismiss_saw_owner_active;
+    im_window *owner;
+    im_popup_handle sibling_to_close;
+    im_popup_handle spawned_replacement;
+    int dismiss_action; /* 0=none, 1=close owner, 2=invalidate/backdrop/set_state on closing owner,
+                           3=reactivate + spawn replacement + pump dismissed paint + send high surrogate,
+                           4=close sibling_to_close + spawn replacement (slot reuse),
+                           5=duplicate WA_INACTIVE, 6=inactive->active->inactive,
+                           7=duplicate SIZE_MINIMIZED, 8=restore owner on minimize,
+                           9=set_title_bar_height on teardown, 10=trigger external WA_INACTIVE on move */
+    bool api_inval_res;
+    bool api_invals_res;
+    bool api_backdrop_res;
+    bool api_state_res;
+    im_window_error api_state_err;
+    HWND self_hwnd;
+    bool enlarge_in_paint;
+    bool did_enlarge;
+    uint32_t last_pixel;
+    int last_w;
+} popup_act_rec;
+
+static void popup_act_paint(im_popup_handle h, void *user, im_canvas *c) {
+    popup_act_rec *pr = (popup_act_rec *)user;
+    if (!pr) return;
+    pr->paint_count++;
+    pr->last_w = c->width;
+    if (c->pixels && c->width > 0 && c->height > 0) {
+        uint32_t col = pr->did_enlarge ? 0x00ABCDEFu : 0x00123456u;
+        for (int i = 0; i < c->width * c->height; i++) c->pixels[i] = col;
+        pr->last_pixel = c->pixels[c->width * c->height - 1];
+    }
+    if (pr->enlarge_in_paint && !pr->did_enlarge) {
+        pr->did_enlarge = true;
+        im_popup_bounds anc = {10, 10, 30, 30};
+        im_popup_move(h, anc, 140, 90, IM_POPUP_EDGE_BELOW, true);
+        HWND ph = im_win_popup_hwnd(h);
+        if (ph) SendMessageW(ph, WM_PAINT, 0, 0);
+        /* Touch outer canvas pixels after nested enlargement to prove buffer remained live. */
+        if (c->pixels && c->width > 0 && c->height > 0) {
+            c->pixels[0] = 0x00654321u;
+        }
+    }
+}
+
+static bool popup_act_event(im_popup_handle h, void *user, const im_event *ev) {
+    popup_act_rec *pr = (popup_act_rec *)user;
+    if (!pr) return false;
+    if (ev->kind == IM_POINTER_MOVE) {
+        pr->move_count++; pr->move_active = ev->active;
+        if (pr->dismiss_action == 10 && pr->owner && pr->owner->state && pr->owner->state->native) {
+            pr->dismiss_action = 3;
+            SendMessageW(pr->owner->state->native, WM_ACTIVATE, WA_INACTIVE, 0);
+        }
+    } else if (ev->kind == IM_POINTER_DOWN) {
+        pr->down_count++; pr->down_active = ev->active;
+    } else if (ev->kind == IM_POINTER_UP) {
+        pr->up_count++; pr->up_active = ev->active;
+    } else if (ev->kind == IM_POINTER_CANCEL) {
+        pr->cancel_count++; pr->cancel_active = ev->active;
+        if (pr->sibling_to_close) {
+            im_popup_handle target = pr->sibling_to_close;
+            pr->sibling_to_close = 0;
+            im_popup_close(target);
+        }
+    } else if (ev->kind == IM_POINTER_WHEEL) {
+        pr->wheel_count++; pr->wheel_active = ev->active;
+    }
+    (void)h;
+    return false;
+}
+
+static void popup_act_dismiss(im_popup_handle h, void *user) {
+    (void)h;
+    popup_act_rec *pr = (popup_act_rec *)user;
+    if (!pr) return;
+    pr->dismiss_count++;
+    pr->dismiss_saw_owner_active = pr->owner ? (pr->owner->active || im_window_is_active(pr->owner)) : false;
+    if (pr->dismiss_action == 1 && pr->owner) {
+        im_window_close(pr->owner);
+    } else if (pr->dismiss_action == 2 && pr->owner) {
+        im_dirty_rect dr = {0, 0, 10, 10};
+        pr->api_inval_res = im_window_invalidate(pr->owner, 0, 0, 10, 10);
+        pr->api_invals_res = im_window_invalidate_rects(pr->owner, &dr, 1);
+        pr->api_backdrop_res = im_window_set_backdrop(pr->owner, IM_BACKDROP_MICA);
+        pr->api_state_res = im_window_set_state(pr->owner, IM_WINDOW_NORMAL);
+        pr->api_state_err = im_window_last_error(pr->owner);
+    } else if (pr->dismiss_action == 3 && pr->owner && pr->owner->state && pr->owner->state->native) {
+        pr->dismiss_action = 0;
+        HWND oh = pr->owner->state->native;
+        SendMessageW(oh, WM_ACTIVATE, WA_ACTIVE, 0);
+        im_popup_config rep = {
+            .anchor = {20, 20, 40, 40}, .width_dip = 60, .height_dip = 40,
+            .placement = IM_POPUP_EDGE_BELOW, .anchor_is_client_dip = true,
+        };
+        pr->spawned_replacement = im_popup_open(pr->owner, &rep);
+        if (pr->self_hwnd) {
+            InvalidateRect(pr->self_hwnd, NULL, FALSE);
+            SendMessageW(pr->self_hwnd, WM_PAINT, 0, 0);
+        }
+        /* Deliver UTF-16 high surrogate U+D83D (for U+1F600) during nested reactivation. */
+        SendMessageW(oh, WM_CHAR, (WPARAM)0xD83Du, 0);
+    } else if (pr->dismiss_action == 4 && pr->owner && pr->owner->state && pr->owner->state->native) {
+        pr->dismiss_action = 0;
+        if (pr->sibling_to_close) {
+            im_popup_close(pr->sibling_to_close);
+            pr->sibling_to_close = 0;
+        }
+        im_popup_config rep = {
+            .anchor = {25, 25, 45, 45}, .width_dip = 60, .height_dip = 40,
+            .placement = IM_POPUP_EDGE_BELOW, .anchor_is_client_dip = true,
+        };
+        pr->spawned_replacement = im_popup_open(pr->owner, &rep);
+    } else if (pr->dismiss_action == 5 && pr->owner && pr->owner->state && pr->owner->state->native) {
+        pr->dismiss_action = 0;
+        SendMessageW(pr->owner->state->native, WM_ACTIVATE, WA_INACTIVE, 0);
+    } else if (pr->dismiss_action == 6 && pr->owner && pr->owner->state && pr->owner->state->native) {
+        pr->dismiss_action = 0;
+        HWND oh = pr->owner->state->native;
+        SendMessageW(oh, WM_ACTIVATE, WA_ACTIVE, 0);
+        SendMessageW(oh, WM_ACTIVATE, WA_INACTIVE, 0);
+    } else if (pr->dismiss_action == 7 && pr->owner && pr->owner->state && pr->owner->state->native) {
+        pr->dismiss_action = 0;
+        SendMessageW(pr->owner->state->native, WM_SIZE, SIZE_MINIMIZED, 0);
+    } else if (pr->dismiss_action == 8 && pr->owner && pr->owner->state && pr->owner->state->native) {
+        pr->dismiss_action = 0;
+        SendMessageW(pr->owner->state->native, WM_ACTIVATE, WA_ACTIVE, 0);
+    } else if (pr->dismiss_action == 9 && pr->owner) {
+        im_window_set_title_bar_height(pr->owner, 24);
+    }
+}
+
+typedef struct after_show_ctx {
+    int kind; /* 0=assert WS_MINIMIZE, 1=assert !WS_VISIBLE, 2=paint+activate+deactivate reversal,
+                 3=paint+resize unchanged active, 4=fail_next_draw + paint, 5=close+reopen */
+    bool verified;
+} after_show_ctx;
+
+static void test_after_show_cb(im_window *w, HWND hwnd, void *user) {
+    after_show_ctx *ctx = (after_show_ctx *)user;
+    if (!ctx) return;
+    LONG_PTR st = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    if (ctx->kind == 0) {
+        ctx->verified = ((st & WS_MINIMIZE) != 0);
+    } else if (ctx->kind == 1) {
+        ctx->verified = ((st & WS_VISIBLE) == 0);
+    } else if (ctx->kind == 2) {
+        SendMessageW(hwnd, WM_PAINT, 0, 0);
+        SendMessageW(hwnd, WM_ACTIVATE, WA_ACTIVE, 0);
+        SendMessageW(hwnd, WM_ACTIVATE, WA_INACTIVE, 0);
+        ctx->verified = true;
+    } else if (ctx->kind == 3) {
+        SendMessageW(hwnd, WM_PAINT, 0, 0);
+        SetWindowPos(hwnd, NULL, 0, 0, 320, 220, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        ctx->verified = true;
+    } else if (ctx->kind == 4) {
+        im_win_test_fail_next_draw(1);
+        SendMessageW(hwnd, WM_PAINT, 0, 0);
+        ctx->verified = true;
+    } else if (ctx->kind == 5) {
+        im_window_close(w);
+        im_window_open(w, false);
+        ctx->verified = true;
+    } else if (ctx->kind == 6) {
+        /* Fail activation invalidation + PostMessageW -> terminal stalled retry in one_frame. */
+        im_win_test_fail_next_invalidate(1);
+        im_win_test_fail_next_post(1);
+        SendMessageW(hwnd, WM_ACTIVATE, WA_ACTIVE, 0);
+        ctx->verified = true;
+    } else if (ctx->kind == 7) {
+        /* Mid-loop minimize before settlement -> terminal failure in one_frame. */
+        ShowWindow(hwnd, SW_MINIMIZE);
+        ctx->verified = true;
+    } else if (ctx->kind == 8) {
+        /* Mid-loop hide before settlement -> terminal failure in one_frame. */
+        ShowWindow(hwnd, SW_HIDE);
+        ctx->verified = true;
+    } else if (ctx->kind == 9) {
+        /* Resize to 0x0 empty client area before settlement -> terminal failure in one_frame. */
+        SetWindowPos(hwnd, NULL, 0, 0, 1, 1, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        ctx->verified = true;
+    }
+}
+
+static int run_minimized_startup_mode(void) {
+    act_rec r = {0};
+    im_window w = {.title = L"MinStart", .width = 200, .height = 140, .user = &r, .paint = act_paint, .event = act_event};
+    CHECK(im_window_open(&w, true), "min-start open");
+    CHECK(r.event_count == 0, "min-start zero pre-return events");
+    CHECK(im_window_get_state(&w) == IM_WINDOW_MINIMIZED, "min-start is IM_WINDOW_MINIMIZED");
+    CHECK(!w.active && !im_window_is_active(&w), "min-start inactive while minimized");
+    CHECK(im_window_set_state(&w, IM_WINDOW_NORMAL), "min-start restore");
+    CHECK(w.active == native_active_oracle(&w), "min-start active matches native after restore");
+    SendMessageW(w.state->native, WM_PAINT, 0, 0);
+    CHECK(r.paint_count >= 1 && r.last_paint_active == native_active_oracle(&w), "min-start first visible paint");
+    CHECK(im_window_close(&w), "min-start close");
+    write_str("test-windows minimized-startup OK\n");
+    return 0;
+}
+
+static int run_one_frame_startup_mode(int kind, const char *marker) {
+    after_show_ctx hook = {.kind = kind};
+    act_rec r = {0};
+    im_window w = {.title = L"OneFrameStart", .width = 200, .height = 140, .user = &r, .paint = act_paint, .event = act_event};
+    im_win_test_set_after_show_hook(test_after_show_cb, &hook);
+    CHECK(im_window_run(&w, true), "one-frame startup completed without external restore");
+    CHECK(hook.verified, "one-frame startup observed pre-restore minimized/hidden style");
+    CHECK(r.paint_count >= 1 && r.last_full_redraw, "one-frame startup painted full visible frame");
+    write_str(marker);
+    return 0;
+}
+
+static int test_activation_and_redraw(void) {
+    /* 1. NULL and closed queries + close active -> reopen inactive struct reuse. */
+    CHECK(!im_window_is_active(NULL), "NULL window is inactive");
+    act_rec ra = {0}, rb = {0};
+    im_window wa = {.title = L"ActA", .width = 240, .height = 160, .user = &ra, .paint = act_paint, .event = act_event};
+    im_window wb = {.title = L"ActB", .width = 240, .height = 160, .user = &rb, .paint = act_paint, .event = act_event};
+    CHECK(!im_window_is_active(&wa) && !wa.active, "unopened window is inactive");
+
+    CHECK(im_window_open(&wa, true), "open ActA active");
+    CHECK(ra.event_count == 0, "no pre-return event() during im_window_open");
+    CHECK(wa.active == native_active_oracle(&wa) && im_window_is_active(&wa) == wa.active, "ActA initial active matches oracle");
+    SendMessageW(wa.state->native, WM_PAINT, 0, 0);
+    CHECK(ra.paint_count == 1 && ra.first_paint_active == wa.active, "ActA first paint saw true active state");
+    CHECK(im_window_close(&wa), "close ActA");
+    CHECK(!wa.active && !im_window_is_active(&wa), "closed ActA resets active=false");
+
+    /* Reopen same struct without activation. */
+    ra = (act_rec){0};
+    CHECK(im_window_open(&wa, false), "reopen ActA inactive");
+    CHECK(!wa.active && !im_window_is_active(&wa), "reopened ActA starts inactive");
+    SendMessageW(wa.state->native, WM_PAINT, 0, 0);
+    CHECK(ra.paint_count == 1 && !ra.first_paint_active, "reopened ActA first paint inactive");
+    CHECK(im_window_close(&wa), "close reopened ActA");
+
+    /* 2. Real Tier-1 activation switch between two owners + WA_ACTIVE/WA_CLICKACTIVE/WA_INACTIVE(0) + minimized suppress. */
+    ra = (act_rec){0}; rb = (act_rec){0};
+    CHECK(im_window_open(&wa, true), "open ActA");
+    CHECK(im_window_open(&wb, false), "open ActB inactive");
+    HWND ha = wa.state->native, hb = wb.state->native;
+    ShowWindow(ha, SW_SHOW);
+    SendMessageW(ha, WM_ACTIVATE, WA_ACTIVE, 0);
+    CHECK(wa.active && im_window_is_active(&wa), "ActA active");
+
+    /* Owned-popup native predicate branch check. */
+    popup_act_rec pa = {.owner = &wa};
+    im_popup_config pcfg = {
+        .anchor = {10, 10, 30, 30}, .width_dip = 80, .height_dip = 50,
+        .placement = IM_POPUP_EDGE_BELOW, .anchor_is_client_dip = true,
+        .user = &pa, .paint = popup_act_paint, .event = popup_act_event, .on_dismiss = popup_act_dismiss,
+    };
+    im_popup_handle ph = im_popup_open(&wa, &pcfg);
+    CHECK(ph != 0, "open owned popup on ActA");
+    HWND phwnd = im_win_popup_hwnd(ph);
+    CHECK(im_win_test_native_active_for_hwnd(&wa, phwnd), "owned popup HWND satisfies native active predicate");
+    CHECK(!im_win_test_native_active_for_hwnd(&wb, phwnd), "foreign popup HWND fails native active predicate");
+
+    /* Directed WM_ACTIVATE(WA_INACTIVE, popup_hwnd): owner stays active, popup stays open, zero events/invalidations, surrogate intact. */
+    wa.state->pending_high_surrogate = 0xD83Du;
+    im_win_test_reset_full_invalidates(&wa);
+    int fl_before = ra.focus_lost_count, ac_before = ra.active_changed_count;
+    SendMessageW(ha, WM_ACTIVATE, WA_INACTIVE, (LPARAM)phwnd);
+    CHECK(wa.active && im_popup_is_open(ph), "owned popup deactivate keeps owner active and popup open");
+    CHECK(ra.focus_lost_count == fl_before && ra.active_changed_count == ac_before, "owned popup deactivate emits zero events");
+    CHECK(wa.state->pending_high_surrogate == 0xD83Du, "owned popup deactivate preserves pending_high_surrogate");
+    CHECK(im_win_test_full_invalidates(&wa) == 0, "owned popup deactivate triggers zero full invalidations");
+    wa.state->pending_high_surrogate = 0u;
+
+    /* All 5 popup event callback sites in BOTH active==true and active==false states. */
+    SendMessageW(phwnd, WM_MOUSEMOVE, 0, MAKELPARAM(5, 5));
+    SendMessageW(phwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 5));
+    SendMessageW(phwnd, WM_CAPTURECHANGED, 0, 0);
+    SendMessageW(phwnd, WM_LBUTTONUP, 0, MAKELPARAM(5, 5));
+    SendMessageW(phwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), MAKELPARAM(5, 5));
+    CHECK(pa.move_count == 1 && pa.move_active && pa.down_count == 1 && pa.down_active &&
+          pa.up_count == 1 && pa.up_active && pa.cancel_count == 1 && pa.cancel_active &&
+          pa.wheel_count == 1 && pa.wheel_active, "all 5 popup event sites saw active==true");
+
+    /* Activation-driven popup enlargement during live popup paint. */
+    pa.enlarge_in_paint = true;
+    SendMessageW(phwnd, WM_PAINT, 0, 0);
+    drain_thread_messages(16);
+    CHECK(pa.did_enlarge && pa.last_pixel == 0x00ABCDEFu && pa.last_w > 80, "nested popup enlargement preserved canvas and coherent pixels");
+    pa.enlarge_in_paint = false;
+
+    /* lParam == 0 NULL-destination cross-process WA_INACTIVE: publishes active=false BEFORE on_dismiss & focus_lost, dismisses popup, full redraw. */
+    SendMessageW(ha, WM_PAINT, 0, 0);
+    im_win_test_reset_full_invalidates(&wa);
+    fl_before = ra.focus_lost_count; ac_before = ra.active_changed_count;
+    SendMessageW(ha, WM_ACTIVATE, WA_INACTIVE, 0);
+    CHECK(!wa.active && !im_window_is_active(&wa) && !im_popup_is_open(ph), "NULL-dest WA_INACTIVE deactivated and dismissed popup");
+    CHECK(!pa.dismiss_saw_owner_active, "on_dismiss saw active==false already published");
+    CHECK(ra.focus_lost_count == fl_before + 1 && !ra.last_focus_lost_active, "focus_lost delivered with active==false");
+    CHECK(ra.active_changed_count == ac_before + 1 && !ra.last_active_event, "active_changed delivered once with active==false");
+    CHECK(im_win_test_full_invalidates(&wa) >= 1, "NULL-dest WA_INACTIVE scheduled full native invalidation");
+
+    /* Popup events in inactive owner state (open popup on inactive owner wb). */
+    popup_act_rec pb = {.owner = &wb};
+    im_popup_config pcfg_b = pcfg;
+    pcfg_b.user = &pb;
+    im_popup_handle phb = im_popup_open(&wb, &pcfg_b);
+    CHECK(phb != 0, "open popup on inactive ActB");
+    HWND phb_hwnd = im_win_popup_hwnd(phb);
+    SendMessageW(phb_hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(5, 5));
+    SendMessageW(phb_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 5));
+    SendMessageW(phb_hwnd, WM_CAPTURECHANGED, 0, 0);
+    SendMessageW(phb_hwnd, WM_LBUTTONUP, 0, MAKELPARAM(5, 5));
+    SendMessageW(phb_hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), MAKELPARAM(5, 5));
+    CHECK(pb.move_count == 1 && !pb.move_active && pb.down_count == 1 && !pb.down_active &&
+          pb.up_count == 1 && !pb.up_active && pb.cancel_count == 1 && !pb.cancel_active &&
+          pb.wheel_count == 1 && !pb.wheel_active, "all 5 popup event sites saw active==false");
+
+    /* Capture-transfer dismissal in popup WM_LBUTTONDOWN: previous capture owner's IM_POINTER_CANCEL dismisses receiving popup. */
+    popup_act_rec pc = {.owner = &wb};
+    im_popup_config pcfg_c = pcfg_b;
+    pcfg_c.user = &pc;
+    im_popup_handle phc = im_popup_open(&wb, &pcfg_c);
+    CHECK(phc != 0, "open second popup for capture-transfer dismissal");
+    pb.sibling_to_close = phc;
+    SendMessageW(phb_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 5)); /* pb captures */
+    SendMessageW(im_win_popup_hwnd(phc), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 5)); /* transfers capture -> pb cancel closes phc */
+    CHECK(!im_popup_is_open(phc) && pc.down_count == 0, "capture-transfer dismissal suppressed IM_POINTER_DOWN on dismissed popup");
+    im_popup_close(phb);
+
+    /* Minimized WA_ACTIVE and WA_CLICKACTIVE (HIWORD != 0) suppressed; WA_CLICKACTIVE (HIWORD == 0) activates. */
+    im_win_test_reset_full_invalidates(&wa);
+    ac_before = ra.active_changed_count;
+    SendMessageW(ha, WM_ACTIVATE, MAKEWPARAM(WA_ACTIVE, 1), 0);
+    SendMessageW(ha, WM_ACTIVATE, MAKEWPARAM(WA_CLICKACTIVE, 1), 0);
+    CHECK(!wa.active && ra.active_changed_count == ac_before && im_win_test_full_invalidates(&wa) == 0,
+          "minimized WA_ACTIVE and WA_CLICKACTIVE suppressed");
+    SendMessageW(ha, WM_ACTIVATE, MAKEWPARAM(WA_CLICKACTIVE, 0), 0);
+    CHECK(wa.active && ra.active_changed_count == ac_before + 1 && ra.last_active_event &&
+          im_win_test_full_invalidates(&wa) >= 1, "WA_CLICKACTIVE activated and scheduled full redraw");
+    /* Duplicate WA_ACTIVE suppressed. */
+    SendMessageW(ha, WM_ACTIVATE, WA_ACTIVE, 0);
+    CHECK(ra.active_changed_count == ac_before + 1, "duplicate WA_ACTIVE deduplicated");
+
+    /* Independent WM_KILLFOCUS retains window->active. */
+    fl_before = ra.focus_lost_count; ac_before = ra.active_changed_count;
+    SendMessageW(ha, WM_KILLFOCUS, 0, 0);
+    CHECK(wa.active && ra.focus_lost_count == fl_before + 1 && ra.last_focus_lost_active &&
+          ra.active_changed_count == ac_before, "independent WM_KILLFOCUS kept active==true");
+
+    /* Ordinary pointer, key, and IM_THEME_CHANGED events agree in BOTH active==true and active==false. */
+    fake_app_ctx fctx = {.light_theme = 1u, .fail_reads = 0};
+    im_win_appearance_ops fops = {
+        .reg_get_value = fake_reg_get, .system_parameters_info = fake_spi,
+        .get_caret_blink_time = fake_blink, .get_double_click_time = fake_dblclk, .user = &fctx,
+    };
+    im_win_set_appearance_ops(&fops);
+    SendMessageW(ha, WM_MOUSEMOVE, 0, MAKELPARAM(4, 4));
+    SendMessageW(ha, WM_KEYDOWN, 'A', 0);
+    fctx.light_theme = 1u;
+    SendMessageW(ha, WM_SETTINGCHANGE, 0, 0);
+    fctx.light_theme = 0u;
+    SendMessageW(ha, WM_SETTINGCHANGE, 0, 0);
+    CHECK(ra.pointer_count >= 1 && ra.last_pointer_active, "pointer event reported active==true");
+    CHECK(ra.key_count >= 1 && ra.last_key_active, "key event reported active==true");
+    CHECK(ra.theme_count >= 1, "theme event delivered on WM_SETTINGCHANGE");
+    CHECK(ra.last_theme_active, "theme event reported active==true");
+    SendMessageW(ha, WM_ACTIVATE, WA_INACTIVE, (LPARAM)hb);
+    SendMessageW(ha, WM_MOUSEMOVE, 0, MAKELPARAM(4, 4));
+    SendMessageW(ha, WM_KEYDOWN, 'B', 0);
+    fctx.light_theme = 1u;
+    SendMessageW(ha, WM_SETTINGCHANGE, 0, 0);
+    CHECK(!ra.last_pointer_active && !ra.last_key_active && !ra.last_theme_active && !ra.mismatch_seen,
+          "pointer/key/theme events reported active==false with zero mismatches");
+    im_win_set_appearance_ops(NULL);
+
+    /* Full-client redraw on BOTH edges for NULL, false-returning (with pre-queued opposite corners),
+       opposite-corner partial true, and interior-only partial true handlers. */
+    for (int hmode = 0; hmode < 4; hmode++) {
+        act_rec rm = {.mode = (hmode == 2 ? 1 : (hmode == 3 ? 2 : 0))};
+        im_window wm = {.title = L"RedrawM", .width = 200, .height = 120, .user = &rm,
+                        .paint = act_paint, .event = (hmode == 0 ? NULL : act_event)};
+        CHECK(im_window_open(&wm, true), "open RedrawM");
+        HWND hm = wm.state->native;
+        SendMessageW(hm, WM_ACTIVATE, WA_ACTIVE, 0);
+        SendMessageW(hm, WM_PAINT, 0, 0); /* drain prior paint */
+        int cw = wm.last_width, ch = wm.last_height;
+        if (hmode <= 1) {
+            /* Pre-queue opposite-corner damage for NULL and false-returning handlers. */
+            im_window_invalidate(&wm, 0, 0, 8, 8);
+            im_window_invalidate(&wm, cw - 8, ch - 8, cw, ch);
+        }
+        im_win_test_reset_full_invalidates(&wm);
+        SendMessageW(hm, WM_ACTIVATE, WA_INACTIVE, 0);
+        CHECK(im_win_test_full_invalidates(&wm) >= 1, "deactivate called full InvalidateRect");
+        SendMessageW(hm, WM_PAINT, 0, 0);
+        CHECK(rm.last_full_redraw && rm.last_dirty_count == 1 &&
+              rm.last_dirty0.left == 0 && rm.last_dirty0.top == 0 &&
+              rm.last_dirty0.right == cw && rm.last_dirty0.bottom == ch,
+              "deactivate produced single full-client dirty rect");
+        if (hmode <= 1) {
+            im_window_invalidate(&wm, 0, 0, 8, 8);
+            im_window_invalidate(&wm, cw - 8, ch - 8, cw, ch);
+        }
+        im_win_test_reset_full_invalidates(&wm);
+        SendMessageW(hm, WM_ACTIVATE, WA_ACTIVE, 0);
+        CHECK(im_win_test_full_invalidates(&wm) >= 1, "reactivate called full InvalidateRect");
+        SendMessageW(hm, WM_PAINT, 0, 0);
+        CHECK(rm.last_full_redraw && rm.last_dirty_count == 1 &&
+              rm.last_dirty0.left == 0 && rm.last_dirty0.top == 0 &&
+              rm.last_dirty0.right == cw && rm.last_dirty0.bottom == ch,
+              "reactivate produced single full-client dirty rect");
+        CHECK(im_window_close(&wm), "close RedrawM");
+    }
+
+    /* Minimize via WM_SIZE(SIZE_MINIMIZED) without WA_INACTIVE + nested duplicate minimize + nested restore + SIZE_RESTORED/SIZE_MAXIMIZED. */
+    SendMessageW(ha, WM_ACTIVATE, WA_ACTIVE, 0);
+    {
+        popup_act_rec pm = {.owner = &wa, .dismiss_action = 7}; /* nested duplicate SIZE_MINIMIZED */
+        im_popup_config mcfg = pcfg; mcfg.user = &pm;
+        im_popup_handle mph = im_popup_open(&wa, &mcfg);
+        CHECK(mph != 0, "open popup for SIZE_MINIMIZED test");
+        ac_before = ra.active_changed_count;
+        SendMessageW(ha, WM_SIZE, SIZE_MINIMIZED, 0);
+        CHECK(!wa.active && !pm.dismiss_saw_owner_active && ra.active_changed_count == ac_before + 1,
+              "SIZE_MINIMIZED published active=false before on_dismiss and deduplicated nested duplicate minimize");
+    }
+    SendMessageW(ha, WM_ACTIVATE, WA_ACTIVE, 0);
+    {
+        popup_act_rec pm2 = {.owner = &wa, .dismiss_action = 8}; /* nested restore on minimize */
+        im_popup_config mcfg = pcfg; mcfg.user = &pm2;
+        im_popup_handle mph2 = im_popup_open(&wa, &mcfg);
+        CHECK(mph2 != 0, "open popup for nested restore on minimize");
+        SendMessageW(ha, WM_SIZE, SIZE_MINIMIZED, 0);
+        CHECK(wa.active && ra.last_active_event, "nested restore superseded outer SIZE_MINIMIZED");
+    }
+    /* Real minimize and restore to NORMAL (SIZE_RESTORED) and MAXIMIZED (SIZE_MAXIMIZED). */
+    CHECK(im_window_set_state(&wa, IM_WINDOW_MINIMIZED), "minimize ActA");
+    CHECK(!wa.active, "minimized ActA is inactive");
+    CHECK(im_window_set_state(&wa, IM_WINDOW_NORMAL), "restore ActA to NORMAL");
+    CHECK(wa.active == native_active_oracle(&wa), "NORMAL restore matches native oracle");
+    CHECK(im_window_set_state(&wa, IM_WINDOW_MINIMIZED), "minimize ActA again");
+    CHECK(im_window_set_state(&wa, IM_WINDOW_MAXIMIZED), "restore ActA to MAXIMIZED");
+    CHECK(wa.active == native_active_oracle(&wa), "MAXIMIZED restore matches native oracle");
+    CHECK(im_window_set_state(&wa, IM_WINDOW_NORMAL), "back to NORMAL");
+
+    /* Nested reactivation inside on_dismiss (triggered from popup 1 event callback so slot 0 stays occupied):
+       popup 2 dismissed once, replacement survives, dismissed popup 1 paint suppressed, UTF-16 surrogate survives,
+       focus_lost once with active==true, zero stale inactive event. */
+    SendMessageW(ha, WM_ACTIVATE, WA_ACTIVE, 0);
+    {
+        popup_act_rec p1 = {.owner = &wa, .dismiss_action = 10};
+        popup_act_rec p2 = {.owner = &wa};
+        im_popup_config c1 = pcfg, c2 = pcfg;
+        c1.user = &p1; c2.user = &p2;
+        im_popup_handle h1 = im_popup_open(&wa, &c1);
+        im_popup_handle h2 = im_popup_open(&wa, &c2);
+        CHECK(h1 && h2, "open two popups for nested reactivation");
+        p1.self_hwnd = im_win_popup_hwnd(h1);
+        fl_before = ra.focus_lost_count;
+        int p1_paints_before = p1.paint_count;
+        SendMessageW(p1.self_hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(5, 5));
+        CHECK(p1.dismiss_count == 1 && p2.dismiss_count == 1, "both original popups dismissed once");
+        CHECK(p1.paint_count == p1_paints_before, "dismissed popup 1 suppressed WM_PAINT during deferred teardown");
+        CHECK(p1.spawned_replacement && im_popup_is_open(p1.spawned_replacement), "replacement popup survived higher-slot allocation");
+        CHECK(wa.active && ra.last_active_event, "nested reactivation kept active==true with no stale inactive event");
+        CHECK(ra.focus_lost_count == fl_before + 1 && ra.last_focus_lost_active, "focus_lost delivered once with active==true");
+        /* Send matching low surrogate U+DE00 -> must decode U+1F600 (proves outer unwind did not clear surrogate). */
+        int tc_before = ra.text_count;
+        SendMessageW(ha, WM_CHAR, (WPARAM)0xDE00u, 0);
+        CHECK(ra.text_count == tc_before + 1 && ra.last_codepoint == 0x1F600u, "UTF-16 surrogate pair survived nested reactivation");
+        im_popup_close(p1.spawned_replacement);
+    }
+
+    /* Slot-reuse generation variant: popup 1 on_dismiss closes popup 2 and reuses popup 2's slot with new generation. */
+    SendMessageW(ha, WM_ACTIVATE, WA_ACTIVE, 0);
+    {
+        popup_act_rec p1 = {.owner = &wa, .dismiss_action = 4};
+        popup_act_rec p2 = {.owner = &wa};
+        im_popup_config c1 = pcfg, c2 = pcfg;
+        c1.user = &p1; c2.user = &p2;
+        im_popup_handle h1 = im_popup_open(&wa, &c1);
+        im_popup_handle h2 = im_popup_open(&wa, &c2);
+        CHECK(h1 && h2, "open two popups for slot-reuse generation variant");
+        p1.sibling_to_close = h2;
+        SendMessageW(ha, WM_ACTIVATE, WA_INACTIVE, 0);
+        CHECK(p1.dismiss_count == 1 && p2.dismiss_count == 1, "slot-reuse variant dismissed both originals once");
+        CHECK(p1.spawned_replacement && im_popup_is_open(p1.spawned_replacement), "slot-reuse replacement survived generation check");
+        im_popup_close(p1.spawned_replacement);
+    }
+
+    /* Nested reactivation inside IM_WINDOW_FOCUS_LOST (focus_lost sees active==false, final active==true). */
+    SendMessageW(ha, WM_ACTIVATE, WA_ACTIVE, 0);
+    ra.mode = 6;
+    fl_before = ra.focus_lost_count;
+    SendMessageW(ha, WM_ACTIVATE, WA_INACTIVE, 0);
+    CHECK(ra.focus_lost_count == fl_before + 1 && !ra.last_focus_lost_active && wa.active && ra.last_active_event,
+          "nested reactivation inside focus_lost finished active with zero stale inactive event");
+
+    /* Nested duplicate WA_INACTIVE inside on_dismiss (1 focus_lost, 1 inactive change) + nested inactive->active->inactive (2 focus_lost). */
+    SendMessageW(ha, WM_ACTIVATE, WA_ACTIVE, 0);
+    {
+        popup_act_rec pd = {.owner = &wa, .dismiss_action = 5};
+        im_popup_config cd = pcfg; cd.user = &pd;
+        im_popup_open(&wa, &cd);
+        fl_before = ra.focus_lost_count; ac_before = ra.active_changed_count;
+        SendMessageW(ha, WM_ACTIVATE, WA_INACTIVE, 0);
+        CHECK(ra.focus_lost_count == fl_before + 1 && ra.active_changed_count == ac_before + 1 && !wa.active,
+              "nested duplicate WA_INACTIVE coalesced focus_lost and kept 1 inactive change");
+    }
+    SendMessageW(ha, WM_ACTIVATE, WA_ACTIVE, 0);
+    {
+        popup_act_rec pi = {.owner = &wa, .dismiss_action = 6};
+        im_popup_config ci = pcfg; ci.user = &pi;
+        im_popup_open(&wa, &ci);
+        fl_before = ra.focus_lost_count;
+        SendMessageW(ha, WM_ACTIVATE, WA_INACTIVE, 0);
+        CHECK(ra.focus_lost_count == fl_before + 2 && !wa.active && !ra.last_active_event,
+              "nested inactive->active->inactive delivered both genuine focus_lost events");
+    }
+
+    /* Nested activation inside IM_THEME_CHANGED palette retry supersedes outer activation. */
+    {
+        fake_app_ctx pctx = {.light_theme = 1u, .fail_reads = 10};
+        im_win_appearance_ops pops = {
+            .reg_get_value = fake_reg_get, .system_parameters_info = fake_spi,
+            .get_caret_blink_time = fake_blink, .get_double_click_time = fake_dblclk, .user = &pctx,
+        };
+        im_win_set_appearance_ops(&pops);
+        SendMessageW(ha, WM_SETTINGCHANGE, 0, 0); /* arms palette_retry_pending */
+        CHECK(wa.state->palette_retry_pending, "palette_retry_pending armed after failed read");
+        pctx.fail_reads = 0;
+        pctx.light_theme = 0u;
+        ra.mode = 11; /* IM_THEME_CHANGED sends WA_INACTIVE */
+        SendMessageW(ha, WM_ACTIVATE, WA_ACTIVE, 0);
+        CHECK(!wa.active && !ra.last_active_event, "palette-retry nested deactivation superseded outer WA_ACTIVE");
+        im_win_set_appearance_ops(NULL);
+    }
+
+    /* Two-popup re-entrant close during external deactivate: popup 2 gets on_dismiss, public invalidation/backdrop/set_state all fail,
+       closing_invalidates == 0, surviving sibling wb unaffected. */
+    {
+        act_rec rc = {0};
+        im_window wc = {.title = L"TwoPopClose", .width = 200, .height = 120, .user = &rc, .paint = act_paint, .event = act_event};
+        CHECK(im_window_open(&wc, true), "open TwoPopClose");
+        SendMessageW(wc.state->native, WM_ACTIVATE, WA_ACTIVE, 0);
+        popup_act_rec q1 = {.owner = &wc, .dismiss_action = 1};
+        popup_act_rec q2 = {.owner = &wc, .dismiss_action = 2};
+        im_popup_config qc1 = pcfg, qc2 = pcfg;
+        qc1.user = &q1; qc2.user = &q2;
+        CHECK(im_popup_open(&wc, &qc1) && im_popup_open(&wc, &qc2), "open two popups for close test");
+        im_win_test_reset_closing_invalidates();
+        int ev_before = rc.event_count, pt_before = rc.paint_count;
+        bool wb_act_before = wb.active;
+        SendMessageW(wc.state->native, WM_ACTIVATE, WA_INACTIVE, 0);
+        CHECK(q1.dismiss_count == 1 && q2.dismiss_count == 1, "popup 2 still got mandatory on_dismiss");
+        CHECK(!q2.api_inval_res && !q2.api_invals_res && !q2.api_backdrop_res &&
+              !q2.api_state_res && q2.api_state_err == IM_WINDOW_ERR_NOT_OPEN,
+              "closing owner rejected invalidate/invalidate_rects/set_backdrop/set_state");
+        CHECK(rc.event_count == ev_before && rc.paint_count == pt_before, "closing owner got zero follow-up events/paints");
+        CHECK(im_win_test_closing_invalidates() == 0 && wb.active == wb_act_before, "zero closing invalidates and sibling untouched");
+    }
+
+    /* Two independent closing-frame nested-drain runs (0ms IM_MSG_FRAME_WAKE and 10ms WM_TIMER). */
+    for (int fcase = 0; fcase < 2; fcase++) {
+        act_rec rf = {.mode = 8};
+        im_window wf = {.title = L"CloseFrame", .width = 180, .height = 110, .user = &rf,
+                        .paint = act_paint, .event = act_event, .tick = act_tick};
+        CHECK(im_window_open(&wf, true), "open CloseFrame");
+        SendMessageW(wf.state->native, WM_ACTIVATE, WA_ACTIVE, 0);
+        im_window_invalidate(&wf, 0, 0, 20, 20); /* outstanding update region */
+        CHECK(im_window_request_frame(&wf, fcase == 0 ? 0u : 10u), "arm closing frame");
+        if (fcase == 1) {
+            /* Deliver WM_TIMER directly with matching token while closing inside drain. */
+            PostMessageW(wf.state->native, WM_TIMER, (WPARAM)wf.frame_token, 0);
+        }
+        int pt_before = rf.paint_count;
+        SendMessageW(wf.state->native, WM_ACTIVATE, WA_INACTIVE, 0);
+        CHECK(wf.state == NULL && rf.paint_count == pt_before && rf.tick_count == 0,
+              "closing frame drain validated WM_PAINT with zero paint and zero tick callbacks");
+    }
+
+    /* Re-entrant close from im_window_set_state + sibling deactivate closing/reopening/recursive-loop during ShowWindow
+       + im_win_test_fail_next_draw during ShowWindow preserving IM_WINDOW_ERR_DRAW_FAILED across popup teardown. */
+    {
+        act_rec rs = {.mode = 3};
+        im_window ws = {.title = L"SetStateClose", .width = 180, .height = 110, .user = &rs, .paint = act_paint, .event = act_event};
+        CHECK(im_window_open(&ws, false), "open SetStateClose");
+        CHECK(im_window_set_state(&ws, IM_WINDOW_MINIMIZED), "minimize SetStateClose");
+        CHECK(!im_window_set_state(&ws, IM_WINDOW_NORMAL) && im_window_last_error(&ws) == IM_WINDOW_ERR_NOT_OPEN && !ws.active,
+              "re-entrant close during im_window_set_state returned false with IM_WINDOW_ERR_NOT_OPEN");
+
+        /* Sibling deactivate closes newly opening window during ShowWindow. */
+        act_rec rnew = {0};
+        im_window wnew = {.title = L"SibClose", .width = 180, .height = 110, .user = &rnew, .paint = act_paint, .event = act_event};
+        SendMessageW(ha, WM_ACTIVATE, WA_ACTIVE, 0);
+        ra.peer = &wnew; ra.peer_close_on_deactivate = true;
+        bool opened = im_window_open(&wnew, true);
+        if (ra.peer_close_on_deactivate) {
+            /* If headless desktop did not send WA_INACTIVE on ShowWindow, clean up and exercise via after_show_hook. */
+            ra.peer_close_on_deactivate = false;
+            im_window_close(&wnew);
+            after_show_ctx h5 = {.kind = 5};
+            im_win_test_set_after_show_hook(test_after_show_cb, &h5);
+            CHECK(!im_window_open(&wnew, false), "close-and-reopen during ShowWindow returned false");
+            CHECK(wnew.state != NULL && im_window_close(&wnew), "replacement window survived close-and-reopen");
+        } else {
+            CHECK(!opened && !wnew.active && im_window_last_error(&wnew) == IM_WINDOW_ERR_NOT_OPEN,
+                  "sibling close during ShowWindow returned false with IM_WINDOW_ERR_NOT_OPEN");
+        }
+        ra.peer = NULL;
+
+        /* Draw failure during ShowWindow with popup on_dismiss calling im_window_set_title_bar_height preserves IM_WINDOW_ERR_DRAW_FAILED. */
+        act_rec rdraw = {0};
+        im_window wdraw = {.title = L"DrawFail", .width = 180, .height = 110, .user = &rdraw, .paint = act_paint, .event = act_event};
+        after_show_ctx h4 = {.kind = 4};
+        im_win_test_set_after_show_hook(test_after_show_cb, &h4);
+        CHECK(!im_window_open(&wdraw, false) && im_window_last_error(&wdraw) == IM_WINDOW_ERR_DRAW_FAILED,
+              "re-entrant draw failure during ShowWindow preserved IM_WINDOW_ERR_DRAW_FAILED");
+    }
+
+    /* Failed InvalidateRect retry tests: direct self-scheduled PostMessageW retry, exhaustion + recovery,
+       PostMessageW failure fallback + opposite-corner/interior survival, and set_state invalidate_fail_seq. */
+    {
+        act_rec rr = {0};
+        im_window wr = {.title = L"RetryW", .width = 200, .height = 120, .user = &rr, .paint = act_paint, .event = act_event};
+        CHECK(im_window_open(&wr, true), "open RetryW");
+        HWND hr = wr.state->native;
+        SendMessageW(hr, WM_ACTIVATE, WA_ACTIVE, 0);
+        SendMessageW(hr, WM_PAINT, 0, 0);
+        /* (a) Direct activation with fail_next_invalidate(1) recovers via self-scheduled IM_MSG_REDRAW_RETRY. */
+        im_win_test_reset_full_invalidates(&wr);
+        im_win_test_fail_next_invalidate(1);
+        SendMessageW(hr, WM_ACTIVATE, WA_INACTIVE, 0);
+        CHECK(im_window_last_error(&wr) == IM_WINDOW_ERR_DRAW_FAILED && wr.state->redraw_retry_pending,
+              "failed activation invalidate armed redraw_retry_pending");
+        drain_thread_messages(16);
+        CHECK(!wr.state->redraw_retry_pending && im_win_test_full_invalidates(&wr) >= 1,
+              "self-scheduled PostMessageW retry completed full invalidation");
+
+        /* (b) Exhaustion (5 failures -> 4 bounded attempts, pending retained) + subsequent message recovers. */
+        im_win_test_fail_next_invalidate(5);
+        SendMessageW(hr, WM_ACTIVATE, WA_ACTIVE, 0);
+        drain_thread_messages(32);
+        CHECK(wr.state->redraw_retry_pending && im_window_last_error(&wr) == IM_WINDOW_ERR_DRAW_FAILED,
+              "retry exhaustion stopped after bounded attempts and kept redraw_retry_pending");
+        SendMessageW(hr, WM_MOUSEMOVE, 0, MAKELPARAM(1, 1));
+        CHECK(!wr.state->redraw_retry_pending, "subsequent message recovered after exhaustion");
+
+        /* (c) PostMessageW failure fallback + partial paint + post-partial-paint opposite-corner damage survival. */
+        SendMessageW(hr, WM_PAINT, 0, 0);
+        int cw = wr.last_width, ch = wr.last_height;
+        im_win_test_fail_next_invalidate(1);
+        im_win_test_fail_next_post(1);
+        SendMessageW(hr, WM_ACTIVATE, WA_INACTIVE, 0);
+        CHECK(wr.state->redraw_retry_pending && !wr.state->redraw_retry_posted, "PostMessageW failure left fallback armed");
+        im_window_invalidate(&wr, 16, 16, 48, 48);
+        /* Fail the trailing retry inside paint() too so we verify partial paint does not discharge redraw_retry_pending. */
+        im_win_test_fail_next_invalidate(1);
+        im_win_test_fail_next_post(1);
+        SendMessageW(hr, WM_PAINT, 0, 0);
+        CHECK(wr.state->redraw_retry_pending, "intervening partial paint did not discharge redraw_retry_pending");
+        /* Queue opposite corners AFTER intervening partial paint; recovery must still clear pending_count and produce full_redraw. */
+        im_window_invalidate(&wr, 0, 0, 8, 8);
+        im_window_invalidate(&wr, cw - 8, ch - 8, cw, ch);
+        im_win_test_reset_full_invalidates(&wr);
+        SendMessageW(hr, WM_MOUSEMOVE, 0, MAKELPARAM(2, 2));
+        CHECK(!wr.state->redraw_retry_pending && im_win_test_full_invalidates(&wr) >= 1, "fallback recovered with full invalidation");
+        SendMessageW(hr, WM_PAINT, 0, 0);
+        CHECK(rr.last_full_redraw && rr.last_dirty_count == 1 &&
+              rr.last_dirty0.right == cw && rr.last_dirty0.bottom == ch,
+              "post-partial-paint opposite-corner retry produced full-client repaint");
+
+        /* (d) im_window_set_state with fail_next_invalidate(1) + nested im_window_set_title_bar_height preserves error via invalidate_fail_seq. */
+        rr.mode = 7;
+        im_win_test_fail_next_invalidate(1);
+        CHECK(!im_window_set_state(&wr, IM_WINDOW_MAXIMIZED) && im_window_last_error(&wr) == IM_WINDOW_ERR_DRAW_FAILED,
+              "im_window_set_state preserved nested invalidate failure despite setter overwriting last_error");
+        drain_thread_messages(16);
+        CHECK(im_window_close(&wr), "close RetryW");
+    }
+
+    /* Nested paint regressions (activation + resize in paint, and unchanged-activation partial paint coherence). */
+    {
+        act_rec rn = {.mode = 9};
+        im_window wn = {.title = L"NestedPaint", .width = 200, .height = 120, .user = &rn, .paint = act_paint, .event = act_event};
+        CHECK(im_window_open(&wn, true), "open NestedPaint");
+        SendMessageW(wn.state->native, WM_ACTIVATE, WA_ACTIVE, 0);
+        SendMessageW(wn.state->native, WM_PAINT, 0, 0);
+        CHECK(!wn.painted, "superseded outer paint left painted=false");
+        SendMessageW(wn.state->native, WM_PAINT, 0, 0);
+        CHECK(wn.painted && rn.last_full_redraw && rn.last_paint_active == wn.active,
+              "settled repaint completed after nested activation+resize");
+
+        rn.mode = 10; rn.did_nested_paint_action = false; rn.paint_fill_color = 0x00224466u;
+        im_window_invalidate(&wn, 0, 0, 40, 40);
+        SendMessageW(wn.state->native, WM_PAINT, 0, 0);
+        SendMessageW(wn.state->native, WM_PAINT, 0, 0);
+        CHECK(rn.did_nested_paint_action && wn.buffer && wn.buffer[0] == 0x00224466u && rn.last_full_redraw,
+              "nested partial paint kept persistent buffer coherent");
+        CHECK(im_window_close(&wn), "close NestedPaint");
+    }
+
+    /* Close ActA and ActB before im_window_run one-frame & external WM_QUIT regressions. */
+    CHECK(im_window_close(&wa) && im_window_close(&wb), "close ActA and ActB");
+
+    /* One-frame runner: inactive->active->inactive opening reversal + resize after opening paint + terminal exhaustion/post-fail. */
+    {
+        after_show_ctx h2 = {.kind = 2};
+        act_rec r1 = {0};
+        im_window w1 = {.title = L"OneFRev", .width = 200, .height = 120, .user = &r1, .paint = act_paint, .event = act_event};
+        im_win_test_set_after_show_hook(test_after_show_cb, &h2);
+        CHECK(im_window_run(&w1, true) && h2.verified && r1.paint_count >= 2,
+              "one-frame runner waited for corrective repaint after inactive->active->inactive opening reversal");
+
+        after_show_ctx h3 = {.kind = 3};
+        act_rec r2 = {0};
+        im_window w2 = {.title = L"OneFRes", .width = 200, .height = 120, .user = &r2, .paint = act_paint, .event = act_event};
+        im_win_test_set_after_show_hook(test_after_show_cb, &h3);
+        CHECK(im_window_run(&w2, true) && h3.verified && r2.paint_count >= 2,
+              "one-frame runner waited for repaint at resized geometry");
+
+        /* Terminal failures in one-frame mode (triggered mid-loop during first paint, no external wake needed):
+           stalled PostMessageW failure, mid-loop minimize, mid-loop hide. */
+        for (int tmode = 12; tmode <= 14; tmode++) {
+            act_rec r3 = {.mode = tmode};
+            im_window w3 = {.title = L"OneFFail", .width = 200, .height = 120, .user = &r3, .paint = act_paint, .event = act_event};
+            bool res = im_window_run(&w3, true);
+            im_win_test_fail_next_invalidate(0);
+            im_win_test_fail_next_post(0);
+            if (!(!res && r3.did_nested_paint_action && im_window_last_error(&w3) == IM_WINDOW_ERR_DRAW_FAILED)) {
+                write_str("FAIL: one-frame terminal tmode=");
+                char d[2] = {(char)('0' + (tmode - 10)), 0};
+                write_str(d);
+                write_str(res ? " res=true" : " res=false");
+                write_str(r3.did_nested_paint_action ? " ran=1" : " ran=0");
+                write_str(" err=");
+                write_str(im_window_error_name(im_window_last_error(&w3)));
+                write_str("\n");
+                return 1;
+            }
+        }
+    }
+
+    /* External WM_QUIT preservation (zero and nonzero exit codes not consumed by SDK teardown). */
+    {
+        act_rec rq = {0};
+        im_window wq = {.title = L"QuitTest", .width = 160, .height = 100, .user = &rq, .paint = act_paint};
+        CHECK(im_window_open(&wq, false), "open QuitTest");
+        PostQuitMessage(7);
+        CHECK(!im_window_run_loop(), "im_window_run_loop returned false on nonzero external WM_QUIT");
+        CHECK(im_window_close(&wq), "close QuitTest");
+    }
+
+    CHECK(im_window_open_count() == 0, "0 windows open after activation suite");
+    return 0;
+}
+
 int im_main(void) {
+    const wchar_t *cmdline = GetCommandLineW();
+    if (wcs_contains(cmdline, L"--minimized-startup")) return run_minimized_startup_mode();
+    if (wcs_contains(cmdline, L"--minimized-one-frame")) return run_one_frame_startup_mode(0, "test-windows minimized-one-frame OK\n");
+    if (wcs_contains(cmdline, L"--hidden-one-frame")) return run_one_frame_startup_mode(1, "test-windows hidden-one-frame OK\n");
+
     if (test_popup_placement_oracle() != 0) return 1;
     if (test_native_monitor_collection() != 0) return 5;
     if (test_native_cross_monitor_dpi_move() != 0) return 6;
     if (test_multi_window_and_errors() != 0) return 2;
     if (test_native_popups() != 0) return 3;
     if (test_frame_and_icons() != 0) return 4;
+    if (test_activation_and_redraw() != 0) return 7;
     write_str("test-windows OK\n");
     return 0;
 }

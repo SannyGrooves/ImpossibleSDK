@@ -15,6 +15,8 @@ typedef struct im_popup_slot {
     bool releasing_capture;
     uint32_t generation;
     int dispatch_depth;
+    int paint_depth;
+    bool nested_paint_occurred;
     im_window *owner;
     HWND native;
     im_popup_bounds bounds;
@@ -74,6 +76,8 @@ static void finish_popup_teardown(im_popup_slot *slot) {
     slot->event = NULL;
     slot->on_dismiss = NULL;
     slot->close_pending = false;
+    slot->paint_depth = 0;
+    slot->nested_paint_occurred = false;
     slot->in_use = false;
 }
 
@@ -106,23 +110,38 @@ static void popup_paint(im_popup_slot *slot, int idx, HWND handle) {
     RECT area;
     HDC screen = BeginPaint(handle, &ps);
     if (!screen) return;
+    if (!slot->in_use || slot->close_pending) {
+        EndPaint(handle, &ps);
+        return;
+    }
     GetClientRect(handle, &area);
     int w = area.right - area.left;
     int h = area.bottom - area.top;
     int dpi = (int)GetDpiForWindow(handle);
     if (dpi <= 0) dpi = 96;
     float scale = (float)dpi / 96.0f;
+    bool is_nested = slot->paint_depth > 0;
+    if (is_nested) slot->nested_paint_occurred = true;
+    uint32_t *temp_buf = NULL;
+    uint32_t *target_buf = NULL;
+    bool need_post_inval = false;
     if (w > 0 && h > 0 && slot->paint) {
         size_t need = (size_t)w * (size_t)h * sizeof(uint32_t);
-        if (need > slot->capacity) {
-            if (slot->buffer) VirtualFree(slot->buffer, 0, MEM_RELEASE);
-            slot->buffer = (uint32_t *)VirtualAlloc(NULL, need, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-            slot->capacity = slot->buffer ? need : 0;
+        if (is_nested) {
+            temp_buf = (uint32_t *)VirtualAlloc(NULL, need, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+            target_buf = temp_buf;
+        } else {
+            if (need > slot->capacity) {
+                if (slot->buffer) VirtualFree(slot->buffer, 0, MEM_RELEASE);
+                slot->buffer = (uint32_t *)VirtualAlloc(NULL, need, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+                slot->capacity = slot->buffer ? need : 0;
+            }
+            target_buf = slot->buffer;
         }
-        if (slot->buffer) {
+        if (target_buf) {
             im_dirty_rect full = {0, 0, w, h};
             im_canvas canvas = {
-                .pixels = slot->buffer,
+                .pixels = target_buf,
                 .width = w,
                 .height = h,
                 .scale = scale,
@@ -131,18 +150,36 @@ static void popup_paint(im_popup_slot *slot, int idx, HWND handle) {
                 .dirty_count = 1,
                 .full_redraw = true,
             };
+            bool prev_nested = slot->nested_paint_occurred;
+            if (!is_nested) slot->nested_paint_occurred = false;
+            slot->paint_depth++;
             slot->paint(make_handle(idx, slot->generation), slot->user, &canvas);
-            if (!slot->close_pending && slot->buffer) {
-                BITMAPINFO bmi = {.bmiHeader = {.biSize = sizeof(BITMAPINFOHEADER), .biWidth = w,
-                                                .biHeight = -h, .biPlanes = 1, .biBitCount = 32,
-                                                .biCompression = BI_RGB}};
-                SetDIBitsToDevice(screen, 0, 0, (DWORD)w, (DWORD)h, 0, 0, 0, (UINT)h,
-                                  slot->buffer, &bmi, DIB_RGB_COLORS);
-                slot->last_dpi = dpi;
+            if (slot->paint_depth > 0) slot->paint_depth--;
+            bool nested_happened = (!is_nested && slot->nested_paint_occurred);
+            if (!is_nested) slot->nested_paint_occurred = prev_nested;
+            if (slot->in_use && !slot->close_pending) {
+                RECT cur = {0, 0, 0, 0};
+                GetClientRect(handle, &cur);
+                int cur_w = cur.right - cur.left;
+                int cur_h = cur.bottom - cur.top;
+                if (!is_nested && (nested_happened || cur_w != w || cur_h != h)) {
+                    need_post_inval = true;
+                } else {
+                    BITMAPINFO bmi = {.bmiHeader = {.biSize = sizeof(BITMAPINFOHEADER), .biWidth = w,
+                                                    .biHeight = -h, .biPlanes = 1, .biBitCount = 32,
+                                                    .biCompression = BI_RGB}};
+                    SetDIBitsToDevice(screen, 0, 0, (DWORD)w, (DWORD)h, 0, 0, 0, (UINT)h,
+                                      target_buf, &bmi, DIB_RGB_COLORS);
+                    slot->last_dpi = dpi;
+                }
             }
         }
     }
+    if (temp_buf) VirtualFree(temp_buf, 0, MEM_RELEASE);
     EndPaint(handle, &ps);
+    if (need_post_inval && slot->in_use && !slot->close_pending && slot->native == handle) {
+        InvalidateRect(handle, NULL, FALSE);
+    }
 }
 
 static LRESULT CALLBACK popup_proc(HWND handle, UINT message, WPARAM wide, LPARAM longer) {
@@ -173,21 +210,23 @@ static LRESULT CALLBACK popup_proc(HWND handle, UINT message, WPARAM wide, LPARA
         res = 1;
         break;
     case WM_MOUSEMOVE:
-        if (slot->in_use && slot->event) {
+        if (slot->in_use && !slot->close_pending && slot->event) {
             ev.kind = IM_POINTER_MOVE;
             ev.mods = popup_mods();
+            ev.active = im_window_is_active(slot->owner);
             if (slot->event(make_handle(idx, slot->generation), slot->user, &ev) && !slot->close_pending) {
                 InvalidateRect(handle, NULL, FALSE);
             }
         }
         break;
     case WM_LBUTTONDOWN:
-        if (slot->in_use) {
+        if (slot->in_use && !slot->close_pending) {
             slot->mouse_captured = true;
             SetCapture(handle);
-            if (slot->event) {
+            if (slot->in_use && !slot->close_pending && slot->event) {
                 ev.kind = IM_POINTER_DOWN;
                 ev.mods = popup_mods();
+                ev.active = im_window_is_active(slot->owner);
                 if (slot->event(make_handle(idx, slot->generation), slot->user, &ev) && !slot->close_pending) {
                     InvalidateRect(handle, NULL, FALSE);
                 }
@@ -195,9 +234,10 @@ static LRESULT CALLBACK popup_proc(HWND handle, UINT message, WPARAM wide, LPARA
         }
         break;
     case WM_LBUTTONUP:
-        if (slot->in_use && slot->event) {
+        if (slot->in_use && !slot->close_pending && slot->event) {
             ev.kind = IM_POINTER_UP;
             ev.mods = popup_mods();
+            ev.active = im_window_is_active(slot->owner);
             if (slot->event(make_handle(idx, slot->generation), slot->user, &ev) && !slot->close_pending) {
                 InvalidateRect(handle, NULL, FALSE);
             }
@@ -212,8 +252,12 @@ static LRESULT CALLBACK popup_proc(HWND handle, UINT message, WPARAM wide, LPARA
     case WM_CAPTURECHANGED:
         if (slot->mouse_captured && !slot->releasing_capture) {
             slot->mouse_captured = false;
-            if (slot->in_use && slot->event) {
-                im_event cev = { .kind = IM_POINTER_CANCEL, .mods = popup_mods() };
+            if (slot->in_use && !slot->close_pending && slot->event) {
+                im_event cev = {
+                    .kind = IM_POINTER_CANCEL,
+                    .mods = popup_mods(),
+                    .active = im_window_is_active(slot->owner),
+                };
                 if (slot->event(make_handle(idx, slot->generation), slot->user, &cev) && !slot->close_pending) {
                     InvalidateRect(handle, NULL, FALSE);
                 }
@@ -238,9 +282,10 @@ static LRESULT CALLBACK popup_proc(HWND handle, UINT message, WPARAM wide, LPARA
     case 0x024C: /* WM_POINTERCAPTURECHANGED */
     case 0x024E: /* WM_POINTERWHEEL */
     case 0x024F: /* WM_POINTERHWHEEL */
-        if (slot->in_use && slot->event) {
+        if (slot->in_use && !slot->close_pending && slot->event) {
             im_event pev;
             if (im_win_pointer_decode_message(handle, message, (uintptr_t)wide, (intptr_t)longer, popup_mods(), &pev)) {
+                pev.active = im_window_is_active(slot->owner);
                 if (slot->event(make_handle(idx, slot->generation), slot->user, &pev) && !slot->close_pending) {
                     InvalidateRect(handle, NULL, FALSE);
                 }
@@ -266,6 +311,7 @@ static LRESULT CALLBACK popup_proc(HWND handle, UINT message, WPARAM wide, LPARA
     if (slot->dispatch_depth == 0 && slot->close_pending) {
         finish_popup_teardown(slot);
     }
+    im_win_maybe_wake_loop();
     return res;
 }
 
@@ -631,9 +677,18 @@ int im_popup_open_count(const im_window *owner) {
 
 void im_win_popup_dismiss_for_owner(im_window *owner) {
     if (!owner) return;
+    im_popup_handle snapshot[IM_MAX_POPUPS];
+    int count = 0;
     for (int i = 0; i < IM_MAX_POPUPS; i++) {
         if (g_popups[i].in_use && g_popups[i].owner == owner) {
-            close_popup_slot(&g_popups[i], i);
+            snapshot[count++] = make_handle(i, g_popups[i].generation);
+        }
+    }
+    for (int k = 0; k < count; k++) {
+        int idx = -1;
+        im_popup_slot *slot = resolve_handle(snapshot[k], &idx);
+        if (slot && slot->owner == owner) {
+            close_popup_slot(slot, idx);
         }
     }
 }

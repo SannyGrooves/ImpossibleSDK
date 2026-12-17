@@ -21,7 +21,7 @@ import gen_imports
 import tiers as tiers_mod
 
 
-def _run_kill_tree(cmd, *, cwd=None, env=None, timeout=180):
+def _run_kill_tree(cmd, *, cwd=None, env=None, timeout=180, startupinfo=None):
     """Run cmd and kill its entire process tree on timeout or error."""
     popen_kw = {
         "cwd": cwd,
@@ -33,6 +33,8 @@ def _run_kill_tree(cmd, *, cwd=None, env=None, timeout=180):
     }
     if os.name == "nt":
         popen_kw["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+        if startupinfo is not None:
+            popen_kw["startupinfo"] = startupinfo
     else:
         parent_pid = os.getpid()
         pgid_fd = None
@@ -862,9 +864,51 @@ class OpaqueWindowBoundary(unittest.TestCase):
             cpp_ok = tmp / "consumer.cpp"
             cpp_ok.write_text(
                 '#include <impossible/window.h>\n'
+                '#include <cstddef>\n'
+                'static_assert(IM_POINTER_MOVE == 0);\n'
+                'static_assert(IM_POINTER_DOWN == 1);\n'
+                'static_assert(IM_POINTER_UP == 2);\n'
+                'static_assert(IM_KEY_DOWN == 3);\n'
+                'static_assert(IM_THEME_CHANGED == 4);\n'
+                'static_assert(IM_POINTER_CANCEL == 5);\n'
+                'static_assert(IM_POINTER_WHEEL == 6);\n'
+                'static_assert(IM_TOUCH_DOWN == 7);\n'
+                'static_assert(IM_TOUCH_MOVE == 8);\n'
+                'static_assert(IM_TOUCH_UP == 9);\n'
+                'static_assert(IM_TOUCH_CANCEL == 10);\n'
+                'static_assert(IM_KEY_UP == 11);\n'
+                'static_assert(IM_TEXT_INPUT == 12);\n'
+                'static_assert(IM_DPI_CHANGED == 13);\n'
+                'static_assert(IM_WINDOW_FOCUS_LOST == 14);\n'
+                'static_assert(IM_WINDOW_ACTIVE_CHANGED == 15);\n'
+                'static_assert(offsetof(im_event, kind) == 0);\n'
+                'static_assert(offsetof(im_event, x) > offsetof(im_event, kind));\n'
+                'static_assert(offsetof(im_event, y) > offsetof(im_event, x));\n'
+                'static_assert(offsetof(im_event, key) > offsetof(im_event, y));\n'
+                'static_assert(offsetof(im_event, dx) > offsetof(im_event, key));\n'
+                'static_assert(offsetof(im_event, dy) > offsetof(im_event, dx));\n'
+                'static_assert(offsetof(im_event, codepoint) > offsetof(im_event, dy));\n'
+                'static_assert(offsetof(im_event, pointer_id) > offsetof(im_event, codepoint));\n'
+                'static_assert(offsetof(im_event, mods) > offsetof(im_event, pointer_id));\n'
+                'static_assert(offsetof(im_event, dpi) > offsetof(im_event, mods));\n'
+                'static_assert(offsetof(im_event, scale) > offsetof(im_event, dpi));\n'
+                'static_assert(offsetof(im_event, timestamp_ms) > offsetof(im_event, scale));\n'
+                'static_assert(offsetof(im_event, pointer_kind) > offsetof(im_event, timestamp_ms));\n'
+                'static_assert(offsetof(im_event, pointer_valid_mask) > offsetof(im_event, pointer_kind));\n'
+                'static_assert(offsetof(im_event, pressure) > offsetof(im_event, pointer_valid_mask));\n'
+                'static_assert(offsetof(im_event, tilt_x) > offsetof(im_event, pressure));\n'
+                'static_assert(offsetof(im_event, tilt_y) > offsetof(im_event, tilt_x));\n'
+                'static_assert(offsetof(im_event, pen_flags) > offsetof(im_event, tilt_y));\n'
+                'static_assert(offsetof(im_event, wheel_is_precise) > offsetof(im_event, pen_flags));\n'
+                'static_assert(offsetof(im_event, active) > offsetof(im_event, wheel_is_precise));\n'
+                'static_assert(offsetof(im_window, title) == 0);\n'
+                'static_assert(offsetof(im_window, last_error) > offsetof(im_window, title_bar_height));\n'
+                'static_assert(offsetof(im_window, active) > offsetof(im_window, last_error));\n'
                 'static void p(im_window *w, im_canvas *c) { (void)w; (void)c; }\n'
                 'int main() {\n'
                 '    im_window w = {.title = L"C++", .width = 0, .height = 0, .user = nullptr, .paint = p, .event = nullptr};\n'
+                '    if (im_window_is_active(nullptr)) return 6;\n'
+                '    if (im_window_is_active(&w) || w.active) return 7;\n'
                 '    if (im_window_run(&w, true)) return 1;\n'
                 '    if (im_window_last_error(&w) != IM_WINDOW_ERR_INVALID_SIZE) return 2;\n'
                 '    if (!im_window_error_name(im_window_last_error(&w))) return 3;\n'
@@ -1017,6 +1061,14 @@ class OpaqueWindowBoundary(unittest.TestCase):
             r_run = _run_kill_tree([str(exe)], timeout=180)
             self.assertEqual(r_run.returncode, 0, f"1000-cycle leak check failed rc={r_run.returncode}: {r_run.stdout}{r_run.stderr}")
 
+    def test_window_single_invalidate_call_site(self):
+        """D07 T01 s22: src/window.c must route every owner InvalidateRect through window_invalidate_native."""
+        src = (ROOT / "src" / "window.c").read_text(encoding="utf-8")
+        # Strip C block/line comments so comments mentioning InvalidateRect do not false-positive.
+        stripped = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.S)
+        calls = re.findall(r"\bInvalidateRect\s*\(", stripped)
+        self.assertEqual(len(calls), 1, f"expected exactly 1 InvalidateRect( call in src/window.c, found {len(calls)}")
+
     def test_multi_window_popups_errors_frame_and_icons(self):
         if not _windows_host_available():
             self.skipTest("needs Windows host")
@@ -1028,6 +1080,22 @@ class OpaqueWindowBoundary(unittest.TestCase):
         r_run = _run_kill_tree([str(exe)], timeout=120)
         self.assertEqual(r_run.returncode, 0, f"test-windows failed rc={r_run.returncode}: {r_run.stdout}{r_run.stderr}")
         self.assertIn("test-windows OK", r_run.stdout)
+        if sys.platform == "win32":
+            for arg, show_cmd, marker in (
+                ("--minimized-startup", 2, "test-windows minimized-startup OK"),
+                ("--minimized-one-frame", 2, "test-windows minimized-one-frame OK"),
+                ("--hidden-one-frame", 0, "test-windows hidden-one-frame OK"),
+            ):
+                si = subprocess.STARTUPINFO()
+                si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                si.wShowWindow = show_cmd
+                r_mode = _run_kill_tree([str(exe), arg], timeout=60, startupinfo=si)
+                self.assertEqual(
+                    r_mode.returncode,
+                    0,
+                    f"test-windows {arg} failed rc={r_mode.returncode}: {r_mode.stdout}{r_mode.stderr}",
+                )
+                self.assertIn(marker, r_mode.stdout)
 
 
 class UntypedPointerMarkers(unittest.TestCase):

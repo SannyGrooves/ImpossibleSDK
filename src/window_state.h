@@ -13,9 +13,25 @@ typedef struct im_window_state {
     bool mouse_captured;
     bool releasing_capture;
     bool registered_open;
+    bool opening;
     bool closing;
     bool close_pending;
     int dispatch_depth;
+    int paint_depth;
+    bool nested_paint_occurred;
+    uint64_t instance_id;
+    uint32_t activation_epoch;
+    uint32_t painted_epoch;
+    bool has_full_paint;
+    bool painted_active;
+    bool partial_active_dirty;
+    bool focus_loss_in_flight;
+    uint32_t focus_loss_epoch;
+    bool redraw_retry_pending;
+    bool redraw_retry_posted;
+    uint32_t redraw_retry_attempts;
+    uint32_t invalidate_fail_seq;
+    int full_invalidate_count;
     uint16_t pending_high_surrogate;
     bool has_palette;
     bool palette_retry_pending;
@@ -72,9 +88,20 @@ bool im_win_popup_place_with_ops(const im_win_popup_place_ops *ops,
                                  int width_dip, int height_dip, im_popup_edge placement,
                                  bool initial_hidden, im_popup_bounds *out_bounds, bool *out_needs_repaint);
 
-/* Test-only fault-injection hooks for post-allocation CreateWindowExW failure and paint draw failure. */
+/* Wake an active SDK message loop when its exit condition is met (defined in src/window.c, called from window/popup proc exit). */
+void im_win_maybe_wake_loop(void);
+
+/* Test-only fault-injection and observation hooks for window lifecycle, activation, and invalidation. */
 void im_win_test_fail_next_create(int fail_flag);
 void im_win_test_fail_next_draw(int fail_flag);
+void im_win_test_reset_closing_invalidates(void);
+int im_win_test_closing_invalidates(void);
+void im_win_test_reset_full_invalidates(im_window *window);
+int im_win_test_full_invalidates(const im_window *window);
+void im_win_test_fail_next_invalidate(int fail_count);
+void im_win_test_fail_next_post(int fail_count);
+void im_win_test_set_after_show_hook(void (*hook)(im_window *window, HWND hwnd, void *user), void *user);
+bool im_win_test_native_active_for_hwnd(const im_window *window, HWND active_hwnd);
 
 /* Test-only fault-injection hook for multi-format clipboard copy (1=prep, 2=first SetClipboardData, 3=second). */
 void im_win_clipboard_test_fail_stage(int stage);

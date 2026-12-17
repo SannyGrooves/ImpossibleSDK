@@ -70,7 +70,8 @@ typedef enum im_event_kind {
     IM_KEY_UP,
     IM_TEXT_INPUT,
     IM_DPI_CHANGED,
-    IM_WINDOW_FOCUS_LOST
+    IM_WINDOW_FOCUS_LOST,
+    IM_WINDOW_ACTIVE_CHANGED
 } im_event_kind;
 
 /* One thing the user did, where, or with which key or text scalar.
@@ -93,6 +94,7 @@ typedef struct im_event {
     int32_t tilt_y;               /* -90..90 degrees Y tilt when IM_POINTER_HAS_TILT_Y is set */
     uint32_t pen_flags;           /* IM_PEN_FLAG_* bitmask when IM_POINTER_HAS_PEN_FLAGS is set */
     bool wheel_is_precise;        /* true for high-resolution wheel or precision touchpad sub-detent deltas */
+    bool active;                  /* true while this window (or one of its owned pop-ups) is the active window */
 } im_event;
 
 /* System backdrop material requested for a top-level window (Windows 11 DWMWA_SYSTEMBACKDROP_TYPE). */
@@ -158,7 +160,11 @@ typedef struct im_window {
     int min_width, min_height; /* optional minimum client size at 96 DPI (0 = unconstrained) */
     int title_bar_height; /* optional custom title-bar drag strip at 96 DPI (0 = standard OS title bar) */
     im_window_error last_error; /* named error from the most recent operation on this window */
+    bool active; /* true while this window (or one of its owned pop-ups) is the active window; false when closed */
 } im_window;
+
+/* Return true while window is open and either window or one of its owned pop-ups is the active window (false when NULL or closed). */
+bool im_window_is_active(const im_window *window);
 
 /* Return a stable ASCII name for an im_window_error code (never NULL). */
 const char *im_window_error_name(im_window_error error);
