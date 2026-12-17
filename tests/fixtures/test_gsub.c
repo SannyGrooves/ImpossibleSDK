@@ -981,6 +981,61 @@ static void test_bundled_fonts(const char *fonts_dir) {
         im_fixed mw = 0, mh = 0;
         CHECK(im_text_layout_measure(alloc, "1234", 4u, &ts_neg, &mw, &mh) && mw == lo_neg.width, "measure == layout width");
 
+        /* Negative tracking (-IM_ONE) through im_paragraph_build + measure-vs-draw pixel parity on both APIs. */
+        im_para_run pr_n0 = {0};
+        pr_n0.byte_start = 0u; pr_n0.byte_end = 4u;
+        pr_n0.font = &f_lr; pr_n0.font_size = 20 * IM_ONE; pr_n0.color = 0xFF000000u;
+        pr_n0.kerning = false;
+        im_para_run pr_nneg = pr_n0;
+        pr_nneg.letter_spacing = -IM_ONE;
+        im_para_style ps_neg = {0};
+        im_paragraph p_n0, p_nneg;
+        CHECK(im_paragraph_build(&p_n0, alloc, "1234", 4u, &pr_n0, 1u, &ps_neg), "para tracking 0");
+        CHECK(im_paragraph_build(&p_nneg, alloc, "1234", 4u, &pr_nneg, 1u, &ps_neg), "para tracking -1px");
+        CHECK(p_nneg.width == p_n0.width - 3 * IM_ONE && p_nneg.width == lo_neg.width,
+              "para tracking -1px shrinks width by 3px and matches text layout");
+        CHECK(p_nneg.glyphs[1].x == p_n0.glyphs[1].x - 1 * IM_ONE &&
+              p_nneg.glyphs[3].x == p_n0.glyphs[3].x - 3 * IM_ONE,
+              "para tracking -1px shifts glyph X positions identically");
+
+        enum { SW = 128, SH = 48 };
+        uint32_t *pix_t0 = (uint32_t *)im_alloc(SW * SH * sizeof(uint32_t));
+        uint32_t *pix_tn = (uint32_t *)im_alloc(SW * SH * sizeof(uint32_t));
+        uint32_t *pix_p0 = (uint32_t *)im_alloc(SW * SH * sizeof(uint32_t));
+        uint32_t *pix_pn = (uint32_t *)im_alloc(SW * SH * sizeof(uint32_t));
+        CHECK(pix_t0 && pix_tn && pix_p0 && pix_pn, "alloc tracking draw surfaces");
+        for (int i = 0; i < SW * SH; ++i) {
+            pix_t0[i] = pix_tn[i] = pix_p0[i] = pix_pn[i] = 0xFFFFFFFFu;
+        }
+        im_surface s_t0 = {0}, s_tn = {0}, s_p0 = {0}, s_pn = {0};
+        s_t0.pixels = pix_t0; s_t0.width = SW; s_t0.height = SH; s_t0.stride = SW; s_t0.scale = IM_ONE;
+        s_tn.pixels = pix_tn; s_tn.width = SW; s_tn.height = SH; s_tn.stride = SW; s_tn.scale = IM_ONE;
+        s_p0.pixels = pix_p0; s_p0.width = SW; s_p0.height = SH; s_p0.stride = SW; s_p0.scale = IM_ONE;
+        s_pn.pixels = pix_pn; s_pn.width = SW; s_pn.height = SH; s_pn.stride = SW; s_pn.scale = IM_ONE;
+        CHECK(im_text_layout_draw(&s_t0, alloc, &lo0, &ts0, 4 * IM_ONE, 4 * IM_ONE), "draw text 0");
+        CHECK(im_text_layout_draw(&s_tn, alloc, &lo_neg, &ts_neg, 4 * IM_ONE, 4 * IM_ONE), "draw text -1px");
+        CHECK(im_paragraph_draw(&s_p0, alloc, &p_n0, 4 * IM_ONE, 4 * IM_ONE), "draw para 0");
+        CHECK(im_paragraph_draw(&s_pn, alloc, &p_nneg, 4 * IM_ONE, 4 * IM_ONE), "draw para -1px");
+        int max_t0 = -1, max_tn = -1, max_p0 = -1, max_pn = -1;
+        bool tn_eq_pn = true, t0_eq_p0 = true;
+        for (int y = 0; y < SH; ++y) {
+            for (int x = 0; x < SW; ++x) {
+                int idx = y * SW + x;
+                if (pix_t0[idx] != 0xFFFFFFFFu && x > max_t0) max_t0 = x;
+                if (pix_tn[idx] != 0xFFFFFFFFu && x > max_tn) max_tn = x;
+                if (pix_p0[idx] != 0xFFFFFFFFu && x > max_p0) max_p0 = x;
+                if (pix_pn[idx] != 0xFFFFFFFFu && x > max_pn) max_pn = x;
+                if (pix_tn[idx] != pix_pn[idx]) tn_eq_pn = false;
+                if (pix_t0[idx] != pix_p0[idx]) t0_eq_p0 = false;
+            }
+        }
+        CHECK(t0_eq_p0 && tn_eq_pn, "text and paragraph draw identical pixels for 0 and -1px tracking");
+        CHECK(max_t0 > 20 && max_tn == max_t0 - 3 && max_pn == max_p0 - 3,
+              "rendered ink right edge shrinks by exactly 3px under -1px tracking on both APIs");
+        im_free(pix_t0); im_free(pix_tn); im_free(pix_p0); im_free(pix_pn);
+        im_paragraph_destroy(&p_n0);
+        im_paragraph_destroy(&p_nneg);
+
         im_text_style ts_ext = ts0;
         ts_ext.letter_spacing = -1000 * IM_ONE;
         im_text_layout lo_ext;
