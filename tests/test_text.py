@@ -1341,29 +1341,58 @@ public static class DWriteProbe {
                 comp = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
                 self.assertEqual(comp.returncode, 0, f"ASan/UBSan compile failed:\n{comp.stderr}")
 
+                # Add a synthetic SFNT containing LookupType 8 (Reverse Chaining Contextual Single) so all 8 lookup
+                # types (1..7 from Cascadia/Lato + 8 from this seed) are exercised under ASan+UBSan.
+                type8_sub = struct.pack(">HHHHHHHHH", 1, 12, 0, 0, 1, 10, 1, 1, 2)  # Fmt1, cov@12, 0 bwd, 0 fwd, 1 subst
+                # Minimal GSUB v1.0 with ScriptList('latn'), FeatureList('calt'->L0), LookupList(L0: type 8)
+                gsub_t8 = bytearray()
+                gsub_t8 += struct.pack(">IHHH", 0x00010000, 10, 30, 44)
+                # ScriptList @ 10 (20 bytes): 1 script 'latn' -> @8 (18), defaultLangSys @4 (22), req=FFFF, 1 feat=0
+                gsub_t8 += struct.pack(">HIHHHHHHH", 1, 0x6C61746E, 8, 4, 0, 0, 0xFFFF, 1, 0)
+                # FeatureList @ 30 (14 bytes): 1 feat 'calt' -> @8 (38), params=0, 1 lkp=0
+                gsub_t8 += struct.pack(">HIHHHH", 1, 0x63616C74, 8, 0, 1, 0)
+                # LookupList @ 44: 1 lookup -> @4 (48), type=8, flag=0, 1 subtable -> @8 (56)
+                gsub_t8 += struct.pack(">HHHHHH", 1, 4, 8, 0, 1, 8)
+                # Type 8 subtable @ 56: fmt=1, cov@12, bcnt=0, lcnt=0, gcnt=1, subst[0]=2; cov1: fmt=1, cnt=1, gid=1
+                gsub_t8 += struct.pack(">HHHHHHHHH", 1, 12, 0, 0, 1, 2, 1, 1, 1)
+                t8_seed = td_p / "seed_type8_gsub.bin"
+                t8_seed.write_bytes(bytes(gsub_t8))
+
                 seed_files = [
                     str(ROOT / "fonts" / fn)
                     for fn in ("CascadiaCode-Regular.ttf", "Lato-Regular.ttf", "selawk.ttf", "LiberationSans-Bold.ttf")
-                ] + [str(bp) for bp in blob_paths]
+                ] + [str(t8_seed)] + [str(bp) for bp in blob_paths]
                 run_san = subprocess.run([str(san_bin), *seed_files], capture_output=True, text=True, timeout=60)
                 self.assertEqual(run_san.returncode, 0, f"ASan/UBSan failure:\n{run_san.stdout}{run_san.stderr}")
 
-                # Prove sanitizer failure propagation with a planted out-of-bounds read under the exact same flags.
-                planted_c = td_p / "planted_oob.c"
-                planted_bin = td_p / "planted_oob"
-                planted_c.write_text(
-                    "#include <stdlib.h>\n#include <stdint.h>\n"
-                    "int main(void) { volatile uint8_t *p = (volatile uint8_t*)malloc(4); uint8_t v = p[8]; free((void*)p); return (int)v; }\n",
+                # Prove parser sanitizer failure propagation with a planted out-of-bounds read inside ui/gsub.c itself.
+                planted_gsub = td_p / "gsub_planted.c"
+                orig_gsub_src = (ROOT / "ui" / "gsub.c").read_text(encoding="utf-8")
+                target_line = "    if (major != 1u || (minor != 0u && minor != 1u)) return true;"
+                self.assertIn(target_line, orig_gsub_src)
+                planted_gsub.write_text(
+                    orig_gsub_src.replace(
+                        target_line,
+                        target_line + "\n    volatile uint8_t planted_oob = d[font->size + 64u]; (void)planted_oob;",
+                        1,
+                    ),
                     encoding="utf-8",
                 )
+                planted_bin = td_p / "san_gsub_planted"
+                ui_c_planted = [str(planted_gsub) if Path(p).name == "gsub.c" else p for p in ui_c]
                 p_comp = subprocess.run(
                     [clang, "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-                     str(planted_c), "-o", str(planted_bin)],
-                    capture_output=True, text=True, timeout=30,
+                     f"-I{ROOT}", f"-I{ROOT / 'ui'}", f"-I{ROOT / 'parts' / 'unicode'}",
+                     str(driver), str(ROOT / "tests" / "fixtures" / "fuzz_gsub.c"),
+                     *ui_c_planted, *ctrl_c, *uni_c, "-o", str(planted_bin)],
+                    capture_output=True, text=True, timeout=120,
                 )
                 self.assertEqual(p_comp.returncode, 0, p_comp.stderr)
-                p_run = subprocess.run([str(planted_bin)], capture_output=True, text=True, timeout=15)
-                self.assertNotEqual(p_run.returncode, 0, "planted ASan OOB fault must fail the sanitizer check")
+                p_run = subprocess.run(
+                    [str(planted_bin), str(ROOT / "fonts" / "Lato-Regular.ttf")],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertNotEqual(p_run.returncode, 0, "planted parser OOB fault in ui/gsub.c must fail ASan check")
 
 
 if __name__ == "__main__":
