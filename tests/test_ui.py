@@ -7873,6 +7873,203 @@ class IconSet(unittest.TestCase):
             "planted monochrome render must fail accent-pixel gate",
         )
 
+    @unittest.skipUnless(os.name == "nt" or "microsoft" in platform.release().lower(), "needs Windows, directly or through WSL")
+    def test_icon_optical_grid_selection(self):
+        """D01 T02 s17: explicit optical grid selection matches resvg_py at 18px/24px, C++23 enum casts, and single-grid fallback."""
+        import io
+        import re
+        import struct
+        import resvg_py
+        from PIL import Image
+
+        exe = BUILD / "test" / "test-icons.exe"
+        self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
+
+        def win_path(p: Path) -> str:
+            if os.name == "nt":
+                return str(p)
+            return subprocess.run(["wslpath", "-w", str(p)], capture_output=True, text=True, check=True).stdout.strip()
+
+        bg_rgb = (0x24, 0x30, 0x40)
+        fg_hex = "#E8EEF5"
+
+        def render_svg_at_size(svg_path: Path, sz: int):
+            svg_text = svg_path.read_text(encoding="utf-8").replace("currentColor", fg_hex)
+            svg_text = re.sub(r'width="[^"]+"', f'width="{sz}"', svg_text, count=1)
+            svg_text = re.sub(r'height="[^"]+"', f'height="{sz}"', svg_text, count=1)
+            png = bytes(resvg_py.svg_to_bytes(svg_string=svg_text))
+            im = Image.open(io.BytesIO(png)).convert("RGBA")
+            comp = Image.alpha_composite(Image.new("RGBA", (sz, sz), bg_rgb + (255,)), im).convert("RGB")
+            return list(comp.get_flattened_data()) if hasattr(comp, "get_flattened_data") else list(comp.getdata())
+
+        def compare_pixels(sdk_px, ref_rgb):
+            tot = 0
+            for i, (r2, g2, b2) in enumerate(ref_rgb):
+                p = sdk_px[i]
+                tot += abs(((p >> 16) & 0xFF) - r2) + abs(((p >> 8) & 0xFF) - g2) + abs((p & 0xFF) - b2)
+            return tot / (len(ref_rgb) * 3.0)
+
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            dump_path = tdp / "grid_dump.bin"
+            dr = subprocess.run(
+                [str(exe), "--dump-grid", win_path(dump_path)],
+                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
+            )
+            self.assertEqual(dr.returncode, 0, dr.stdout + dr.stderr)
+            data = dump_path.read_bytes()
+
+            records = {}
+            off = 0
+            while off < len(data):
+                icon_id, sz, mode = struct.unpack_from("<HBB", data, off)
+                off += 4
+                n = sz * sz
+                px = struct.unpack_from(f"<{n}I", data, off)
+                off += n * 4
+                records[(icon_id, sz, mode)] = px
+            self.assertEqual(len(records), 8, "expected 8 optical-grid dump records (Flag & Pause x 4 modes)")
+
+            # Map icon_id -> name using icons.py so we do not hardcode numeric IDs.
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("winui_icons_gen", ROOT / "tools" / "winui" / "icons.py")
+            icon_gen = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(icon_gen)
+            manifest = json.loads((ROOT / "icons" / "manifest.json").read_text(encoding="utf-8"))
+            ordered, _, _ = icon_gen.build_icon_mapping(manifest)
+            name_to_id = {item[-1]["name"]: idx for idx, item in enumerate(ordered, 1)}
+
+            for name in ("Flag", "Pause"):
+                icon_id = name_to_id[name]
+                ref20_at_18 = render_svg_at_size(ROOT / "icons" / "regular" / f"{name}.20.svg", 18)
+                mae_20_at_18 = compare_pixels(records[(icon_id, 18, 20)], ref20_at_18)
+                mae_auto_at_18 = compare_pixels(records[(icon_id, 18, 0)], ref20_at_18)
+                self.assertLessEqual(
+                    mae_20_at_18, 12.0,
+                    f"{name} IM_ICON_GRID_20 at 18px MAE={mae_20_at_18:.2f} > 12.0 vs {name}.20.svg",
+                )
+                self.assertLess(
+                    mae_20_at_18, mae_auto_at_18 - 1.0,
+                    f"{name} IM_ICON_GRID_20 at 18px (MAE={mae_20_at_18:.2f}) must beat AUTO (MAE={mae_auto_at_18:.2f}) vs .20.svg",
+                )
+
+                ref16_at_24 = render_svg_at_size(ROOT / "icons" / "regular" / f"{name}.svg", 24)
+                mae_16_at_24 = compare_pixels(records[(icon_id, 24, 16)], ref16_at_24)
+                mae_auto_at_24 = compare_pixels(records[(icon_id, 24, 0)], ref16_at_24)
+                self.assertLessEqual(
+                    mae_16_at_24, 12.0,
+                    f"{name} IM_ICON_GRID_16 at 24px MAE={mae_16_at_24:.2f} > 12.0 vs {name}.svg",
+                )
+                self.assertLess(
+                    mae_16_at_24, mae_auto_at_24 - 1.0,
+                    f"{name} IM_ICON_GRID_16 at 24px (MAE={mae_16_at_24:.2f}) must beat AUTO (MAE={mae_auto_at_24:.2f}) vs .svg",
+                )
+
+            # C++23 runtime probe: fixed underlying type allows out-of-range static_cast without UB.
+            cxx = next((c for c in (LLVM / f"x86_64-w64-mingw32-clang++{EXE}", LLVM / f"clang++{EXE}") if c.is_file()), None)
+            self.assertIsNotNone(cxx, "missing llvm-mingw clang++")
+            cxx_src = tdp / "grid_cxx23.cpp"
+            cxx_exe = tdp / "grid_cxx23.exe"
+            cxx_src.write_text(
+                '#include <impossible/base.h>\n'
+                '#include "icon.h"\n'
+                'static_assert(sizeof(im_icon_grid) == sizeof(int32_t));\n'
+                'int main() {\n'
+                '    constexpr im_icon_grid g_hi = static_cast<im_icon_grid>(99);\n'
+                '    constexpr im_icon_grid g_neg = static_cast<im_icon_grid>(-1);\n'
+                '    constexpr im_icon_grid g_mid = static_cast<im_icon_grid>(17);\n'
+                '    const im_rect r18{0, 0, 18 * IM_ONE, 18 * IM_ONE};\n'
+                '    const im_rect r24{0, 0, 24 * IM_ONE, 24 * IM_ONE};\n'
+                '    if (im_icon_resolve_grid(g_hi, r18, nullptr, IM_ONE) != 16) return 1;\n'
+                '    if (im_icon_resolve_grid(g_hi, r24, nullptr, IM_ONE) != 20) return 2;\n'
+                '    if (im_icon_resolve_grid(g_neg, r18, nullptr, IM_ONE) != 16) return 3;\n'
+                '    if (im_icon_resolve_grid(g_neg, r24, nullptr, IM_ONE) != 20) return 4;\n'
+                '    if (im_icon_resolve_grid(g_mid, r18, nullptr, IM_ONE) != 16) return 5;\n'
+                '    if (im_icon_resolve_grid(g_mid, r24, nullptr, IM_ONE) != 20) return 6;\n'
+                '    if (im_icon_resolve_grid(IM_ICON_GRID_20, r18, nullptr, IM_ONE) != 20) return 7;\n'
+                '    if (im_icon_resolve_grid(IM_ICON_GRID_16, r24, nullptr, IM_ONE) != 16) return 8;\n'
+                '    return 0;\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            cr = subprocess.run(
+                [str(cxx), "-std=c++23", "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"),
+                 str(cxx_src), str(BUILD / "libImpossibleUI.a"), "-o", str(cxx_exe)],
+                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
+            )
+            self.assertEqual(cr.returncode, 0, cr.stdout + cr.stderr)
+            rx = subprocess.run([str(cxx_exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            self.assertEqual(rx.returncode, 0, f"C++23 im_icon_grid probe failed: rc={rx.returncode}")
+
+            # Synthetic single-grid descriptor probe: style fallback runs before grid fallback,
+            # alternate-grid fallback updates the coordinate/stroke denominator, and both-empty is a clean no-op.
+            cc = next((c for c in (LLVM / f"x86_64-w64-mingw32-clang{EXE}", LLVM / f"clang{EXE}") if c.is_file()), None)
+            self.assertIsNotNone(cc, "missing llvm-mingw clang")
+            syn_src = tdp / "grid_synth_fallback.c"
+            syn_exe = tdp / "grid_synth_fallback.exe"
+            syn_src.write_text(
+                '#include <impossible/base.h>\n'
+                '#include <windows.h>\n'
+                '#include "icon.h"\n'
+                'static const im_icon_desc *real_descs(void) { return im_icon_descs; }\n'
+                'static im_icon_desc synth_descs[IM_ICON_COUNT];\n'
+                '#define im_icon_descs synth_descs\n'
+                '#include "icon.c"\n'
+                '#undef im_icon_descs\n'
+                'static void *pa(void *c, size_t n){return HeapAlloc((HANDLE)c,0,n?n:1);}\n'
+                'static void *pr(void *c, void *p, size_t o, size_t n){(void)o;return p?HeapReAlloc((HANDLE)c,0,p,n?n:1):HeapAlloc((HANDLE)c,0,n?n:1);}\n'
+                'static void pf(void *c, void *p, size_t n){(void)n;if(p)HeapFree((HANDLE)c,0,p);}\n'
+                'static bool eq(const uint32_t *a, const uint32_t *b, int n){for(int i=0;i<n;i++) if(a[i]!=b[i]) return false; return true;}\n'
+                'static void fill(uint32_t *a, int n, uint32_t v){for(int i=0;i<n;i++) a[i]=v;}\n'
+                'int main(void) {\n'
+                '    const im_icon_desc *rd = real_descs();\n'
+                '    /* id 1: 16-only REGULAR */\n'
+                '    synth_descs[1].variants[0] = rd[IM_ICON_FLAG].variants[0];\n'
+                '    /* id 2: 20-only REGULAR */\n'
+                '    synth_descs[2].variants[1] = rd[IM_ICON_FLAG].variants[1];\n'
+                '    /* id 3: both empty */\n'
+                '    /* id 4: REGULAR 16-only, FILLED 20-only */\n'
+                '    synth_descs[4].variants[0] = rd[IM_ICON_FLAG].variants[0];\n'
+                '    synth_descs[4].variants[3] = rd[IM_ICON_PAUSE].variants[1];\n'
+                '    im_allocator a = {pa, pr, pf, GetProcessHeap()};\n'
+                '    const uint32_t bg = 0x00243040u, fg = 0xFFE8EEF5u, acc = 0xFF0078D4u;\n'
+                '    const im_rect r18 = {0, 0, 18 * IM_ONE, 18 * IM_ONE};\n'
+                '    uint32_t b1[18*18], b2[18*18], ref[18*18];\n'
+                '    fill(ref, 18*18, bg);\n'
+                '    im_surface s1 = {b1, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL};\n'
+                '    im_surface s2 = {b2, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL};\n'
+                '    /* 1. 16-only REGULAR: FILLED + GRID_20 falls back to REGULAR then 16-grid with 16 denominator. */\n'
+                '    fill(b1, 18*18, bg); fill(b2, 18*18, bg);\n'
+                '    if (!im_icon_draw_grid(&s1, a, (im_icon_id)1, IM_ICON_FILLED, IM_ICON_GRID_20, r18, fg, acc, false)) return 1;\n'
+                '    if (!im_icon_draw_grid(&s2, a, (im_icon_id)1, IM_ICON_REGULAR, IM_ICON_GRID_16, r18, fg, acc, false)) return 2;\n'
+                '    if (eq(b1, ref, 18*18) || !eq(b1, b2, 18*18)) return 3;\n'
+                '    /* 2. 20-only REGULAR: FILLED + GRID_16 falls back to REGULAR then 20-grid with 20 denominator. */\n'
+                '    fill(b1, 18*18, bg); fill(b2, 18*18, bg);\n'
+                '    if (!im_icon_draw_grid(&s1, a, (im_icon_id)2, IM_ICON_FILLED, IM_ICON_GRID_16, r18, fg, acc, false)) return 4;\n'
+                '    if (!im_icon_draw_grid(&s2, a, (im_icon_id)2, IM_ICON_REGULAR, IM_ICON_GRID_20, r18, fg, acc, false)) return 5;\n'
+                '    if (eq(b1, ref, 18*18) || !eq(b1, b2, 18*18)) return 6;\n'
+                '    /* 3. Both empty: clean no-op leaving pixels untouched. */\n'
+                '    fill(b1, 18*18, bg);\n'
+                '    if (!im_icon_draw_grid(&s1, a, (im_icon_id)3, IM_ICON_REGULAR, IM_ICON_GRID_20, r18, fg, acc, false)) return 7;\n'
+                '    if (!eq(b1, ref, 18*18)) return 8;\n'
+                '    /* 4. Style before grid: id 4 has FILLED (20-only), so FILLED + GRID_16 uses FILLED 20-grid, not REGULAR 16-grid. */\n'
+                '    fill(b1, 18*18, bg); fill(b2, 18*18, bg);\n'
+                '    if (!im_icon_draw_grid(&s1, a, (im_icon_id)4, IM_ICON_FILLED, IM_ICON_GRID_16, r18, fg, acc, false)) return 9;\n'
+                '    if (!im_icon_draw_grid(&s2, a, (im_icon_id)4, IM_ICON_FILLED, IM_ICON_GRID_20, r18, fg, acc, false)) return 10;\n'
+                '    if (eq(b1, ref, 18*18) || !eq(b1, b2, 18*18)) return 11;\n'
+                '    return 0;\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            sr = subprocess.run(
+                [str(cc), "-std=gnu23", "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"),
+                 str(syn_src), str(BUILD / "libImpossibleUI.a"), "-o", str(syn_exe)],
+                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
+            )
+            self.assertEqual(sr.returncode, 0, sr.stdout + sr.stderr)
+            rs = subprocess.run([str(syn_exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            self.assertEqual(rs.returncode, 0, f"synthetic single-grid fallback probe failed: rc={rs.returncode}")
+
 
 class ClipboardTests(unittest.TestCase):
     """D07 T01 s2: pure clipboard codecs/40 bad blocks/tier isolation everywhere, and live OS round trips on hosted Windows CI."""

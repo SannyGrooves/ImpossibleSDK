@@ -283,7 +283,14 @@ int im_icon_select_grid(im_rect bounds, const im_transform *transform, im_fixed 
     return (dev_min > 18) ? 20 : 16;
 }
 
+int im_icon_resolve_grid(im_icon_grid grid, im_rect bounds, const im_transform *transform, im_fixed scale) {
+    if (grid == IM_ICON_GRID_16) return 16;
+    if (grid == IM_ICON_GRID_20) return 20;
+    return im_icon_select_grid(bounds, transform, scale);
+}
+
 static bool icon_draw_internal(im_surface *surface, im_allocator alloc, im_icon_id id, im_icon_style style,
+                               im_icon_grid grid_mode,
                                im_rect bounds, uint32_t fg_argb, uint32_t accent_argb,
                                im_path_shader_fn fg_shader, IM_CONTEXT void *fg_shader_ctx,
                                bool with_outline, uint32_t outline_argb,
@@ -313,12 +320,18 @@ static bool icon_draw_internal(im_surface *surface, im_allocator alloc, im_icon_
 
     im_fixed sc = (surface->scale > 0) ? surface->scale : IM_ONE;
     im_transform dev_tr = surface->transform ? *surface->transform : im_transform_scale(sc, sc);
-    int grid = im_icon_select_grid(bounds, surface->transform, sc);
+    int grid = im_icon_resolve_grid(grid_mode, bounds, surface->transform, sc);
     int grid_idx = (grid == 20) ? 1 : 0;
 
     const im_icon_desc *desc = &im_icon_descs[id];
     im_icon_variant var = desc->variants[(int)style * 2 + grid_idx];
-    if (var.cmd_count == 0u) return true;
+    if (var.cmd_count == 0u) {
+        int alt_idx = 1 - grid_idx;
+        im_icon_variant alt = desc->variants[(int)style * 2 + alt_idx];
+        if (alt.cmd_count == 0u) return true;
+        var = alt;
+        grid = (alt_idx == 1) ? 20 : 16;
+    }
 
     int64_t side = (bw < bh) ? bw : bh;
     int64_t ox = (int64_t)bounds.left + (bw - side) / 2;
@@ -530,13 +543,21 @@ static bool icon_draw_internal(im_surface *surface, im_allocator alloc, im_icon_
     return ok;
 }
 
+bool im_icon_draw_ex_grid(im_surface *surface, im_allocator alloc, im_icon_id id, im_icon_style style,
+                          im_icon_grid grid, im_rect bounds, uint32_t fg_argb, uint32_t accent_argb,
+                          im_path_shader_fn fg_shader, IM_CONTEXT void *fg_shader_ctx,
+                          im_fixed opacity, im_fixed stroke_scale, bool rtl, bool debug_missing) {
+    return icon_draw_internal(surface, alloc, id, style, grid, bounds, fg_argb, accent_argb,
+                              fg_shader, fg_shader_ctx, false, 0u, NULL, NULL,
+                              opacity, stroke_scale, 0, rtl, debug_missing);
+}
+
 bool im_icon_draw_ex(im_surface *surface, im_allocator alloc, im_icon_id id, im_icon_style style,
                      im_rect bounds, uint32_t fg_argb, uint32_t accent_argb,
                      im_path_shader_fn fg_shader, IM_CONTEXT void *fg_shader_ctx,
                      im_fixed opacity, im_fixed stroke_scale, bool rtl, bool debug_missing) {
-    return icon_draw_internal(surface, alloc, id, style, bounds, fg_argb, accent_argb,
-                              fg_shader, fg_shader_ctx, false, 0u, NULL, NULL,
-                              opacity, stroke_scale, 0, rtl, debug_missing);
+    return im_icon_draw_ex_grid(surface, alloc, id, style, IM_ICON_GRID_AUTO, bounds, fg_argb, accent_argb,
+                                fg_shader, fg_shader_ctx, opacity, stroke_scale, rtl, debug_missing);
 }
 
 bool im_icon_draw_filled_and_stroked(im_surface *surface, im_allocator alloc, im_icon_id id, im_icon_style style,
@@ -545,19 +566,24 @@ bool im_icon_draw_filled_and_stroked(im_surface *surface, im_allocator alloc, im
                                      uint32_t stroke_argb, im_path_shader_fn stroke_shader,
                                      IM_CONTEXT void *stroke_shader_ctx,
                                      im_fixed opacity, im_fixed stroke_thickness, bool rtl, bool debug_missing) {
-    return icon_draw_internal(surface, alloc, id, style, bounds, fg_argb, accent_argb,
+    return icon_draw_internal(surface, alloc, id, style, IM_ICON_GRID_AUTO, bounds, fg_argb, accent_argb,
                               fg_shader, fg_shader_ctx, stroke_thickness > 0, stroke_argb,
                               stroke_shader, stroke_shader_ctx,
                               opacity, IM_ONE, stroke_thickness, rtl, debug_missing);
 }
 
-bool im_icon_draw(im_surface *surface, im_allocator alloc, im_icon_id id, im_icon_style style,
-                  im_rect bounds, uint32_t fg_argb, uint32_t accent_argb, bool rtl) {
+bool im_icon_draw_grid(im_surface *surface, im_allocator alloc, im_icon_id id, im_icon_style style,
+                       im_icon_grid grid, im_rect bounds, uint32_t fg_argb, uint32_t accent_argb, bool rtl) {
 #ifdef NDEBUG
     bool debug_missing = false;
 #else
     bool debug_missing = true;
 #endif
-    return im_icon_draw_ex(surface, alloc, id, style, bounds, fg_argb, accent_argb, NULL, NULL,
-                           IM_ONE, IM_ONE, rtl, debug_missing);
+    return im_icon_draw_ex_grid(surface, alloc, id, style, grid, bounds, fg_argb, accent_argb, NULL, NULL,
+                                IM_ONE, IM_ONE, rtl, debug_missing);
+}
+
+bool im_icon_draw(im_surface *surface, im_allocator alloc, im_icon_id id, im_icon_style style,
+                  im_rect bounds, uint32_t fg_argb, uint32_t accent_argb, bool rtl) {
+    return im_icon_draw_grid(surface, alloc, id, style, IM_ICON_GRID_AUTO, bounds, fg_argb, accent_argb, rtl);
 }

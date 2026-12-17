@@ -740,6 +740,183 @@ static void test_template_consumers_and_inherited_rtl(im_allocator alloc) {
     }
 }
 
+static uint32_t const_blue_shader(void *ctx, int64_t x_q30, int64_t y_q30) {
+    (void)x_q30;
+    (void)y_q30;
+    return *(const uint32_t *)ctx;
+}
+
+static void test_optical_grid_selection(im_allocator alloc) {
+    const uint32_t bg = 0x00243040u;
+    const uint32_t fg = 0xFFE8EEF5u;
+    const uint32_t acc = 0xFF0078D4u;
+    const im_rect r18 = {0, 0, FX(18), FX(18)};
+    const im_rect r19 = {0, 0, FX(19), FX(19)};
+    const im_rect r24 = {0, 0, FX(24), FX(24)};
+    const im_rect r16 = {0, 0, FX(16), FX(16)};
+    const im_transform id_tr = im_transform_identity();
+    const im_transform sc2_tr = im_transform_scale(FX(2), FX(2));
+    const im_transform rot45 = im_transform_rotate_at(FX(45), FX(16), FX(16));
+
+    /* 1. im_icon_resolve_grid: AUTO threshold, explicit overrides, DPI/rotation, transform precedence, out-of-range fallback. */
+    CHECK(im_icon_resolve_grid(IM_ICON_GRID_AUTO, r18, NULL, IM_ONE) == 16, "resolve AUTO at 18px -> 16");
+    CHECK(im_icon_resolve_grid(IM_ICON_GRID_AUTO, r19, NULL, IM_ONE) == 20, "resolve AUTO at 19px -> 20");
+    CHECK(im_icon_resolve_grid(IM_ICON_GRID_20, r18, NULL, IM_ONE) == 20, "resolve GRID_20 at 18px -> 20");
+    CHECK(im_icon_resolve_grid(IM_ICON_GRID_16, r24, NULL, IM_ONE) == 16, "resolve GRID_16 at 24px -> 16");
+    CHECK(im_icon_resolve_grid(IM_ICON_GRID_16, r16, NULL, FX(2)) == 16, "resolve GRID_16 survives 2x DPI scale");
+    CHECK(im_icon_resolve_grid(IM_ICON_GRID_20, r16, &rot45, IM_ONE) == 20, "resolve GRID_20 survives 45-deg rotation");
+    CHECK(im_icon_resolve_grid(IM_ICON_GRID_16, r24, &rot45, FX(2)) == 16, "resolve GRID_16 survives rotation + 2x scale");
+    CHECK(im_icon_resolve_grid(IM_ICON_GRID_AUTO, r16, &id_tr, FX(2)) == 16, "resolve AUTO transform takes precedence over scale (1x vs 2x)");
+    CHECK(im_icon_resolve_grid(IM_ICON_GRID_AUTO, r16, &sc2_tr, IM_ONE) == 20, "resolve AUTO transform takes precedence over scale (2x vs 1x)");
+
+    const im_icon_grid bad_grids[3] = { (im_icon_grid)-1, (im_icon_grid)17, (im_icon_grid)99 };
+    for (int i = 0; i < 3; i++) {
+        CHECK(im_icon_resolve_grid(bad_grids[i], r18, NULL, IM_ONE) == 16, "resolve out-of-range at 18px -> 16 (AUTO)");
+        CHECK(im_icon_resolve_grid(bad_grids[i], r24, NULL, IM_ONE) == 20, "resolve out-of-range at 24px -> 20 (AUTO)");
+    }
+
+    /* 2. im_icon_draw_grid: AUTO matches im_icon_draw; explicit overrides differ; out-of-range falls back to AUTO. */
+    const im_icon_id probe_ids[2] = { IM_ICON_FLAG, IM_ICON_PAUSE };
+    uint32_t b18_a[18 * 18], b18_b[18 * 18], b18_20[18 * 18];
+    uint32_t b24_a[24 * 24], b24_b[24 * 24], b24_16[24 * 24];
+    for (int p = 0; p < 2; p++) {
+        im_icon_id id = probe_ids[p];
+        fill_buf(b18_a, 18 * 18, bg);
+        fill_buf(b18_b, 18 * 18, bg);
+        fill_buf(b18_20, 18 * 18, bg);
+        im_surface s18_a = { b18_a, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface s18_b = { b18_b, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface s18_20 = { b18_20, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        CHECK(im_icon_draw(&s18_a, alloc, id, IM_ICON_REGULAR, r18, fg, acc, false), "draw 18px default");
+        CHECK(im_icon_draw_grid(&s18_b, alloc, id, IM_ICON_REGULAR, IM_ICON_GRID_AUTO, r18, fg, acc, false), "draw_grid 18px AUTO");
+        CHECK(im_icon_draw_grid(&s18_20, alloc, id, IM_ICON_REGULAR, IM_ICON_GRID_20, r18, fg, acc, false), "draw_grid 18px GRID_20");
+        CHECK(bufs_equal(b18_a, b18_b, 18 * 18), "draw_grid AUTO at 18px matches im_icon_draw");
+        CHECK(!bufs_equal(b18_a, b18_20, 18 * 18), "draw_grid GRID_20 at 18px differs from AUTO (16px)");
+
+        for (int i = 0; i < 3; i++) {
+            uint32_t b18_bad[18 * 18];
+            fill_buf(b18_bad, 18 * 18, bg);
+            im_surface s18_bad = { b18_bad, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+            CHECK(im_icon_draw_grid(&s18_bad, alloc, id, IM_ICON_REGULAR, bad_grids[i], r18, fg, acc, false), "draw_grid bad at 18px");
+            CHECK(bufs_equal(b18_a, b18_bad, 18 * 18), "draw_grid out-of-range at 18px matches AUTO");
+        }
+
+        fill_buf(b24_a, 24 * 24, bg);
+        fill_buf(b24_b, 24 * 24, bg);
+        fill_buf(b24_16, 24 * 24, bg);
+        im_surface s24_a = { b24_a, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface s24_b = { b24_b, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface s24_16 = { b24_16, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        CHECK(im_icon_draw(&s24_a, alloc, id, IM_ICON_REGULAR, r24, fg, acc, false), "draw 24px default");
+        CHECK(im_icon_draw_grid(&s24_b, alloc, id, IM_ICON_REGULAR, IM_ICON_GRID_AUTO, r24, fg, acc, false), "draw_grid 24px AUTO");
+        CHECK(im_icon_draw_grid(&s24_16, alloc, id, IM_ICON_REGULAR, IM_ICON_GRID_16, r24, fg, acc, false), "draw_grid 24px GRID_16");
+        CHECK(bufs_equal(b24_a, b24_b, 24 * 24), "draw_grid AUTO at 24px matches im_icon_draw");
+        CHECK(!bufs_equal(b24_a, b24_16, 24 * 24), "draw_grid GRID_16 at 24px differs from AUTO (20px)");
+
+        for (int i = 0; i < 3; i++) {
+            uint32_t b24_bad[24 * 24];
+            fill_buf(b24_bad, 24 * 24, bg);
+            im_surface s24_bad = { b24_bad, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+            CHECK(im_icon_draw_grid(&s24_bad, alloc, id, IM_ICON_REGULAR, bad_grids[i], r24, fg, acc, false), "draw_grid bad at 24px");
+            CHECK(bufs_equal(b24_a, b24_bad, 24 * 24), "draw_grid out-of-range at 24px matches AUTO");
+        }
+    }
+
+    /* 3. Explicit grid survives 2x DPI scale and 45-degree rotation. */
+    {
+        uint32_t dpi_auto[32 * 32], dpi_16[32 * 32];
+        fill_buf(dpi_auto, 32 * 32, bg);
+        fill_buf(dpi_16, 32 * 32, bg);
+        im_surface sa = { dpi_auto, 32, 32, 32, {IM_DARK, {0}}, FX(2), NULL, NULL, NULL };
+        im_surface s16 = { dpi_16, 32, 32, 32, {IM_DARK, {0}}, FX(2), NULL, NULL, NULL };
+        CHECK(im_icon_draw_grid(&sa, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, IM_ICON_GRID_AUTO, r16, fg, acc, false), "2x DPI AUTO");
+        CHECK(im_icon_draw_grid(&s16, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, IM_ICON_GRID_16, r16, fg, acc, false), "2x DPI GRID_16");
+        CHECK(!bufs_equal(dpi_auto, dpi_16, 32 * 32), "GRID_16 at 16 DIP x 2x DPI differs from AUTO (20px grid)");
+
+        uint32_t rot_auto[32 * 32], rot_20[32 * 32];
+        fill_buf(rot_auto, 32 * 32, bg);
+        fill_buf(rot_20, 32 * 32, bg);
+        im_surface sra = { rot_auto, 32, 32, 32, {IM_DARK, {0}}, IM_ONE, NULL, &rot45, NULL };
+        im_surface sr20 = { rot_20, 32, 32, 32, {IM_DARK, {0}}, IM_ONE, NULL, &rot45, NULL };
+        im_rect rrot = {FX(8), FX(8), FX(24), FX(24)};
+        CHECK(im_icon_draw_grid(&sra, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, IM_ICON_GRID_AUTO, rrot, fg, acc, false), "rot45 AUTO");
+        CHECK(im_icon_draw_grid(&sr20, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, IM_ICON_GRID_20, rrot, fg, acc, false), "rot45 GRID_20");
+        CHECK(!bufs_equal(rot_auto, rot_20, 32 * 32), "GRID_20 under 45-deg rotation differs from AUTO (16px grid)");
+    }
+
+    /* 4. Empty and inverted bounds return true and leave destination untouched for every grid mode. */
+    {
+        const im_rect empty_rects[3] = {
+            {0, 0, 0, FX(18)},
+            {FX(18), 0, FX(18), FX(18)},
+            {FX(20), FX(10), FX(10), FX(20)},
+        };
+        const im_icon_grid modes[3] = { IM_ICON_GRID_AUTO, IM_ICON_GRID_16, IM_ICON_GRID_20 };
+        uint32_t buf[20 * 20], ref[20 * 20];
+        fill_buf(ref, 20 * 20, bg);
+        for (int r = 0; r < 3; r++) {
+            for (int m = 0; m < 3; m++) {
+                fill_buf(buf, 20 * 20, bg);
+                im_surface s = { buf, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+                CHECK(im_icon_draw_grid(&s, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, modes[m], empty_rects[r], fg, acc, false),
+                      "empty/inverted bounds succeed");
+                CHECK(bufs_equal(buf, ref, 20 * 20), "empty/inverted bounds leave pixels untouched");
+            }
+        }
+    }
+
+    /* 5. im_icon_draw_ex_grid with AUTO matches im_icon_draw_ex under non-default shader, opacity, stroke_scale, rtl, debug_missing. */
+    {
+        uint32_t shader_col = 0xFF33AAFFu;
+        uint32_t ex_a[20 * 20], ex_b[20 * 20];
+        fill_buf(ex_a, 20 * 20, bg);
+        fill_buf(ex_b, 20 * 20, bg);
+        im_surface sa = { ex_a, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface sb = { ex_b, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_rect r20 = {0, 0, FX(20), FX(20)};
+        CHECK(im_icon_draw_ex(&sa, alloc, IM_ICON_BACK, IM_ICON_REGULAR, r20, fg, acc,
+                              const_blue_shader, &shader_col, IM_ONE / 2, FX(2), true, false), "draw_ex non-default");
+        CHECK(im_icon_draw_ex_grid(&sb, alloc, IM_ICON_BACK, IM_ICON_REGULAR, IM_ICON_GRID_AUTO, r20, fg, acc,
+                                   const_blue_shader, &shader_col, IM_ONE / 2, FX(2), true, false), "draw_ex_grid AUTO non-default");
+        CHECK(bufs_equal(ex_a, ex_b, 20 * 20), "draw_ex_grid AUTO matches draw_ex with shader/opacity/stroke_scale/rtl");
+
+        fill_buf(ex_a, 20 * 20, bg);
+        fill_buf(ex_b, 20 * 20, bg);
+        CHECK(im_icon_draw_ex(&sa, alloc, IM_ICON_NONE, IM_ICON_REGULAR, r20, fg, acc,
+                              NULL, NULL, IM_ONE, IM_ONE, false, true), "draw_ex debug_missing");
+        CHECK(im_icon_draw_ex_grid(&sb, alloc, IM_ICON_NONE, IM_ICON_REGULAR, IM_ICON_GRID_20, r20, fg, acc,
+                                   NULL, NULL, IM_ONE, IM_ONE, false, true), "draw_ex_grid debug_missing");
+        CHECK(bufs_equal(ex_a, ex_b, 20 * 20), "draw_ex_grid debug_missing matches draw_ex");
+    }
+
+    /* 6. im_icon_draw_filled_and_stroked retains automatic optical grid selection. */
+    {
+        uint32_t fs18[18 * 18], ref18[18 * 18];
+        uint32_t fs24[24 * 24], ref24[24 * 24];
+        fill_buf(fs18, 18 * 18, bg);
+        fill_buf(ref18, 18 * 18, bg);
+        fill_buf(fs24, 24 * 24, bg);
+        fill_buf(ref24, 24 * 24, bg);
+        im_surface sfs18 = { fs18, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface sr18 = { ref18, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface sfs24 = { fs24, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface sr24 = { ref24, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        CHECK(im_icon_draw_filled_and_stroked(&sfs18, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, r18,
+                                              fg, acc, NULL, NULL, 0u, NULL, NULL, IM_ONE, 0, false, false),
+              "filled_and_stroked 18px");
+        CHECK(im_icon_draw_grid(&sr18, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, IM_ICON_GRID_16, r18, fg, acc, false),
+              "ref 18px GRID_16");
+        CHECK(bufs_equal(fs18, ref18, 18 * 18), "filled_and_stroked at 18px retains automatic 16px grid");
+
+        CHECK(im_icon_draw_filled_and_stroked(&sfs24, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, r24,
+                                              fg, acc, NULL, NULL, 0u, NULL, NULL, IM_ONE, 0, false, false),
+              "filled_and_stroked 24px");
+        CHECK(im_icon_draw_grid(&sr24, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, IM_ICON_GRID_20, r24, fg, acc, false),
+              "ref 24px GRID_20");
+        CHECK(bufs_equal(fs24, ref24, 24 * 24), "filled_and_stroked at 24px retains automatic 20px grid");
+    }
+}
+
 /* Batch dump all authored (id, style, grid) variants to a binary file for Python resvg_py comparison.
    Record layout: uint16_t id, uint8_t style, uint8_t grid, uint32_t pixels[grid * grid] (0x00RRGGBB). */
 static int dump_all_authored(im_allocator alloc, const wchar_t *out_path) {
@@ -772,6 +949,52 @@ static int dump_all_authored(im_allocator alloc, const wchar_t *out_path) {
                 WriteFile(f, hdr, 4, &wr, NULL);
                 WriteFile(f, pixels, (DWORD)(n * 4), &wr, NULL);
             }
+        }
+    }
+    CloseHandle(f);
+    return 0;
+}
+
+/* Dump Flag and Pause at 18px (GRID_20 and AUTO) and 24px (GRID_16 and AUTO) for resvg_py comparison.
+   Record layout: uint16_t id, uint8_t size_px, uint8_t grid_mode, uint32_t pixels[size_px * size_px]. */
+static int dump_optical_grids(im_allocator alloc, const wchar_t *out_path) {
+    HANDLE f = CreateFileW(out_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        write_str(STD_ERROR_HANDLE, "FAIL: cannot open grid dump output file\n");
+        return 1;
+    }
+    const uint32_t bg = 0x00243040u;
+    const uint32_t fg = 0xFFE8EEF5u;
+    const uint32_t acc = 0xFF0078D4u;
+    const im_icon_id ids[2] = { IM_ICON_FLAG, IM_ICON_PAUSE };
+    const struct { uint8_t sz; im_icon_grid mode; } cases[4] = {
+        { 18u, IM_ICON_GRID_20 },
+        { 18u, IM_ICON_GRID_AUTO },
+        { 24u, IM_ICON_GRID_16 },
+        { 24u, IM_ICON_GRID_AUTO },
+    };
+    uint32_t pixels[24 * 24];
+    for (int i = 0; i < 2; i++) {
+        for (int c = 0; c < 4; c++) {
+            uint8_t sz = cases[c].sz;
+            int n = (int)sz * (int)sz;
+            fill_buf(pixels, n, bg);
+            im_surface s = { pixels, sz, sz, sz, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+            if (!im_icon_draw_grid(&s, alloc, ids[i], IM_ICON_REGULAR, cases[c].mode,
+                                   (im_rect){0, 0, FX(sz), FX(sz)}, fg, acc, false)) {
+                CloseHandle(f);
+                write_str(STD_ERROR_HANDLE, "FAIL: draw_grid failed during grid dump\n");
+                return 1;
+            }
+            uint8_t hdr[4] = {
+                (uint8_t)((uint16_t)ids[i] & 0xFFu),
+                (uint8_t)((uint16_t)ids[i] >> 8),
+                sz,
+                (uint8_t)cases[c].mode,
+            };
+            DWORD wr = 0;
+            WriteFile(f, hdr, 4, &wr, NULL);
+            WriteFile(f, pixels, (DWORD)(n * 4), &wr, NULL);
         }
     }
     CloseHandle(f);
@@ -831,6 +1054,9 @@ int im_main(void) {
     if (find_flag_path(GetCommandLineW(), L"--dump-codepoints", dump_path, 1024)) {
         return dump_codepoints(dump_path);
     }
+    if (find_flag_path(GetCommandLineW(), L"--dump-grid", dump_path, 1024)) {
+        return dump_optical_grids(alloc, dump_path);
+    }
 
     test_codepoints_and_enums();
     test_unavailable_style_fallback(alloc);
@@ -840,6 +1066,7 @@ int im_main(void) {
     test_opacity_rotation_bounds_and_stroke(alloc);
     test_oom_atomic(heap);
     test_template_consumers_and_inherited_rtl(alloc);
+    test_optical_grid_selection(alloc);
 
     if (g_failures > 0) {
         write_str(STD_ERROR_HANDLE, "test-icons FAILED: ");
