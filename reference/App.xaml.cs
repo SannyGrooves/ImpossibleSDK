@@ -61,6 +61,7 @@ public sealed class CaseSpec
     [JsonPropertyName("dump_text_lines")] public bool DumpTextLines { get; set; }
     [JsonPropertyName("nav_file")] public string? NavFile { get; set; }
     [JsonPropertyName("para_file")] public string? ParaFile { get; set; }
+    [JsonPropertyName("font_family")] public string? FontFamily { get; set; }
 }
 
 public partial class App : Application
@@ -3268,7 +3269,7 @@ public partial class App : Application
 
         var rtb = new RichTextBlock
         {
-            FontFamily = new FontFamily("Consolas"),
+            FontFamily = new FontFamily(string.IsNullOrWhiteSpace(spec.FontFamily) ? "Consolas" : spec.FontFamily),
             IsTextSelectionEnabled = true,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,

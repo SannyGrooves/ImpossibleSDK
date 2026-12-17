@@ -294,12 +294,12 @@ static bool test_shared_baselines_and_shaping(im_allocator alloc, const im_font 
     /* Mixed sizes in both orders share exact baseline and identical line height. */
     const char *txt = "SmallBIG";
     im_para_run r_ab[2] = {
-        { 0, 5, selawk, 12 * IM_ONE, 0xFF111111u, 0, 0, true },
-        { 5, 8, cascadia, 28 * IM_ONE, 0xFF222222u, 0, 0, true },
+        { 0, 5, selawk, 12 * IM_ONE, 0xFF111111u, 0, 0, true, 0, NULL, 0, 0, 0 },
+        { 5, 8, cascadia, 28 * IM_ONE, 0xFF222222u, 0, 0, true, 0, NULL, 0, 0, 0 },
     };
     im_para_run r_ba[2] = {
-        { 0, 3, cascadia, 28 * IM_ONE, 0xFF222222u, 0, 0, true },
-        { 3, 8, selawk, 12 * IM_ONE, 0xFF111111u, 0, 0, true },
+        { 0, 3, cascadia, 28 * IM_ONE, 0xFF222222u, 0, 0, true, 0, NULL, 0, 0, 0 },
+        { 3, 8, selawk, 12 * IM_ONE, 0xFF111111u, 0, 0, true, 0, NULL, 0, 0, 0 },
     };
     im_para_style st = { 0 };
     im_paragraph pa, pb;
@@ -324,14 +324,14 @@ static bool test_shared_baselines_and_shaping(im_allocator alloc, const im_font 
 
     /* Paint-only split preserves kerning across "AV"; font switch splits kerning. */
     const char *av = "AV";
-    im_para_run av1[1] = { { 0, 2, selawk, 24 * IM_ONE, 0xFF000000u, 0, 0, true } };
+    im_para_run av1[1] = { { 0, 2, selawk, 24 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 } };
     im_para_run av2[2] = {
-        { 0, 1, selawk, 24 * IM_ONE, 0xFFFF0000u, 0, IM_PARA_DEC_UNDERLINE, true },
-        { 1, 2, selawk, 24 * IM_ONE, 0xFF0000FFu, 0, 0, true },
+        { 0, 1, selawk, 24 * IM_ONE, 0xFFFF0000u, 0, IM_PARA_DEC_UNDERLINE, true, 0, NULL, 0, 0, 0 },
+        { 1, 2, selawk, 24 * IM_ONE, 0xFF0000FFu, 0, 0, true, 0, NULL, 0, 0, 0 },
     };
     im_para_run av_font_split[2] = {
-        { 0, 1, selawk, 24 * IM_ONE, 0xFFFF0000u, 0, 0, true },
-        { 1, 2, cascadia, 24 * IM_ONE, 0xFF0000FFu, 0, 0, true },
+        { 0, 1, selawk, 24 * IM_ONE, 0xFFFF0000u, 0, 0, true, 0, NULL, 0, 0, 0 },
+        { 1, 2, cascadia, 24 * IM_ONE, 0xFF0000FFu, 0, 0, true, 0, NULL, 0, 0, 0 },
     };
     im_paragraph p1, p2, p3;
     if (!im_paragraph_build(&p1, alloc, av, 2, av1, 1, &st)) return fail("av1");
@@ -348,7 +348,7 @@ static bool test_shared_baselines_and_shaping(im_allocator alloc, const im_font 
 static bool test_justify_and_trimming(im_allocator alloc, const im_font *selawk) {
     /* Justify: interior spaces expand with exact left-to-right +1 remainder; last line stays left-aligned. */
     const char *jtxt = "alpha beta gamma delta epsilon zeta eta theta";
-    im_para_run r[1] = { { 0, (uint32_t)str_len(jtxt), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true } };
+    im_para_run r[1] = { { 0, (uint32_t)str_len(jtxt), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 } };
     im_para_style st = { 0 };
     st.max_width = 160 * IM_ONE;
     st.wrap = IM_PARA_WRAP;
@@ -403,9 +403,9 @@ static bool test_justify_and_trimming(im_allocator alloc, const im_font *selawk)
     /* Mixed 3-font-size justify: smaller spaces cap at 2x nominal_adv while full deficit is distributed with 0 shortfall. */
     const char *mj = "a b c d nextword";
     im_para_run rmj[3] = {
-        { 0, 3, selawk, 8 * IM_ONE, 0xFF000000u, 0, 0, true },    /* small 8px space */
-        { 3, 5, selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true },   /* medium 16px space */
-        { 5, 16, selawk, 36 * IM_ONE, 0xFF000000u, 0, 0, true },  /* large 36px space */
+        { 0, 3, selawk, 8 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 },    /* small 8px space */
+        { 3, 5, selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 },   /* medium 16px space */
+        { 5, 16, selawk, 36 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 },  /* large 36px space */
     };
     im_para_style smj = { 0 };
     smj.max_width = 110 * IM_ONE;
@@ -428,10 +428,10 @@ static bool test_justify_and_trimming(im_allocator alloc, const im_font *selawk)
     /* Repeated equal caps straddling remainder boundary: [16, 8, 16, 36] across widths hitting all remainders 0..3. */
     const char *mjr = "a b c d e nextword";
     im_para_run rmjr[4] = {
-        { 0, 2, selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true },   /* space 0: 16px */
-        { 2, 4, selawk, 8 * IM_ONE, 0xFF000000u, 0, 0, true },    /* space 1: 8px */
-        { 4, 6, selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true },   /* space 2: 16px (equal to space 0) */
-        { 6, 18, selawk, 36 * IM_ONE, 0xFF000000u, 0, 0, true },  /* space 3: 36px */
+        { 0, 2, selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 },   /* space 0: 16px */
+        { 2, 4, selawk, 8 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 },    /* space 1: 8px */
+        { 4, 6, selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 },   /* space 2: 16px (equal to space 0) */
+        { 6, 18, selawk, 36 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 },  /* space 3: 36px */
     };
     im_para_style smjr = { 0 };
     smjr.wrap = IM_PARA_WRAP;
@@ -472,7 +472,7 @@ static bool test_justify_and_trimming(im_allocator alloc, const im_font *selawk)
 
     /* Tier 2 justification must NOT insert space inside a decomposed grapheme cluster (e + U+0301). */
     const char *comb_j = "e\xCC\x81x y nextword";
-    im_para_run rcomb_j[1] = { { 0, (uint32_t)str_len(comb_j), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true } };
+    im_para_run rcomb_j[1] = { { 0, (uint32_t)str_len(comb_j), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 } };
     im_para_style scomb_l = { 0 };
     scomb_l.max_width = 80 * IM_ONE; scomb_l.wrap = IM_PARA_WRAP; scomb_l.align = IM_PARA_ALIGN_LEFT;
     im_para_style scomb_j = scomb_l; scomb_j.align = IM_PARA_ALIGN_JUSTIFY;
@@ -488,7 +488,7 @@ static bool test_justify_and_trimming(im_allocator alloc, const im_font *selawk)
 
     /* Zero-gap single-word line stays left-aligned under Justify. */
     const char *zg = "Supercalifragilistic next";
-    im_para_run rzg[1] = { { 0, (uint32_t)str_len(zg), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true } };
+    im_para_run rzg[1] = { { 0, (uint32_t)str_len(zg), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 } };
     st.max_width = 160 * IM_ONE;
     im_paragraph pzg;
     if (!im_paragraph_build(&pzg, alloc, zg, str_len(zg), rzg, 1, &st)) return fail("zero-gap build");
@@ -497,7 +497,7 @@ static bool test_justify_and_trimming(im_allocator alloc, const im_font *selawk)
 
     /* Character trimming with multiple spaces before next word must keep ellipsis right edge <= max_width. */
     const char *sptrim = "Hello        world";
-    im_para_run rsp[1] = { { 0, (uint32_t)str_len(sptrim), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true } };
+    im_para_run rsp[1] = { { 0, (uint32_t)str_len(sptrim), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 } };
     im_para_style ssp = { 0 };
     ssp.max_width = 70 * IM_ONE; ssp.wrap = IM_PARA_NO_WRAP; ssp.trim = IM_PARA_TRIM_CHAR_ELLIPSIS;
     im_paragraph psp;
@@ -511,8 +511,8 @@ static bool test_justify_and_trimming(im_allocator alloc, const im_font *selawk)
     /* Collapsed whitespace + Justify must expand normalized interior spaces identically to literal spaces. */
     const char *cj1 = "alpha   beta\tgamma\ndelta   epsilon   zeta";
     const char *cj2 = "alpha beta gamma delta epsilon zeta";
-    im_para_run rcj1[1] = { { 0, (uint32_t)str_len(cj1), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true } };
-    im_para_run rcj2[1] = { { 0, (uint32_t)str_len(cj2), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true } };
+    im_para_run rcj1[1] = { { 0, (uint32_t)str_len(cj1), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run rcj2[1] = { { 0, (uint32_t)str_len(cj2), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 } };
     im_para_style scj = { 0 };
     scj.max_width = 150 * IM_ONE; scj.wrap = IM_PARA_WRAP; scj.align = IM_PARA_ALIGN_JUSTIFY;
     scj.whitespace = IM_PARA_WS_COLLAPSE;
@@ -531,7 +531,7 @@ static bool test_justify_and_trimming(im_allocator alloc, const im_font *selawk)
 
     /* CharacterEllipsis vs WordEllipsis differ on "Hello wonderful world", and MaxLines=2 preserves line 1. */
     const char *ttxt = "Hello wonderful world of fixed point typography";
-    im_para_run rt[1] = { { 0, (uint32_t)str_len(ttxt), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true } };
+    im_para_run rt[1] = { { 0, (uint32_t)str_len(ttxt), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 } };
     im_para_style sc = { 0 }, sw = { 0 };
     sc.max_width = 110 * IM_ONE; sc.wrap = IM_PARA_NO_WRAP; sc.trim = IM_PARA_TRIM_CHAR_ELLIPSIS;
     sw.max_width = 110 * IM_ONE; sw.wrap = IM_PARA_NO_WRAP; sw.trim = IM_PARA_TRIM_WORD_ELLIPSIS;
@@ -569,7 +569,7 @@ static bool test_wide_coords_and_decor_pixels(im_allocator alloc, const im_font 
     if (!long_line) return fail("oom long_line");
     for (size_t i = 0; i < nchars; ++i) long_line[i] = (char)('A' + (i % 26));
     im_para_run rl[1] = { { 0, (uint32_t)nchars, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0xFF003388u,
-                            IM_PARA_DEC_HIGHLIGHT | IM_PARA_DEC_UNDERLINE, false } };
+                            IM_PARA_DEC_HIGHLIGHT | IM_PARA_DEC_UNDERLINE, false, 0, NULL, 0, 0, 0 } };
     im_para_style sl = { 0 };
     sl.wrap = IM_PARA_NO_WRAP;
     im_paragraph pl;
@@ -601,10 +601,10 @@ static bool test_wide_coords_and_decor_pixels(im_allocator alloc, const im_font 
 
     /* 2) Isolated decoration pixel proof: highlight-only, underline-only, strikethrough-only each add distinct pixels. */
     const char *dtxt = "Hello";
-    im_para_run r_plain[1] = { { 0, 5, selawk, 20 * IM_ONE, 0xFFFFFFFFu, 0, 0, true } };
-    im_para_run r_hi[1] = { { 0, 5, selawk, 20 * IM_ONE, 0xFFFFFFFFu, 0xFF0044AAu, IM_PARA_DEC_HIGHLIGHT, true } };
-    im_para_run r_ul[1] = { { 0, 5, selawk, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_UNDERLINE, true } };
-    im_para_run r_st[1] = { { 0, 5, selawk, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_STRIKETHROUGH, true } };
+    im_para_run r_plain[1] = { { 0, 5, selawk, 20 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run r_hi[1] = { { 0, 5, selawk, 20 * IM_ONE, 0xFFFFFFFFu, 0xFF0044AAu, IM_PARA_DEC_HIGHLIGHT, true, 0, NULL, 0, 0, 0 } };
+    im_para_run r_ul[1] = { { 0, 5, selawk, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_UNDERLINE, true, 0, NULL, 0, 0, 0 } };
+    im_para_run r_st[1] = { { 0, 5, selawk, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_STRIKETHROUGH, true, 0, NULL, 0, 0, 0 } };
     im_para_style sd = { 0 };
     im_paragraph p_plain, p_hi, p_ul, p_st;
     if (!im_paragraph_build(&p_plain, alloc, dtxt, 5, r_plain, 1, &sd)) return fail("dec plain");
@@ -669,7 +669,7 @@ static bool test_wide_coords_and_decor_pixels(im_allocator alloc, const im_font 
     /* 3) ui/text.c wrapper: build once, free source, draw twice in two different colors. */
     char *heap_txt = (char *)raw_alloc(6);
     for (int i = 0; i < 6; ++i) heap_txt[i] = dtxt[i];
-    im_text_style ts = { selawk, 20 * IM_ONE, 0, 0, IM_TEXT_ALIGN_LEFT, IM_TEXT_NO_WRAP, 0xFFFF0000u, true };
+    im_text_style ts = { selawk, 20 * IM_ONE, 0, 0, IM_TEXT_ALIGN_LEFT, IM_TEXT_NO_WRAP, 0xFFFF0000u, true, 0, NULL, 0, 0, 0 };
     im_text_layout tl;
     if (!im_text_layout_build(&tl, alloc, heap_txt, 5, &ts)) return fail("wrapper build");
     raw_free(heap_txt);
@@ -705,7 +705,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
         p[6] = (char)('0' + (i % 10u));
         p[7] = (i + 1u == nlines) ? '!' : '\n';
     }
-    im_para_run r10k[1] = { { 0, (uint32_t)total_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true } };
+    im_para_run r10k[1] = { { 0, (uint32_t)total_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
     im_para_style s10k = { 0 };
     s10k.max_width = 400 * IM_ONE;
     s10k.wrap = IM_PARA_WRAP;
@@ -738,7 +738,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
         return fail("10k tail edit measured_lines >= 10");
     }
     im_paragraph p10k_ref;
-    im_para_run r10k_ref[1] = { { 0, p10k.text_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true } };
+    im_para_run r10k_ref[1] = { { 0, p10k.text_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
     if (!im_paragraph_build(&p10k_ref, alloc, p10k.text, p10k.text_len, r10k_ref, 1, &s10k)) return fail("10k ref");
     if (!paragraphs_equal(&p10k, &p10k_ref)) return fail("10k edit != full build");
     im_paragraph_destroy(&p10k_ref);
@@ -762,7 +762,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
         return fail("10k soft-wrap tail edit measured_lines >= 10");
     }
     im_paragraph p10k_sw_ref;
-    im_para_run r10k_sw_ref[1] = { { 0, p10k_sw.text_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true } };
+    im_para_run r10k_sw_ref[1] = { { 0, p10k_sw.text_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
     if (!im_paragraph_build(&p10k_sw_ref, alloc, p10k_sw.text, p10k_sw.text_len, r10k_sw_ref, 1, &s10k_sw)) {
         return fail("10k soft-wrap ref");
     }
@@ -777,7 +777,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
         return fail("10k soft-wrap newline edit measured_lines >= 10");
     }
     im_paragraph p10k_sw_ref2;
-    im_para_run r10k_sw_ref2[1] = { { 0, p10k_sw.text_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true } };
+    im_para_run r10k_sw_ref2[1] = { { 0, p10k_sw.text_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
     if (!im_paragraph_build(&p10k_sw_ref2, alloc, p10k_sw.text, p10k_sw.text_len, r10k_sw_ref2, 1, &s10k_sw)) {
         return fail("10k soft-wrap ref2");
     }
@@ -796,7 +796,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
         cjk_doc[i * 3u + 1u] = (char)0xB8;
         cjk_doc[i * 3u + 2u] = (char)0xAD; /* U+4E2D */
     }
-    im_para_run rcjk[1] = { { 0, (uint32_t)cjk_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true } };
+    im_para_run rcjk[1] = { { 0, (uint32_t)cjk_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
     im_para_style scjk = { 0 };
     scjk.max_width = 24 * IM_ONE; /* wraps ~2 glyphs per display line -> >= 10,000 display lines */
     scjk.wrap = IM_PARA_WRAP;
@@ -806,7 +806,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
     if (!im_paragraph_edit(&pcjk, (uint32_t)cjk_len, (uint32_t)cjk_len, "!", 1, NULL, 0)) return fail("10k cjk edit");
     if (pcjk.last_measured_lines == 0 || pcjk.last_measured_lines >= 10u) return fail("10k cjk edit measured_lines >= 10");
     im_paragraph pcjk_ref;
-    im_para_run rcjk_ref[1] = { { 0, pcjk.text_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true } };
+    im_para_run rcjk_ref[1] = { { 0, pcjk.text_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
     if (!im_paragraph_build(&pcjk_ref, alloc, pcjk.text, pcjk.text_len, rcjk_ref, 1, &scjk)) return fail("10k cjk ref");
     if (!paragraphs_equal(&pcjk, &pcjk_ref)) return fail("10k cjk edit != full build");
     im_paragraph_destroy(&pcjk_ref);
@@ -823,7 +823,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
         p[6] = (char)('0' + (i % 10u));
         p[7] = (i + 1u == nlines) ? '!' : ' ';
     }
-    im_para_run rcdoc[1] = { { 0, (uint32_t)total_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true } };
+    im_para_run rcdoc[1] = { { 0, (uint32_t)total_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
     im_para_style scdoc = { 0 };
     scdoc.max_width = 70 * IM_ONE;
     scdoc.wrap = IM_PARA_WRAP;
@@ -838,7 +838,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
         return fail("collapse 10k tail edit measured_lines >= 10");
     }
     im_paragraph pcdoc_ref;
-    im_para_run rcdoc_ref[1] = { { 0, pcdoc.text_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true } };
+    im_para_run rcdoc_ref[1] = { { 0, pcdoc.text_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
     if (!im_paragraph_build(&pcdoc_ref, alloc, pcdoc.text, pcdoc.text_len, rcdoc_ref, 1, &scdoc)) {
         return fail("collapse 10k ref");
     }
@@ -849,7 +849,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
 
     /* Multi-block Collapse incremental edit: "a\u2028 bc" + append "d" must preserve interior space after U+2028. */
     const char *u2028_s = "a\xE2\x80\xA8 bc";
-    im_para_run ru28[1] = { { 0, (uint32_t)str_len(u2028_s), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true } };
+    im_para_run ru28[1] = { { 0, (uint32_t)str_len(u2028_s), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
     im_para_style su28 = { 0 };
     su28.max_width = 200 * IM_ONE;
     su28.wrap = IM_PARA_WRAP;
@@ -858,7 +858,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
     if (!im_paragraph_build(&pu28, alloc, u2028_s, str_len(u2028_s), ru28, 1, &su28)) return fail("u2028 collapse build");
     if (!im_paragraph_edit(&pu28, pu28.text_len, pu28.text_len, "d", 1, NULL, 0)) return fail("u2028 collapse edit");
     im_paragraph pu28_ref;
-    im_para_run ru28_ref[1] = { { 0, pu28.text_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true } };
+    im_para_run ru28_ref[1] = { { 0, pu28.text_len, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
     if (!im_paragraph_build(&pu28_ref, alloc, pu28.text, pu28.text_len, ru28_ref, 1, &su28)) return fail("u2028 collapse ref");
     if (!paragraphs_equal(&pu28, &pu28_ref)) return fail("u2028 collapse incremental edit dropped interior space");
     im_paragraph_destroy(&pu28_ref);
@@ -866,13 +866,13 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
 
     /* 1b) Editing run 0 to a larger font invalidates default tab width in later hard paragraphs. */
     const char *tabdoc = "first\n\tsecond";
-    im_para_run rtd[1] = { { 0, (uint32_t)str_len(tabdoc), selawk, 12 * IM_ONE, 0xFF000000u, 0, 0, true } };
+    im_para_run rtd[1] = { { 0, (uint32_t)str_len(tabdoc), selawk, 12 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 } };
     im_para_style std_tab = { 0 };
     std_tab.max_width = 400 * IM_ONE;
     std_tab.wrap = IM_PARA_WRAP;
     im_paragraph ptd;
     if (!im_paragraph_build(&ptd, alloc, tabdoc, str_len(tabdoc), rtd, 1, &std_tab)) return fail("tabdoc build");
-    im_para_run big_r0[1] = { { 0, 3, selawk, 32 * IM_ONE, 0xFF000000u, 0, 0, true } };
+    im_para_run big_r0[1] = { { 0, 3, selawk, 32 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 } };
     if (!im_paragraph_edit(&ptd, 0, 0, "BIG", 3, big_r0, 1)) return fail("tabdoc r0 edit");
     im_paragraph ptd_ref;
     if (!im_paragraph_build(&ptd_ref, alloc, ptd.text, ptd.text_len, ptd.runs, ptd.run_count, &std_tab)) return fail("tabdoc ref");
@@ -882,7 +882,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
 
     /* 1c) Editing another paragraph preserves post-justification para.width. */
     const char *jdoc = "alpha beta gamma delta epsilon zeta\nlast";
-    im_para_run rjd[1] = { { 0, (uint32_t)str_len(jdoc), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true } };
+    im_para_run rjd[1] = { { 0, (uint32_t)str_len(jdoc), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 } };
     im_para_style sjd = { 0 };
     sjd.max_width = 160 * IM_ONE; sjd.wrap = IM_PARA_WRAP; sjd.align = IM_PARA_ALIGN_JUSTIFY;
     im_paragraph pjd;
@@ -896,7 +896,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
 
     /* 2) WrapWholeWords widest-token grow, tie, shrink, remove, and reverse. */
     const char *www = "short words here\nsecond line";
-    im_para_run rwww[1] = { { 0, (uint32_t)str_len(www), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true } };
+    im_para_run rwww[1] = { { 0, (uint32_t)str_len(www), selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 } };
     im_para_style swww = { 0 };
     swww.max_width = 70 * IM_ONE;
     swww.wrap = IM_PARA_WRAP_WHOLE_WORDS;
@@ -910,7 +910,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
     }
     if (pwww.effective_max_w <= swww.max_width) return fail("www grow did not widen effective_max_w");
     im_paragraph pwww_ref;
-    im_para_run rwref[1] = { { 0, pwww.text_len, selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true } };
+    im_para_run rwref[1] = { { 0, pwww.text_len, selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 } };
     if (!im_paragraph_build(&pwww_ref, alloc, pwww.text, pwww.text_len, rwref, 1, &swww)) return fail("www grow ref");
     if (!paragraphs_equal(&pwww, &pwww_ref)) return fail("www grow != full");
     im_paragraph_destroy(&pwww_ref);
@@ -926,8 +926,8 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
     /* 3) 50 deterministic random edits (including styled pastes with new_runs != NULL) vs fresh build. */
     const char *seed_txt = "Alpha beta\r\ngamma delta\nepsilon zeta";
     im_para_run rseed[2] = {
-        { 0, 12, selawk, 16 * IM_ONE, 0xFF111111u, 0, IM_PARA_DEC_UNDERLINE, true },
-        { 12, (uint32_t)str_len(seed_txt), cascadia, 18 * IM_ONE, 0xFF222222u, 0, 0, true },
+        { 0, 12, selawk, 16 * IM_ONE, 0xFF111111u, 0, IM_PARA_DEC_UNDERLINE, true, 0, NULL, 0, 0, 0 },
+        { 12, (uint32_t)str_len(seed_txt), cascadia, 18 * IM_ONE, 0xFF222222u, 0, 0, true, 0, NULL, 0, 0, 0 },
     };
     im_para_style srand_st = { 0 };
     srand_st.max_width = 140 * IM_ONE;
@@ -944,7 +944,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
         if (a > b) { uint32_t tmp = a; a = b; b = tmp; }
         const char *ins = inserts[(rng >> 8) % 6u];
         size_t ilen = str_len(ins);
-        im_para_run styled_ins[1] = { { 0, (uint32_t)ilen, cascadia, 20 * IM_ONE, 0xFFAA2200u, 0, IM_PARA_DEC_STRIKETHROUGH, true } };
+        im_para_run styled_ins[1] = { { 0, (uint32_t)ilen, cascadia, 20 * IM_ONE, 0xFFAA2200u, 0, IM_PARA_DEC_STRIKETHROUGH, true, 0, NULL, 0, 0, 0 } };
         bool use_styled = (ilen > 0 && (step % 4 == 0));
         if (!im_paragraph_edit(&pr, a, b, ins, ilen, use_styled ? styled_ins : NULL, use_styled ? 1u : 0u)) {
             return fail("rand edit failed");
@@ -959,7 +959,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
 
     /* 4) Invalid edit (interior UTF-8 offset) and OOM edit leave prior paragraph intact. */
     const char *u8 = "A\xC3\xA9""B"; /* "AéB", byte 2 is interior of é */
-    im_para_run ru8[1] = { { 0, 4, selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true } };
+    im_para_run ru8[1] = { { 0, 4, selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 } };
     im_paragraph pu8;
     if (!im_paragraph_build(&pu8, alloc, u8, 4, ru8, 1, &srand_st)) return fail("u8 build");
     if (im_paragraph_edit(&pu8, 2, 3, "X", 1, NULL, 0)) return fail("interior utf8 edit accepted");
@@ -970,7 +970,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
     im_allocator oom_a = make_alloc(&oom_ta);
     im_paragraph poom;
     if (!im_paragraph_build(&poom, oom_a, "Hello world", 11,
-                            &(im_para_run){ 0, 11, selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true }, 1, &srand_st)) {
+                            &(im_para_run){ 0, 11, selawk, 16 * IM_ONE, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 }, 1, &srand_st)) {
         return fail("oom init");
     }
     oom_ta.fail_after = oom_ta.alloc_calls + 2u;
@@ -1048,7 +1048,7 @@ static int run_probe(im_allocator alloc, const im_font *selawk, const im_font *c
                 for (size_t i = 0; i < tlen; ++i) {
                     txt[i] = (char)((hex_val(hex[2*i]) << 4) | hex_val(hex[2*i + 1]));
                 }
-                im_para_run r[1] = { { 0, (uint32_t)tlen, selawk, fsize, 0xFF000000u, 0, 0, true } };
+                im_para_run r[1] = { { 0, (uint32_t)tlen, selawk, fsize, 0xFF000000u, 0, 0, true, 0, NULL, 0, 0, 0 } };
                 im_paragraph para;
                 if (!im_paragraph_build(&para, alloc, txt, tlen, r, 1, &st)) {
                     put_s("ERR\n");

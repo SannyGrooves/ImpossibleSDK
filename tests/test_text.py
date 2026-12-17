@@ -860,5 +860,410 @@ class CaretTest(unittest.TestCase):
         self.assertEqual(out[3], "KEY 1:1:0 3:3:1 3:5:2 3:6:2 3:3:1")
 
 
+class GsubShapingTest(unittest.TestCase):
+    def test_bundled_calculator_fonts_manifest(self):
+        """D01 T02 s10: bundled Lato (400/600/700) and Liberation Sans (700) faces are pinned in fonts/manifest.json."""
+        import json
+        manifest = json.loads((ROOT / "fonts" / "manifest.json").read_text(encoding="utf-8"))
+        files = {entry["file"]: entry for entry in manifest["fonts"]}
+        for name in (
+            "Lato-Regular.ttf",
+            "Lato-Semibold.ttf",
+            "Lato-Bold.ttf",
+            "LiberationSans-Bold.ttf",
+        ):
+            self.assertIn(name, files, f"missing {name} in fonts/manifest.json")
+            self.assertTrue((ROOT / "fonts" / name).is_file(), f"missing fonts/{name}")
+            self.assertEqual(len(files[name]["sha256"]), 64)
+            self.assertTrue((ROOT / "licenses" / "Lato-Liberation.txt").is_file())
+
+    @unittest.skipUnless(_can_run_windows_exe(), "needs Windows or WSL interop to execute test-gsub.exe")
+    def test_gsub_all_lookups_tracking_tnum_and_fontset(self):
+        """D01 T02 s10: all 8 GSUB lookup types, GDEF filtering/carets, CPU budget, tnum, tracking, and Calculator faces."""
+        exe = BUILD / "test" / "test-gsub.exe"
+        self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
+        res = subprocess.run(
+            [str(exe), _win_path(ROOT / "fonts")],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("test_gsub: OK", res.stdout)
+
+    @unittest.skipUnless(_can_run_windows_exe(), "needs Windows or WSL interop to run DirectWrite glyph parity")
+    def test_300_strings_directwrite_glyph_parity(self):
+        """D01 T02 s10: 300-string glyph-ID parity against Windows DirectWrite IDWriteTextAnalyzer::GetGlyphs."""
+        exe = BUILD / "test" / "test-gsub.exe"
+        self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
+
+        # 300 diverse cases across CascadiaCode, Lato-Regular (default + tnum=1), Selawik, LiberationSans-Bold.
+        # Arabic/Indic complex shapers are explicitly owned by D01 T02 s12/s13 and excluded here.
+        cascadia_strings = [
+            "a->b", "x=>y", "a===b", "a!==b", "a==b", "a!=b", "x<=y", "x>=y",
+            "std::vector", "/* comment */", "// line", "<!-- html -->", "a |> b", "a <| b",
+            "x += 1", "x -= 2", "x *= 3", "a && b", "a || b", "x ?? y",
+            "fn(x) -> Result<T>", "if (a >= b && c <= d) return a !== c;",
+            "0x1234 + 0xABCD", "1 + 2 = 3", "hello world", "fi fl ffi ffl",
+            "a->b->c", "x<=>y", "a::b::c", "foo != bar",
+            "alpha beta gamma", "1234567890", "The quick brown fox", "A->B => C===D",
+            "x := y", "a << b >> c", "a ** b", "a ~= b", "a /= b", "a %= b",
+            "lambda x: x -> x + 1", "struct { int x; };", "return 0;", "void main(void)",
+            "a - b > c", "a = = b", "a ! = b", "http://example.com", "https://sdk.impossibleos.co/",
+            "C:\\Windows\\System32", "path/to/file.c", "v1.2.3-rc.1", "2026-12-17",
+            "100% + 50%", "(a + b) * (c - d)", "[0, 1, 2, 3]", "{key: value}",
+            "true && false || !null", "a?b:c", "x++ --y", "ptr->field",
+            "a..b", "a...b", "a..=b", "a<->b", "a<=>b", "a==>b", "a<==b",
+            "a=/=b", "a/==b", "a===b===c", "a!==b!==c", "a->b=>c", "x>=0 && x<=100",
+            "0123456789abcdef", "ABCDEF0123456789", "Greek: \u03b1\u03b2\u03b3\u03b4",
+            "Cyrillic: \u041f\u0440\u0438\u0432\u0435\u0442", "Accents: caf\u00e9 na\u00efve",
+            "Composed: \u00e9 \u00e0", "Symbols: +-*/=<>!@#$^&", "Spaces:  a  b  c  ",
+            "Tabs? no", "Punct: .,;:!?", "Quotes: 'a' \"b\"", "Parens: (()) [[]]",
+            "Empty-like: -", "Single: >", "Pair: ->", "Triple: ===",
+            "Quad: ====", "Arrow2: -->", "Arrow3: <---", "Pipe: ||>",
+            "Scope: ::", "Assign: :=", "NotEq: !=", "StrictEq: ===",
+            "StrictNeq: !==", "FatArrow: =>", "ThinArrow: ->", "Spaces around -> arrow",
+        ]
+        lato_strings = [
+            "1111", "0000", "1234567890", "9,876,543.21", "0.00012345",
+            "1 + 2 = 3", "3.14159265358979", "2.71828182845904", "42", "-99.5",
+            "100,000.00", "01:23:45", "2026-12-17", "192.168.1.1", "$1,234.56",
+            "fi fl ffi ffl", "office waffle", "effective", "different", "difficult",
+            "Hello World", "Impossible Calculator", "Standard", "Scientific", "Programmer",
+            "HEX DEC OCT BIN", "QWORD DWORD WORD BYTE", "sin cos tan log ln",
+            "DEG RAD GRAD", "MC MR M+ M- MS", "CE C Backspace", "1/x x^2 sqrt",
+            "alpha beta gamma delta", "The quick brown fox jumps over the lazy dog",
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz",
+            "Caf\u00e9 r\u00e9sum\u00e9 na\u00efve", "M\u00fcnchen Z\u00fcrich S\u00e3o Paulo",
+            "11111111", "88888888", "01010101", "1234.5678", "999999999",
+            "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+            "10", "11", "12", "13", "14", "15", "16", "17", "18", "19",
+            "20", "21", "22", "23", "24", "25", "26", "27", "28", "29",
+            "30.5", "40.5", "50.5", "60.5", "70.5", "80.5", "90.5", "100.5",
+        ]
+        selawk_strings = [
+            "Hello Windows 11", "Selawik metric compatible", "fi fl ffi ffl",
+            "ToggleSwitch", "TextBox", "ListView", "RepeatButton", "SplitButton",
+            "Settings", "Appearance", "Dark theme", "Light theme", "High Contrast",
+            "1234567890", "0.123456789", "alpha beta gamma", "a->b == c",
+            "Caf\u00e9 na\u00efve \u00fcber", "Greek: \u0391\u0392\u0393 \u03b1\u03b2\u03b3",
+            "Cyrillic: \u0410\u0411\u0412 \u0430\u0431\u0432", "Punctuation: .,;:!?()[]{}",
+            "Path: C:\\Users\\Test\\file.txt", "URL: https://impossibleos.co",
+            "Composed: \u00e9 \u00f6 \u00fc", "Quotes: \"hello\" 'world'",
+            "Numbers: 1,234,567.89", "Percent: 100% 125% 150% 200%",
+            "Short", "Medium length sentence here.", "A longer sentence with many words and punctuation!",
+        ]
+        lib_strings = [
+            "Liberation Sans Bold", "Calculator Heading", "1234567890", "0000 1111",
+            "Standard Mode", "Scientific Mode", "Programmer Mode", "Date Calculation",
+            "Currency Converter", "Volume Length Weight", "Temperature Energy Area",
+            "Speed Time Power Data", "Pressure Angle", "HEX DEC OCT BIN",
+            "fi fl office", "Caf\u00e9 r\u00e9sum\u00e9", "Greek: \u03b1\u03b2\u03b3",
+            "Cyrillic: \u041f\u0440\u0438\u0432\u0435\u0442", "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+            "abcdefghijklmnopqrstuvwxyz", "The quick brown fox jumps over the lazy dog",
+            "0.0000", "1,234,567.89", "-42.5", "3.14159", "999999", "01:23:45",
+            "A+B=C", "x*y/z", "Hello!",
+        ]
+
+        # Assemble exactly 300 (font_rel, script, feats, text) cases.
+        cases = []
+        for s in cascadia_strings[:100]:
+            cases.append(("CascadiaCode-Regular.ttf", "auto", "none", s))
+        for s in lato_strings[:70]:
+            cases.append(("Lato-Regular.ttf", "auto", "none", s))
+        for s in lato_strings[:70]:
+            cases.append(("Lato-Regular.ttf", "auto", "tnum=1", s))
+        for s in selawk_strings[:30]:
+            cases.append(("selawk.ttf", "auto", "none", s))
+        for s in lib_strings[:30]:
+            cases.append(("LiberationSans-Bold.ttf", "auto", "none", s))
+        self.assertEqual(len(cases), 300)
+
+        # Group cases by font file so each font is loaded once.
+        by_font: dict[str, list[tuple[int, str, str, str]]] = {}
+        for idx, (frel, scr, feats, txt) in enumerate(cases):
+            by_font.setdefault(frel, []).append((idx, scr, feats, txt))
+
+        sdk_glyphs: dict[int, list[int]] = {}
+        dw_glyphs: dict[int, list[int]] = {}
+
+        ps_code = r"""
+param([string]$FontPath, [string]$BatchPath)
+Add-Type -TypeDefinition @"
+using System;
+using System.IO;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public static class DWriteProbe {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DWRITE_SCRIPT_ANALYSIS {
+        public ushort script;
+        public uint shapes;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DWRITE_FONT_FEATURE {
+        public uint nameTag;
+        public uint parameter;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DWRITE_TYPOGRAPHIC_FEATURES {
+        public IntPtr features;
+        public uint featureCount;
+    }
+
+    [ComImport, Guid("b859ee5a-d838-4b5b-a2e8-1adc7d93db48"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IDWriteFactory {
+        [PreserveSig] int GetSystemFontCollection(out IntPtr fontCollection, [MarshalAs(UnmanagedType.Bool)] bool checkForUpdates);
+        [PreserveSig] int CreateCustomFontCollection(IntPtr collectionLoader, IntPtr collectionKey, uint collectionKeySize, out IntPtr fontCollection);
+        [PreserveSig] int RegisterFontCollectionLoader(IntPtr collectionLoader);
+        [PreserveSig] int UnregisterFontCollectionLoader(IntPtr collectionLoader);
+        [PreserveSig] int CreateFontFileReference([MarshalAs(UnmanagedType.LPWStr)] string filePath, IntPtr lastWriteTime, out IntPtr fontFile);
+        [PreserveSig] int CreateCustomFontFileReference(IntPtr fontFileReferenceKey, uint fontFileReferenceKeySize, IntPtr fontFileLoader, out IntPtr fontFile);
+        [PreserveSig] int CreateFontFace(int fontFaceType, uint numberOfFiles, [In, MarshalAs(UnmanagedType.LPArray)] IntPtr[] fontFiles, uint faceIndex, int fontFaceSimulationFlags, out IntPtr fontFace);
+        [PreserveSig] int CreateRenderingParams(out IntPtr renderingParams);
+        [PreserveSig] int CreateMonitorRenderingParams(IntPtr monitor, out IntPtr renderingParams);
+        [PreserveSig] int CreateCustomRenderingParams(float gamma, float enhancedContrast, float clearTypeLevel, int pixelGeometry, int renderingMode, out IntPtr renderingParams);
+        [PreserveSig] int RegisterFontFileLoader(IntPtr fontFileLoader);
+        [PreserveSig] int UnregisterFontFileLoader(IntPtr fontFileLoader);
+        [PreserveSig] int CreateTextFormat([MarshalAs(UnmanagedType.LPWStr)] string fontFamilyName, IntPtr fontCollection, int fontWeight, int fontStyle, int fontStretch, float fontSize, [MarshalAs(UnmanagedType.LPWStr)] string localeName, out IntPtr textFormat);
+        [PreserveSig] int CreateTypography(out IntPtr typography);
+        [PreserveSig] int GetGdiInterop(out IntPtr gdiInterop);
+        [PreserveSig] int CreateTextLayout([MarshalAs(UnmanagedType.LPWStr)] string str, uint stringLength, IntPtr textFormat, float maxWidth, float maxHeight, out IntPtr textLayout);
+        [PreserveSig] int CreateGdiCompatibleTextLayout([MarshalAs(UnmanagedType.LPWStr)] string str, uint stringLength, IntPtr textFormat, float layoutWidth, float layoutHeight, float pixelsPerDip, IntPtr transform, [MarshalAs(UnmanagedType.Bool)] bool useGdiNatural, out IntPtr textLayout);
+        [PreserveSig] int CreateEllipsisTrimmingSign(IntPtr textFormat, out IntPtr trimmingSign);
+        [PreserveSig] int CreateTextAnalyzer(out IDWriteTextAnalyzer textAnalyzer);
+    }
+
+    [ComImport, Guid("688e1a58-5094-47c8-adc8-fbcea60ae92b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IDWriteTextAnalysisSource {
+        [PreserveSig] int GetTextAtPosition(uint textPosition, out IntPtr textString, out uint textLength);
+        [PreserveSig] int GetTextBeforePosition(uint textPosition, out IntPtr textString, out uint textLength);
+        [PreserveSig] int GetParagraphReadingDirection();
+        [PreserveSig] int GetLocaleName(uint textPosition, out uint textLength, out IntPtr localeName);
+        [PreserveSig] int GetNumberSubstitution(uint textPosition, out uint textLength, out IntPtr numberSubstitution);
+    }
+
+    [ComImport, Guid("5810cd44-0ca0-4701-b3fa-bec5182ae4f6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IDWriteTextAnalysisSink {
+        [PreserveSig] int SetScriptAnalysis(uint textPosition, uint textLength, ref DWRITE_SCRIPT_ANALYSIS scriptAnalysis);
+        [PreserveSig] int SetLineBreakpoints(uint textPosition, uint textLength, IntPtr lineBreakpoints);
+        [PreserveSig] int SetBidiLevel(uint textPosition, uint textLength, byte explicitLevel, byte resolvedLevel);
+        [PreserveSig] int SetNumberSubstitution(uint textPosition, uint textLength, IntPtr numberSubstitution);
+    }
+
+    [ComImport, Guid("b7e6163e-7f46-43b4-84b3-e4e6249c365d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IDWriteTextAnalyzer {
+        [PreserveSig] int AnalyzeScript(IDWriteTextAnalysisSource analysisSource, uint textPosition, uint textLength, IDWriteTextAnalysisSink analysisSink);
+        [PreserveSig] int AnalyzeBidi(IDWriteTextAnalysisSource analysisSource, uint textPosition, uint textLength, IDWriteTextAnalysisSink analysisSink);
+        [PreserveSig] int AnalyzeNumberSubstitution(IDWriteTextAnalysisSource analysisSource, uint textPosition, uint textLength, IDWriteTextAnalysisSink analysisSink);
+        [PreserveSig] int AnalyzeLineBreakpoints(IDWriteTextAnalysisSource analysisSource, uint textPosition, uint textLength, IDWriteTextAnalysisSink analysisSink);
+        [PreserveSig] int GetGlyphs(
+            [MarshalAs(UnmanagedType.LPWStr)] string textString, uint textLength,
+            IntPtr fontFace, [MarshalAs(UnmanagedType.Bool)] bool isSideways,
+            [MarshalAs(UnmanagedType.Bool)] bool isRightToLeft,
+            ref DWRITE_SCRIPT_ANALYSIS scriptAnalysis,
+            [MarshalAs(UnmanagedType.LPWStr)] string localeName,
+            IntPtr numberSubstitution,
+            [In, MarshalAs(UnmanagedType.LPArray)] IntPtr[] features,
+            [In, MarshalAs(UnmanagedType.LPArray)] uint[] featureRangeLengths, uint featureRanges,
+            uint maxGlyphCount,
+            [Out, MarshalAs(UnmanagedType.LPArray)] ushort[] clusterMap,
+            [Out, MarshalAs(UnmanagedType.LPArray)] ushort[] textProps,
+            [Out, MarshalAs(UnmanagedType.LPArray)] ushort[] glyphIndices,
+            [Out, MarshalAs(UnmanagedType.LPArray)] ushort[] glyphProps,
+            out uint actualGlyphCount);
+    }
+
+    private class SimpleSource : IDWriteTextAnalysisSource {
+        private IntPtr _textPtr; private uint _len; private IntPtr _locPtr;
+        public SimpleSource(string s) {
+            _textPtr = Marshal.StringToHGlobalUni(s);
+            _len = (uint)s.Length;
+            _locPtr = Marshal.StringToHGlobalUni("en-US");
+        }
+        public void Dispose() {
+            if (_textPtr != IntPtr.Zero) { Marshal.FreeHGlobal(_textPtr); _textPtr = IntPtr.Zero; }
+            if (_locPtr != IntPtr.Zero) { Marshal.FreeHGlobal(_locPtr); _locPtr = IntPtr.Zero; }
+        }
+        public int GetTextAtPosition(uint pos, out IntPtr textString, out uint textLength) {
+            if (pos >= _len) { textString = IntPtr.Zero; textLength = 0; return 0; }
+            textString = IntPtr.Add(_textPtr, (int)(pos * 2));
+            textLength = _len - pos;
+            return 0;
+        }
+        public int GetTextBeforePosition(uint pos, out IntPtr textString, out uint textLength) {
+            if (pos == 0 || pos > _len) { textString = IntPtr.Zero; textLength = 0; return 0; }
+            textString = _textPtr; textLength = pos; return 0;
+        }
+        public int GetParagraphReadingDirection() { return 0; }
+        public int GetLocaleName(uint pos, out uint textLength, out IntPtr localeName) {
+            textLength = _len - pos; localeName = _locPtr; return 0;
+        }
+        public int GetNumberSubstitution(uint pos, out uint textLength, out IntPtr numberSubstitution) {
+            textLength = _len - pos; numberSubstitution = IntPtr.Zero; return 0;
+        }
+    }
+
+    private class SimpleSink : IDWriteTextAnalysisSink {
+        public List<Tuple<uint, uint, DWRITE_SCRIPT_ANALYSIS>> Runs = new List<Tuple<uint, uint, DWRITE_SCRIPT_ANALYSIS>>();
+        public int SetScriptAnalysis(uint pos, uint len, ref DWRITE_SCRIPT_ANALYSIS sa) {
+            Runs.Add(Tuple.Create(pos, len, sa));
+            return 0;
+        }
+        public int SetLineBreakpoints(uint pos, uint len, IntPtr bp) { return 0; }
+        public int SetBidiLevel(uint pos, uint len, byte e, byte r) { return 0; }
+        public int SetNumberSubstitution(uint pos, uint len, IntPtr ns) { return 0; }
+    }
+
+    [DllImport("dwrite.dll")]
+    private static extern int DWriteCreateFactory(int factoryType, ref Guid iid, out IDWriteFactory factory);
+
+    private static uint MakeTag(string s) {
+        return (uint)(byte)s[0] | ((uint)(byte)s[1] << 8) | ((uint)(byte)s[2] << 16) | ((uint)(byte)s[3] << 24);
+    }
+
+    public static void RunBatch(string fontPath, string batchPath) {
+        string localFont = Path.Combine(Path.GetTempPath(), "im_dw_" + Guid.NewGuid().ToString("N") + ".ttf");
+        File.Copy(fontPath, localFont, true);
+        try {
+        Guid iid = new Guid("b859ee5a-d838-4b5b-a2e8-1adc7d93db48");
+        IDWriteFactory factory;
+        int hr = DWriteCreateFactory(0, ref iid, out factory);
+        if (hr != 0) throw new Exception("DWriteCreateFactory hr=" + hr);
+        IntPtr fontFile;
+        Marshal.ThrowExceptionForHR(factory.CreateFontFileReference(localFont, IntPtr.Zero, out fontFile));
+        IntPtr fontFace;
+        Marshal.ThrowExceptionForHR(factory.CreateFontFace(1, 1, new IntPtr[] { fontFile }, 0, 0, out fontFace));
+        IDWriteTextAnalyzer analyzer;
+        Marshal.ThrowExceptionForHR(factory.CreateTextAnalyzer(out analyzer));
+
+        foreach (string line in File.ReadAllLines(batchPath)) {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            string[] parts = line.Split(' ');
+            string featSpec = parts[1];
+            string hex = parts[2];
+            byte[] raw = new byte[hex.Length / 2];
+            for (int i = 0; i < raw.Length; i++) raw[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
+            string text = Encoding.UTF8.GetString(raw);
+
+            var src = new SimpleSource(text);
+            var sink = new SimpleSink();
+            Marshal.ThrowExceptionForHR(analyzer.AnalyzeScript(src, 0, (uint)text.Length, sink));
+            src.Dispose();
+
+            var featList = new List<DWRITE_FONT_FEATURE>();
+            if (featSpec != "none") {
+                foreach (string defTag in new[] { "ccmp", "locl", "rvrn", "rlig", "rclt", "liga", "clig", "calt" }) {
+                    featList.Add(new DWRITE_FONT_FEATURE { nameTag = MakeTag(defTag), parameter = 1 });
+                }
+                foreach (string tok in featSpec.Split(',')) {
+                    int eq = tok.IndexOf('=');
+                    if (eq == 4) {
+                        featList.Add(new DWRITE_FONT_FEATURE { nameTag = MakeTag(tok.Substring(0, 4)), parameter = uint.Parse(tok.Substring(5)) });
+                    }
+                }
+            }
+
+            var allGlyphs = new List<ushort>();
+            foreach (var run in sink.Runs) {
+                string sub = text.Substring((int)run.Item1, (int)run.Item2);
+                DWRITE_SCRIPT_ANALYSIS sa = run.Item3;
+                uint maxG = (uint)(sub.Length * 3 + 32);
+                ushort[] cmap = new ushort[sub.Length];
+                ushort[] tprops = new ushort[sub.Length];
+                ushort[] gids = new ushort[maxG];
+                ushort[] gprops = new ushort[maxG];
+                uint actual = 0;
+
+                IntPtr fArrPtr = IntPtr.Zero;
+                IntPtr tfPtr = IntPtr.Zero;
+                IntPtr[] featPtrs = null;
+                uint[] featLens = null;
+                uint featRanges = 0;
+                if (featList.Count > 0) {
+                    int fsz = Marshal.SizeOf(typeof(DWRITE_FONT_FEATURE));
+                    fArrPtr = Marshal.AllocHGlobal(fsz * featList.Count);
+                    for (int fi = 0; fi < featList.Count; fi++) {
+                        Marshal.StructureToPtr(featList[fi], IntPtr.Add(fArrPtr, fi * fsz), false);
+                    }
+                    var tf = new DWRITE_TYPOGRAPHIC_FEATURES { features = fArrPtr, featureCount = (uint)featList.Count };
+                    tfPtr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(DWRITE_TYPOGRAPHIC_FEATURES)));
+                    Marshal.StructureToPtr(tf, tfPtr, false);
+                    featPtrs = new IntPtr[] { tfPtr };
+                    featLens = new uint[] { (uint)sub.Length };
+                    featRanges = 1;
+                }
+                try {
+                    int ghr = analyzer.GetGlyphs(sub, (uint)sub.Length, fontFace, false, false, ref sa, "en-US", IntPtr.Zero,
+                        featPtrs, featLens, featRanges, maxG, cmap, tprops, gids, gprops, out actual);
+                    if (ghr != 0) throw new Exception("GetGlyphs hr=" + ghr);
+                    for (uint gi = 0; gi < actual; gi++) allGlyphs.Add(gids[gi]);
+                } finally {
+                    if (tfPtr != IntPtr.Zero) Marshal.FreeHGlobal(tfPtr);
+                    if (fArrPtr != IntPtr.Zero) Marshal.FreeHGlobal(fArrPtr);
+                }
+            }
+            Console.WriteLine("G " + string.Join(",", allGlyphs));
+        }
+        Marshal.Release(fontFace);
+        Marshal.Release(fontFile);
+        Marshal.FinalReleaseComObject(analyzer);
+        Marshal.FinalReleaseComObject(factory);
+        } finally {
+            if (File.Exists(localFont)) { File.Delete(localFont); }
+        }
+    }
+}
+"@
+[DWriteProbe]::RunBatch($FontPath, $BatchPath)
+"""
+
+        with tempfile.TemporaryDirectory(prefix="gsub-dw-") as td:
+            td_p = Path(td)
+            ps_path = td_p / "dw_probe.ps1"
+            ps_path.write_text(ps_code, encoding="utf-8")
+
+            for frel, group in by_font.items():
+                font_p = ROOT / "fonts" / frel
+                batch_p = td_p / f"batch_{frel}.txt"
+                batch_lines = [
+                    f"{scr} {feats} {txt.encode('utf-8').hex()}"
+                    for _, scr, feats, txt in group
+                ]
+                batch_p.write_text("\n".join(batch_lines) + "\n", encoding="utf-8")
+
+                sdk_res = subprocess.run(
+                    [str(exe), "--shape-batch", _win_path(font_p), _win_path(batch_p)],
+                    capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
+                )
+                self.assertEqual(sdk_res.returncode, 0, sdk_res.stdout + sdk_res.stderr)
+                s_lines = [ln for ln in sdk_res.stdout.splitlines() if ln.startswith("G ")]
+                self.assertEqual(len(s_lines), len(group), f"SDK count mismatch for {frel}")
+
+                dw_res = subprocess.run(
+                    ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                     "-File", _win_path(ps_path), _win_path(font_p), _win_path(batch_p)],
+                    capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
+                )
+                self.assertEqual(dw_res.returncode, 0, dw_res.stdout + dw_res.stderr)
+                d_lines = [ln for ln in dw_res.stdout.splitlines() if ln.startswith("G ")]
+                self.assertEqual(len(d_lines), len(group), f"DirectWrite count mismatch for {frel}")
+
+                for (idx, _, _, _), sl, dl in zip(group, s_lines, d_lines):
+                    sdk_glyphs[idx] = [int(x) for x in sl[2:].split(",") if x]
+                    dw_glyphs[idx] = [int(x) for x in dl[2:].split(",") if x]
+
+        mismatches = []
+        for idx, (frel, scr, feats, txt) in enumerate(cases):
+            if sdk_glyphs[idx] != dw_glyphs[idx]:
+                mismatches.append(
+                    f"#{idx} ({frel} {feats} {txt!r}): sdk={sdk_glyphs[idx]} dw={dw_glyphs[idx]}"
+                )
+        self.assertEqual(
+            mismatches, [],
+            f"{len(mismatches)}/300 DirectWrite glyph mismatches:\n" + "\n".join(mismatches[:20]),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

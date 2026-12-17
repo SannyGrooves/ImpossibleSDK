@@ -29,6 +29,7 @@ impossible_add_test_program(test-breaks CONSOLE TIER 0 SOURCES tests/fixtures/te
 impossible_add_test_program(test-glyphs CONSOLE TIER 0 SOURCES tests/fixtures/test_glyphs.c)
 impossible_add_test_program(test-paragraph CONSOLE TIER 0 SOURCES tests/fixtures/test_paragraph.c)
 impossible_add_test_program(test-caret CONSOLE TIER 0 SOURCES tests/fixtures/test_caret.c)
+impossible_add_test_program(test-gsub CONSOLE TIER 0 SOURCES tests/fixtures/test_gsub.c)
 impossible_add_test_program(test-fontset CONSOLE TIER 0 SOURCES tests/fixtures/test_fontset.c)
 impossible_add_test_program(test-input-focus CONSOLE TIER 0 SOURCES tests/fixtures/test_input_focus.c)
 impossible_add_test_program(test-window-input CONSOLE TIER 1 SOURCES tests/fixtures/test_window_input.c)

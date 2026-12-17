@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "font.h"
+#include "gsub.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -61,8 +62,13 @@ typedef struct im_para_run {
     im_fixed font_size;       /* 16.16 pixels (> 0) */
     uint32_t color;           /* straight 0xAARRGGBB foreground color */
     uint32_t highlight_color; /* straight 0xAARRGGBB background highlight color */
-    uint32_t decorations;     /* bitmask of IM_PARA_DEC_* */
-    bool kerning;             /* enable pair kerning within same (font, font_size) */
+    uint32_t decorations;                 /* bitmask of IM_PARA_DEC_* */
+    bool kerning;                         /* enable pair kerning within same (font, font_size) */
+    im_fixed letter_spacing;              /* 16.16 pixel inter-glyph tracking (0 = none) */
+    const im_opentype_feature *features;  /* optional OpenType feature overrides, or NULL (deep-copied) */
+    uint32_t feature_count;               /* number of entries in features */
+    uint32_t script_tag;                  /* explicit OpenType script tag, or 0 for auto-detect */
+    uint32_t lang_tag;                    /* explicit OpenType language tag, or 0 for default */
 } im_para_run;
 
 /* Paragraph-wide layout parameters. */
@@ -83,6 +89,7 @@ typedef struct im_para_style {
    tall documents (>32,767 px) and long NoWrap lines (>32,767 px) never saturate. */
 typedef struct im_para_glyph {
     uint16_t glyph_id;
+    uint16_t ligature_components; /* 1 for ordinary glyphs, N >= 2 for an N-component ligature */
     uint32_t run_index;   /* index into retained paragraph runs */
     uint32_t byte_offset; /* UTF-8 byte offset in source text (or trimmed boundary for ellipsis) */
     uint32_t byte_len;    /* UTF-8 byte length (0 for synthetic ellipsis glyphs) */

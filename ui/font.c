@@ -575,6 +575,8 @@ static bool font_init_face_impl(im_font *font, const uint8_t *data, size_t size,
         else if (tag == mk_tag('C', 'F', 'F', ' ')) { font->cff_off = off; font->cff_len = len; }
         else if (tag == mk_tag('k', 'e', 'r', 'n')) { font->kern_off = off; font->kern_len = len; }
         else if (tag == mk_tag('G', 'P', 'O', 'S')) { font->gpos_off = off; font->gpos_len = len; }
+        else if (tag == mk_tag('G', 'S', 'U', 'B')) { font->gsub_off = off; font->gsub_len = len; }
+        else if (tag == mk_tag('G', 'D', 'E', 'F')) { font->gdef_off = off; font->gdef_len = len; }
     }
 
     /* Validate head */

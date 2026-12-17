@@ -38,6 +38,7 @@
         "ui/frame.c",
         "ui/glyphs.c",
         "ui/gradient.c",
+        "ui/gsub.c",
         "ui/host.c",
         "ui/icon.c",
         "ui/icon_data.c",

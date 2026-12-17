@@ -3251,6 +3251,133 @@ class LiveReference(unittest.TestCase):
         finally:
             shutil.rmtree(build_tmp, ignore_errors=True)
 
+    def test_live_ligature_caret_matches_winui(self):
+        """D01 T02 s10: real WinUI 3 ligature interior caret rects, hit test, key steps, and selection rects (Cascadia Code)."""
+        sys.path.insert(0, str(ROOT / "reference"))
+        import run as ref_run
+
+        test_caret = _test_binary("test-caret.exe")
+        if not test_caret.exists():
+            self.fail(f"missing {test_caret}; build test-caret first")
+        cascadia_src = ROOT / "fonts" / "CascadiaCode-Regular.ttf"
+        self.assertTrue(cascadia_src.is_file(), f"missing {cascadia_src}")
+
+        lig_strings = ["a->b", "===", "x=>y", "a!==b", "a->b ==="]
+        winui_lines = []
+        sdk_lines = []
+        for s in lig_strings:
+            hx = s.encode("utf-8").hex()
+            winui_lines.append(f"CARET 0 16 {hx}")
+            sdk_lines.append(f"C 0 {16 * 65536} {hx}")
+
+        hit_s = "a->b ==="
+        winui_lines.append(f"HIT 0 16 1 {hit_s.encode('utf-8').hex()}")
+        sdk_lines.append(f"H 0 {16 * 65536} {65536} {hit_s.encode('utf-8').hex()}")
+
+        sel_cases = [
+            ("a->b", 1, 2),
+            ("a->b", 2, 3),
+            ("===", 0, 1),
+            ("===", 1, 2),
+            ("a->b ===", 2, 6),
+        ]
+        for stxt, a, b in sel_cases:
+            hx = stxt.encode("utf-8").hex()
+            winui_lines.append(f"SEL 0 16 {a} {b} {hx}")
+            sdk_lines.append(f"S 0 {16 * 65536} {a} {b} {hx}")
+
+        key_hx = "a->b".encode("utf-8").hex()
+        winui_lines.append(f"KEY 0 16 160 {key_hx} R,R,R,R,L,L,S+L,S+L")
+        sdk_lines.append(f"K 0 {16 * 65536} {160 * 65536} {key_hx} R,R,R,R,L,L,S+L,S+L")
+
+        build_tmp = Path(tempfile.mkdtemp(prefix="lig-caret-live-", dir=ref_run.host_temp_root()))
+        try:
+            cas_copy = build_tmp / "CascadiaCode-Regular.ttf"
+            shutil.copy2(cascadia_src, cas_copy)
+            cas_win = ref_run.to_win_path(cas_copy)
+
+            wspec = build_tmp / "winui_lig_caret.txt"
+            sspec = build_tmp / "sdk_lig_caret.txt"
+            wspec.write_text("\n".join(winui_lines) + "\n", encoding="utf-8")
+            sspec.write_text("\n".join(sdk_lines) + "\n", encoding="utf-8")
+
+            sr = subprocess.run(
+                [str(test_caret), "--probe", ref_run.to_win_path(sspec), cas_win, cas_win],
+                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
+            )
+            self.assertEqual(sr.returncode, 0, sr.stdout + sr.stderr)
+            sdk_out = sr.stdout.splitlines()
+            self.assertEqual(len(sdk_out), len(sdk_lines))
+
+            cases = [{
+                "id": "ligature-caret-live-batch",
+                "case_group": "caret_live_batch",
+                "control": "Border",
+                "theme": "Dark",
+                "scale": 1.0,
+                "frame": {"width": 520, "height": 260, "background": "#FF202020"},
+                "para_file": ref_run.to_win_path(wspec),
+                "font_family": f"{cas_win}#Cascadia Code",
+            }]
+            cf = build_tmp / "lig_caret_cases.json"
+            cf.write_text(json.dumps({"cases": cases}), encoding="utf-8")
+            out_dir = build_tmp / "out"
+            ref_run.run_reference(self._ref_exe, out_dir, cases_path=cf, work_dir=build_tmp)
+            manifest = json.loads((out_dir / "cases.json").read_text(encoding="utf-8"))
+            entry = next(c for c in manifest["cases"] if c["id"] == "ligature-caret-live-batch")
+            meta = entry["caret_live_batch"]
+
+            self.assertEqual(len(meta["caret"]), len(lig_strings))
+            self.assertEqual(len(meta["hit"]), 1)
+            self.assertEqual(len(meta["sel"]), len(sel_cases))
+            self.assertEqual(len(meta["key"]), 1)
+
+            # 1) Caret positions at every byte offset (including interior ligature boundaries).
+            for idx in range(len(lig_strings)):
+                sdk_toks = sdk_out[idx].split()[1:]
+                w_bytes = meta["caret"][idx]["bytes"]
+                w_xs = meta["caret"][idx]["xs"]
+                self.assertEqual(len(sdk_toks), len(w_bytes), f"lig_caret[{idx}] count mismatch")
+                for bi, tok in enumerate(sdk_toks):
+                    b_s, x_s, _, _, _ = tok.split(":")
+                    self.assertEqual(int(b_s), int(w_bytes[bi]), f"lig_caret[{idx}][{bi}] byte mismatch")
+                    self.assertAlmostEqual(int(x_s) / 65536.0, float(w_xs[bi]), delta=1.5, msg=f"lig_caret[{idx}][{bi}] x")
+
+            # 2) Pixel-by-pixel hit test across "a->b ===" (allowing +/-1 px boundary tolerance at exact midpoints).
+            sdk_hits = [int(tok.split(":")[1]) for tok in sdk_out[len(lig_strings)].split()[1:]]
+            win_hits = [int(v) for v in meta["hit"][0]["hits"]]
+            self.assertEqual(len(sdk_hits), len(win_hits), f"lig_hit len sdk={len(sdk_hits)} win={len(win_hits)}")
+            for px in range(1, len(sdk_hits) - 1):
+                if sdk_hits[px] != win_hits[px]:
+                    self.assertIn(
+                        sdk_hits[px],
+                        (win_hits[px - 1], win_hits[px + 1]),
+                        f"lig_hit mismatch at px={px}: sdk={sdk_hits[px]} win={win_hits[px]}",
+                    )
+
+            # 3) Partial selection rectangles splitting ligatures.
+            sel_base = len(lig_strings) + 1
+            for si in range(len(sel_cases)):
+                sdk_parts = sdk_out[sel_base + si].split()
+                sdk_cnt = int(sdk_parts[1])
+                w_rects = meta["sel"][si]["rects"]
+                self.assertEqual(sdk_cnt, len(w_rects), f"lig_sel[{si}] rect count mismatch")
+                for ri in range(sdk_cnt):
+                    _, sx_s, _, sw_s, _ = sdk_parts[2 + ri].split(":")
+                    self.assertAlmostEqual(int(sx_s) / 65536.0, float(w_rects[ri]["x"]), delta=1.5, msg=f"lig_sel[{si}][{ri}] x")
+                    self.assertAlmostEqual(int(sw_s) / 65536.0, float(w_rects[ri]["w"]), delta=1.5, msg=f"lig_sel[{si}][{ri}] w")
+
+            # 4) Keyboard steps across "a->b".
+            sdk_steps = sdk_out[sel_base + len(sel_cases)].split()[1:]
+            win_steps = meta["key"][0]["steps"]
+            self.assertEqual(len(sdk_steps), len(win_steps), "lig_key step count mismatch")
+            for sti, (st_s, ws) in enumerate(zip(sdk_steps, win_steps)):
+                sa_s, sb_s, _ = st_s.split(":")
+                self.assertEqual(int(sa_s), int(ws["anchor"]), f"lig_key[{sti}] anchor")
+                self.assertEqual(int(sb_s), int(ws["active"]), f"lig_key[{sti}] active")
+        finally:
+            shutil.rmtree(build_tmp, ignore_errors=True)
+
     def test_live_focus_order_and_focus_visual_match_sdk(self):
         """D01 T01 s6: real WinUI 3 Tab order + keyboard focus visual (Dark/Light) and real Windows WndProc roundtrip."""
         sys.path.insert(0, str(ROOT / "reference"))

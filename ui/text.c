@@ -122,6 +122,11 @@ bool im_text_layout_build(im_text_layout *layout, im_allocator alloc,
     run.font_size = style->font_size;
     run.color = style->color;
     run.kerning = style->kerning;
+    run.letter_spacing = style->letter_spacing;
+    run.features = style->features;
+    run.feature_count = style->feature_count;
+    run.script_tag = style->script_tag;
+    run.lang_tag = style->lang_tag;
 
     im_para_style ps;
     zero_bytes(&ps, sizeof(ps));
@@ -171,6 +176,7 @@ bool im_text_layout_build(im_text_layout *layout, im_allocator alloc,
     for (uint32_t i = 0; i < para.glyph_count; ++i) {
         const im_para_glyph *pg = &para.glyphs[i];
         glyphs[i].glyph_id = pg->glyph_id;
+        glyphs[i].ligature_components = pg->ligature_components;
         glyphs[i].byte_offset = pg->byte_offset;
         glyphs[i].byte_len = pg->byte_len;
         glyphs[i].x = clamp_fx(pg->x);

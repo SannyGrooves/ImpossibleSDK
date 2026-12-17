@@ -79,6 +79,10 @@ typedef struct im_font {
     uint32_t gpos_len;
     uint32_t gpos_kern_feature_off;
     bool has_gpos_kern;
+    uint32_t gsub_off;
+    uint32_t gsub_len;
+    uint32_t gdef_off;
+    uint32_t gdef_len;
 } im_font;
 
 /* Parse and validate a TrueType, OpenType CFF v1, or TTC (face 0) font buffer without heap allocation.

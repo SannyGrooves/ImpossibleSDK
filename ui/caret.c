@@ -1,5 +1,6 @@
 /* Impossible UI: caret geometry, hit testing, keyboard navigation, selection rectangles, and host-rate blinking. Portable. */
 #include "caret.h"
+#include "gsub.h"
 
 /* Clamp 48.16 integer to 16.16 im_fixed range after viewport clipping. */
 static im_fixed caret_clamp_fx(int64_t v) {
@@ -127,6 +128,21 @@ static uint32_t lgc_cluster_end(line_grapheme_cursor *c, uint32_t byte_offset, u
     return (c->next_break > byte_offset) ? c->next_break : fallback_end;
 }
 
+/* Return interior caret X (48.16) for component comp_idx in [1..comp_total-1] of a ligature glyph. */
+static int64_t ligature_caret_pos_x(const im_paragraph *para, const im_para_glyph *g0,
+                                    int64_t cl_x0, int64_t cl_x1,
+                                    uint32_t comp_idx, uint32_t comp_total) {
+    if (comp_idx == 0u || comp_total <= 1u) return cl_x0;
+    if (comp_idx >= comp_total) return cl_x1;
+    im_fixed rel_x = 0;
+    const im_para_run *r = (g0->run_index < para->run_count) ? &para->runs[g0->run_index] : NULL;
+    if (r && im_gsub_ligature_caret_x(r->font, g0->glyph_id, r->font_size,
+                                      g0->advance, comp_idx, comp_total, &rel_x)) {
+        return cl_x0 + (int64_t)rel_x;
+    }
+    return cl_x0 + ((cl_x1 - cl_x0) * (int64_t)comp_idx) / (int64_t)comp_total;
+}
+
 /* Compute the 48.16 horizontal X for byte_offset on a specific laid-out line ln in O(line_glyphs) time. */
 static int64_t x_for_offset_on_line(const im_paragraph *para, uint32_t line_idx, uint32_t byte_offset) {
     const im_para_line *ln = &para->lines[line_idx];
@@ -150,6 +166,7 @@ static int64_t x_for_offset_on_line(const im_paragraph *para, uint32_t line_idx,
         uint32_t cl_start = g0->byte_offset;
         uint32_t cl_end = lgc_cluster_end(&lgc, cl_start, cl_start + g0->byte_len);
         if (cl_end <= cl_start) cl_end = cl_start + g0->byte_len;
+        if (g0->byte_offset + g0->byte_len > cl_end) cl_end = g0->byte_offset + g0->byte_len;
 
         int64_t cl_x0 = g0->x;
         int64_t cl_x1 = g0->x + (int64_t)g0->advance;
@@ -166,7 +183,24 @@ static int64_t x_for_offset_on_line(const im_paragraph *para, uint32_t line_idx,
         }
 
         if (byte_offset <= cl_start) return cl_x0;
-        if (byte_offset < cl_end) return cl_x0;
+        if (byte_offset < cl_end) {
+            if (g0->ligature_components >= 2u && para->text && cl_end > cl_start) {
+                uint32_t limit = (cl_end <= para->text_len) ? cl_end : para->text_len;
+                uint32_t comp_total = 0u;
+                uint32_t comp_idx = 0u;
+                uint32_t cur = cl_start;
+                while (cur < limit) {
+                    size_t nxt = im_breaks_next_grapheme(para->text, (size_t)limit, (size_t)cur);
+                    if (nxt <= (size_t)cur) break;
+                    ++comp_total;
+                    if ((uint32_t)nxt <= byte_offset) comp_idx = comp_total;
+                    cur = (uint32_t)nxt;
+                }
+                if (comp_total < 2u) comp_total = (uint32_t)g0->ligature_components;
+                return ligature_caret_pos_x(para, g0, cl_x0, cl_x1, comp_idx, comp_total);
+            }
+            return cl_x0;
+        }
         if (byte_offset == cl_end) return cl_x1;
         if (j < vg && byte_offset < para->glyphs[ln->glyph_start + j].byte_offset) {
             return cl_x1;
@@ -378,6 +412,7 @@ bool im_caret_hit_test(const im_paragraph *para, int64_t x, int64_t y, im_caret_
         uint32_t cl_start = g0->byte_offset;
         uint32_t cl_end = lgc_cluster_end(&lgc, cl_start, cl_start + g0->byte_len);
         if (cl_end <= cl_start) cl_end = cl_start + g0->byte_len;
+        if (g0->byte_offset + g0->byte_len > cl_end) cl_end = g0->byte_offset + g0->byte_len;
 
         int64_t cl_x0 = g0->x;
         int64_t cl_x1 = g0->x + (int64_t)g0->advance;
@@ -394,6 +429,44 @@ bool im_caret_hit_test(const im_paragraph *para, int64_t x, int64_t y, im_caret_
         }
 
         if (x < cl_x1) {
+            if (g0->ligature_components >= 2u && para->text && cl_end > cl_start) {
+                uint32_t limit = (cl_end <= para->text_len) ? cl_end : para->text_len;
+                uint32_t comp_total = 0u;
+                uint32_t cur = cl_start;
+                while (cur < limit) {
+                    size_t nxt = im_breaks_next_grapheme(para->text, (size_t)limit, (size_t)cur);
+                    if (nxt <= (size_t)cur) break;
+                    ++comp_total;
+                    cur = (uint32_t)nxt;
+                }
+                if (comp_total >= 2u) {
+                    cur = cl_start;
+                    for (uint32_t c = 0u; c < comp_total; ++c) {
+                        size_t nxt = im_breaks_next_grapheme(para->text, (size_t)limit, (size_t)cur);
+                        uint32_t sub_b0 = cur;
+                        uint32_t sub_b1 = (nxt > (size_t)cur) ? (uint32_t)nxt : limit;
+                        int64_t sub_x0 = ligature_caret_pos_x(para, g0, cl_x0, cl_x1, c, comp_total);
+                        int64_t sub_x1 = ligature_caret_pos_x(para, g0, cl_x0, cl_x1, c + 1u, comp_total);
+                        if (x < sub_x1 || c + 1u == comp_total) {
+                            int64_t mid = sub_x0 + (sub_x1 - sub_x0) / 2;
+                            if (x <= mid) {
+                                out_hit->pos.byte_offset = sub_b0;
+                                out_hit->pos.affinity = IM_CARET_LEADING;
+                                out_hit->is_trailing = false;
+                            } else {
+                                out_hit->pos.byte_offset = sub_b1;
+                                bool is_soft_wrap_end = (sub_b1 == ln->byte_end && !ln->hard_break_after &&
+                                                         li + 1u < lc && para->lines[li + 1u].byte_start == sub_b1);
+                                out_hit->pos.affinity = is_soft_wrap_end ? IM_CARET_TRAILING : IM_CARET_LEADING;
+                                out_hit->is_trailing = true;
+                            }
+                            out_hit->inside_line = y_inside;
+                            return true;
+                        }
+                        cur = sub_b1;
+                    }
+                }
+            }
             int64_t mid = cl_x0 + (cl_x1 - cl_x0) / 2;
             if (x <= mid) {
                 out_hit->pos.byte_offset = cl_start;

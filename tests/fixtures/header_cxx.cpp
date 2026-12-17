@@ -40,6 +40,7 @@
 #include "paragraph.h"
 #include "caret.h"
 #include "gradient.h"
+#include "gsub.h"
 #include "host.h"
 #include "icon.h"
 #include "icon_data.h"

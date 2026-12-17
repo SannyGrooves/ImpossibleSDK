@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "font.h"
+#include "gsub.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,13 +32,19 @@ typedef struct im_text_style {
     im_fixed max_width;   /* 16.16 pixels; <= 0 means unbounded single-line/explicit-break layout */
     im_text_align align;
     im_text_wrap wrap;
-    uint32_t color;       /* straight 0xAARRGGBB */
-    bool kerning;         /* enable pair kerning from GPOS / kern */
+    uint32_t color;                       /* straight 0xAARRGGBB */
+    bool kerning;                         /* enable pair kerning from GPOS / kern */
+    im_fixed letter_spacing;              /* 16.16 pixel inter-glyph tracking (0 = none) */
+    const im_opentype_feature *features;  /* optional OpenType feature overrides, or NULL */
+    uint32_t feature_count;               /* number of entries in features */
+    uint32_t script_tag;                  /* explicit OpenType script tag, or 0 for auto-detect */
+    uint32_t lang_tag;                    /* explicit OpenType language tag, or 0 for default */
 } im_text_style;
 
 /* One positioned glyph within a laid-out text block. */
 typedef struct im_text_glyph {
     uint16_t glyph_id;
+    uint16_t ligature_components; /* 1 for ordinary glyphs, N >= 2 for an N-component ligature */
     uint32_t byte_offset; /* UTF-8 byte offset in source text */
     uint32_t byte_len;    /* UTF-8 byte length of source scalar */
     im_fixed x;           /* 16.16 pixel offset relative to layout origin (0, 0) */

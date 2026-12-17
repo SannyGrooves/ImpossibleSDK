@@ -427,7 +427,7 @@ static void test_synthetic_cff_and_ttc_and_composite(void) {
     im_path_destroy(&p2);
 
     /* OOM injection at partial steps 0..4 + retry + im_text_layout_measure + im_text_layout_draw */
-    im_text_style st = { &f0, 16 * IM_ONE, 0, 100 * IM_ONE, IM_TEXT_ALIGN_LEFT, IM_TEXT_WRAP, 0xFF20E040u, true };
+    im_text_style st = { &f0, 16 * IM_ONE, 0, 100 * IM_ONE, IM_TEXT_ALIGN_LEFT, IM_TEXT_WRAP, 0xFF20E040u, true, 0, NULL, 0, 0, 0 };
     im_text_layout lay;
     for (int fstep = 0; fstep < 5; ++fstep) {
         actx.fail_after = fstep;
@@ -523,7 +523,7 @@ static void test_synthetic_cff_and_ttc_and_composite(void) {
     check(im_font_init(&fk, kern_sfnt, kern_sfnt_sz), "Synthetic kerned font initializes");
     check(im_font_kerning(&fk, 1u, 2u) == -100, "Synthetic kern pair (A,B) == -100 units");
 
-    im_text_style stk_on = { &fk, 20 * IM_ONE, 0, 200 * IM_ONE, IM_TEXT_ALIGN_LEFT, IM_TEXT_WRAP, 0xFFFFFFFFu, true };
+    im_text_style stk_on = { &fk, 20 * IM_ONE, 0, 200 * IM_ONE, IM_TEXT_ALIGN_LEFT, IM_TEXT_WRAP, 0xFFFFFFFFu, true, 0, NULL, 0, 0, 0 };
     im_text_style stk_off = stk_on;
     stk_off.kerning = false;
     im_text_layout lay_on, lay_off;
@@ -793,7 +793,7 @@ static int run_layout(const char *font_path, im_fixed size_px, im_fixed max_w, i
     test_alloc_ctx actx = { .fail_after = -1 };
     im_allocator alloc = make_alloc(&actx);
     im_text_style st = {
-        &font, size_px, 0, max_w, (im_text_align)align, (im_text_wrap)wrap, 0xFFFFFFFFu, true
+        &font, size_px, 0, max_w, (im_text_align)align, (im_text_wrap)wrap, 0xFFFFFFFFu, true, 0, NULL, 0, 0, 0
     };
     im_text_layout lay;
     if (!im_text_layout_build(&lay, alloc, tdata, tlen, &st)) {

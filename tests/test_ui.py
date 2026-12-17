@@ -5591,12 +5591,12 @@ class Drawing(unittest.TestCase):
 
         # 1. Bundled fonts/ and licenses/ hash verification + tamper refusal.
         n_verified = bootstrap.verify_bundled_fonts(ROOT)
-        self.assertEqual(n_verified, 10)
+        self.assertEqual(n_verified, 14)
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
             shutil.copytree(ROOT / "fonts", td_p / "fonts")
             shutil.copytree(ROOT / "licenses", td_p / "licenses")
-            self.assertEqual(bootstrap.verify_bundled_fonts(td_p), 10)
+            self.assertEqual(bootstrap.verify_bundled_fonts(td_p), 14)
             # Tamper one byte of a bundled font and confirm bootstrap refuses it.
             tampered = td_p / "fonts" / "selawk.ttf"
             raw = bytearray(tampered.read_bytes())

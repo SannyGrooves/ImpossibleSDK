@@ -59,6 +59,7 @@ static bool validate_runs(const char *utf8, uint32_t utf8_len,
     uint32_t scan_off = 0;
     for (uint32_t i = 0; i < run_count; ++i) {
         if (!runs[i].font || !runs[i].font->data || runs[i].font_size <= 0) return false;
+        if (runs[i].feature_count > 0u && !runs[i].features) return false;
         if (runs[i].byte_start > runs[i].byte_end || runs[i].byte_end > utf8_len) return false;
         if (i == 0) {
             if (runs[i].byte_start != 0) return false;
@@ -115,6 +116,47 @@ static int64_t next_tab_stop(int64_t pen, const im_para_style *style, im_fixed d
     return ((pen / step) + 1) * step;
 }
 
+static void free_run_features(im_allocator alloc, im_para_run *runs, uint32_t run_count) {
+    if (!runs || !alloc.free) return;
+    for (uint32_t i = 0; i < run_count; ++i) {
+        if (runs[i].features && runs[i].feature_count > 0u) {
+            alloc.free(alloc.ctx, (void *)runs[i].features,
+                       (size_t)runs[i].feature_count * sizeof(im_opentype_feature));
+        }
+        runs[i].features = NULL;
+        runs[i].feature_count = 0u;
+    }
+}
+
+static bool clone_run_features(im_allocator alloc, im_para_run *runs, uint32_t run_count) {
+    for (uint32_t i = 0; i < run_count; ++i) {
+        if (runs[i].feature_count > 0u) {
+            size_t sz = (size_t)runs[i].feature_count * sizeof(im_opentype_feature);
+            im_opentype_feature *copy = (im_opentype_feature *)alloc.alloc(alloc.ctx, sz);
+            if (!copy) {
+                for (uint32_t j = 0; j < i; ++j) {
+                    if (runs[j].features && runs[j].feature_count > 0u) {
+                        alloc.free(alloc.ctx, (void *)runs[j].features,
+                                   (size_t)runs[j].feature_count * sizeof(im_opentype_feature));
+                    }
+                    runs[j].features = NULL;
+                    runs[j].feature_count = 0u;
+                }
+                for (uint32_t j = i; j < run_count; ++j) {
+                    runs[j].features = NULL;
+                    runs[j].feature_count = 0u;
+                }
+                return false;
+            }
+            copy_bytes(copy, runs[i].features, sz);
+            runs[i].features = copy;
+        } else {
+            runs[i].features = NULL;
+        }
+    }
+    return true;
+}
+
 static uint32_t find_run_for_byte(const im_para_run *runs, uint32_t run_count, uint32_t byte_off) {
     uint32_t lo = 0, hi = run_count;
     while (lo + 1u < hi) {
@@ -132,6 +174,7 @@ typedef struct span_item {
     uint32_t byte_off;
     uint32_t byte_len;
     uint16_t glyph_id;
+    uint16_t ligature_components;
     im_fixed nominal_adv;
 } span_item;
 
@@ -242,6 +285,36 @@ static im_fixed pair_kern(const span_item *a, const span_item *b, const im_para_
     return (k != 0) ? im_font_scale_units(ra->font, k, ra->font_size) : 0;
 }
 
+/* Single authoritative step-advance helper combining nominal advance, pair kerning, and inter-glyph
+   letter_spacing. Clamped at >= 0 so extreme negative tracking never produces backward pen progression
+   or inverted line widths / caret rects. */
+static int64_t glyph_step_advance(const span_item *a, const span_item *next_or_null,
+                                  const im_para_run *runs) {
+    int64_t adv = (int64_t)a->nominal_adv;
+    if (next_or_null) {
+        adv += (int64_t)pair_kern(a, next_or_null, runs);
+        if (next_or_null->cp != 0x0009u && next_or_null->cp != 0x00ADu) {
+            adv += (int64_t)runs[a->run_idx].letter_spacing;
+        }
+    }
+    if (adv < 0) adv = 0;
+    return adv;
+}
+
+/* Incremental delta added to the previous visible glyph when appending cur immediately after prev. */
+static int64_t inter_glyph_delta(const span_item *prev, const span_item *cur,
+                                 const im_para_run *runs) {
+    return glyph_step_advance(prev, cur, runs) - glyph_step_advance(prev, NULL, runs);
+}
+
+/* Return the next non-soft-hyphen item in items[i+1..end), or NULL if none. */
+static const span_item *next_non_shy(const span_item *items, uint32_t i, uint32_t end) {
+    for (uint32_t k = i + 1u; k < end; ++k) {
+        if (items[k].cp != 0x00ADu) return &items[k];
+    }
+    return NULL;
+}
+
 static void run_line_metrics(const im_para_run *r, im_fixed *out_asc, im_fixed *out_below) {
     im_font_metrics fm = im_font_get_metrics(r->font);
     im_fixed asc = im_font_scale_units(r->font, fm.ascent, r->font_size);
@@ -275,7 +348,7 @@ static void compute_line_box(const span_item *items, uint32_t start, uint32_t en
     *out_height = (style->line_height > 0) ? style->line_height : nat_h;
 }
 
-/* Measure visible and full width of items[start..end), honouring tab stops and cross-run kerning. */
+/* Measure visible and full width of items[start..end), honouring tab stops, kerning, and letter_spacing. */
 static void measure_range(const span_item *items, uint32_t start, uint32_t end,
                           const im_para_run *runs, const im_para_style *style, im_fixed def_tab,
                           int64_t *out_visible, int64_t *out_full) {
@@ -292,14 +365,13 @@ static void measure_range(const span_item *items, uint32_t start, uint32_t end,
             int64_t ns = next_tab_stop(pen, style, def_tab);
             adv = ns - pen;
         } else {
-            adv = items[i].nominal_adv;
-            if (i + 1u < end) adv += pair_kern(&items[i], &items[i + 1u], runs);
+            const span_item *nxt = next_non_shy(items, i, end);
+            adv = glyph_step_advance(&items[i], nxt, runs);
         }
         if (i < vis_end) {
-            int64_t vadv = (items[i].cp == 0x0009u) ? adv : (int64_t)items[i].nominal_adv;
-            if (items[i].cp != 0x0009u && i + 1u < vis_end) {
-                vadv += pair_kern(&items[i], &items[i + 1u], runs);
-            }
+            int64_t vadv = (items[i].cp == 0x0009u)
+                ? adv
+                : glyph_step_advance(&items[i], next_non_shy(items, i, vis_end), runs);
             vis_w = pen + vadv;
         }
         pen += adv;
@@ -431,11 +503,12 @@ static bool emit_line(line_vec *lvec, glyph_vec *gvec,
             int64_t ns = next_tab_stop(pen, style, def_tab);
             adv = clamp_fx(ns - pen);
         } else {
-            adv = items[i].nominal_adv;
-            if (i + 1u < end) adv = sat_add_fx(adv, pair_kern(&items[i], &items[i + 1u], runs));
+            const span_item *nxt = next_non_shy(items, i, end);
+            adv = clamp_fx(glyph_step_advance(&items[i], nxt, runs));
         }
         im_para_glyph g;
         g.glyph_id = items[i].glyph_id;
+        g.ligature_components = (items[i].ligature_components > 0u) ? items[i].ligature_components : 1u;
         g.run_index = items[i].run_idx;
         g.byte_offset = items[i].byte_off;
         g.byte_len = items[i].byte_len;
@@ -457,6 +530,7 @@ static bool emit_line(line_vec *lvec, glyph_vec *gvec,
         for (uint32_t e = 0; e < ec; ++e) {
             im_para_glyph g;
             g.glyph_id = egids[e];
+            g.ligature_components = 1u;
             g.run_index = ell_run_idx;
             g.byte_offset = ell_byte_off;
             g.byte_len = 0;
@@ -506,18 +580,20 @@ static uint32_t compute_trim_cut(const span_item *items, uint32_t start, uint32_
     int64_t pen = 0;
     int64_t last_nonspace_pen = 0;
     uint32_t last_nonspace_idx = start;
+    uint32_t prev_vis_idx = UINT32_MAX;
 
     for (uint32_t i = start; i < end; ++i) {
-        int64_t adv = 0;
         if (items[i].cp == 0x0009u) {
             int64_t ns = next_tab_stop(pen, style, def_tab);
-            adv = ns - pen;
+            pen = ns;
+            prev_vis_idx = i;
         } else if (items[i].cp != 0x00ADu) {
-            adv = items[i].nominal_adv;
+            if (prev_vis_idx != UINT32_MAX && items[prev_vis_idx].cp != 0x0009u) {
+                pen += inter_glyph_delta(&items[prev_vis_idx], &items[i], runs);
+            }
+            pen += glyph_step_advance(&items[i], NULL, runs);
+            prev_vis_idx = i;
         }
-        int64_t kern_prev = (i > start && items[i].cp != 0x0009u && items[i - 1u].cp != 0x0009u)
-            ? (int64_t)pair_kern(&items[i - 1u], &items[i], runs) : 0;
-        pen += kern_prev + adv;
 
         uint32_t cand = i + 1u;
         if (!is_trailing_space_cp(items[i].cp)) {
@@ -757,6 +833,7 @@ static bool decode_slice(im_allocator alloc, const char *text, size_t text_len,
         items[count].byte_off = off;
         items[count].byte_len = (uint32_t)n;
         items[count].glyph_id = gid;
+        items[count].ligature_components = 1u;
         items[count].nominal_adv = adv;
         ++count;
         off += (uint32_t)n;
@@ -792,6 +869,285 @@ static bool decode_slice(im_allocator alloc, const char *text, size_t text_len,
     return true;
 }
 
+static bool runs_shaping_compatible(const im_para_run *a, const im_para_run *b) {
+    if (a == b) return true;
+    if (a->font != b->font || a->font_size != b->font_size) return false;
+    if (a->script_tag != b->script_tag || a->lang_tag != b->lang_tag) return false;
+    if (a->feature_count != b->feature_count) return false;
+    for (uint32_t i = 0u; i < a->feature_count; ++i) {
+        if (a->features[i].tag != b->features[i].tag ||
+            a->features[i].value != b->features[i].value) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool is_gsub_boundary_item(const span_item *raw_items, const uint8_t *raw_lbreaks,
+                                  size_t raw_count, size_t idx) {
+    uint32_t cp = raw_items[idx].cp;
+    if (cp == 0x0009u || cp == 0x00ADu || cp == 0x000Au || cp == 0x000Du) return true;
+    if (idx + 1u < raw_count && raw_lbreaks[idx + 1u] == IM_BREAK_MUST) return true;
+    return false;
+}
+
+typedef struct shaped_vec {
+    im_allocator alloc;
+    span_item *items;
+    uint8_t *lbreaks;
+    uint8_t *gbreaks;
+    size_t count;
+    size_t cap;
+} shaped_vec;
+
+static bool shaped_vec_reserve(shaped_vec *v, size_t need) {
+    if (need <= v->cap) return true;
+    size_t ncap = v->cap ? v->cap : 32u;
+    while (ncap < need) {
+        if (ncap > (SIZE_MAX / 2u)) return false;
+        ncap *= 2u;
+    }
+    span_item *ni = (span_item *)v->alloc.realloc(v->alloc.ctx, v->items,
+                                                  v->cap * sizeof(span_item),
+                                                  ncap * sizeof(span_item));
+    if (!ni) return false;
+    v->items = ni;
+    uint8_t *nl = (uint8_t *)v->alloc.realloc(v->alloc.ctx, v->lbreaks,
+                                              (v->cap ? (v->cap + 1u) : 0u),
+                                              ncap + 1u);
+    if (!nl) {
+        /* Keep cap synchronized with items on failure; caller destroys via shaped_vec_free. */
+        v->alloc.free(v->alloc.ctx, v->items, ncap * sizeof(span_item));
+        v->items = NULL;
+        if (v->lbreaks) v->alloc.free(v->alloc.ctx, v->lbreaks, v->cap + 1u);
+        v->lbreaks = NULL;
+        if (v->gbreaks) v->alloc.free(v->alloc.ctx, v->gbreaks, v->cap + 1u);
+        v->gbreaks = NULL;
+        v->cap = 0;
+        v->count = 0;
+        return false;
+    }
+    v->lbreaks = nl;
+    uint8_t *ng = (uint8_t *)v->alloc.realloc(v->alloc.ctx, v->gbreaks,
+                                              (v->cap ? (v->cap + 1u) : 0u),
+                                              ncap + 1u);
+    if (!ng) {
+        v->alloc.free(v->alloc.ctx, v->items, ncap * sizeof(span_item));
+        v->items = NULL;
+        v->alloc.free(v->alloc.ctx, v->lbreaks, ncap + 1u);
+        v->lbreaks = NULL;
+        if (v->gbreaks) v->alloc.free(v->alloc.ctx, v->gbreaks, v->cap + 1u);
+        v->gbreaks = NULL;
+        v->cap = 0;
+        v->count = 0;
+        return false;
+    }
+    v->gbreaks = ng;
+    v->cap = ncap;
+    return true;
+}
+
+static void shaped_vec_free(shaped_vec *v) {
+    if (!v || !v->alloc.free) return;
+    if (v->items) v->alloc.free(v->alloc.ctx, v->items, v->cap * sizeof(span_item));
+    if (v->lbreaks) v->alloc.free(v->alloc.ctx, v->lbreaks, v->cap + 1u);
+    if (v->gbreaks) v->alloc.free(v->alloc.ctx, v->gbreaks, v->cap + 1u);
+    v->items = NULL;
+    v->lbreaks = NULL;
+    v->gbreaks = NULL;
+    v->count = 0;
+    v->cap = 0;
+}
+
+/* Decode slice, compute UAX #14 / #29 breaks, and run OpenType GSUB per contiguous same-run segment. */
+static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t text_len,
+                                   uint32_t slice_start, uint32_t slice_end,
+                                   const im_para_run *runs, uint32_t run_count,
+                                   const im_para_style *style,
+                                   span_item **out_items, uint8_t **out_lbreaks,
+                                   uint8_t **out_gbreaks, size_t *out_count, size_t *out_cap) {
+    *out_items = NULL;
+    *out_lbreaks = NULL;
+    *out_gbreaks = NULL;
+    *out_count = 0;
+    *out_cap = 0;
+
+    uint32_t *cps = NULL;
+    span_item *raw_items = NULL;
+    size_t raw_count = 0;
+    if (!decode_slice(alloc, text, text_len, slice_start, slice_end, runs, run_count, style,
+                      &cps, &raw_items, &raw_count)) {
+        return false;
+    }
+    if (raw_count == 0) return true;
+
+    uint8_t *raw_lbreaks = (uint8_t *)alloc.alloc(alloc.ctx, (raw_count + 1u) * sizeof(uint8_t));
+    uint8_t *raw_gbreaks = (uint8_t *)alloc.alloc(alloc.ctx, (raw_count + 1u) * sizeof(uint8_t));
+    if (!raw_lbreaks || !raw_gbreaks) {
+        if (raw_lbreaks) alloc.free(alloc.ctx, raw_lbreaks, (raw_count + 1u) * sizeof(uint8_t));
+        if (raw_gbreaks) alloc.free(alloc.ctx, raw_gbreaks, (raw_count + 1u) * sizeof(uint8_t));
+        alloc.free(alloc.ctx, cps, raw_count * sizeof(uint32_t));
+        alloc.free(alloc.ctx, raw_items, raw_count * sizeof(span_item));
+        return false;
+    }
+
+    bool ok = im_breaks_line(cps, raw_count, raw_lbreaks, raw_count + 1u) &&
+              im_breaks_grapheme(cps, raw_count, raw_gbreaks, raw_count + 1u);
+    alloc.free(alloc.ctx, cps, raw_count * sizeof(uint32_t));
+    if (!ok) {
+        alloc.free(alloc.ctx, raw_lbreaks, (raw_count + 1u) * sizeof(uint8_t));
+        alloc.free(alloc.ctx, raw_gbreaks, (raw_count + 1u) * sizeof(uint8_t));
+        alloc.free(alloc.ctx, raw_items, raw_count * sizeof(span_item));
+        return false;
+    }
+
+    /* Fast path: skip GSUB pass when no referenced run's font contains a GSUB table. */
+    bool any_gsub = false;
+    for (size_t i = 0; i < raw_count; ++i) {
+        if (runs[raw_items[i].run_idx].font->gsub_len > 0u) {
+            any_gsub = true;
+            break;
+        }
+    }
+    if (!any_gsub) {
+        *out_items = raw_items;
+        *out_lbreaks = raw_lbreaks;
+        *out_gbreaks = raw_gbreaks;
+        *out_count = raw_count;
+        *out_cap = raw_count;
+        return true;
+    }
+
+    shaped_vec sv = { alloc, NULL, NULL, NULL, 0, 0 };
+    if (!shaped_vec_reserve(&sv, raw_count)) {
+        alloc.free(alloc.ctx, raw_lbreaks, (raw_count + 1u) * sizeof(uint8_t));
+        alloc.free(alloc.ctx, raw_gbreaks, (raw_count + 1u) * sizeof(uint8_t));
+        alloc.free(alloc.ctx, raw_items, raw_count * sizeof(span_item));
+        return false;
+    }
+
+    size_t pos = 0;
+    while (ok && pos < raw_count) {
+        if (is_gsub_boundary_item(raw_items, raw_lbreaks, raw_count, pos) ||
+            runs[raw_items[pos].run_idx].font->gsub_len == 0u) {
+            if (!shaped_vec_reserve(&sv, sv.count + 1u)) { ok = false; break; }
+            sv.items[sv.count] = raw_items[pos];
+            sv.lbreaks[sv.count] = raw_lbreaks[pos];
+            sv.gbreaks[sv.count] = raw_gbreaks[pos];
+            ++sv.count;
+            ++pos;
+            continue;
+        }
+
+        uint32_t ridx = raw_items[pos].run_idx;
+        const im_para_run *r = &runs[ridx];
+        size_t seg_end = pos + 1u;
+        while (seg_end < raw_count &&
+               !is_gsub_boundary_item(raw_items, raw_lbreaks, raw_count, seg_end) &&
+               runs_shaping_compatible(r, &runs[raw_items[seg_end].run_idx])) {
+            ++seg_end;
+        }
+
+        size_t seg_len = seg_end - pos;
+        uint32_t script_tag = r->script_tag;
+        if (script_tag == 0u) {
+            script_tag = IM_OT_TAG('D', 'F', 'L', 'T');
+            for (size_t k = pos; k < seg_end; ++k) {
+                uint32_t det = im_gsub_detect_script(raw_items[k].cp);
+                if (det != IM_OT_TAG('D', 'F', 'L', 'T')) {
+                    script_tag = det;
+                    break;
+                }
+            }
+        }
+
+        im_gsub_glyph *in_glyphs = (im_gsub_glyph *)alloc.alloc(alloc.ctx, seg_len * sizeof(im_gsub_glyph));
+        if (!in_glyphs) { ok = false; break; }
+        for (size_t k = 0; k < seg_len; ++k) {
+            in_glyphs[k].glyph_id = raw_items[pos + k].glyph_id;
+            in_glyphs[k].ligature_components = 1u;
+            in_glyphs[k].byte_offset = raw_items[pos + k].byte_off;
+            in_glyphs[k].byte_len = raw_items[pos + k].byte_len;
+            in_glyphs[k].run_index = raw_items[pos + k].run_idx;
+            in_glyphs[k].flags = (uint32_t)(pos + k);
+        }
+
+        im_gsub_buffer gbuf;
+        if (!im_gsub_buffer_init_from_glyphs(&gbuf, alloc, in_glyphs, seg_len)) {
+            alloc.free(alloc.ctx, in_glyphs, seg_len * sizeof(im_gsub_glyph));
+            ok = false;
+            break;
+        }
+        alloc.free(alloc.ctx, in_glyphs, seg_len * sizeof(im_gsub_glyph));
+
+        if (!im_gsub_shape(r->font, script_tag, r->lang_tag, r->features, r->feature_count, alloc, &gbuf)) {
+            im_gsub_buffer_destroy(&gbuf, alloc);
+            ok = false;
+            break;
+        }
+
+        if (!shaped_vec_reserve(&sv, sv.count + gbuf.count)) {
+            im_gsub_buffer_destroy(&gbuf, alloc);
+            ok = false;
+            break;
+        }
+
+        for (size_t m = 0; m < gbuf.count; ++m) {
+            const im_gsub_glyph *gg = &gbuf.items[m];
+            uint32_t raw_i = (gg->flags < raw_count) ? gg->flags : (uint32_t)pos;
+            im_glyph_metrics gm;
+            im_fixed adv = 0;
+            if (im_font_glyph_metrics(r->font, gg->glyph_id, &gm)) {
+                adv = im_font_scale_units(r->font, (int32_t)gm.advance_width, r->font_size);
+            }
+            uint32_t cp_out = 0xFFFDu;
+            if (gg->ligature_components <= 1u && gg->byte_len == raw_items[raw_i].byte_len) {
+                cp_out = raw_items[raw_i].cp;
+            }
+            uint8_t lb = raw_lbreaks[raw_i];
+            uint8_t gb = raw_gbreaks[raw_i];
+            if (m > 0u && gg->byte_offset == gbuf.items[m - 1u].byte_offset) {
+                lb = IM_BREAK_NONE;
+                gb = IM_BREAK_NONE;
+            }
+            sv.items[sv.count].cp = cp_out;
+            sv.items[sv.count].run_idx = gg->run_index;
+            sv.items[sv.count].byte_off = gg->byte_offset;
+            sv.items[sv.count].byte_len = gg->byte_len;
+            sv.items[sv.count].glyph_id = gg->glyph_id;
+            sv.items[sv.count].ligature_components = (gg->ligature_components > 0u) ? gg->ligature_components : 1u;
+            sv.items[sv.count].nominal_adv = adv;
+            sv.lbreaks[sv.count] = lb;
+            sv.gbreaks[sv.count] = gb;
+            ++sv.count;
+        }
+
+        im_gsub_buffer_destroy(&gbuf, alloc);
+        pos = seg_end;
+    }
+
+    if (ok) {
+        sv.lbreaks[sv.count] = raw_lbreaks[raw_count];
+        sv.gbreaks[sv.count] = raw_gbreaks[raw_count];
+    }
+
+    alloc.free(alloc.ctx, raw_lbreaks, (raw_count + 1u) * sizeof(uint8_t));
+    alloc.free(alloc.ctx, raw_gbreaks, (raw_count + 1u) * sizeof(uint8_t));
+    alloc.free(alloc.ctx, raw_items, raw_count * sizeof(span_item));
+
+    if (!ok) {
+        shaped_vec_free(&sv);
+        return false;
+    }
+
+    *out_items = sv.items;
+    *out_lbreaks = sv.lbreaks;
+    *out_gbreaks = sv.gbreaks;
+    *out_count = sv.count;
+    *out_cap = sv.cap;
+    return true;
+}
+
 /* Compute widest unbreakable token in items[seg_start..seg_end) for WrapWholeWords. */
 static int64_t measure_widest_token(const span_item *items, uint32_t seg_start, uint32_t seg_end,
                                     const uint8_t *lbreaks, const im_para_run *runs,
@@ -803,16 +1159,19 @@ static int64_t measure_widest_token(const span_item *items, uint32_t seg_start, 
         int64_t tok_w = 0;
         int64_t tok_vis_w = 0;
         uint32_t tok_end = tok_start;
+        uint32_t prev_vis_idx = UINT32_MAX;
         while (tok_end < seg_end) {
-            int64_t adv = 0;
             if (items[tok_end].cp == 0x0009u) {
                 int64_t ns = next_tab_stop(tok_w, style, def_tab);
-                adv = ns - tok_w;
+                tok_w = ns;
+                prev_vis_idx = tok_end;
             } else if (items[tok_end].cp != 0x00ADu) {
-                adv = items[tok_end].nominal_adv;
-                if (tok_end > tok_start) adv += pair_kern(&items[tok_end - 1u], &items[tok_end], runs);
+                if (prev_vis_idx != UINT32_MAX && items[prev_vis_idx].cp != 0x0009u) {
+                    tok_w += inter_glyph_delta(&items[prev_vis_idx], &items[tok_end], runs);
+                }
+                tok_w += glyph_step_advance(&items[tok_end], NULL, runs);
+                prev_vis_idx = tok_end;
             }
-            tok_w += adv;
             if (!is_trailing_space_cp(items[tok_end].cp)) tok_vis_w = tok_w;
             ++tok_end;
             if (tok_end < seg_end && lbreaks[tok_end] != IM_BREAK_NONE) break;
@@ -837,14 +1196,20 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
     im_fixed def_tab = resolve_default_tab(style, &runs[0]);
     im_para_wrap eff_wrap = (style->whitespace == IM_PARA_WS_PRESERVE_NOWRAP) ? IM_PARA_NO_WRAP : style->wrap;
 
-    uint32_t *cps = NULL;
     span_item *items = NULL;
+    uint8_t *lbreaks = NULL;
+    uint8_t *gbreaks = NULL;
     size_t cp_count = 0;
-    if (!decode_slice(alloc, text, text_len, slice_start, slice_end, runs, run_count, style, &cps, &items, &cp_count)) {
+    size_t item_cap = 0;
+    if (!decode_and_shape_slice(alloc, text, text_len, slice_start, slice_end, runs, run_count, style,
+                                &items, &lbreaks, &gbreaks, &cp_count, &item_cap)) {
         return false;
     }
 
     if (cp_count == 0) {
+        if (items) alloc.free(alloc.ctx, items, item_cap * sizeof(span_item));
+        if (lbreaks) alloc.free(alloc.ctx, lbreaks, (item_cap + 1u) * sizeof(uint8_t));
+        if (gbreaks) alloc.free(alloc.ctx, gbreaks, (item_cap + 1u) * sizeof(uint8_t));
         if (is_final_slice && lvec->count == 0) {
             uint32_t b_lstart = lvec->count;
             uint32_t b_gstart = gvec->count;
@@ -870,18 +1235,7 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
         return true;
     }
 
-    uint8_t *lbreaks = (uint8_t *)alloc.alloc(alloc.ctx, (cp_count + 1u) * sizeof(uint8_t));
-    uint8_t *gbreaks = (uint8_t *)alloc.alloc(alloc.ctx, (cp_count + 1u) * sizeof(uint8_t));
-    if (!lbreaks || !gbreaks) {
-        if (lbreaks) alloc.free(alloc.ctx, lbreaks, (cp_count + 1u) * sizeof(uint8_t));
-        if (gbreaks) alloc.free(alloc.ctx, gbreaks, (cp_count + 1u) * sizeof(uint8_t));
-        alloc.free(alloc.ctx, cps, cp_count * sizeof(uint32_t));
-        alloc.free(alloc.ctx, items, cp_count * sizeof(span_item));
-        return false;
-    }
-
-    bool ok = im_breaks_line(cps, cp_count, lbreaks, cp_count + 1u) &&
-              im_breaks_grapheme(cps, cp_count, gbreaks, cp_count + 1u);
+    bool ok = true;
 
     int64_t cur_y = start_y;
     uint32_t line_start = 0;
@@ -978,17 +1332,20 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
                 uint32_t best_uax = 0, first_uax = 0, best_gr = 0, first_gr = 0;
                 int64_t full_w = 0, last_vis_w = 0;
                 bool fits_all = true;
+                uint32_t prev_vis_idx = UINT32_MAX;
 
                 for (uint32_t idx = p; idx < seg_end; ++idx) {
-                    int64_t adv = 0;
                     if (items[idx].cp == 0x0009u) {
                         int64_t ns = next_tab_stop(full_w, style, def_tab);
-                        adv = ns - full_w;
+                        full_w = ns;
+                        prev_vis_idx = idx;
                     } else if (items[idx].cp != 0x00ADu) {
-                        adv = items[idx].nominal_adv;
-                        if (idx > p) adv += pair_kern(&items[idx - 1u], &items[idx], runs);
+                        if (prev_vis_idx != UINT32_MAX && items[prev_vis_idx].cp != 0x0009u) {
+                            full_w += inter_glyph_delta(&items[prev_vis_idx], &items[idx], runs);
+                        }
+                        full_w += glyph_step_advance(&items[idx], NULL, runs);
+                        prev_vis_idx = idx;
                     }
-                    full_w += adv;
                     if (!is_trailing_space_cp(items[idx].cp)) last_vis_w = full_w;
                     uint32_t cand = idx + 1u;
                     bool is_uax = (cand == seg_end) || (lbreaks[cand] != IM_BREAK_NONE);
@@ -1104,10 +1461,9 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
         }
     }
 
-    alloc.free(alloc.ctx, lbreaks, (cp_count + 1u) * sizeof(uint8_t));
-    alloc.free(alloc.ctx, gbreaks, (cp_count + 1u) * sizeof(uint8_t));
-    alloc.free(alloc.ctx, cps, cp_count * sizeof(uint32_t));
-    alloc.free(alloc.ctx, items, cp_count * sizeof(span_item));
+    alloc.free(alloc.ctx, lbreaks, (item_cap + 1u) * sizeof(uint8_t));
+    alloc.free(alloc.ctx, gbreaks, (item_cap + 1u) * sizeof(uint8_t));
+    alloc.free(alloc.ctx, items, item_cap * sizeof(span_item));
     return ok;
 }
 
@@ -1121,29 +1477,23 @@ static bool compute_global_effective_width(im_allocator alloc, const char *text,
     if (eff_wrap != IM_PARA_WRAP_WHOLE_WORDS || style->max_width <= 0 || text_len == 0) return true;
 
     im_fixed def_tab = resolve_default_tab(style, &runs[0]);
-    uint32_t *cps = NULL;
     span_item *items = NULL;
+    uint8_t *lbreaks = NULL;
+    uint8_t *gbreaks = NULL;
     size_t cp_count = 0;
-    if (!decode_slice(alloc, text, text_len, 0, text_len, runs, run_count, style, &cps, &items, &cp_count)) {
+    size_t item_cap = 0;
+    if (!decode_and_shape_slice(alloc, text, text_len, 0, text_len, runs, run_count, style,
+                                &items, &lbreaks, &gbreaks, &cp_count, &item_cap)) {
         return false;
     }
-    if (cp_count == 0) return true;
-
-    uint8_t *lbreaks = (uint8_t *)alloc.alloc(alloc.ctx, (cp_count + 1u) * sizeof(uint8_t));
-    if (!lbreaks) {
-        alloc.free(alloc.ctx, cps, cp_count * sizeof(uint32_t));
-        alloc.free(alloc.ctx, items, cp_count * sizeof(span_item));
-        return false;
-    }
-    bool ok = im_breaks_line(cps, cp_count, lbreaks, cp_count + 1u);
-    if (ok) {
+    if (cp_count > 0) {
         int64_t w = measure_widest_token(items, 0, (uint32_t)cp_count, lbreaks, runs, style, def_tab, io_tokens);
         if (w > *out_eff_w) *out_eff_w = w;
     }
-    alloc.free(alloc.ctx, lbreaks, (cp_count + 1u) * sizeof(uint8_t));
-    alloc.free(alloc.ctx, cps, cp_count * sizeof(uint32_t));
-    alloc.free(alloc.ctx, items, cp_count * sizeof(span_item));
-    return ok;
+    if (lbreaks) alloc.free(alloc.ctx, lbreaks, (item_cap + 1u) * sizeof(uint8_t));
+    if (gbreaks) alloc.free(alloc.ctx, gbreaks, (item_cap + 1u) * sizeof(uint8_t));
+    if (items) alloc.free(alloc.ctx, items, item_cap * sizeof(span_item));
+    return true;
 }
 
 static bool build_full_internal(im_allocator alloc, const char *text, uint32_t text_len,
@@ -1229,6 +1579,12 @@ bool im_paragraph_build(im_paragraph *para, im_allocator alloc,
     if (tlen > 0) copy_bytes(text_copy, utf8, tlen);
     else text_copy[0] = '\0';
     copy_bytes(runs_copy, runs, (size_t)run_count * sizeof(im_para_run));
+    if (!clone_run_features(alloc, runs_copy, run_count)) {
+        alloc.free(alloc.ctx, text_copy, (size_t)tcap);
+        alloc.free(alloc.ctx, runs_copy, (size_t)run_count * sizeof(im_para_run));
+        if (tabs_copy) alloc.free(alloc.ctx, tabs_copy, (size_t)style->tab_stop_count * sizeof(im_fixed));
+        return false;
+    }
     if (tabs_copy) copy_bytes(tabs_copy, style->tab_stops, (size_t)style->tab_stop_count * sizeof(im_fixed));
 
     im_para_style owned_style = *style;
@@ -1245,6 +1601,7 @@ bool im_paragraph_build(im_paragraph *para, im_allocator alloc,
     if (!build_full_internal(alloc, text_copy, tlen, runs_copy, run_count, &owned_style,
                              &bvec, &lvec, &gvec, &dvec, &width, &height, &eff_w, &m_lines, &m_tokens)) {
         free_vecs(&bvec, &lvec, &gvec, &dvec);
+        free_run_features(alloc, runs_copy, run_count);
         alloc.free(alloc.ctx, text_copy, (size_t)tcap);
         alloc.free(alloc.ctx, runs_copy, (size_t)run_count * sizeof(im_para_run));
         if (tabs_copy) alloc.free(alloc.ctx, tabs_copy, (size_t)style->tab_stop_count * sizeof(im_fixed));
@@ -1351,6 +1708,11 @@ static bool splice_runs(im_allocator alloc, const im_para_run *old_runs, uint32_
         r.byte_start = 0;
         r.byte_end = 0;
         res[rc++] = r;
+    }
+
+    if (!clone_run_features(alloc, res, rc)) {
+        alloc.free(alloc.ctx, res, (size_t)max_runs * sizeof(im_para_run));
+        return false;
     }
 
     *out_runs = res;
@@ -1502,6 +1864,7 @@ bool im_paragraph_edit(im_paragraph *para, uint32_t byte_start, uint32_t byte_en
                           nruns, nrun_count, &para->style, para->effective_max_w,
                           start_y, 0, &mid_b, &mid_l, &mid_g, &m_lines, &m_tokens)) {
             free_vecs(&mid_b, &mid_l, &mid_g, &mid_d);
+            free_run_features(alloc, nruns, nrun_count);
             alloc.free(alloc.ctx, ntext, (size_t)new_text_cap);
             alloc.free(alloc.ctx, nruns, (size_t)nrun_cap * sizeof(im_para_run));
             return false;
@@ -1559,6 +1922,7 @@ bool im_paragraph_edit(im_paragraph *para, uint32_t byte_start, uint32_t byte_en
                     ln->decor_start = mid_d.count;
                     if (!emit_line_decors(&mid_d, ln, pref_lines + li, mid_g.data, nruns)) {
                         free_vecs(&mid_b, &mid_l, &mid_g, &mid_d);
+                        free_run_features(alloc, nruns, nrun_count);
                         alloc.free(alloc.ctx, ntext, (size_t)new_text_cap);
                         alloc.free(alloc.ctx, nruns, (size_t)nrun_cap * sizeof(im_para_run));
                         return false;
@@ -1600,6 +1964,7 @@ bool im_paragraph_edit(im_paragraph *para, uint32_t byte_start, uint32_t byte_en
                 if (ng) alloc.free(alloc.ctx, ng, (size_t)tot_glyphs * sizeof(im_para_glyph));
                 if (nd) alloc.free(alloc.ctx, nd, (size_t)tot_decors * sizeof(im_para_decor_rect));
                 free_vecs(&mid_b, &mid_l, &mid_g, &mid_d);
+                free_run_features(alloc, nruns, nrun_count);
                 alloc.free(alloc.ctx, ntext, (size_t)new_text_cap);
                 alloc.free(alloc.ctx, nruns, (size_t)nrun_cap * sizeof(im_para_run));
                 return false;
@@ -1698,6 +2063,7 @@ bool im_paragraph_edit(im_paragraph *para, uint32_t byte_start, uint32_t byte_en
 
             /* Free old buffers and commit atomically. */
             free_vecs(&mid_b, &mid_l, &mid_g, &mid_d);
+            free_run_features(alloc, para->runs, para->run_count);
             alloc.free(alloc.ctx, para->text, (size_t)para->text_cap);
             alloc.free(alloc.ctx, para->runs, (size_t)para->run_cap * sizeof(im_para_run));
             if (para->blocks) alloc.free(alloc.ctx, para->blocks, (size_t)para->block_cap * sizeof(im_para_block));
@@ -1744,11 +2110,13 @@ bool im_paragraph_edit(im_paragraph *para, uint32_t byte_start, uint32_t byte_en
     if (!build_full_internal(alloc, ntext, new_text_len, nruns, nrun_count, &para->style,
                              &bvec, &lvec, &gvec, &dvec, &width, &height, &eff_w, &m_lines, &m_tokens)) {
         free_vecs(&bvec, &lvec, &gvec, &dvec);
+        free_run_features(alloc, nruns, nrun_count);
         alloc.free(alloc.ctx, ntext, (size_t)new_text_cap);
         alloc.free(alloc.ctx, nruns, (size_t)nrun_cap * sizeof(im_para_run));
         return false;
     }
 
+    free_run_features(alloc, para->runs, para->run_count);
     alloc.free(alloc.ctx, para->text, (size_t)para->text_cap);
     alloc.free(alloc.ctx, para->runs, (size_t)para->run_cap * sizeof(im_para_run));
     if (para->blocks) alloc.free(alloc.ctx, para->blocks, (size_t)para->block_cap * sizeof(im_para_block));
@@ -1786,7 +2154,10 @@ void im_paragraph_destroy(im_paragraph *para) {
     if (!para) return;
     if (para->alloc.free) {
         if (para->text) para->alloc.free(para->alloc.ctx, para->text, (size_t)para->text_cap);
-        if (para->runs) para->alloc.free(para->alloc.ctx, para->runs, (size_t)para->run_cap * sizeof(im_para_run));
+        if (para->runs) {
+            free_run_features(para->alloc, para->runs, para->run_count);
+            para->alloc.free(para->alloc.ctx, para->runs, (size_t)para->run_cap * sizeof(im_para_run));
+        }
         if (para->tab_stops) para->alloc.free(para->alloc.ctx, para->tab_stops, (size_t)para->tab_stop_count * sizeof(im_fixed));
         if (para->blocks) para->alloc.free(para->alloc.ctx, para->blocks, (size_t)para->block_cap * sizeof(im_para_block));
         if (para->lines) para->alloc.free(para->alloc.ctx, para->lines, (size_t)para->line_cap * sizeof(im_para_line));

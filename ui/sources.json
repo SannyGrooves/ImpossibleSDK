@@ -18,6 +18,7 @@
     "gesture.c",
     "glyphs.c",
     "gradient.c",
+    "gsub.c",
     "host.c",
     "icon.c",
     "icon_data.c",
