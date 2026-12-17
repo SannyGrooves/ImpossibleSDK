@@ -3283,12 +3283,14 @@ class LiveReference(unittest.TestCase):
             ("fi", 1, 2),
             ("ffi", 0, 1),
             ("ffi", 1, 2),
-            ("caf\u00e9 fi", 3, 7),
+            ("caf\u00e9 fi", 3, 6),
         ]
-        for stxt, a, b in sel_cases:
+        for stxt, a_u16, b_u16 in sel_cases:
             hx = stxt.encode("utf-8").hex()
-            winui_lines.append(f"SEL 0 16 {a} {b} {hx}")
-            sdk_lines.append(f"S 0 {16 * 65536} {a} {b} {hx}")
+            a_u8 = len(stxt[:a_u16].encode("utf-8"))
+            b_u8 = len(stxt[:b_u16].encode("utf-8"))
+            winui_lines.append(f"SEL 0 16 {a_u16} {b_u16} {hx}")
+            sdk_lines.append(f"S 0 {16 * 65536} {a_u8} {b_u8} {hx}")
 
         key_hx = "ffi".encode("utf-8").hex()
         winui_lines.append(f"KEY 0 16 160 {key_hx} R,R,R,L,L,S+L")
