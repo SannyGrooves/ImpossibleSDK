@@ -171,7 +171,7 @@ static bool window_invalidate_native(im_window *window, HWND handle, const RECT 
 }
 
 static bool window_invalidate_full(im_window *window, HWND handle) {
-    if (!window_is_live(window)) return false;
+    if (!handle || !window || !window->state || window->state->closing || window->state->close_pending) return false;
     window->pending_count = 0;
     window->pending_overflow = true;
     return window_invalidate_native(window, handle, NULL);
@@ -212,6 +212,7 @@ int im_window_open_count(void) {
 
 static void fail(im_window *window) {
     window->failed = true;
+    window->active = false;
     window->last_error = IM_WINDOW_ERR_DRAW_FAILED;
     if (window->state) {
         window->state->close_pending = true;
@@ -228,6 +229,7 @@ static void finish_window_teardown(im_window *window) {
     }
     if (st) {
         st->closing = true;
+        window->active = false;
         st->dispatch_depth++;
         im_win_popup_dismiss_for_owner(window);
         st->dispatch_depth--;
@@ -311,7 +313,8 @@ static bool sync_window_palette(im_window *window, HWND handle, bool notify_if_c
     window->state->last_transparency = fresh.transparency_enabled;
     window->state->last_accent_fallback = accent_fb;
     window->state->has_palette = true;
-    if (notify_if_changed && handle && window_is_live(window) && !window->state->opening) {
+    if (notify_if_changed && handle && window && window->state &&
+        !window->state->closing && !window->state->close_pending && !window->state->opening) {
         im_window_state *st = window->state;
         uint64_t sid = st->instance_id;
         bool prev_damaged = window->event_damaged;
@@ -556,7 +559,7 @@ static bool send(im_window *window, HWND handle, im_event event) {
     bool damaged_here = window->event_damaged;
     window->event_damaged = prev_damaged;
     if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) return handled;
-    if (handled && !damaged_here) {
+    if (handled && !damaged_here && event.kind != IM_WINDOW_ACTIVE_CHANGED) {
         (void)window_invalidate_full(window, handle);
     }
     return handled;
