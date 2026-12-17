@@ -843,7 +843,99 @@ static void test_budget_exhaustion(void) {
         im_gsub_buffer_destroy(&b2, alloc);
 
         raw_free(lm.data); raw_free(ls.data); raw_free(lc.data); raw_free(ll.data);
-        raw_free(g2); raw_free(s2); raw_free(gdef);
+        raw_free(g2); raw_free(s2);
+
+        /* Finding #1 regression: ignored-glyph scan in mark-ignoring ligature charges op_budget and rolls back. */
+        {
+            /* LigatureSet for GID 19 with 300 non-matching 2-component ligatures (19 + (100+k) -> 41),
+               so 1 base (19) followed by 1000 ignored marks (13) scans 300 * 1000 = 300,000 ignored glyphs
+               (> 256 * 1002 = 256,512 budget) and trips budget_exhausted + atomic rollback of L0's mutation! */
+            enum { NLIG = 300 };
+            buf_w l_ig = {0};
+            bw_u16(&l_ig, 1u); bw_u16(&l_ig, 8u); bw_u16(&l_ig, 1u); bw_u16(&l_ig, 14u);
+            { uint16_t g = 19u; emit_cov1(&l_ig, &g, 1u); }
+            size_t set_start = l_ig.len;
+            bw_u16(&l_ig, (uint16_t)NLIG);
+            size_t off_pos = l_ig.len;
+            for (int k = 0; k < NLIG; ++k) bw_u16(&l_ig, 0u);
+            for (int k = 0; k < NLIG; ++k) {
+                bw_patch_u16(&l_ig, off_pos + (size_t)k * 2u, (uint16_t)(l_ig.len - set_start));
+                bw_u16(&l_ig, 41u); bw_u16(&l_ig, 2u); bw_u16(&l_ig, (uint16_t)(100u + (uint16_t)k));
+            }
+            /* L0: Single 21 -> 55 so we verify atomic rollback after L0 mutates and L1 exhausts. */
+            buf_w l_mut = {0};
+            bw_u16(&l_mut, 2u); bw_u16(&l_mut, 8u); bw_u16(&l_mut, 1u); bw_u16(&l_mut, 55u);
+            { uint16_t g = 21u; emit_cov1(&l_mut, &g, 1u); }
+            lookup_spec lk_ig[2] = {
+                { 1u, 0u, 0u, l_mut.data, l_mut.len },
+                { 4u, 0x0008u, 0u, l_ig.data, l_ig.len }, /* IGNORE_MARKS */
+            };
+            feat_spec f_ig = { IM_OT_TAG('l','i','g','a'), { 0u, 1u }, 2u };
+            size_t gig_len = 0, sig_len = 0;
+            uint8_t *gig = build_gsub_table(0xFFFFu, &f_ig, 1u, lk_ig, 2u, &gig_len);
+            uint8_t *sig = build_synthetic_sfnt(gig, gig_len, gdef, gdef_len, &sig_len);
+            im_font fnt_ig;
+            CHECK(im_font_init(&fnt_ig, sig, sig_len), "mark-scan budget SFNT init");
+            size_t n_ig = 2u + 1000u;
+            im_gsub_glyph *ig_in = (im_gsub_glyph *)im_alloc(n_ig * sizeof(im_gsub_glyph));
+            CHECK(ig_in != NULL, "alloc mark-scan glyphs");
+            ig_in[0] = (im_gsub_glyph){ 21u, 1u, 0u, 1u, 0u, 0u };
+            ig_in[1] = (im_gsub_glyph){ 19u, 1u, 1u, 1u, 0u, 0u };
+            for (size_t k = 0; k < 1000u; ++k) ig_in[2u + k] = (im_gsub_glyph){ 13u, 1u, (uint32_t)(2u + k), 1u, 0u, 0u };
+            im_gsub_buffer big;
+            CHECK(im_gsub_buffer_init_from_glyphs(&big, alloc, ig_in, n_ig), "init mark-scan buf");
+            CHECK(im_gsub_shape(&fnt_ig, IM_OT_TAG('l','a','t','n'), 0u, NULL, 0u, alloc, &big), "shape mark-scan");
+            CHECK(big.budget_exhausted && big.items[0].glyph_id == 21u,
+                  "ignored-glyph scan charges op_budget and rolls back prior mutation atomically");
+            im_gsub_buffer_destroy(&big, alloc);
+            im_free(ig_in);
+            raw_free(l_ig.data); raw_free(l_mut.data);
+            raw_free(gig); raw_free(sig);
+        }
+
+        /* Finding #3 regression: contextual match advances past the full matched input sequence, not by 1. */
+        {
+            /* L0: Single 10 -> 20; L1: Single 11 -> 10; L2: Context Fmt3 input {10}, {11} -> seq[0]=L0, seq[1]=L1. */
+            buf_w l0 = {0}, l1 = {0}, l2 = {0};
+            bw_u16(&l0, 2u); bw_u16(&l0, 8u); bw_u16(&l0, 1u); bw_u16(&l0, 20u);
+            { uint16_t g = 10u; emit_cov1(&l0, &g, 1u); }
+            bw_u16(&l1, 2u); bw_u16(&l1, 8u); bw_u16(&l1, 1u); bw_u16(&l1, 10u);
+            { uint16_t g = 11u; emit_cov1(&l1, &g, 1u); }
+            bw_u16(&l2, 3u); bw_u16(&l2, 2u); bw_u16(&l2, 2u);
+            size_t c0 = l2.len; bw_u16(&l2, 0u);
+            size_t c1 = l2.len; bw_u16(&l2, 0u);
+            bw_u16(&l2, 0u); bw_u16(&l2, 0u);
+            bw_u16(&l2, 1u); bw_u16(&l2, 1u);
+            { uint16_t g = 10u; bw_patch_u16(&l2, c0, (uint16_t)emit_cov1(&l2, &g, 1u)); }
+            { uint16_t g = 11u; bw_patch_u16(&l2, c1, (uint16_t)emit_cov1(&l2, &g, 1u)); }
+            lookup_spec lk_adv[3] = {
+                { 1u, 0u, 0u, l0.data, l0.len },
+                { 1u, 0u, 0u, l1.data, l1.len },
+                { 5u, 0u, 0u, l2.data, l2.len },
+            };
+            feat_spec f_adv = { IM_OT_TAG('c','a','l','t'), { 2u }, 1u };
+            size_t gadv_len = 0, sadv_len = 0;
+            uint8_t *gadv = build_gsub_table(0xFFFFu, &f_adv, 1u, lk_adv, 3u, &gadv_len);
+            uint8_t *sadv = build_synthetic_sfnt(gadv, gadv_len, NULL, 0u, &sadv_len);
+            im_font fnt_adv;
+            CHECK(im_font_init(&fnt_adv, sadv, sadv_len), "ctx-advance SFNT init");
+            im_gsub_glyph adv_in[3] = {
+                { 10u, 1u, 0u, 1u, 0u, 0u },
+                { 11u, 1u, 1u, 1u, 0u, 0u },
+                { 11u, 1u, 2u, 1u, 0u, 0u },
+            };
+            im_gsub_buffer badv;
+            CHECK(im_gsub_buffer_init_from_glyphs(&badv, alloc, adv_in, 3u), "init ctx-advance buf");
+            CHECK(im_gsub_shape(&fnt_adv, IM_OT_TAG('l','a','t','n'), 0u, NULL, 0u, alloc, &badv), "shape ctx-advance");
+            CHECK(badv.count == 3u && badv.items[0].glyph_id == 20u &&
+                  badv.items[1].glyph_id == 10u && badv.items[2].glyph_id == 11u,
+                  "contextual match advances past matched 2-glyph sequence without re-processing interior");
+            im_gsub_buffer_destroy(&badv, alloc);
+            raw_free(l0.data); raw_free(l1.data); raw_free(l2.data);
+            raw_free(gadv); raw_free(sadv);
+        }
+
+        raw_free(gdef);
     }
 
     CHECK(actx.live_allocs == 0u, "zero leaks on budget test");
@@ -1191,6 +1283,36 @@ static void test_bundled_fonts(const char *fonts_dir) {
         }
         im_paragraph_destroy(&p_inc);
         im_paragraph_destroy(&p_full);
+
+        /* Finding #2 regression: soft wrap splitting Cascadia Code "a->b" between '-' and '>' reshapes each line
+           independently so neither line keeps the cross-break contextual '->' glyphs. */
+        im_para_run rw_l0 = {0}, rw_l1 = {0}, rw_all = {0};
+        rw_l0.byte_start = 0u; rw_l0.byte_end = 2u; rw_l0.font = &f_cas; rw_l0.font_size = 16 * IM_ONE; rw_l0.color = 0xFF000000u;
+        rw_l1.byte_start = 0u; rw_l1.byte_end = 2u; rw_l1.font = &f_cas; rw_l1.font_size = 16 * IM_ONE; rw_l1.color = 0xFF000000u;
+        rw_all.byte_start = 0u; rw_all.byte_end = 4u; rw_all.font = &f_cas; rw_all.font_size = 16 * IM_ONE; rw_all.color = 0xFF000000u;
+        im_para_style ps_nw = {0};
+        im_paragraph p_l0, p_l1, p_wrap;
+        CHECK(im_paragraph_build(&p_l0, alloc, "a-", 2u, &rw_l0, 1u, &ps_nw), "build standalone a-");
+        CHECK(im_paragraph_build(&p_l1, alloc, ">b", 2u, &rw_l1, 1u, &ps_nw), "build standalone >b");
+        im_para_style ps_sw = {0};
+        ps_sw.wrap = IM_PARA_WRAP;
+        ps_sw.max_width = (im_fixed)(p_l0.width + IM_ONE);
+        CHECK(im_paragraph_build(&p_wrap, alloc, "a->b", 4u, &rw_all, 1u, &ps_sw), "build wrapped a->b");
+        CHECK(p_wrap.line_count == 2u &&
+              p_wrap.lines[0].glyph_count == p_l0.glyph_count &&
+              p_wrap.lines[1].glyph_count == p_l1.glyph_count,
+              "wrapped a->b splits into 2 lines with expected glyph counts");
+        for (uint32_t k = 0; k < p_l0.glyph_count && k < p_wrap.lines[0].glyph_count; ++k) {
+            CHECK(p_wrap.glyphs[p_wrap.lines[0].glyph_start + k].glyph_id == p_l0.glyphs[k].glyph_id,
+                  "wrapped line 0 'a-' matches independently shaped 'a-'");
+        }
+        for (uint32_t k = 0; k < p_l1.glyph_count && k < p_wrap.lines[1].glyph_count; ++k) {
+            CHECK(p_wrap.glyphs[p_wrap.lines[1].glyph_start + k].glyph_id == p_l1.glyphs[k].glyph_id,
+                  "wrapped line 1 '>b' matches independently shaped '>b'");
+        }
+        im_paragraph_destroy(&p_l0);
+        im_paragraph_destroy(&p_l1);
+        im_paragraph_destroy(&p_wrap);
     }
 
     CHECK(actx.live_allocs == 0u && actx.live_bytes == 0u, "zero leaks in bundled font tests");

@@ -357,9 +357,10 @@ static bool glyph_ignored(const gsub_ctx *ctx, uint16_t gid, uint16_t lookup_fla
     return false;
 }
 
-static bool next_non_ignored(const gsub_ctx *ctx, size_t start, uint16_t flag,
+static bool next_non_ignored(gsub_ctx *ctx, size_t start, uint16_t flag,
                              bool has_mf, uint16_t mf_set, size_t *out_idx) {
     for (size_t i = start; i < ctx->buf->count; i++) {
+        if (!consume_op(ctx)) return false;
         if (!glyph_ignored(ctx, ctx->buf->items[i].glyph_id, flag, has_mf, mf_set)) {
             *out_idx = i;
             return true;
@@ -368,11 +369,12 @@ static bool next_non_ignored(const gsub_ctx *ctx, size_t start, uint16_t flag,
     return false;
 }
 
-static bool prev_non_ignored(const gsub_ctx *ctx, size_t before, uint16_t flag,
+static bool prev_non_ignored(gsub_ctx *ctx, size_t before, uint16_t flag,
                              bool has_mf, uint16_t mf_set, size_t *out_idx) {
     size_t i = before;
     while (i > 0u) {
         i--;
+        if (!consume_op(ctx)) return false;
         if (!glyph_ignored(ctx, ctx->buf->items[i].glyph_id, flag, has_mf, mf_set)) {
             *out_idx = i;
             return true;
@@ -583,6 +585,7 @@ static bool apply_seq_records(gsub_ctx *ctx, size_t rec_off, uint16_t rec_cnt,
     size_t positions[IM_GSUB_MAX_COMPONENTS];
     uint16_t npos = input_cnt > IM_GSUB_MAX_COMPONENTS ? (uint16_t)IM_GSUB_MAX_COMPONENTS : input_cnt;
     for (uint16_t i = 0u; i < npos; i++) positions[i] = input_pos[i];
+    size_t start_pos = (npos > 0u) ? positions[0] : 0u;
 
     for (uint16_t ri = 0u; ri < rec_cnt; ri++) {
         if (!consume_op(ctx)) return false;
@@ -624,12 +627,17 @@ static bool apply_seq_records(gsub_ctx *ctx, size_t rec_off, uint16_t rec_cnt,
             npos = dst;
         }
     }
-    *out_adv = 1u;
+    /* Advance past the matched input sequence (accounting for nested expansions/contractions). */
+    if (npos > 0u && positions[npos - 1u] >= start_pos) {
+        *out_adv = (positions[npos - 1u] - start_pos) + 1u;
+    } else {
+        *out_adv = 1u;
+    }
     return true;
 }
 
 /* Match a glyph/class/coverage sequence forward starting at start_pos, enforcing anchor_run_index. */
-static bool match_seq_fwd(const gsub_ctx *ctx, size_t start_pos, uint32_t anchor_run_index,
+static bool match_seq_fwd(gsub_ctx *ctx, size_t start_pos, uint32_t anchor_run_index,
                           uint16_t flag, bool has_mf, uint16_t mf_set,
                           int mode, size_t list_off, uint16_t count, size_t aux_base,
                           size_t *out_positions, size_t *out_last) {
@@ -659,7 +667,7 @@ static bool match_seq_fwd(const gsub_ctx *ctx, size_t start_pos, uint32_t anchor
     return true;
 }
 
-static bool match_seq_bwd(const gsub_ctx *ctx, size_t before_pos, uint32_t anchor_run_index,
+static bool match_seq_bwd(gsub_ctx *ctx, size_t before_pos, uint32_t anchor_run_index,
                           uint16_t flag, bool has_mf, uint16_t mf_set,
                           int mode, size_t list_off, uint16_t count, size_t aux_base) {
     const uint8_t *d = ctx->d;
@@ -1136,15 +1144,17 @@ static void execute_ligature_linear(gsub_ctx *ctx, uint16_t ltype, uint16_t lfla
                     if (!rd_u16(ctx->d, ctx->gsub_end, lig_off + 4u + (size_t)(ci - 1u) * 2u, &want)) { ok = false; break; }
                     size_t nxt = cur + 1u;
                     while (nxt < in_cnt && (deleted[nxt] || glyph_ignored(ctx, ctx->buf->items[nxt].glyph_id, lflag, has_mf, mf_set))) {
+                        if (!consume_op(ctx)) { ok = false; break; }
                         nxt++;
                     }
-                    if (nxt >= in_cnt || ctx->buf->items[nxt].glyph_id != want ||
+                    if (!ok || nxt >= in_cnt || ctx->buf->items[nxt].glyph_id != want ||
                         ctx->buf->items[nxt].run_index != ctx->buf->items[pos].run_index) {
                         ok = false; break;
                     }
                     mpos[ci] = nxt;
                     cur = nxt;
                 }
+                if (ctx->budget_exhausted) break;
                 if (!ok) continue;
                 uint32_t min_off = ctx->buf->items[pos].byte_offset;
                 uint32_t max_end = min_off + ctx->buf->items[pos].byte_len;

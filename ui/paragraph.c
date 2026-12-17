@@ -1396,8 +1396,27 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
                     uint32_t cut = compute_trim_cut(items, p, trim_end, lbreaks, gbreaks,
                                                     runs, style, def_tab, effective_max_w, &ell_run);
                     uint32_t tbe = (cut > p) ? (items[cut - 1u].byte_off + items[cut - 1u].byte_len) : bs;
-                    ok = emit_line(lvec, gvec, items, p, cut, bs, tbe,
-                                   runs, items[p].run_idx, style, def_tab, cur_y, true, true, ell_run, tbe);
+                    bool line_has_gsub = false;
+                    if (p > line_start || cut < seg_end) {
+                        for (uint32_t qi = p; qi < cut; ++qi) {
+                            if (runs[items[qi].run_idx].font->gsub_len > 0u) { line_has_gsub = true; break; }
+                        }
+                    }
+                    if (line_has_gsub && tbe > bs) {
+                        span_item *ri = NULL; uint8_t *rlb = NULL, *rgb = NULL; size_t rcnt = 0, rcap = 0;
+                        ok = decode_and_shape_slice(alloc, text, text_len, bs, tbe, runs, run_count, style,
+                                                    &ri, &rlb, &rgb, &rcnt, &rcap);
+                        if (ok) {
+                            ok = emit_line(lvec, gvec, ri, 0u, (uint32_t)rcnt, bs, tbe,
+                                           runs, items[p].run_idx, style, def_tab, cur_y, true, true, ell_run, tbe);
+                            if (ri) alloc.free(alloc.ctx, ri, rcap * sizeof(span_item));
+                            if (rlb) alloc.free(alloc.ctx, rlb, (rcap + 1u) * sizeof(uint8_t));
+                            if (rgb) alloc.free(alloc.ctx, rgb, (rcap + 1u) * sizeof(uint8_t));
+                        }
+                    } else {
+                        ok = emit_line(lvec, gvec, items, p, cut, bs, tbe,
+                                       runs, items[p].run_idx, style, def_tab, cur_y, true, true, ell_run, tbe);
+                    }
                     if (ok) {
                         cur_y += (int64_t)lvec->data[lvec->count - 1u].height;
                         if (io_measured_lines) ++(*io_measured_lines);
@@ -1405,9 +1424,29 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
                     break;
                 }
 
-                ok = emit_line(lvec, gvec, items, p, chosen, bs, be,
-                               runs, items[p].run_idx, style, def_tab, cur_y, line_hard_end, false,
-                               items[p].run_idx, be);
+                bool line_has_gsub = false;
+                if (p > line_start || chosen < seg_end) {
+                    for (uint32_t qi = p; qi < chosen; ++qi) {
+                        if (runs[items[qi].run_idx].font->gsub_len > 0u) { line_has_gsub = true; break; }
+                    }
+                }
+                if (line_has_gsub && be > bs) {
+                    span_item *ri = NULL; uint8_t *rlb = NULL, *rgb = NULL; size_t rcnt = 0, rcap = 0;
+                    ok = decode_and_shape_slice(alloc, text, text_len, bs, be, runs, run_count, style,
+                                                &ri, &rlb, &rgb, &rcnt, &rcap);
+                    if (ok) {
+                        ok = emit_line(lvec, gvec, ri, 0u, (uint32_t)rcnt, bs, be,
+                                       runs, items[p].run_idx, style, def_tab, cur_y, line_hard_end, false,
+                                       items[p].run_idx, be);
+                        if (ri) alloc.free(alloc.ctx, ri, rcap * sizeof(span_item));
+                        if (rlb) alloc.free(alloc.ctx, rlb, (rcap + 1u) * sizeof(uint8_t));
+                        if (rgb) alloc.free(alloc.ctx, rgb, (rcap + 1u) * sizeof(uint8_t));
+                    }
+                } else {
+                    ok = emit_line(lvec, gvec, items, p, chosen, bs, be,
+                                   runs, items[p].run_idx, style, def_tab, cur_y, line_hard_end, false,
+                                   items[p].run_idx, be);
+                }
                 if (ok) {
                     cur_y += (int64_t)lvec->data[lvec->count - 1u].height;
                     if (io_measured_lines) ++(*io_measured_lines);
