@@ -599,7 +599,7 @@ Filed from `D07 T01 §2` reconciliation (`docs/reviews/07-windows/D07-T01-s2.md`
 
 Expose native window active/inactive state on `im_window` at first paint and on both activate and deactivate edges with redraw events, including owned pop-up behaviour, so programs can draw inactive surfaces and captions without calling Windows directly.
 
-**Requested-by:** impossible/minesweeper 1797477114792535-092eba; impossible/calculator 1797479510061984-90ae35, blocked since 2026-12-17
+**Requested-by:** impossible/minesweeper 1797477114792535-092eba; impossible/calculator 1797479510061984-90ae35, blocked since 2026-12-17; impossible/sudoku 1797491544057994-3129c9
 **Phase:** 2
 **Needs:** windows-host, display-session
 **Surface:** no
@@ -620,7 +620,7 @@ Expose native window active/inactive state on `im_window` at first paint and on 
 
 Provide per-user local application data folder resolution/creation, a cross-process crash-released exclusive file transaction guard keyed by path with bounded wait, observable write/flush/replace fault boundaries for Windows tests, and a distinct out-of-memory status (`IM_NO_MEMORY`) from `im_read` so programs can coordinate safe save recovery without treating OOM or inaccessible files as damaged.
 
-**Requested-by:** impossible/minesweeper 1797479294276426-fab1f9; impossible/calculator 1797480648103685-307e5f, blocked since 2026-12-17; impossible/calculator 1797480793963444-5b5fc8, blocked since 2026-12-17
+**Requested-by:** impossible/minesweeper 1797479294276426-fab1f9; impossible/calculator 1797480648103685-307e5f, blocked since 2026-12-17; impossible/calculator 1797480793963444-5b5fc8, blocked since 2026-12-17; impossible/sudoku 1797490285981216-11292f
 **Phase:** 2
 **Needs:** windows-host
 **Surface:** no

@@ -56,7 +56,7 @@ Sections: 8 | Checklist items: 51
 
 ### Phase 3: All controls
 
-Sections: 105 | Checklist items: 1092
+Sections: 106 | Checklist items: 1095
 
 | Status | Reference   | Deliverable                                         | Needs                         | Items |
 | ------ | ----------- | --------------------------------------------------- | ----------------------------- | ----- |
@@ -70,6 +70,7 @@ Sections: 105 | Checklist items: 1092
 | [ ]    | D01 T02 §14 | Colour glyphs and emoji                             | windows-host                  | 6     |
 | [ ]    | D01 T02 §15 | Impossible Symbols Phase B (full Segoe coverage)    | windows-host, claude-opus     | 4     |
 | [ ]    | D01 T02 §16 | Impossible Symbols Phase C (Fluent breadth)         | windows-host, claude-opus     | 2     |
+| [ ]    | D01 T02 §17 | Authored optical grid selection for im_icon_draw    | windows-host                  | 3     |
 | [ ]    | D05 T01 §1  | Inventory, coverage and authoring contract          | none                          | 10    |
 | [ ]    | D05 T01 §4  | Commands and data lists                             | none                          | 9     |
 | [ ]    | D05 T01 §5  | Automation peers and inventory ids                  | none                          | 8     |
@@ -316,6 +317,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 67/254 verified sections, 37 ready to run now.
+Progress: 67/255 verified sections, 38 ready to run now.
 
-Checklist: 380/1892 items completed (includes Commit items).
+Checklist: 380/1895 items completed (includes Commit items).

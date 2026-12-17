@@ -228,6 +228,14 @@ bool im_exists(const char *path) {
     return there;
 }
 
+bool im_is_link(const char *path) {
+    if (!path) return false;
+    wchar_t *wide = im_wide(path);
+    DWORD attr = wide ? GetFileAttributesW(wide) : INVALID_FILE_ATTRIBUTES;
+    im_free(wide);
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+}
+
 im_result im_list(const char *path, bool (*each)(void *user, const char *name, bool folder), void *user) {
     im_text pattern = {0};
     im_add(&pattern, path), im_add(&pattern, "\\*");

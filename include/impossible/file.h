@@ -56,6 +56,10 @@ im_result im_delete(const char *path);
 /* Whether anything is at the path, file or folder. */
 bool im_exists(const char *path);
 
+/* Whether the path names a reparse point (symbolic link, junction or mount point). Returns false when the path is
+   NULL, missing or cannot be queried. */
+bool im_is_link(const char *path);
+
 /* Calls each for every entry but . and .., until it gives false. */
 im_result im_list(const char *path, bool (*each)(IM_CONTEXT void *user, const char *name, bool folder), IM_CONTEXT void *user);
 

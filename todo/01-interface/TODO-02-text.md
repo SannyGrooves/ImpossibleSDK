@@ -48,6 +48,7 @@ title: "TODO-02 -- Text Engine"
 | 14 | §14 | Colour glyphs and emoji | §8, T01 §11, T01 §13 | [ ] |
 | 15 | §15 | Impossible Symbols Phase B (full Segoe coverage) | §6 | [ ] |
 | 16 | §16 | Impossible Symbols Phase C (Fluent breadth) | §15 | [ ] |
+| 17 | §17 | Authored optical grid selection for im_icon_draw | §6 | [ ] |
 
 ## 1. Bundled fonts and font lookup
 
@@ -461,6 +462,26 @@ Extend `icons/` to about 3,500 glyphs covering Fluent UI System Icons breadth an
 - [ ] Commit: `ui: Impossible Symbols Phase C`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and `python3 tools/check_icons.py` exits 0.
+
+## 17. Authored optical grid selection for im_icon_draw
+
+Allow callers of `im_icon_draw` / `im_icon_draw_ex` to select an explicit authored optical grid (`16` or `20` px) while keeping automatic selection (`<= 18` device px -> 16 px grid, `> 18` -> 20 px grid) as the zero default, so programs with 18 DIP layouts authored against `.20.svg` artwork render the exact 20 px grid at 96 DPI.
+
+**Requested-by:** impossible/minesweeper 1797486178801474-05ebbd; impossible/sudoku 1797492073318034-a982a1
+**Phase:** 3
+**Needs:** windows-host
+**Surface:** no
+
+**Build order:**
+
+1. Add an optical-grid selector enum/field (zero default = automatic) to `ui/icon.h` and honour it in `ui/icon.c` without changing default behaviour. Done when: `tools/header_check.py`, `tools/check_parts.py`, and `tools/site/build.py --check` pass.
+2. Add tests in `tests/fixtures/test_icons.c` and `tests/test_ui.py` verifying automatic default at 18 px (16 px grid), explicit 20 px override at 18 px (matching `.20.svg` render), explicit 16 px override at 24 px, and out-of-range fallback. Done when: tests pass and fail on a planted fault.
+
+- [ ] Expose an authored optical-grid selection option on `ui/icon.h` (zero default = automatic `<= 18` -> 16 px, `> 18` -> 20 px) and honour explicit 16 px / 20 px selection in `ui/icon.c`. Done when: 18 DIP icons with explicit 20 px grid render identical to `.20.svg` while zero-default callers are unchanged. Cheaper substitute: changing the global threshold for all callers.
+- [ ] Add regression tests in `tests/fixtures/test_icons.c` and `tests/test_ui.py` and update `docs/guide/drawing.md`. Done when: `python3 tools/build.py` and `python3 tools/site/build.py --check` pass and reverting the override fails the test. Cheaper substitute: untested enum.
+- [ ] Commit: `ui: authored optical grid selection for im_icon_draw`
+
+**Test checkpoint:** `python3 tools/build.py` exits 0 and the optical-grid test fails when explicit 20 px selection at 18 px is ignored.
 
 ## Verification
 

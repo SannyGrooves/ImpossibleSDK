@@ -255,3 +255,23 @@ class FileReaderWindows(unittest.TestCase):
             with self.assertRaises(AssertionError) as cm:
                 self._assert_stream_denied(exe, tmp)
             self.assertIn("(4, 1, 0, 0, 0, 0, 1) != (6, 1, 0, 0, 0, 0, 1)", str(cm.exception))
+
+    def test_im_is_link_detects_junction_and_rejects_regular_paths(self):
+        exe = BUILD / "test" / "file-reader-test.exe"
+        self.assertTrue(exe.is_file(), f"missing {exe}")
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            target_dir = tmp / "real_dir"
+            target_dir.mkdir()
+            regular_file = target_dir / "note.txt"
+            regular_file.write_text("hello", encoding="utf-8")
+            missing = tmp / "missing"
+            junction = tmp / "link_dir"
+            rc_mk, out_mk, err_mk = run_with_watchdog(["cmd", "/c", "mklink", "/J", str(junction), str(target_dir)])
+            self.assertEqual(rc_mk, 0, f"mklink /J failed: {out_mk}\n{err_mk}")
+            try:
+                for path, expected in ((junction, 0), (target_dir, 1), (regular_file, 1), (missing, 1)):
+                    rc, out, err = run_with_watchdog([str(exe), "is-link", str(path)])
+                    self.assertEqual(rc, expected, f"im_is_link({path}) expected rc={expected}, got {rc}: {out}{err}")
+            finally:
+                run_with_watchdog(["cmd", "/c", "rmdir", str(junction)])

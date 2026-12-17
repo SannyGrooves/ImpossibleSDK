@@ -227,6 +227,8 @@ int im_main(void) {
     int rc = 104;
     if (count == 3 && im_equal(args[1], "locked-second-chunk")) {
         rc = run_locked_second_chunk(args[2]);
+    } else if (count == 3 && im_equal(args[1], "is-link")) {
+        rc = im_is_link(args[2]) ? 0 : 1;
     } else if (count == 2) {
         rc = test_chunked_and_eof(args[1]);
         if (!rc) rc = test_empty_and_early_close(args[1]);

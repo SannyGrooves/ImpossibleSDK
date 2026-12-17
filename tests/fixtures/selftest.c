@@ -72,6 +72,7 @@ int im_main(void) {
     im_free(data);
     int entries = 0;
     if (im_list(folder.data, count_entry, &entries) != IM_OK || entries != 1) return 20; /* no temporary file is left */
-    if (im_delete(file.data) != IM_OK || im_exists(file.data)) return 21;
+    if (im_is_link(NULL) || im_is_link(folder.data) || im_is_link(file.data)) return 22;
+    if (im_delete(file.data) != IM_OK || im_exists(file.data) || im_is_link(file.data)) return 21;
     return 0;
 }

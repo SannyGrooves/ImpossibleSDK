@@ -33,7 +33,7 @@ Drawings are original. Never trace or copy Microsoft's font or another icon set.
 
 - **One push for the whole session, not one for each symbol.** Every push to `main` starts a build the runner waits for, up to two hours. Ask the operator whether more symbols are coming before you push.
 - Commit by path. Then `git fetch origin && git rebase origin/main && git push origin HEAD:main`, and watch `build.yml` to green. A red build is yours to fix.
-- When it is green, tell `impossible/fonts` and the program that asked which commit to pin (`helio --as impossible/apps tell <lane> '<subject>'`), and answer the request it belongs to.
+- When it is green, send `impossible/fonts` and the program that asked a request to adopt the commit (`helio --as impossible/apps ask <lane> 'adopt <commit>: <what is new>'`), not `helio tell` (a request wakes a stopped session, `tell` does not), and answer the request it belongs to.
 
 ## Waiting
 
