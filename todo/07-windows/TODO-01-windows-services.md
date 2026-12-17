@@ -53,6 +53,8 @@ title: "TODO-01 -- Windows Services"
 | 19 | §19 | Services sample program | §18 | [ ] |
 | 20 | §20 | Streaming file reader with sharing-violation status | -- | [x] |
 | 21 | §21 | Clipboard fixture P3 polish | §2 | [ ] |
+| 22 | §22 | Window activation state and redraw on changes | §1 | [ ] |
+| 23 | §23 | Per-user storage, file guard and read OOM | -- | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -592,6 +594,49 @@ Filed from `D07 T01 §2` reconciliation (`docs/reviews/07-windows/D07-T01-s2.md`
 - [ ] Commit: `tests: clipboard fixture P3 polish`
 
 **Test checkpoint:** `python3 -B -m unittest tests.test_ui.ClipboardTests` exits 0 and `python3 scripts/todo-graph.py validate` exits 0.
+
+## 22. Window activation state and redraw on changes
+
+Expose native window active/inactive state on `im_window` at first paint and on both activate and deactivate edges with redraw events, including owned pop-up behaviour, so programs can draw inactive surfaces and captions without calling Windows directly.
+
+**Requested-by:** impossible/minesweeper 1797477114792535-092eba; impossible/calculator 1797479510061984-90ae35, blocked since 2026-12-17
+**Phase:** 2
+**Needs:** windows-host, display-session
+**Surface:** no
+
+**Build order:**
+
+1. Declare active/inactive state query and activation-change event/redraw contract in `include/impossible/window.h` and implement it in `src/window.c` (`WM_ACTIVATE` and initial state before first paint, preserving owned pop-up non-activating behaviour). Done when: `tools/header_check.py`, `tools/check_parts.py`, and `tools/site/build.py --check` pass.
+2. Add native Windows tests in `tests/fixtures/test_windows.c` and `tests/test_ui.py` covering initial active state at first paint, deactivate edge, reactivate edge, redraw triggering on both edges, and owned pop-up interaction. Done when: tests pass on Windows and fail on a planted fault.
+
+- [ ] Expose the current native active/inactive state on `im_window` (readable at first paint and on every event) in `include/impossible/window.h` and `src/window.c`. Done when: first paint, deactivate, and reactivate each observe the true native state. Cheaper substitute: focus-loss only.
+- [ ] Emit an activation-change event and schedule a redraw on both deactivate and reactivate transitions in `src/window.c` (`WM_ACTIVATE`), preserving non-activating owned pop-up semantics. Done when: both edges trigger repaint and owned pop-ups do not flip the owner inactive. Cheaper substitute: deactivate only.
+- [ ] Update `docs/guide/first-window.md` and API reference comments and verify with `tools/site/build.py --check`, `tools/header_check.py`, and Windows tests in `tests/fixtures/test_windows.c`. Done when: all checks pass and a planted suppression of either edge fails the test. Cheaper substitute: untested header fields.
+- [ ] Commit: `windows: expose window activation state and redraw on changes`
+
+**Test checkpoint:** `python3 tools/build.py` exits 0 and the activation test fails when either deactivate or reactivate redraw is suppressed.
+
+## 23. Per-user storage, file guard and read OOM
+
+Provide per-user local application data folder resolution/creation, a cross-process crash-released exclusive file transaction guard keyed by path with bounded wait, observable write/flush/replace fault boundaries for Windows tests, and a distinct out-of-memory status (`IM_NO_MEMORY`) from `im_read` so programs can coordinate safe save recovery without treating OOM or inaccessible files as damaged.
+
+**Requested-by:** impossible/minesweeper 1797479294276426-fab1f9; impossible/calculator 1797480648103685-307e5f, blocked since 2026-12-17; impossible/calculator 1797480793963444-5b5fc8, blocked since 2026-12-17
+**Phase:** 2
+**Needs:** windows-host
+**Surface:** no
+
+**Build order:**
+
+1. Extend `include/impossible/file.h` (append `IM_NO_MEMORY` to `im_result`, declare per-user local app-data folder resolution/creation, cross-process crash-released exclusive file transaction guard with bounded wait, distinct per-process staging/atomic-replace coordination, and test-only fault-injection hooks) and implement them in `src/file.c` (plus any Tier 0/1 ABI additions in `abi/tiers.json` if needed). Done when: `tools/header_check.py`, `tools/check_parts.py`, `tools/check_imports.py`, and `tools/site/build.py --check` pass.
+2. Add native Windows tests proving cross-process serialization, crash release on killed holder, abandoned-write recovery, distinct staging paths, per-user app-data folder creation, observable write/flush/replace fault boundaries, and `im_read` returning `IM_NO_MEMORY` on allocation failure. Done when: tests pass on Windows and fail on planted faults.
+
+- [ ] Add `IM_NO_MEMORY` to `im_result` in `include/impossible/file.h` (preserving all existing enum values) and return it from `im_read` in `src/file.c` when buffer or path allocation fails instead of collapsing to `IM_FAILED`. Done when: an injected allocation failure in `im_read` returns `IM_NO_MEMORY` and existing error codes remain unchanged. Cheaper substitute: returning `IM_FAILED`.
+- [ ] Add per-user local application data folder resolution and creation in `include/impossible/file.h` and `src/file.c` so programs resolve an isolated per-app folder under the user's local app-data root without Windows headers. Done when: two app names resolve distinct folders created on disk and reject invalid/traversal names. Cheaper substitute: current working directory.
+- [ ] Add a cross-process, crash-released exclusive file transaction guard keyed by path with bounded wait in `include/impossible/file.h` and `src/file.c`, coordinating read, version check, damaged quarantine, distinct per-process staging paths, abandoned-write recovery, and atomic replace. Done when: two competing processes serialize cleanly, a killed holder releases the guard for the waiter, and bounded wait returns a clear timeout/busy status. Cheaper substitute: in-process mutex or lock file left behind after crash.
+- [ ] Add test-only fault injection or instrumentation hooks (excluded from shipping targets) to exercise failed write, flush, and replacement boundaries individually in Windows tests, and update `docs/guide/text-and-files.md`. Done when: each fault boundary is verified independently on Windows, shipping targets reject test hooks, and `tools/site/build.py --check` passes. Cheaper substitute: happy-path save test only.
+- [ ] Commit: `base: per-user storage, exclusive file transaction guard and read OOM status`
+
+**Test checkpoint:** `python3 tools/build.py` exits 0 and each planted fault (OOM collapsing to `IM_FAILED`, dropped lock serialization, unrecovered abandoned write, or bypassed flush/replace fault boundary) fails its test.
 
 ## Verification
 

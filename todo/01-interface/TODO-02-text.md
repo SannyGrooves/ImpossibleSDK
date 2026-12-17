@@ -251,8 +251,9 @@ Segoe UI Variable on Windows chooses weight and optical size by axis.
 
 ## 8. Font fallback
 
-A character missing from the chosen font is drawn from another that has it.
+A character missing from the chosen font is drawn from another that has it. Includes measured and drawn fallback runs in `ui/text.h` for mathematical symbols (`√`, `π`, `ˣ`, `ʸ`) missing from Selawik / Selenium UI.
 
+**Requested-by:** impossible/calculator 1797479510061984-90ae35, blocked since 2026-12-17
 **Phase:** 3
 **Needs:** windows-host
 **Surface:** no

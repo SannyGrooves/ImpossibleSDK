@@ -41,16 +41,18 @@ Sections: 26 | Checklist items: 142
 
 ### Phase 2: First controls
 
-Sections: 6 | Checklist items: 42
+Sections: 8 | Checklist items: 51
 
-| Status | Reference  | Deliverable                                   | Needs                         | Items |
-| ------ | ---------- | --------------------------------------------- | ----------------------------- | ----- |
-| [x]    | D07 T01 §1 | Several windows and pop-up windows            | windows-host, display-session | 8     |
-| [x]    | D07 T01 §2 | Clipboard                                     | windows-host, display-session | 8     |
-| [x]    | D01 T01 §7 | Button, toggle switch, text box and list view | windows-host, display-session | 8     |
-| [ ]    | D06 T01 §1 | A host's own engine                           | none                          | 4     |
-| [x]    | D07 T01 §3 | System appearance and user settings           | windows-host, display-session | 6     |
-| [x]    | D07 T01 §4 | Touch, pen and touchpad                       | windows-host, display-session | 8     |
+| Status | Reference   | Deliverable                                   | Needs                         | Items |
+| ------ | ----------- | --------------------------------------------- | ----------------------------- | ----- |
+| [x]    | D07 T01 §1  | Several windows and pop-up windows            | windows-host, display-session | 8     |
+| [x]    | D07 T01 §2  | Clipboard                                     | windows-host, display-session | 8     |
+| [x]    | D01 T01 §7  | Button, toggle switch, text box and list view | windows-host, display-session | 8     |
+| [ ]    | D06 T01 §1  | A host's own engine                           | none                          | 4     |
+| [x]    | D07 T01 §3  | System appearance and user settings           | windows-host, display-session | 6     |
+| [x]    | D07 T01 §4  | Touch, pen and touchpad                       | windows-host, display-session | 8     |
+| [ ]    | D07 T01 §22 | Window activation state and redraw on changes | windows-host, display-session | 4     |
+| [ ]    | D07 T01 §23 | Per-user storage, file guard and read OOM     | windows-host                  | 5     |
 
 ### Phase 3: All controls
 
@@ -228,22 +230,23 @@ Sections: 7 | Checklist items: 43
 
 ### Phase 6: Parts and release
 
-Sections: 12 | Checklist items: 71
+Sections: 13 | Checklist items: 74
 
-| Status | Reference   | Deliverable                          | Needs                         | Items |
-| ------ | ----------- | ------------------------------------ | ----------------------------- | ----- |
-| [ ]    | D08 T01 §1  | Parts for drawing, text and controls | none                          | 5     |
-| [x]    | D08 T01 §2  | The `app.json` format                | none                          | 7     |
-| [ ]    | D08 T01 §3  | Package builder                      | windows-host                  | 6     |
-| [ ]    | D08 T01 §4  | Installer                            | windows-host, display-session | 9     |
-| [ ]    | D08 T01 §5  | File types                           | windows-host, display-session | 5     |
-| [ ]    | D08 T01 §6  | Update and removal                   | windows-host, display-session | 6     |
-| [ ]    | D08 T01 §7  | Program template on Impossible UI    | windows-host, display-session | 6     |
-| [ ]    | D08 T01 §8  | API reference                        | none                          | 5     |
-| [ ]    | D08 T01 §9  | Programming guide                    | windows-host                  | 5     |
-| [ ]    | D08 T01 §10 | Versions and compatibility           | none                          | 5     |
-| [ ]    | D08 T01 §11 | Whole-program proof                  | windows-host, display-session | 6     |
-| [ ]    | D08 T01 §12 | Release archive                      | windows-host                  | 6     |
+| Status | Reference   | Deliverable                                        | Needs                         | Items |
+| ------ | ----------- | -------------------------------------------------- | ----------------------------- | ----- |
+| [ ]    | D08 T01 §1  | Parts for drawing, text and controls               | none                          | 5     |
+| [x]    | D08 T01 §2  | The `app.json` format                              | none                          | 7     |
+| [ ]    | D08 T01 §3  | Package builder                                    | windows-host                  | 6     |
+| [ ]    | D08 T01 §4  | Installer                                          | windows-host, display-session | 9     |
+| [ ]    | D08 T01 §5  | File types                                         | windows-host, display-session | 5     |
+| [ ]    | D08 T01 §6  | Update and removal                                 | windows-host, display-session | 6     |
+| [ ]    | D08 T01 §7  | Program template on Impossible UI                  | windows-host, display-session | 6     |
+| [ ]    | D08 T01 §8  | API reference                                      | none                          | 5     |
+| [ ]    | D08 T01 §9  | Programming guide                                  | windows-host                  | 5     |
+| [ ]    | D08 T01 §10 | Versions and compatibility                         | none                          | 5     |
+| [ ]    | D08 T01 §11 | Whole-program proof                                | windows-host, display-session | 6     |
+| [ ]    | D08 T01 §12 | Release archive                                    | windows-host                  | 6     |
+| [ ]    | D08 T01 §14 | Shared Windows capture helper for WSL test runners | windows-host                  | 3     |
 
 ### Phase 7: Platform for outside toolkits
 
@@ -313,6 +316,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 67/251 verified sections, 34 ready to run now.
+Progress: 67/254 verified sections, 37 ready to run now.
 
-Checklist: 380/1880 items completed (includes Commit items).
+Checklist: 380/1892 items completed (includes Commit items).

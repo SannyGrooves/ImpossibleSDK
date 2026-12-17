@@ -183,8 +183,9 @@ The `gpu` part loads `d3d11.dll` and `dxgi.dll` at run time, so a system without
 
 ## 6. GPU devices, resources and draw calls
 
-What the workloads use, behind a small C interface in `include/impossible/gpu.h`.
+What the workloads use, behind a small C interface in `include/impossible/gpu.h`. Includes Screensavers workload 3 D3D11 calls (`ID3D11Device`: `CreateTexture3D`, `CreateDepthStencilView`, `CreateDepthStencilState`, `CheckMultisampleQualityLevels`; `ID3D11DeviceContext`: `ClearDepthStencilView`, `OMSetDepthStencilState`, `ResolveSubresource`, `GenerateMips`, `DrawIndexedInstanced`, `VSSetShaderResources`, `VSSetSamplers`; `Release` of `ID3D11Texture3D`, `ID3D11DepthStencilView`, `ID3D11DepthStencilState`) and GPU-part support for `R16G16B16A16_FLOAT` targets (including 4x MSAA + depth + resolve), full mip generation on GPU, rendering into one 3D texture slice, per-instance instanced draws, additive blending and alpha-to-coverage, vertex-shader texture reads, and frame readback for tests.
 
+**Requested-by:** impossible/screensavers 1797466157632118-df992e
 **Phase:** 7
 **Needs:** windows-host, display-session
 **Surface:** no
@@ -207,6 +208,7 @@ What the workloads use, behind a small C interface in `include/impossible/gpu.h`
 
 Any `gpu` call that can see the device lost (presenting, resizing the swap chain, creating a resource) returns a lost status on the calling thread; the device and everything made on it are then invalid.
 
+**Requested-by:** impossible/screensavers 1797466157632118-df992e
 **Phase:** 7
 **Needs:** windows-host
 **Surface:** no

@@ -46,6 +46,7 @@ title: "TODO-01 -- Parts, Packaging and Release"
 | 11 | §11 | Whole-program proof | §6, §7, D05 T02 §22, D07 T01 §5, D07 T01 §7, D07 T01 §9, D07 T01 §12, D07 T01 §16, D07 T02 §7 | [ ] |
 | 12 | §12 | Release archive | §9, §10, §11 | [ ] |
 | 13 | §13 | First public release | §12 | [ ] |
+| 14 | §14 | Shared Windows capture helper for WSL test runners | -- | [ ] |
 
 ## 1. Parts for drawing, text and controls
 
@@ -339,6 +340,26 @@ Publishing is the owner's step.
 - [ ] Commit: `release: first public release`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+
+## 14. Shared Windows capture helper for WSL test runners
+
+Provide a shared Python helper in `tools/` for launching trusted Windows test executables from WSL with Windows output path conversion, bounded timeouts, and full descendant process-tree teardown on exit and cancellation, replacing duplicated helpers in `Calculator/tools/windows_capture.py` and `Minesweeper/tools/check_native.py`.
+
+**Requested-by:** impossible/minesweeper 1797475040106357-87e490
+**Phase:** 6
+**Needs:** windows-host
+**Surface:** no
+
+**Build order:**
+
+1. Write the shared WSL-to-Windows capture/process runner helper in `tools/` (path conversion, timeout, and job-object / `taskkill /T` descendant teardown on timeout, normal exit, and cancellation). Done when: `tools/` exports a clean reusable API callable by app repos.
+2. Add unit and Windows regression tests proving path conversion, timeout enforcement, and zero surviving child processes on teardown. Done when: `python3 tools/build.py` passes and a leaked-child regression fails the test.
+
+- [ ] Implement the shared Windows capture/runner helper in `tools/` with WSL-to-Windows output path conversion, bounded timeout, and full descendant process-tree teardown on exit and cancellation. Done when: Calculator and Minesweeper can import one SDK helper instead of duplicating process-tree and path-conversion logic. Cheaper substitute: per-app copies.
+- [ ] Add regression tests covering path conversion, timeout termination, and descendant teardown (confirming no child survives teardown). Done when: tests pass and a planted unkilled child fails the test. Cheaper substitute: happy-path launch only.
+- [ ] Commit: `tools: shared Windows capture helper for WSL test runners`
+
+**Test checkpoint:** `python3 tools/build.py` exits 0 and the helper's teardown test fails when descendant cleanup is disabled.
 
 ## Verification
 
