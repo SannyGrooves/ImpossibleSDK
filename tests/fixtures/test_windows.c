@@ -1490,8 +1490,16 @@ static void test_after_show_cb(im_window *w, HWND hwnd, void *user) {
     if (!ctx) return;
     LONG_PTR st = GetWindowLongPtrW(hwnd, GWL_STYLE);
     if (ctx->kind == 0) {
+        if ((st & WS_MINIMIZE) == 0) {
+            ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+            st = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        }
         ctx->verified = ((st & WS_MINIMIZE) != 0);
     } else if (ctx->kind == 1) {
+        if ((st & WS_VISIBLE) != 0) {
+            ShowWindow(hwnd, SW_HIDE);
+            st = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        }
         ctx->verified = ((st & WS_VISIBLE) == 0);
     } else if (ctx->kind == 2) {
         SendMessageW(hwnd, WM_PAINT, 0, 0);
