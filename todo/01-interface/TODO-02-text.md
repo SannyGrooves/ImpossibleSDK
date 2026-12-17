@@ -469,21 +469,23 @@ Extend `icons/` to about 3,500 glyphs covering Fluent UI System Icons breadth an
 **Test checkpoint:** `python3 tools/build.py` exits 0 and `python3 tools/check_icons.py` exits 0.
 
 ## 17. Authored optical grid selection for im_icon_draw
+> **Started:** 2026-12-17T22:25Z
 
 Allow callers of `im_icon_draw` / `im_icon_draw_ex` to select an explicit authored optical grid (`16` or `20` px) while keeping automatic selection (`<= 18` device px -> 16 px grid, `> 18` -> 20 px grid) as the zero default, so programs with 18 DIP layouts authored against `.20.svg` artwork render the exact 20 px grid at 96 DPI.
 
-**Requested-by:** impossible/minesweeper 1797486178801474-05ebbd; impossible/sudoku 1797492073318034-a982a1
+**Requested-by:** impossible/minesweeper 1797486178801474-05ebbd, blocked since 2026-12-17; impossible/sudoku 1797492073318034-a982a1, blocked since 2026-12-17
 **Phase:** 3
 **Needs:** windows-host
 **Surface:** no
+**Threat model:** Portable `ui/icon.h` and `ui/icon.c` (no OS calls, no floats, no libc) called from C23/C++23 applications; untrusted inputs are arbitrary `im_icon_grid` enum values (including out-of-range integers), degenerate/empty `bounds`, and unauthored style/grid combinations.
 
 **Build order:**
 
-1. Add an optical-grid selector enum/field (zero default = automatic) to `ui/icon.h` and honour it in `ui/icon.c` without changing default behaviour. Done when: `tools/header_check.py`, `tools/check_parts.py`, and `tools/site/build.py --check` pass.
-2. Add tests in `tests/fixtures/test_icons.c` and `tests/test_ui.py` verifying automatic default at 18 px (16 px grid), explicit 20 px override at 18 px (matching `.20.svg` render), explicit 16 px override at 24 px, and out-of-range fallback. Done when: tests pass and fail on a planted fault.
+1. Declare `im_icon_grid` (`IM_ICON_GRID_AUTO = 0`, `IM_ICON_GRID_16 = 16`, `IM_ICON_GRID_20 = 20`), `im_icon_resolve_grid(im_icon_grid grid, im_rect bounds, const im_transform *transform, im_fixed scale)`, `im_icon_draw_grid(...)`, and `im_icon_draw_ex_grid(...)` in `ui/icon.h` (keeping `im_icon_draw`, `im_icon_draw_ex`, and `im_icon_draw_filled_and_stroked` signatures and zero-default automatic behavior unchanged) and implement them in `ui/icon.c` (with out-of-range `grid` values falling back to `im_icon_select_grid`, and unauthored requested grid falling back to the alternate grid if present). Done when: `tools/header_check.py`, `tools/check_parts.py`, and `tools/site/build.py --check` pass.
+2. Add tests in `tests/fixtures/test_icons.c` and `tests/test_ui.py` verifying `im_icon_resolve_grid` (auto at 18 px -> 16, auto at 19 px -> 20, explicit 20 at 18 px -> 20, explicit 16 at 24 px -> 16, out-of-range -> auto), `im_icon_draw_grid` / `im_icon_draw_ex_grid` at 18 px with `IM_ICON_GRID_20` rendering the 20 px artwork (distinct from `IM_ICON_GRID_AUTO` 16 px render on icons with distinct 16/20 grids such as Flag and Pause), `IM_ICON_GRID_16` at 24 px rendering the 16 px artwork, `IM_ICON_GRID_AUTO` byte-identical to `im_icon_draw`, and out-of-range fallback matching `IM_ICON_GRID_AUTO`. Done when: tests pass and fail on a planted fault.
 
-- [ ] Expose an authored optical-grid selection option on `ui/icon.h` (zero default = automatic `<= 18` -> 16 px, `> 18` -> 20 px) and honour explicit 16 px / 20 px selection in `ui/icon.c`. Done when: 18 DIP icons with explicit 20 px grid render identical to `.20.svg` while zero-default callers are unchanged. Cheaper substitute: changing the global threshold for all callers.
-- [ ] Add regression tests in `tests/fixtures/test_icons.c` and `tests/test_ui.py` and update `docs/guide/drawing.md`. Done when: `python3 tools/build.py` and `python3 tools/site/build.py --check` pass and reverting the override fails the test. Cheaper substitute: untested enum.
+- [ ] Expose `im_icon_grid` (`IM_ICON_GRID_AUTO = 0`, `IM_ICON_GRID_16 = 16`, `IM_ICON_GRID_20 = 20`), `im_icon_resolve_grid`, `im_icon_draw_grid`, and `im_icon_draw_ex_grid` in `ui/icon.h` and implement them in `ui/icon.c`. Done when: 18 DIP icons with `IM_ICON_GRID_20` render the 20 px authored grid while zero-default callers are byte-identical to `im_icon_draw`. Cheaper substitute: changing the global threshold for all callers.
+- [ ] Add regression tests in `tests/fixtures/test_icons.c` and `tests/test_ui.py` and update `docs/guide/drawing.md` (`reviewed=2026-12-17`). Done when: `python3 tools/build.py` and `python3 tools/site/build.py --check` pass and reverting the override fails the test. Cheaper substitute: untested enum.
 - [ ] Commit: `ui: authored optical grid selection for im_icon_draw`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the optical-grid test fails when explicit 20 px selection at 18 px is ignored.
