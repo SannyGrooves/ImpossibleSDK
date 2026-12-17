@@ -986,6 +986,7 @@ typedef struct act_rec {
     bool did_nested_paint_action;
     bool post_close_active_field;
     bool post_close_active_query;
+    HWND target_hwnd;
     uint32_t paint_fill_color;
 } act_rec;
 
@@ -1061,6 +1062,36 @@ static void act_paint(im_window *w, im_canvas *c) {
         act_rec *sr = (act_rec *)r->peer->user;
         if (sr) sr->peer_reopen_on_deactivate = true;
         PostMessageW(r->peer->state->native, WM_MOUSEMOVE, 0, MAKELPARAM(4, 4));
+    } else if (r->mode == 20 && !r->did_nested_paint_action) {
+        /* Failed partial invalidation during first paint in one-frame mode -> must escalate to bounded full retry. */
+        r->did_nested_paint_action = true;
+        im_win_test_fail_next_invalidate(1);
+        (void)im_window_invalidate(w, 0, 0, 10, 10);
+    } else if (r->mode == 21 && !r->did_nested_paint_action && r->peer && r->peer->state && r->peer->state->native) {
+        /* Post pointer move to sibling (mode 21 or 24) while target is in im_window_run. */
+        r->did_nested_paint_action = true;
+        PostMessageW(r->peer->state->native, WM_MOUSEMOVE, 0, MAKELPARAM(4, 4));
+    } else if ((r->mode == 22 || r->mode == 23) && !r->did_nested_paint_action && w->state && w->state->native) {
+        /* Activation change followed by external WM_QUIT (0 or 7) before corrective repaint in one-frame mode. */
+        r->did_nested_paint_action = true;
+        SendMessageW(w->state->native, WM_ACTIVATE, w->active ? WA_INACTIVE : WA_ACTIVE, 0);
+        PostQuitMessage(r->mode == 22 ? 0 : 7);
+    } else if (r->mode == 25 && !r->did_nested_paint_action && w->state && w->state->native) {
+        /* Independent nested resize-only paint (no activation change) + outer canvas write after nested paint returns. */
+        r->did_nested_paint_action = true;
+        HWND hwnd = w->state->native;
+        int orig_w = c->width, orig_h = c->height;
+        uint32_t *orig_px = c->pixels;
+        r->paint_fill_color = 0x00AABBCCu;
+        SetWindowPos(hwnd, NULL, 0, 0, 320, 240, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SendMessageW(hwnd, WM_PAINT, 0, 0);
+        if (orig_px && orig_w > 0 && orig_h > 0) {
+            orig_px[0] = 0x00113355u;
+            orig_px[orig_w * orig_h - 1] = 0x00113355u;
+        }
+    } else if (r->mode == 26 && !r->did_nested_paint_action && r->target_hwnd) {
+        r->did_nested_paint_action = true;
+        PostMessageW(r->target_hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(4, 4));
     }
 }
 
@@ -1152,6 +1183,20 @@ static bool act_event(im_window *w, const im_event *ev) {
             r->peer_reopen_on_deactivate = false;
             im_window_close(r->peer);
             im_window_open(r->peer, false);
+        } else if (r->mode == 21 && r->peer) {
+            /* Close peer and consume initial IM_MSG_LOOP_WAKE inside sibling callback so only procedure-exit wake wakes loop. */
+            r->mode = 0;
+            im_window_close(r->peer);
+            MSG drained = {0};
+            while (PeekMessageW(&drained, NULL, WM_APP, WM_APP + 0x100, PM_REMOVE)) {}
+        } else if (r->mode == 24 && r->peer && r->peer->state && r->peer->state->native) {
+            /* Fail original peer via draw error, then reopen and paint replacement cleanly in same im_window storage. */
+            r->mode = 0;
+            im_win_test_fail_next_draw(1);
+            SendMessageW(r->peer->state->native, WM_PAINT, 0, 0);
+            if (im_window_open(r->peer, false) && r->peer->state && r->peer->state->native) {
+                SendMessageW(r->peer->state->native, WM_PAINT, 0, 0);
+            }
         }
     } else if (ev->kind == IM_KEY_DOWN) {
         r->key_count++;
@@ -1271,6 +1316,7 @@ typedef struct popup_act_rec {
     int dismiss_count;
     bool dismiss_saw_owner_active;
     im_window *owner;
+    im_window *peer_to_close;
     im_popup_handle sibling_to_close;
     im_popup_handle spawned_replacement;
     int dismiss_action; /* 0=none, 1=close owner, 2=invalidate/backdrop/set_state on closing owner,
@@ -1322,6 +1368,12 @@ static bool popup_act_event(im_popup_handle h, void *user, const im_event *ev) {
         if (pr->dismiss_action == 10 && pr->owner && pr->owner->state && pr->owner->state->native) {
             pr->dismiss_action = 3;
             SendMessageW(pr->owner->state->native, WM_ACTIVATE, WA_INACTIVE, 0);
+        } else if (pr->dismiss_action == 11 && pr->peer_to_close) {
+            /* Close run target and drain initial IM_MSG_LOOP_WAKE inside popup callback so only popup_proc exit wakes loop. */
+            pr->dismiss_action = 0;
+            im_window_close(pr->peer_to_close);
+            MSG drained = {0};
+            while (PeekMessageW(&drained, NULL, WM_APP, WM_APP + 0x100, PM_REMOVE)) {}
         }
     } else if (ev->kind == IM_POINTER_DOWN) {
         pr->down_count++; pr->down_active = ev->active;
@@ -2043,6 +2095,28 @@ static int test_activation_and_redraw(void) {
         SendMessageW(wn.state->native, WM_PAINT, 0, 0);
         CHECK(rn.did_nested_paint_action && wn.buffer && wn.buffer[0] == 0x00224466u && rn.last_full_redraw,
               "nested partial paint kept persistent buffer coherent");
+
+        /* Independent nested resize-only paint (no activation change) + outer canvas write after nested paint returns. */
+        SendMessageW(wn.state->native, WM_ACTIVATE, native_active_oracle(&wn) ? WA_ACTIVE : WA_INACTIVE, 0);
+        int prev_w = wn.last_width;
+        bool prev_act = wn.active;
+        rn.mode = 25; rn.did_nested_paint_action = false; rn.paint_fill_color = 0x00335577u;
+        im_window_invalidate(&wn, 0, 0, wn.last_width, wn.last_height);
+        SendMessageW(wn.state->native, WM_PAINT, 0, 0);
+        CHECK(rn.did_nested_paint_action && wn.active == prev_act && !wn.painted,
+              "nested resize-only paint left outer paint unsettled without changing activation");
+        rn.mode = 0; rn.paint_fill_color = 0x00778899u;
+        SendMessageW(wn.state->native, WM_PAINT, 0, 0);
+        CHECK(wn.painted && wn.last_width != prev_w && wn.buffer && wn.buffer[0] == 0x00778899u,
+              "settled repaint after nested resize-only paint completed with new geometry");
+
+        /* Unrecognized WM_ACTIVATE low word (99) must not activate an inactive window. */
+        SendMessageW(wn.state->native, WM_ACTIVATE, WA_INACTIVE, 0);
+        int ac_unrec = rn.active_changed_count;
+        SendMessageW(wn.state->native, WM_ACTIVATE, MAKEWPARAM(99, 0), 0);
+        CHECK(!wn.active && rn.active_changed_count == ac_unrec,
+              "unrecognized WM_ACTIVATE low word did not activate window");
+
         CHECK(im_window_close(&wn), "close NestedPaint");
     }
 
@@ -2089,11 +2163,60 @@ static int test_activation_and_redraw(void) {
             }
         }
 
+        /* Failed partial invalidation during first paint in one-frame mode recovers via bounded full retry and settles. */
+        act_rec rpi = {.mode = 20};
+        im_window wpi = {.title = L"OneFPartFail", .width = 200, .height = 120, .user = &rpi, .paint = act_paint, .event = act_event};
+        CHECK(im_window_run(&wpi, true) && rpi.did_nested_paint_action && rpi.paint_count >= 2,
+              "one-frame runner recovered from failed partial invalidation during first paint");
+
         /* Close during corrective repaint in one-frame mode returns false. */
         act_rec rclose = {.mode = 17};
         im_window wclose = {.title = L"OneFClose", .width = 200, .height = 120, .user = &rclose, .paint = act_paint, .event = act_event};
         CHECK(!im_window_run(&wclose, true) && rclose.did_nested_paint_action && wclose.state == NULL,
               "one-frame runner returned false when closed during corrective repaint");
+
+        /* Failed original replaced mid-loop by a cleanly painted replacement: original run MUST still return false,
+           replacement stays open, and replacement completes a subsequent im_window_run_loop cleanly. */
+        act_rec rsib_fail = {.mode = 24}, rfr = {.mode = 21};
+        im_window wsib_fail = {.title = L"RunFailSib", .width = 180, .height = 110, .user = &rsib_fail, .paint = act_paint, .event = act_event};
+        im_window wfr = {.title = L"RunFailRep", .width = 180, .height = 110, .user = &rfr, .paint = act_paint, .event = act_event};
+        CHECK(im_window_open(&wsib_fail, false), "open RunFailSib");
+        rsib_fail.peer = &wfr;
+        rfr.peer = &wsib_fail;
+        CHECK(!im_window_run(&wfr, false) && rfr.did_nested_paint_action && rsib_fail.mode == 0 &&
+              wfr.state != NULL && wfr.painted && !wfr.failed,
+              "im_window_run preserved failed-original false result after clean replacement paint");
+        PostMessageW(wfr.state->native, WM_CLOSE, 0, 0);
+        PostMessageW(wsib_fail.state->native, WM_CLOSE, 0, 0);
+        CHECK(im_window_run_loop() && wfr.state == NULL && wsib_fail.state == NULL,
+              "replacement window completed subsequent im_window_run_loop cleanly");
+
+        /* Nested sibling owner-exit wake: sibling callback closes run target AND drains initial IM_MSG_LOOP_WAKE,
+           so only im_win_maybe_wake_loop() on procedure exit wakes im_window_run. */
+        act_rec rsib_w = {.mode = 21}, rw_own = {.mode = 21};
+        im_window wsib_w = {.title = L"WakeOwnSib", .width = 180, .height = 110, .user = &rsib_w, .paint = act_paint, .event = act_event};
+        im_window ww_own = {.title = L"WakeOwnTgt", .width = 180, .height = 110, .user = &rw_own, .paint = act_paint, .event = act_event};
+        CHECK(im_window_open(&wsib_w, false), "open WakeOwnSib");
+        rsib_w.peer = &ww_own;
+        rw_own.peer = &wsib_w;
+        CHECK(im_window_run(&ww_own, false) && rw_own.did_nested_paint_action && rsib_w.mode == 0 && ww_own.state == NULL,
+              "procedure-exit im_win_maybe_wake_loop woke im_window_run after sibling drained initial wake");
+        CHECK(im_window_close(&wsib_w), "close WakeOwnSib");
+
+        /* Nested popup-exit wake: popup callback closes run target AND drains initial IM_MSG_LOOP_WAKE,
+           so only im_win_maybe_wake_loop() on popup_proc exit wakes im_window_run. */
+        act_rec rsib_p = {0}, rw_pop = {.mode = 26};
+        im_window wsib_p = {.title = L"WakePopSib", .width = 180, .height = 110, .user = &rsib_p, .paint = act_paint, .event = act_event};
+        im_window ww_pop = {.title = L"WakePopTgt", .width = 180, .height = 110, .user = &rw_pop, .paint = act_paint, .event = act_event};
+        CHECK(im_window_open(&wsib_p, false), "open WakePopSib");
+        popup_act_rec pw_rec = {.owner = &wsib_p, .peer_to_close = &ww_pop, .dismiss_action = 11};
+        im_popup_config cpw = pcfg; cpw.user = &pw_rec;
+        im_popup_handle hpw = im_popup_open(&wsib_p, &cpw);
+        CHECK(hpw != 0, "open WakePop popup");
+        rw_pop.target_hwnd = im_win_popup_hwnd(hpw);
+        CHECK(im_window_run(&ww_pop, false) && rw_pop.did_nested_paint_action && pw_rec.dismiss_action == 0 && ww_pop.state == NULL,
+              "popup_proc-exit im_win_maybe_wake_loop woke im_window_run after popup drained initial wake");
+        CHECK(im_window_close(&wsib_p), "close WakePopSib");
 
         /* Replacement window during im_window_run (both ShowWindow and mid-loop): original run returns false/true
            for the original instance without closing the replacement window. */
@@ -2156,6 +2279,38 @@ static int test_activation_and_redraw(void) {
         PostQuitMessage(7);
         CHECK(!im_window_run_loop(), "im_window_run_loop returned false on nonzero external WM_QUIT");
         CHECK(im_window_close(&wq), "close QuitTest");
+
+        /* External WM_QUIT posted before last-window teardown survives teardown AND reopening with exact exit code. */
+        act_rec rqp = {0};
+        im_window wqp = {.title = L"QuitPres", .width = 160, .height = 100, .user = &rqp, .paint = act_paint};
+        CHECK(im_window_open(&wqp, false), "open QuitPres");
+        PostQuitMessage(42);
+        CHECK(im_window_close(&wqp), "close QuitPres (last window teardown)");
+        CHECK(im_window_open(&wqp, false), "reopen QuitPres");
+        MSG qpres = {0};
+        bool found_quit = false;
+        WPARAM quit_code = 0;
+        for (int qi = 0; qi < 64 && PeekMessageW(&qpres, NULL, 0, 0, PM_REMOVE); qi++) {
+            if (qpres.message == WM_QUIT) {
+                found_quit = true;
+                quit_code = qpres.wParam;
+                break;
+            }
+        }
+        CHECK(found_quit && quit_code == 42,
+              "external WM_QUIT(42) survived last-window teardown and reopen");
+        CHECK(im_window_close(&wqp), "close reopened QuitPres");
+
+        /* External WM_QUIT (0 and 7) posted BETWEEN activation change and corrective repaint in one-frame mode. */
+        act_rec rqc0 = {.mode = 22};
+        im_window wqc0 = {.title = L"QuitCorr0", .width = 180, .height = 110, .user = &rqc0, .paint = act_paint, .event = act_event};
+        CHECK(!im_window_run(&wqc0, true) && rqc0.did_nested_paint_action && rqc0.paint_count == 1 && wqc0.state == NULL,
+              "external WM_QUIT(0) between activation and corrective repaint cancelled one-frame runner");
+
+        act_rec rqc7 = {.mode = 23};
+        im_window wqc7 = {.title = L"QuitCorr7", .width = 180, .height = 110, .user = &rqc7, .paint = act_paint, .event = act_event};
+        CHECK(!im_window_run(&wqc7, true) && rqc7.did_nested_paint_action && rqc7.paint_count == 1 && wqc7.state == NULL,
+              "external WM_QUIT(7) between activation and corrective repaint cancelled one-frame runner");
 
         /* External WM_QUIT zero and nonzero in im_window_run(..., true) both cancel before settlement. */
         act_rec rqf0 = {0};

@@ -160,12 +160,12 @@ static bool window_invalidate_native(im_window *window, HWND handle, const RECT 
     }
     window->last_error = IM_WINDOW_ERR_DRAW_FAILED;
     window->state->invalidate_fail_seq++;
-    if (!rect) {
-        window->state->redraw_retry_pending = true;
-        if (!window->state->redraw_retry_posted && window->state->redraw_retry_attempts < IM_MAX_REDRAW_RETRIES) {
-            window->state->redraw_retry_attempts++;
-            window->state->redraw_retry_posted = post_msg_checked(handle, IM_MSG_REDRAW_RETRY, 0, 0);
-        }
+    window->pending_count = 0;
+    window->pending_overflow = true;
+    window->state->redraw_retry_pending = true;
+    if (!window->state->redraw_retry_posted && window->state->redraw_retry_attempts < IM_MAX_REDRAW_RETRIES) {
+        window->state->redraw_retry_attempts++;
+        window->state->redraw_retry_posted = post_msg_checked(handle, IM_MSG_REDRAW_RETRY, 0, 0);
     }
     return false;
 }
@@ -641,12 +641,15 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         } else {
             im_win_popup_dismiss_for_owner(window);
             if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
+            int inv_before = st->full_invalidate_count;
             if (wide == SIZE_RESTORED || wide == SIZE_MAXIMIZED) {
                 bool now_active = native_window_is_active(window, handle);
                 publish_activation_change(window, handle, now_active, true);
                 if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
             }
-            (void)window_invalidate_full(window, handle);
+            if (st->full_invalidate_count == inv_before) {
+                (void)window_invalidate_full(window, handle);
+            }
         }
         break;
     case WM_ACTIVATE: {
@@ -701,7 +704,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
                     }
                 }
             }
-        } else if (!minimized) {
+        } else if ((act_state == WA_ACTIVE || act_state == WA_CLICKACTIVE) && !minimized) {
             publish_activation_change(window, handle, true, true);
         }
         use_default = true;
