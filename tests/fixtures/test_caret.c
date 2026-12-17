@@ -770,7 +770,7 @@ static int run_probe(const wchar_t *spec_path, const im_font *f0, const im_font 
                 im_para_style st = { 0 };
                 st.max_width = mw;
                 st.wrap = (mw > 0) ? IM_PARA_WRAP : IM_PARA_NO_WRAP;
-                im_para_run runs[3];
+                im_para_run runs[3] = {0};
                 uint32_t run_count = 1u;
                 runs[0] = (im_para_run){ 0, (uint32_t)tlen, f0, fsz, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 };
                 if (str_eq(toks[0], "MK")) {

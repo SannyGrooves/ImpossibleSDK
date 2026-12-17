@@ -1099,7 +1099,7 @@ static int run_probe(im_allocator alloc, const im_font *selawk, const im_font *c
                     continue;
                 }
                 uint32_t rc = (uint32_t)rc64;
-                im_para_run runs[16];
+                im_para_run runs[16] = {0};
                 size_t total_t = 0;
                 for (uint32_t i = 0; i < rc; ++i) {
                     const char *hex = toks[run_tok + i * 3 + 2];
@@ -1132,7 +1132,7 @@ static int run_probe(im_allocator alloc, const im_font *selawk, const im_font *c
                     runs[i].kerning = true;
                 }
                 if (is_scaled) {
-                    im_para_run scaled_runs[16];
+                    im_para_run scaled_runs[16] = {0};
                     im_para_style scaled_st = st;
                     im_paragraph_apply_text_scale(runs, scaled_runs, rc, &st, &scaled_st, scale_pct);
                     for (uint32_t i = 0; i < rc; ++i) runs[i] = scaled_runs[i];
