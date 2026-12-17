@@ -56,6 +56,7 @@ title: "TODO-01 -- Windows Services"
 | 22 | §22 | Window activation state and redraw on changes | §1 | [x] |
 | 23 | §23 | Per-user storage, file guard and read OOM | -- | [ ] |
 | 24 | §24 | Retain logical client size across monitor DPI moves | §1 | [ ] |
+| 25 | §25 | Live logical client resize for open top-level windows | §1 | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -662,6 +663,26 @@ Round DPI-scaled client extents cleanly instead of truncating in `src/window.c`,
 - [ ] Commit: `win: retain logical client size across monitor DPI moves`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the DPI move regression test fails when `src/window.c` truncates scaled client sizes or accepts the raw `WM_DPICHANGED` suggested rect.
+
+## 25. Live logical client resize for open top-level windows
+
+Add `im_window_set_client_size` (logical DIPs) to `include/impossible/window.h` and `src/window.c` so an open top-level window can switch between page layouts (such as Standard 320x481, Scientific 474x528, and Date 360x352/360x382) with DPI-aware client dimensions, reliable failure status, resize/redraw notification, and an unchanged window on refusal.
+
+**Requested-by:** impossible/calculator 1797548056709367-630357
+**Phase:** 2
+**Needs:** windows-host
+**Surface:** no
+
+**Build order:**
+
+1. Declare `im_window_set_client_size` in `include/impossible/window.h` and implement it in `src/window.c` (converting logical DIP client dimensions at the window's current DPI, respecting min-size/invalid-argument/maximised/closed refusals without mutating the window, updating the outer frame and triggering resize/redraw on success). Done when: `tools/header_check.py`, `tools/check_parts.py`, and `tools/site/build.py --check` pass.
+2. Add native Windows regression tests in `tests/fixtures/test_windows.c` and `tests/test_ui.py` verifying Standard 320x481 -> Scientific 474x528 -> Standard 320x481 and Date 360x352 -> 360x382 client sizes, DPI scaling, redraw/resize dispatch, and unchanged state on invalid/refused calls, plus docs update in `docs/guide/`. Done when: tests pass and fail on planted faults.
+
+- [ ] Declare and implement `im_window_set_client_size` in `include/impossible/window.h` and `src/window.c` taking logical DIP width and height, returning reliable status, updating DPI-aware client dimensions and triggering resize/redraw on success, and leaving the window unchanged on refusal. Done when: an open top-level window resizes cleanly across 320x481, 474x528, 360x352, and 360x382 DIPs and refuses invalid/closed/non-positive sizes without mutation. Cheaper substitute: ignoring DPI or mutating size on refusal.
+- [ ] Add regression tests in `tests/fixtures/test_windows.c` and `tests/test_ui.py` and update `docs/guide/` for `im_window_set_client_size`. Done when: `python3 tools/build.py` and `tools/site/build.py --check` exit 0 and reverting the resize or refusal guard fails the test. Cheaper substitute: compile-only check.
+- [ ] Commit: `win: add im_window_set_client_size for live logical client resize`
+
+**Test checkpoint:** `python3 tools/build.py` exits 0 and the resize test fails when client sizing ignores DPI, skips redraw, or mutates the window on refusal.
 
 ## Verification
 
