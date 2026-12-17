@@ -124,7 +124,7 @@ void im_win_maybe_wake_loop(void) {
     bool should_wake = (g_open_windows == 0);
     if (!should_wake && g_run_window) {
         if (g_run_window->state != g_run_state || !g_run_state || g_run_state->instance_id != g_run_id ||
-            g_run_window->failed) {
+            g_run_state->closing || g_run_state->close_pending || g_run_window->failed) {
             should_wake = true;
         } else if (g_run_one_frame &&
                    (one_frame_is_settled(g_run_window, g_run_state) ||
