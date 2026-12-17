@@ -887,6 +887,37 @@ static void test_optical_grid_selection(im_allocator alloc) {
         CHECK(im_icon_draw_ex_grid(&sb, alloc, IM_ICON_NONE, IM_ICON_REGULAR, IM_ICON_GRID_20, r20, fg, acc,
                                    NULL, NULL, IM_ONE, IM_ONE, false, true), "draw_ex_grid debug_missing");
         CHECK(bufs_equal(ex_a, ex_b, 20 * 20), "draw_ex_grid debug_missing matches draw_ex");
+
+        /* Explicit optical grid override through im_icon_draw_ex_grid with non-default shader/opacity/stroke_scale. */
+        uint32_t ex18_auto[18 * 18], ex18_20[18 * 18], ex18_ref[18 * 18];
+        fill_buf(ex18_auto, 18 * 18, bg);
+        fill_buf(ex18_20, 18 * 18, bg);
+        fill_buf(ex18_ref, 18 * 18, bg);
+        im_surface se18_a = { ex18_auto, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface se18_20 = { ex18_20, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        CHECK(im_icon_draw_ex_grid(&se18_a, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, IM_ICON_GRID_AUTO, r18, fg, acc,
+                                   const_blue_shader, &shader_col, IM_ONE / 2, FX(2), false, false),
+              "draw_ex_grid 18px AUTO non-default");
+        CHECK(im_icon_draw_ex_grid(&se18_20, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, IM_ICON_GRID_20, r18, fg, acc,
+                                   const_blue_shader, &shader_col, IM_ONE / 2, FX(2), false, false),
+              "draw_ex_grid 18px GRID_20 non-default");
+        CHECK(!bufs_equal(ex18_20, ex18_ref, 18 * 18), "draw_ex_grid 18px GRID_20 with shader draws pixels");
+        CHECK(!bufs_equal(ex18_auto, ex18_20, 18 * 18), "draw_ex_grid 18px GRID_20 with shader differs from AUTO");
+
+        uint32_t ex24_auto[24 * 24], ex24_16[24 * 24], ex24_ref[24 * 24];
+        fill_buf(ex24_auto, 24 * 24, bg);
+        fill_buf(ex24_16, 24 * 24, bg);
+        fill_buf(ex24_ref, 24 * 24, bg);
+        im_surface se24_a = { ex24_auto, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface se24_16 = { ex24_16, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        CHECK(im_icon_draw_ex_grid(&se24_a, alloc, IM_ICON_PAUSE, IM_ICON_REGULAR, IM_ICON_GRID_AUTO, r24, fg, acc,
+                                   const_blue_shader, &shader_col, IM_ONE / 2, FX(2), false, false),
+              "draw_ex_grid 24px AUTO non-default");
+        CHECK(im_icon_draw_ex_grid(&se24_16, alloc, IM_ICON_PAUSE, IM_ICON_REGULAR, IM_ICON_GRID_16, r24, fg, acc,
+                                   const_blue_shader, &shader_col, IM_ONE / 2, FX(2), false, false),
+              "draw_ex_grid 24px GRID_16 non-default");
+        CHECK(!bufs_equal(ex24_16, ex24_ref, 24 * 24), "draw_ex_grid 24px GRID_16 with shader draws pixels");
+        CHECK(!bufs_equal(ex24_auto, ex24_16, 24 * 24), "draw_ex_grid 24px GRID_16 with shader differs from AUTO");
     }
 
     /* 6. im_icon_draw_filled_and_stroked retains automatic optical grid selection. */

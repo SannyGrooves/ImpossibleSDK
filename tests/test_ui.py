@@ -7945,8 +7945,8 @@ class IconSet(unittest.TestCase):
                 mae_20_at_18 = compare_pixels(records[(icon_id, 18, 20)], ref20_at_18)
                 mae_auto_at_18 = compare_pixels(records[(icon_id, 18, 0)], ref20_at_18)
                 self.assertLessEqual(
-                    mae_20_at_18, 12.0,
-                    f"{name} IM_ICON_GRID_20 at 18px MAE={mae_20_at_18:.2f} > 12.0 vs {name}.20.svg",
+                    mae_20_at_18, 6.0,
+                    f"{name} IM_ICON_GRID_20 at 18px MAE={mae_20_at_18:.2f} > 6.0 vs {name}.20.svg",
                 )
                 self.assertLess(
                     mae_20_at_18, mae_auto_at_18 - 1.0,
@@ -7957,8 +7957,8 @@ class IconSet(unittest.TestCase):
                 mae_16_at_24 = compare_pixels(records[(icon_id, 24, 16)], ref16_at_24)
                 mae_auto_at_24 = compare_pixels(records[(icon_id, 24, 0)], ref16_at_24)
                 self.assertLessEqual(
-                    mae_16_at_24, 12.0,
-                    f"{name} IM_ICON_GRID_16 at 24px MAE={mae_16_at_24:.2f} > 12.0 vs {name}.svg",
+                    mae_16_at_24, 6.0,
+                    f"{name} IM_ICON_GRID_16 at 24px MAE={mae_16_at_24:.2f} > 6.0 vs {name}.svg",
                 )
                 self.assertLess(
                     mae_16_at_24, mae_auto_at_24 - 1.0,
