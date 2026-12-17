@@ -39,7 +39,7 @@ title: "TODO-01 -- Interface Engine and First Controls"
 | 4 | §4 | Visual states and animation | §3 | [x] |
 | 5 | §5 | Text in fixed point | §1, §17 | [x] |
 | 6 | §6 | Input, focus and the Windows layer | §4, §5 | [x] |
-| 7 | §7 | Button, toggle switch, text box and list view | §6, §8, §9, §14, §17, T02 §2, T02 §5, T02 §6, D07 T01 §2 | [ ] |
+| 7 | §7 | Button, toggle switch, text box and list view | §6, §8, §9, §14, §17, T02 §2, T02 §5, T02 §6, D07 T01 §2 | [x] |
 | 8 | §8 | Host callback table | §3 | [x] |
 | 9 | §9 | Dirty rectangles and frame timing | §4, §8 | [x] |
 | 10 | §10 | Clips, opacity and layers | §1, §17 | [x] |
@@ -287,9 +287,12 @@ The first four controls from compiled templates, with behaviour ported from the 
 - [x] Build the list view with selection modes and virtual rows in `ui/controls/listview.c`. Done when: 100,000 rows scroll via routed wheel, touch, and keyboard with 64-bit offsets, `provider_calls <= visible_rows + 2`, exact visible row identities/positions, and all four selection modes matching `reference/Script.cs`. Cheaper substitute: drawing all rows.
 - [x] Show the list view's hover, pressed, selected, disabled, multi-select, data-virtualization, and focus states in `ui/controls/listview.c` (12 baseline/selection/disabled/multi-select/virtualization states of `ListViewItemExpanded`; the 5 `ReorderHintStates` and 11 `DragStates` are deferred to `D05 T01 §50`). Done when: all 12 states match `reference/` in Dark, Light, and Contrast at 100 to 300 percent. Cheaper substitute: hover and selected.
 - [x] Add the Tier 2 gallery page (`samples/gallery/main.c` with `im_win_host_add_clipboard`, `im_win_event_to_input`, and `im_frame_scheduler` timer wakeups) and its keyboard walk to `tests/test_ui.py`. Done when: the walk, click-to-focus, clipboard round trips, and timed wakeups pass on Windows.
-- [ ] Commit: `ui: the first four controls`
+- [x] Commit: `ui: the first four controls`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+
+> **Verified:** 2026-12-17 | §7 | 629f15ff0ef78d9d32cf3ad3afa9dfca1e3745af
+> **Review:** `docs/reviews/d01-t01-s7.json`
 
 ## 8. Host callback table
 
