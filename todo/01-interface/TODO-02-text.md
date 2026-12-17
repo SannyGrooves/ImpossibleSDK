@@ -294,7 +294,9 @@ UAX 9 order for drawing, the caret and selection.
 
 ## 10. Glyph substitution
 
-> **Started:** 2026-12-17T00:25Z
+> **Started:** 2026-12-17T02:10Z
+
+**Corrected 2026-12-17:** re-planned with `todo-graph.py replan`; the build first began at 2026-12-17T00:25Z; its review chain is kept as `docs/reviews/01-interface/D01-T02-s10-chain1.md`.
 
 OpenType GSUB for ligatures, alternates and the shapes other scripts need.
 

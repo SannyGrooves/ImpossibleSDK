@@ -830,36 +830,53 @@ static void test_bundled_fonts(const char *fonts_dir) {
         im_text_layout_destroy(&lo_off);
     }
 
-    /* 3b: Lato Regular tnum=1 makes "1111" and "0000" equal width through BOTH ui/text.h and ui/paragraph.h. */
+    /* 3b: Lato Regular pnum=1 vs tnum=1: prove pnum=1 makes "1111" != "0000" (different glyph ID & width),
+       and tnum=1 restores uniform tabular digits ("1111" == "0000") through BOTH ui/text.h and ui/paragraph.h. */
     {
-        im_opentype_feature tnum_on[1] = { { IM_OT_TAG('t','n','u','m'), 1u } };
+        im_opentype_feature pnum_on[1] = { { IM_OT_TAG('p','n','u','m'), 1u } };
+        im_opentype_feature tnum_on[2] = {
+            { IM_OT_TAG('p','n','u','m'), 1u },
+            { IM_OT_TAG('t','n','u','m'), 1u },
+        };
         im_text_style ts_prop = {0};
         ts_prop.font = &f_lr;
         ts_prop.font_size = 24 * IM_ONE;
         ts_prop.color = 0xFF000000u;
         ts_prop.kerning = false;
+        ts_prop.features = pnum_on;
+        ts_prop.feature_count = 1u;
 
         im_text_style ts_tnum = ts_prop;
         ts_tnum.features = tnum_on;
-        ts_tnum.feature_count = 1u;
+        ts_tnum.feature_count = 2u;
 
-        im_fixed w1_prop = 0, w0_prop = 0, h_tmp = 0;
-        im_fixed w1_tnum = 0, w0_tnum = 0;
-        CHECK(im_text_layout_measure(alloc, "1111", 4u, &ts_prop, &w1_prop, &h_tmp), "measure Lato prop 1111");
-        CHECK(im_text_layout_measure(alloc, "0000", 4u, &ts_prop, &w0_prop, &h_tmp), "measure Lato prop 0000");
-        CHECK(im_text_layout_measure(alloc, "1111", 4u, &ts_tnum, &w1_tnum, &h_tmp), "measure Lato tnum 1111");
-        CHECK(im_text_layout_measure(alloc, "0000", 4u, &ts_tnum, &w0_tnum, &h_tmp), "measure Lato tnum 0000");
-        CHECK(w1_tnum == w0_tnum, "Lato tnum=1 makes 1111 and 0000 equal width in ui/text.h");
+        im_text_layout l1_prop, l0_prop, l1_tnum, l0_tnum;
+        CHECK(im_text_layout_build(&l1_prop, alloc, "1111", 4u, &ts_prop), "build Lato pnum 1111");
+        CHECK(im_text_layout_build(&l0_prop, alloc, "0000", 4u, &ts_prop), "build Lato pnum 0000");
+        CHECK(im_text_layout_build(&l1_tnum, alloc, "1111", 4u, &ts_tnum), "build Lato tnum 1111");
+        CHECK(im_text_layout_build(&l0_tnum, alloc, "0000", 4u, &ts_tnum), "build Lato tnum 0000");
+        CHECK(l1_prop.width != l0_prop.width, "Lato pnum=1 makes 1111 and 0000 different widths (proportional baseline)");
+        CHECK(l1_prop.glyphs[0].glyph_id != l1_tnum.glyphs[0].glyph_id, "Lato tnum=1 substitutes digit '1' glyph ID");
+        CHECK(l1_tnum.width == l0_tnum.width, "Lato tnum=1 restores 1111 == 0000 equal width in ui/text.h");
 
-        im_para_run r_tnum = {0};
-        r_tnum.byte_start = 0u; r_tnum.byte_end = 4u;
-        r_tnum.font = &f_lr; r_tnum.font_size = 24 * IM_ONE; r_tnum.color = 0xFF000000u;
-        r_tnum.features = tnum_on; r_tnum.feature_count = 1u;
+        im_para_run r_pnum = {0};
+        r_pnum.byte_start = 0u; r_pnum.byte_end = 4u;
+        r_pnum.font = &f_lr; r_pnum.font_size = 24 * IM_ONE; r_pnum.color = 0xFF000000u;
+        r_pnum.features = pnum_on; r_pnum.feature_count = 1u;
+        im_para_run r_tnum = r_pnum;
+        r_tnum.features = tnum_on; r_tnum.feature_count = 2u;
         im_para_style ps = {0};
-        int64_t pw1 = 0, pw0 = 0, ph = 0;
+        int64_t pp1 = 0, pp0 = 0, pw1 = 0, pw0 = 0, ph = 0;
+        CHECK(im_paragraph_measure(alloc, "1111", 4u, &r_pnum, 1u, &ps, &pp1, &ph), "para measure pnum 1111");
+        CHECK(im_paragraph_measure(alloc, "0000", 4u, &r_pnum, 1u, &ps, &pp0, &ph), "para measure pnum 0000");
         CHECK(im_paragraph_measure(alloc, "1111", 4u, &r_tnum, 1u, &ps, &pw1, &ph), "para measure tnum 1111");
         CHECK(im_paragraph_measure(alloc, "0000", 4u, &r_tnum, 1u, &ps, &pw0, &ph), "para measure tnum 0000");
-        CHECK(pw1 == pw0 && pw1 == (int64_t)w1_tnum, "Lato tnum=1 matches between ui/text.h and ui/paragraph.h");
+        CHECK(pp1 != pp0 && pp1 == (int64_t)l1_prop.width, "Lato pnum=1 proportional baseline in ui/paragraph.h");
+        CHECK(pw1 == pw0 && pw1 == (int64_t)l1_tnum.width, "Lato tnum=1 matches between ui/text.h and ui/paragraph.h");
+        im_text_layout_destroy(&l1_prop);
+        im_text_layout_destroy(&l0_prop);
+        im_text_layout_destroy(&l1_tnum);
+        im_text_layout_destroy(&l0_tnum);
     }
 
     /* 3c: letter_spacing = -IM_ONE exact glyph X, width, wrap, ellipsis, measure==draw, and extreme clamping. */
