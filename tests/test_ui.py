@@ -6065,20 +6065,20 @@ class Drawing(unittest.TestCase):
             sdk_runs = []
             for ln in dr.stdout.splitlines():
                 parts = ln.strip().split()
-                if len(parts) >= 5:
-                    # Family may contain spaces (e.g. "Cascadia Code"): byte_start byte_end <family...> script hex
-                    b0 = int(parts[0])
-                    b1 = int(parts[1])
-                    fam = " ".join(parts[2:-2])
+                if len(parts) >= 8:
+                    # Format: byte_start byte_end weight stretch slope <family...> script hex
+                    b0, b1 = int(parts[0]), int(parts[1])
+                    rw, rst, rsl = int(parts[2]), int(parts[3]), int(parts[4])
+                    fam = " ".join(parts[5:-2])
                     script = parts[-2]
                     miss_hex = parts[-1]
-                    sdk_runs.append((b0, b1, fam, script, miss_hex))
+                    sdk_runs.append((b0, b1, rw, rst, rsl, fam, script, miss_hex))
             self.assertGreaterEqual(len(sdk_runs), 5, f"expected multiple fallback runs, got {sdk_runs}")
             # Verify adjacent PUA scalars stay separate with distinct hex codes.
-            pua_runs = [r for r in sdk_runs if r[2] == "MISSING"]
+            pua_runs = [r for r in sdk_runs if r[5] == "MISSING"]
             self.assertEqual(len(pua_runs), 2, f"expected 2 distinct PUA missing runs, got {sdk_runs}")
-            self.assertEqual(pua_runs[0][4], "E000")
-            self.assertEqual(pua_runs[1][4], "E001")
+            self.assertEqual(pua_runs[0][7], "E000")
+            self.assertEqual(pua_runs[1][7], "E001")
 
             # Query Windows DirectWrite IDWriteFontFallback::MapCharacters with identical custom font collection.
             cs_src = r'''
@@ -6283,18 +6283,16 @@ public static class DwFallbackProbe {
                     Console.WriteLine("CUSTOM " + u8off[pos] + " " + u8off[pos + mlen] + " " + w + " " + st + " " + sl + " " + fam);
                     pos += mlen;
                 }
-                // Also probe Windows system IDWriteFontFallback on a mixed math+Greek+Cyrillic prefix.
+                // Also probe Windows system IDWriteFontFallback on the exact same string and emit MAPPED/MISSING ranges.
                 IDWriteFontFallback sysFb;
                 Marshal.ThrowExceptionForHR(getSysFb(fac, out sysFb));
                 uint sp = 0;
-                uint sysRuns = 0;
                 while (sp < (uint)text.Length) {
                     uint mlen; IDWriteFont mf; float scale;
                     Marshal.ThrowExceptionForHR(sysFb.MapCharacters(src, sp, (uint)text.Length - sp, IntPtr.Zero, "Segoe UI", 400, 0, 5, out mlen, out mf, out scale));
-                    if (mf != null) ++sysRuns;
+                    Console.WriteLine("SYS " + u8off[sp] + " " + u8off[sp + mlen] + " " + (mf != null ? "MAPPED" : "MISSING"));
                     sp += mlen;
                 }
-                Console.WriteLine("SYSTEM_MAPPED_RUNS " + sysRuns);
             }
             Marshal.Release(fcoll);
             Marshal.Release(fset);
@@ -6320,34 +6318,50 @@ public static class DwFallbackProbe {
             )
             self.assertEqual(ps_res.returncode, 0, ps_res.stdout + ps_res.stderr)
             dw_runs = []
-            sys_mapped_runs = 0
+            dw_sys_runs = []
             for ln in ps_res.stdout.splitlines():
                 parts = ln.strip().split()
                 if len(parts) >= 7 and parts[0] == "CUSTOM":
                     b0, b1, w, st_v, sl_v = int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4]), int(parts[5])
                     fam = " ".join(parts[6:])
-                    if fam != "MISSING":
-                        self.assertEqual((w, st_v, sl_v), (400, 5, 0), f"DirectWrite selected non-Regular face for {fam}: {(w, st_v, sl_v)}")
-                    dw_runs.append((b0, b1, fam))
-                elif len(parts) == 2 and parts[0] == "SYSTEM_MAPPED_RUNS":
-                    sys_mapped_runs = int(parts[1])
+                    dw_runs.append((b0, b1, w, st_v, sl_v, fam))
+                elif len(parts) == 4 and parts[0] == "SYS":
+                    dw_sys_runs.append((int(parts[1]), int(parts[2]), parts[3]))
             self.assertGreaterEqual(len(dw_runs), 4, f"unexpected DirectWrite runs: {dw_runs}")
-            self.assertGreaterEqual(sys_mapped_runs, 1, "system IDWriteFontFallback mapped 0 runs")
+            self.assertGreaterEqual(len(dw_sys_runs), 2, f"unexpected DirectWrite system runs: {dw_sys_runs}")
 
-            # Coalesce adjacent same-family runs on both sides (SDK splits by script too and keeps
-            # distinct missing PUA clusters; DirectWrite coalesces adjacent missing clusters).
-            def coalesce_by_family(seq):
+            # Compare full (byte_start, byte_end, weight, stretch, slope, family) face identity tuple-for-tuple!
+            def coalesce_by_face(seq):
                 out = []
-                for b0, b1, fam in seq:
-                    if out and out[-1][2] == fam and out[-1][1] == b0:
-                        out[-1] = (out[-1][0], b1, fam)
+                for b0, b1, w, st_v, sl_v, fam in seq:
+                    if out and out[-1][2:] == (w, st_v, sl_v, fam) and out[-1][1] == b0:
+                        out[-1] = (out[-1][0], b1, w, st_v, sl_v, fam)
                     else:
-                        out.append((b0, b1, fam))
+                        out.append((b0, b1, w, st_v, sl_v, fam))
                 return out
 
-            sdk_by_fam = coalesce_by_family([(r[0], r[1], r[2]) for r in sdk_runs])
-            dw_by_fam = coalesce_by_family(dw_runs)
-            self.assertEqual(sdk_by_fam, dw_by_fam, f"SDK fallback runs {sdk_by_fam} != DirectWrite {dw_by_fam}")
+            sdk_by_face = coalesce_by_face([(r[0], r[1], r[2], r[3], r[4], r[5]) for r in sdk_runs])
+            dw_by_face = coalesce_by_face(dw_runs)
+            self.assertEqual(sdk_by_face, dw_by_face, f"SDK fallback faces {sdk_by_face} != DirectWrite {dw_by_face}")
+
+            # Compare Windows host system fallback (fonts/fallback.json + Segoe UI) mapped/missing byte ranges
+            # directly against Windows system IDWriteFontFallback on the exact same mixed string!
+            sr = subprocess.run(
+                [str(exe), "--dump-system-runs", win_path(fonts_dir / "fallback.json"), utf8_bytes.hex()],
+                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
+            )
+            self.assertEqual(sr.returncode, 0, sr.stdout + sr.stderr)
+            def coalesce_mapped(seq):
+                out = []
+                for b0, b1, tag in seq:
+                    if out and out[-1][2] == tag and out[-1][1] == b0:
+                        out[-1] = (out[-1][0], b1, tag)
+                    else:
+                        out.append((b0, b1, tag))
+                return out
+            sdk_sys = coalesce_mapped([(int(p[0]), int(p[1]), p[2]) for ln in sr.stdout.splitlines() for p in [ln.strip().split()] if len(p) == 3])
+            dw_sys = coalesce_mapped(dw_sys_runs)
+            self.assertEqual(sdk_sys, dw_sys, f"SDK host system fallback {sdk_sys} != DirectWrite system fallback {dw_sys}")
 
         # 3. Independent planted-fault mutation checks (exact expected exit code per mutation).
         cc = next(c for c in (LLVM / f"x86_64-w64-mingw32-clang{EXE}", LLVM / f"clang{EXE}") if c.is_file())

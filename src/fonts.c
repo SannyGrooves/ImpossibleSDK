@@ -61,15 +61,47 @@ static bool wf_dir_is_reparse(const wchar_t *dir_path) {
     return (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
 }
 
-/* Refuse if dir_path or any of its existing ancestor directories is a reparse point. */
-static bool wf_path_has_reparse_ancestor(const wchar_t *dir_path) {
-    if (!dir_path || !dir_path[0]) return true;
-    if (wf_dir_is_reparse(dir_path)) return true;
+/* Pin dir_path AND every existing ancestor directory against concurrent deletion/rename/junction
+   replacement (holding open directory handles without FILE_SHARE_DELETE). Pure Tier 0. */
+typedef struct wf_dir_pin {
+    HANDLE handles[64];
+    uint32_t count;
+} wf_dir_pin;
+
+static void wf_unpin_safe_dir(wf_dir_pin *pin) {
+    if (!pin) return;
+    for (uint32_t i = 0; i < pin->count; ++i) {
+        if (pin->handles[i] != INVALID_HANDLE_VALUE) CloseHandle(pin->handles[i]);
+    }
+    pin->count = 0u;
+}
+
+static bool wf_pin_one_dir(wf_dir_pin *pin, const wchar_t *path) {
+    if (pin->count >= 64u) return false;
+    if (wf_dir_is_reparse(path)) return false;
+    HANDLE h = CreateFileW(path, FILE_LIST_DIRECTORY,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           NULL, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    if (wf_dir_is_reparse(path)) {
+        CloseHandle(h);
+        return false;
+    }
+    pin->handles[pin->count++] = h;
+    return true;
+}
+
+static bool wf_pin_safe_dir(const wchar_t *dir_path, wf_dir_pin *pin) {
+    pin->count = 0u;
+    if (!dir_path || !dir_path[0]) return false;
     size_t len = wf_wlen(dir_path);
-    if (len >= MAX_PATH * 2) return true;
+    if (len >= MAX_PATH * 2) return false;
     wchar_t buf[MAX_PATH * 2];
     for (size_t i = 0; i <= len; ++i) buf[i] = dir_path[i];
-    /* Skip drive prefix (C:\) or UNC prefix (\\server\share\). */
+    while (len > 3u && (buf[len - 1u] == L'\\' || buf[len - 1u] == L'/')) {
+        buf[--len] = L'\0';
+    }
     size_t start = 0u;
     if (len >= 3u && buf[1] == L':' && (buf[2] == L'\\' || buf[2] == L'/')) {
         start = 3u;
@@ -81,33 +113,25 @@ static bool wf_path_has_reparse_ancestor(const wchar_t *dir_path) {
                 if (sep == 2u) { start = i + 1u; break; }
             }
         }
-        if (start == 0u) return false;
+        if (start == 0u) return wf_pin_one_dir(pin, buf);
     }
     for (size_t i = start; i < len; ++i) {
         if (buf[i] == L'\\' || buf[i] == L'/') {
             wchar_t saved = buf[i];
             buf[i] = L'\0';
-            bool bad = wf_dir_is_reparse(buf);
+            bool ok = wf_pin_one_dir(pin, buf);
             buf[i] = saved;
-            if (bad) return true;
+            if (!ok) {
+                wf_unpin_safe_dir(pin);
+                return false;
+            }
         }
     }
-    return false;
-}
-
-/* Pin dir_path against concurrent deletion/rename/junction-replacement (no FILE_SHARE_DELETE). */
-static HANDLE wf_pin_safe_dir(const wchar_t *dir_path) {
-    if (wf_path_has_reparse_ancestor(dir_path)) return INVALID_HANDLE_VALUE;
-    HANDLE h = CreateFileW(dir_path, FILE_LIST_DIRECTORY,
-                           FILE_SHARE_READ | FILE_SHARE_WRITE,
-                           NULL, OPEN_EXISTING,
-                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-    if (h == INVALID_HANDLE_VALUE) return INVALID_HANDLE_VALUE;
-    if (wf_path_has_reparse_ancestor(dir_path)) {
-        CloseHandle(h);
-        return INVALID_HANDLE_VALUE;
+    if (!wf_pin_one_dir(pin, buf)) {
+        wf_unpin_safe_dir(pin);
+        return false;
     }
-    return h;
+    return true;
 }
 
 static bool wf_read_file_ex(const wchar_t *path, const wchar_t *dir_path, im_win_font_buffer *out, bool *out_oom) {
@@ -184,8 +208,8 @@ bool im_win_fonts_find_family_in_dir(const wchar_t *dir_path, const char *family
     out_buf->data = NULL;
     out_buf->size = 0u;
     out_buf->face_index = 0u;
-    HANDLE dir_guard = wf_pin_safe_dir(dir_path);
-    if (dir_guard == INVALID_HANDLE_VALUE) return false;
+    wf_dir_pin dir_pin;
+    if (!wf_pin_safe_dir(dir_path, &dir_pin)) return false;
 
     /* Fast path for well-known Windows system font filenames before scanning the directory. */
     static const struct { const char *family; const wchar_t *file; } k_fast[] = {
@@ -199,7 +223,7 @@ bool im_win_fonts_find_family_in_dir(const wchar_t *dir_path, const char *family
         if (wf_ieq(family_utf8, k_fast[i].family)) {
             if (wf_join_path(full, sizeof(full) / sizeof(full[0]), dir_path, k_fast[i].file)) {
                 if (wf_try_file_match(full, family_utf8, out_buf)) {
-                    CloseHandle(dir_guard);
+                    wf_unpin_safe_dir(&dir_pin);
                     return true;
                 }
             }
@@ -208,13 +232,13 @@ bool im_win_fonts_find_family_in_dir(const wchar_t *dir_path, const char *family
 
     wchar_t pattern[MAX_PATH * 2];
     if (!wf_join_path(pattern, sizeof(pattern) / sizeof(pattern[0]), dir_path, L"*")) {
-        CloseHandle(dir_guard);
+        wf_unpin_safe_dir(&dir_pin);
         return false;
     }
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(pattern, &fd);
     if (h == INVALID_HANDLE_VALUE) {
-        CloseHandle(dir_guard);
+        wf_unpin_safe_dir(&dir_pin);
         return false;
     }
     bool found = false;
@@ -229,7 +253,7 @@ bool im_win_fonts_find_family_in_dir(const wchar_t *dir_path, const char *family
         }
     } while (FindNextFileW(h, &fd));
     FindClose(h);
-    CloseHandle(dir_guard);
+    wf_unpin_safe_dir(&dir_pin);
     return found;
 }
 
@@ -371,8 +395,8 @@ static bool wf_match_file_into_slots(const wchar_t *full_path, const wchar_t *di
 static void wf_scan_dir_for_slots(const wchar_t *dir_path, wf_family_slot *slots, uint32_t slot_count,
                                   im_win_font_fallback_store *store, uint32_t *exact_remaining, bool *oom) {
     if (!dir_path || !dir_path[0] || *exact_remaining == 0u || *oom) return;
-    HANDLE dir_guard = wf_pin_safe_dir(dir_path);
-    if (dir_guard == INVALID_HANDLE_VALUE) return;
+    wf_dir_pin dir_pin;
+    if (!wf_pin_safe_dir(dir_path, &dir_pin)) return;
 
     static const struct { const char *family; const wchar_t *file; } k_fast[] = {
         { "Segoe UI Variable", L"SegUIVar.ttf" },
@@ -404,20 +428,20 @@ static void wf_scan_dir_for_slots(const wchar_t *dir_path, wf_family_slot *slots
         }
     }
     if (*exact_remaining == 0u || *oom) {
-        CloseHandle(dir_guard);
+        wf_unpin_safe_dir(&dir_pin);
         return;
     }
 
     /* Single directory scan for any still-unresolved or non-exact-Regular families. */
     wchar_t pattern[MAX_PATH * 2];
     if (!wf_join_path(pattern, sizeof(pattern) / sizeof(pattern[0]), dir_path, L"*")) {
-        CloseHandle(dir_guard);
+        wf_unpin_safe_dir(&dir_pin);
         return;
     }
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(pattern, &fd);
     if (h == INVALID_HANDLE_VALUE) {
-        CloseHandle(dir_guard);
+        wf_unpin_safe_dir(&dir_pin);
         return;
     }
     do {
@@ -429,7 +453,7 @@ static void wf_scan_dir_for_slots(const wchar_t *dir_path, wf_family_slot *slots
         }
     } while (FindNextFileW(h, &fd));
     FindClose(h);
-    CloseHandle(dir_guard);
+    wf_unpin_safe_dir(&dir_pin);
 }
 
 bool im_win_fonts_load_fallback(im_win_font_fallback_store *out_store,

@@ -573,6 +573,12 @@ const im_font *im_fallback_resolve_cluster(const im_font *primary, const im_font
     /* Pass 1: primary covers the entire grapheme cluster. */
     if (fb_font_covers_all(primary, cps, cp_count)) return primary;
 
+    /* Private Use Area (Gc=Co) is private to the primary font: never fall back to unrelated PUA glyphs in another font. */
+    if (im_unicode_general_category(base_cp) == IM_GC_CO) {
+        if (out_missing_cp) *out_missing_cp = base_cp;
+        return NULL;
+    }
+
     /* Pass 2: script-specific fallback entries covering the entire grapheme cluster. */
     if (fb && !fb_is_neutral_script(script_id)) {
         for (uint32_t i = 0; i < fb->count; ++i) {

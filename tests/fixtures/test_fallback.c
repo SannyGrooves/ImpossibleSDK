@@ -260,16 +260,27 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
     }
     im_fallback_list_destroy(&l_surr);
 
-    /* 1b. JSON 64 KiB byte limit and 256/257 rule-count boundary tests. */
+    /* 1b. JSON 64 KiB byte limit (exact 65,536 valid succeeds; 65,537 valid fails) and 256/257 rule-count limits. */
+    static const char k_pad_base[] = "{\"version\":1,\"default\":[\"Lato\"]}";
+    size_t base_len = sizeof(k_pad_base) - 1u;
     size_t big_sz = IM_FALLBACK_MAX_JSON_BYTES + 1u;
     char *big_json = (char *)im_alloc(big_sz);
     if (!big_json) return fail_msg("alloc big_json") ? 0 : 1;
-    for (size_t i = 0; i < big_sz; ++i) big_json[i] = ' ';
-    big_json[0] = '{'; big_json[big_sz - 1u] = '}';
-    if (im_fallback_list_parse_json(&list, alloc, big_json, big_sz)) {
+    for (size_t i = 0; i < base_len; ++i) big_json[i] = k_pad_base[i];
+    for (size_t i = base_len; i < big_sz; ++i) big_json[i] = ' ';
+    im_fallback_list l_sz;
+    im_fallback_list_init(&l_sz, alloc);
+    if (!im_fallback_list_parse_json(&l_sz, alloc, big_json, IM_FALLBACK_MAX_JSON_BYTES) || l_sz.count != 1u) {
+        im_fallback_list_destroy(&l_sz);
         im_free(big_json);
-        return fail_msg("accepted > 64 KiB JSON") ? 0 : 1;
+        return fail_msg("exact 64 KiB valid JSON rejected") ? 0 : 1;
     }
+    if (im_fallback_list_parse_json(&l_sz, alloc, big_json, big_sz) || l_sz.count != 1u) {
+        im_fallback_list_destroy(&l_sz);
+        im_free(big_json);
+        return fail_msg("64 KiB + 1 valid JSON accepted or corrupted prior list") ? 0 : 1;
+    }
+    im_fallback_list_destroy(&l_sz);
     im_free(big_json);
 
     im_text r256 = {0}, r257 = {0};
@@ -823,21 +834,35 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
             store.count < 1u) {
             return fail_msg("host loader did not pick Regular over Bold or apply host->bundled precedence") ? 0 : 1;
         }
-        /* Populated host-loader OOM rollback: failed reload preserves prior store and chain intact. */
+        /* Populated host-loader OOM rollback across ALL allocation stages (JSON parse + post-host-scan chain build). */
         uint32_t prev_sc = store.count;
         uint32_t prev_cc = hchain.count;
         uint64_t prev_fid0 = hchain.entries[0].font->face_id;
         wchar_t *wdir2 = im_wide(override_dir_utf8);
         if (!wdir2) return fail_msg("wdir2 alloc") ? 0 : 1;
-        test_alloc_ctx hoctx = { 0u, 0u, 0 };
-        im_allocator hoalloc = make_alloc(&hoctx);
-        if (im_win_fonts_load_fallback(&store, &hchain, &hoalloc, k_host_json, sizeof(k_host_json) - 1u, wdir2, &fs)) {
-            im_free(wdir2);
-            return fail_msg("expected OOM failure in host fallback reload") ? 0 : 1;
+        bool saw_post_parse_fail = false;
+        for (int step = 0; step < 8; ++step) {
+            test_alloc_ctx hoctx = { 0u, 0u, step };
+            im_allocator hoalloc = make_alloc(&hoctx);
+            bool hok2 = im_win_fonts_load_fallback(&store, &hchain, &hoalloc, k_host_json, sizeof(k_host_json) - 1u, wdir2, &fs);
+            if (!hok2) {
+                if (step >= 2) saw_post_parse_fail = true;
+                if (store.count != prev_sc || hchain.count != prev_cc || hchain.entries[0].font->face_id != prev_fid0) {
+                    im_free(wdir2);
+                    return fail_msg("OOM host reload corrupted prior store/chain") ? 0 : 1;
+                }
+                if (hoctx.live_blocks != 0u || hoctx.live_bytes != 0u) {
+                    im_free(wdir2);
+                    return fail_msg("OOM host reload leaked allocator memory") ? 0 : 1;
+                }
+            } else {
+                /* Succeeded once step exceeded total allocations; stop loop. */
+                break;
+            }
         }
         im_free(wdir2);
-        if (store.count != prev_sc || hchain.count != prev_cc || hchain.entries[0].font->face_id != prev_fid0) {
-            return fail_msg("OOM host reload corrupted prior store/chain") ? 0 : 1;
+        if (!saw_post_parse_fail) {
+            return fail_msg("host loader OOM loop never exercised post-parse rollback") ? 0 : 1;
         }
         im_font_fallback_destroy(&hchain);
         im_win_font_fallback_store_destroy(&store);
@@ -920,20 +945,31 @@ static int run_dump_runs(const char *json_path, const char *primary_path,
         im_add_bytes(&out, " ", 1u);
         write_u32(&out, runs[i].byte_end);
         im_add_bytes(&out, " ", 1u);
-        if (!runs[i].font) {
-            im_add_bytes(&out, "MISSING", 7u);
-        } else if (runs[i].font == &f_prim) {
-            im_add_bytes(&out, prim_info.family, cstr_len(prim_info.family));
-        } else {
-            const char *fname = "UNKNOWN";
+        uint16_t rw = 0u; uint8_t rst = 0u; uint32_t rsl = 0u;
+        const char *fname = "MISSING";
+        if (runs[i].font == &f_prim) {
+            rw = prim_info.weight; rst = prim_info.stretch; rsl = (uint32_t)prim_info.slope;
+            fname = prim_info.family;
+        } else if (runs[i].font != NULL) {
+            im_font_face_info fi_cur;
+            if (im_fontset_inspect_face(runs[i].font->data, runs[i].font->size, 0u, &fi_cur)) {
+                rw = fi_cur.weight; rst = fi_cur.stretch; rsl = (uint32_t)fi_cur.slope;
+            }
+            fname = "UNKNOWN";
             for (uint32_t k = 0; k < fb.count; ++k) {
                 if (fb.entries[k].font == runs[i].font) {
                     fname = fb.entries[k].family;
                     break;
                 }
             }
-            im_add_bytes(&out, fname, cstr_len(fname));
         }
+        write_u32(&out, rw);
+        im_add_bytes(&out, " ", 1u);
+        write_u32(&out, rst);
+        im_add_bytes(&out, " ", 1u);
+        write_u32(&out, rsl);
+        im_add_bytes(&out, " ", 1u);
+        im_add_bytes(&out, fname, cstr_len(fname));
         im_add_bytes(&out, " ", 1u);
         const char *sn = im_unicode_script_name(runs[i].script);
         im_add_bytes(&out, sn ? sn : "Unknown", cstr_len(sn ? sn : "Unknown"));
@@ -978,6 +1014,56 @@ static int run_check_reparse_dir(const char *junction_dir_utf8) {
     return 0;
 }
 
+static int run_dump_system_runs(const char *json_path, const char *utf8_hex) {
+    test_alloc_ctx actx = { 0u, 0u, -1 };
+    im_allocator alloc = make_alloc(&actx);
+    test_bytes b_json;
+    if (!read_file_bytes(json_path, &b_json)) return 2;
+    im_win_font_buffer prim_buf = { NULL, 0u, 0u };
+    if (!im_win_fonts_find_family("Segoe UI", &prim_buf)) {
+        free_file_bytes(&b_json);
+        return 3;
+    }
+    im_font f_prim;
+    if (!im_font_init_face(&f_prim, prim_buf.data, prim_buf.size, prim_buf.face_index)) {
+        im_win_font_buffer_free(&prim_buf);
+        free_file_bytes(&b_json);
+        return 4;
+    }
+    im_win_font_fallback_store store = { NULL, 0u, 0u };
+    im_font_fallback fb;
+    im_font_fallback_init(&fb, alloc);
+    if (!im_win_fonts_load_fallback(&store, &fb, &alloc, (const char *)b_json.data, b_json.size, NULL, NULL)) {
+        im_win_font_buffer_free(&prim_buf);
+        free_file_bytes(&b_json);
+        return 5;
+    }
+    uint8_t *utf8 = NULL;
+    size_t utf8_len = 0u;
+    if (!decode_hex_arg(utf8_hex, &utf8, &utf8_len)) return 6;
+    im_fallback_run *runs = NULL;
+    uint32_t rcount = 0u;
+    if (!im_fallback_split_runs(&f_prim, &fb, (const char *)utf8, utf8_len, alloc, &runs, &rcount)) return 7;
+    im_text out = {0};
+    for (uint32_t i = 0; i < rcount; ++i) {
+        write_u32(&out, runs[i].byte_start);
+        im_add_bytes(&out, " ", 1u);
+        write_u32(&out, runs[i].byte_end);
+        im_add_bytes(&out, " ", 1u);
+        im_add_bytes(&out, runs[i].font ? "MAPPED" : "MISSING", runs[i].font ? 6u : 7u);
+        im_add_bytes(&out, "\n", 1u);
+    }
+    if (out.data) im_print(out.data);
+    im_text_free(&out);
+    if (runs) alloc.free(alloc.ctx, runs, (size_t)rcount * sizeof(im_fallback_run));
+    im_free(utf8);
+    im_font_fallback_destroy(&fb);
+    im_win_font_fallback_store_destroy(&store);
+    im_win_font_buffer_free(&prim_buf);
+    free_file_bytes(&b_json);
+    return 0;
+}
+
 int im_main(void) {
     int argc = 0;
     char **argv = im_args(&argc);
@@ -990,6 +1076,11 @@ int im_main(void) {
     }
     if (argc >= 3 && cstr_eq(argv[1], "--check-reparse-dir")) {
         int rc = run_check_reparse_dir(argv[2]);
+        im_args_free(argv);
+        return rc;
+    }
+    if (argc >= 4 && cstr_eq(argv[1], "--dump-system-runs")) {
+        int rc = run_dump_system_runs(argv[2], argv[3]);
         im_args_free(argv);
         return rc;
     }
