@@ -21,7 +21,7 @@ Every control must satisfy all fourteen points below. Mechanical points are chec
 - **`density`**: Standard and compact density resource metrics apply without clipping; checked by `tools/check_control.py` (`density`) and `tests/test_ui.py` compact-density test.
 - **`themes`**: Renders cleanly across Light, Dark, and High Contrast themes using theme tokens; checked by `tools/check_control.py` (`themes`) and `reference/cases/<name>.json` themes.
 - **`text size`**: Scales cleanly at 100%, 150%, 200%, and 300% text and DPI scaling without truncation; checked by `tools/check_control.py` (`text_size`) and `tests/test_ui.py` scale cases.
-- **`gallery page`**: Dedicated page in `samples/gallery/<name>.c` registered in the gallery; checked by `tools/check_control.py` (`gallery_page`) and the gallery build.
+- **`gallery page`**: Dedicated page in `samples/gallery/<name>.c` invoking `im_<name>_init(...)`; checked by `tools/check_control.py` (`gallery_page`) and registered by the gallery build in `D05 T01 §30`.
 - **`matrix row`**: State-matrix entry in `reference/cases/<name>.json` covering every visual state; checked by `tools/check_control.py` (`matrix_row`) and `reference/run.py` or compiled-template check.
 - **`test file`**: Discovered unit test in `tests/test_control_<name>.py` executing the control's behaviour; checked by `tools/check_control.py` (`test_file`).
 

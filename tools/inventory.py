@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -479,17 +480,42 @@ def build_inventory_manifest(root: pathlib.Path, commit: str) -> dict:
     }
 
 
+def recover_inventory(root: pathlib.Path) -> bool:
+    """Restore any interrupted inventory publication recorded in .im_inventory_journal.json."""
+    import shutil
+
+    journal_path = root / ".im_inventory_journal.json"
+    if not journal_path.is_file():
+        return False
+    journal = json.loads(journal_path.read_text(encoding="utf-8"))
+    backup_dir = root / journal["backup_dir"]
+    for rel, existed in reversed(journal.get("targets", [])):
+        dst = root / rel
+        bak = backup_dir / rel
+        if existed and bak.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(bak, dst)
+        elif not existed:
+            dst.unlink(missing_ok=True)
+    shutil.rmtree(backup_dir, ignore_errors=True)
+    journal_path.unlink(missing_ok=True)
+    return True
+
+
 def sync_inventory(root: pathlib.Path, os_root: pathlib.Path, commit: str) -> None:
-    """Refresh pinned inventory files atomically via a validated staging directory.
+    """Refresh pinned inventory files atomically via a validated staging directory and on-disk backup journal.
 
     If fetching any source blob, deriving states-metrics-motions.json, validating the staged
-    snapshot, or committing files fails, existing files under root remain intact.
+    snapshot, or committing files fails (or is interrupted mid-commit), recover_inventory restores
+    existing files under root from the on-disk backup directory via os.replace.
     """
     import shutil
     import tempfile
 
+    recover_inventory(root)
     stage_dir = pathlib.Path(tempfile.mkdtemp(prefix=".im_inventory_stage_", dir=str(root)))
-    backups: list[tuple[pathlib.Path, bytes | None]] = []
+    backup_dir = pathlib.Path(tempfile.mkdtemp(prefix=".im_inventory_backup_", dir=str(root)))
+    journal_path = root / ".im_inventory_journal.json"
     try:
         blobs: dict[str, bytes] = {}
         for dest_rel, src_rel in PINNED_SOURCES.items():
@@ -512,34 +538,44 @@ def sync_inventory(root: pathlib.Path, os_root: pathlib.Path, commit: str) -> No
         manifest_bytes = (json.dumps(manifest, indent=2, sort_keys=False) + "\n").encode("utf-8")
         (stage_dir / "inventory.json").write_bytes(manifest_bytes)
 
-        stage_errors = check_inventory(stage_dir)
+        # Validate staged snapshot against the repository's authoritative todo/ headings.
+        stage_errors = check_inventory(stage_dir, todo_root=root)
         if stage_errors:
             raise RuntimeError("staged inventory failed validation: " + "; ".join(stage_errors[:5]))
 
-        # All files fetched and validated; commit with rollback protection on any I/O failure.
         rel_targets = list(PINNED_SOURCES.keys()) + [DERIVED_STATES_FILE, "inventory.json"]
+        journal_entries: list[list] = []
+        for rel in rel_targets:
+            dst = root / rel
+            existed = dst.is_file()
+            if existed:
+                bak = backup_dir / rel
+                bak.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dst, bak)
+            journal_entries.append([rel, existed])
+        journal_tmp = root / ".im_inventory_journal.json.tmp"
+        journal_tmp.write_text(
+            json.dumps({"backup_dir": backup_dir.name, "targets": journal_entries}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(journal_tmp, journal_path)
+
         try:
             for rel in rel_targets:
                 dst = root / rel
-                backups.append((dst, dst.read_bytes() if dst.is_file() else None))
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                tmp_dst = dst.parent / f".{dst.name}.imtmp"
-                tmp_dst.write_bytes((stage_dir / rel).read_bytes())
-                os.replace(tmp_dst, dst)
+                os.replace(stage_dir / rel, dst)
         except BaseException:
-            for dst, prev in reversed(backups):
-                if prev is None:
-                    dst.unlink(missing_ok=True)
-                else:
-                    tmp_rb = dst.parent / f".{dst.name}.imrb"
-                    tmp_rb.write_bytes(prev)
-                    os.replace(tmp_rb, dst)
+            recover_inventory(root)
             raise
+        journal_path.unlink(missing_ok=True)
     finally:
         shutil.rmtree(stage_dir, ignore_errors=True)
+        if not journal_path.is_file():
+            shutil.rmtree(backup_dir, ignore_errors=True)
 
 
-def check_inventory(root: pathlib.Path) -> list[str]:
+def check_inventory(root: pathlib.Path, todo_root: pathlib.Path | None = None) -> list[str]:
     errors: list[str] = []
     inv_path = root / "inventory.json"
     if not inv_path.is_file():
@@ -586,7 +622,7 @@ def check_inventory(root: pathlib.Path) -> list[str]:
         errors.append(f"derived file {DERIVED_STATES_FILE} drifted from pinned sources")
 
     # Authoritative TODO section refs from actual todo/*/*.md files.
-    valid_refs = load_valid_todo_refs(root)
+    valid_refs = load_valid_todo_refs(todo_root or root)
     if not valid_refs:
         errors.append("no valid TODO section refs discovered under todo/")
         return errors

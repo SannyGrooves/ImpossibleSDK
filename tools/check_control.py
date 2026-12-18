@@ -179,16 +179,26 @@ def _load_missing_reference_controls(root: pathlib.Path) -> dict[str, str]:
     return out
 
 
-def _has_discoverable_registry_test(test_text: str, name: str) -> bool:
-    """Verify tests/test_control_<name>.py defines a unittest.TestCase method def test_* checking
-    im_template_<name>, IM_CONTROL_TEMPLATE_KEY, im_templates, and IM_TEMPLATE_COUNT."""
+def _is_skipped_test_node(item: ast.FunctionDef, seg: str) -> bool:
+    for dec in item.decorator_list:
+        dec_src = ast.unparse(dec)
+        if any(tok in dec_src for tok in ("skip", "expectedFailure")):
+            return True
+    return "skipTest(" in seg
+
+
+def _check_control_test_file(test_text: str, name: str) -> tuple[bool, bool]:
+    """Return (has_discoverable_registry_test, has_discoverable_behaviour_test) from AST,
+    rejecting skipped/decorated-out tests."""
     if not test_text.strip():
-        return False
+        return False, False
     try:
         tree = ast.parse(test_text)
     except SyntaxError:
-        return False
+        return False, False
     lines = test_text.splitlines()
+    has_reg = False
+    has_beh = False
     for node in tree.body:
         if not isinstance(node, ast.ClassDef):
             continue
@@ -202,14 +212,18 @@ def _has_discoverable_registry_test(test_text: str, name: str) -> bool:
         for item in node.body:
             if isinstance(item, ast.FunctionDef) and item.name.startswith("test_"):
                 seg = "\n".join(lines[item.lineno - 1 : item.end_lineno])
+                if _is_skipped_test_node(item, seg):
+                    continue
                 if (
                     f"im_template_{name}" in seg
                     and "IM_CONTROL_TEMPLATE_KEY" in seg
                     and "im_templates" in seg
                     and "IM_TEMPLATE_COUNT" in seg
                 ):
-                    return True
-    return False
+                    has_reg = True
+                if f"im_{name}_activate" in seg or f"im_{name}_init" in seg:
+                    has_beh = True
+    return has_reg, has_beh
 
 
 def load_control_cases(root: pathlib.Path, name: str) -> tuple[list[dict] | None, str | None, str | None]:
@@ -266,6 +280,7 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     test_path = root / "tests" / f"test_control_{name}.py"
 
     h_text = h_path.read_text(encoding="utf-8") if h_path.is_file() else ""
+    h_clean = strip_c_comments(h_text)
     c_text = c_path.read_text(encoding="utf-8") if c_path.is_file() else ""
     c_clean = strip_c_comments(c_text)
 
@@ -275,14 +290,16 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     case_scales = {float(c.get("scale")) for c in (cases or []) if isinstance(c.get("scale"), (int, float))}
     case_flows = {c.get("flow_direction") for c in (cases or []) if isinstance(c.get("flow_direction"), str)}
 
-    # 1. template (compiler-backed discoverable im_templates registry test + no raw hex color literals in .h or .c)
+    t_text = test_path.read_text(encoding="utf-8", errors="replace") if test_path.is_file() else ""
+    has_ctrl_test_registry, has_ctrl_test_behaviour = _check_control_test_file(t_text, name)
+
+    # 1. template (compiler-backed discoverable non-skipped registry test + no raw hex color literals in .h or .c)
     if not c_path.is_file() or not h_path.is_file():
         failures.append(("template", f"missing ui/controls/{name}.h or ui/controls/{name}.c"))
     else:
         raw_lits = has_raw_color_literal(c_text) + has_raw_color_literal(h_text)
-        t_text = test_path.read_text(encoding="utf-8", errors="replace") if test_path.is_file() else ""
-        has_ctrl_test_registry = _has_discoverable_registry_test(t_text, name)
-        has_tpl_key_macro = bool(re.search(r'#\s*define\s+IM_CONTROL_TEMPLATE_KEY\s+"[^"]+"', h_text))
+        tpl_key_m = re.search(r'#\s*define\s+IM_CONTROL_TEMPLATE_KEY\s+"([^"]+)"', h_clean)
+        has_tpl_key_macro = tpl_key_m is not None
         has_phase1_direct = bool(re.search(r"\bIM_(?:ENGINE_)?TEMPLATE_[A-Z0-9_]+\b", c_clean))
         if raw_lits:
             failures.append(("template", f"ui/controls/{name}.{{h,c}} contains hardcoded hex literals: {raw_lits[:5]}"))
@@ -292,18 +309,31 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
             failures.append(
                 (
                     "template",
-                    f"missing discoverable unittest im_templates + IM_CONTROL_TEMPLATE_KEY check in tests/test_control_{name}.py",
+                    f"missing discoverable non-skipped unittest im_templates + IM_CONTROL_TEMPLATE_KEY check in tests/test_control_{name}.py",
                 )
             )
+        elif ref_mode == "compiled_template" and tpl_key_m is not None:
+            camel = "".join(part.capitalize() for part in name.split("_"))
+            missing_map = _load_missing_reference_controls(root)
+            want_tpl = missing_map.get(camel)
+            if want_tpl is None or tpl_key_m.group(1) != want_tpl:
+                failures.append(
+                    (
+                        "template",
+                        f"IM_CONTROL_TEMPLATE_KEY {tpl_key_m.group(1)!r} != reference/package.json compiled_template {want_tpl!r}",
+                    )
+                )
+            elif cases and any(c.get("control") != camel for c in cases):
+                failures.append(("template", f"template_cases/{name}.json control identity must match {camel!r}"))
 
-    # 2. states (must cover all declared IM_CONTROL_STATES in .h, not just >=2)
+    # 2. states (must declare active IM_CONTROL_STATES in stripped .h and cover all declared states)
     st_body = find_c_func_body(c_clean, r"im_state_[A-Za-z0-9_]+")
     has_c_states = _is_nonempty_body(st_body) or bool(re.search(r"\bIM_STATE_[A-Za-z0-9_]+\b", c_clean))
-    declared_m = re.search(r'#\s*define\s+IM_CONTROL_STATES\s+"([^"]+)"', h_text)
+    declared_m = re.search(r'#\s*define\s+IM_CONTROL_STATES\s+"([^"]+)"', h_clean)
     declared_states = [s.strip() for s in declared_m.group(1).split(",") if s.strip()] if declared_m else []
     missing_declared = sorted(set(declared_states) - set(case_states))
     if not has_c_states or len(case_states) < 2 or (not declared_states) or missing_declared:
-        detail = f"missing declared states {missing_declared}" if missing_declared else "missing IM_CONTROL_STATES or >=2 states in reference cases[]"
+        detail = f"missing declared states {missing_declared}" if missing_declared else "missing active IM_CONTROL_STATES or >=2 states in reference cases[]"
         failures.append(("states", f"{detail}"))
 
     # 3. keyboard
@@ -367,7 +397,7 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     if not has_c_text or not {1.0, 1.5, 2.0, 3.0}.issubset(case_scales):
         failures.append(("text_size", "missing text-size scaling in .c or 1.0/1.5/2.0/3.0 scales in reference cases[]"))
 
-    # 12. gallery_page (must include control header and call im_<name>_init in non-empty gallery_page_<name>)
+    # 12. gallery_page (must include control header and call im_<name>_init( in non-empty gallery_page_<name>)
     if not gallery_path.is_file():
         failures.append(("gallery_page", f"missing samples/gallery/{name}.c"))
     else:
@@ -376,32 +406,25 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
         if (
             f"ui/controls/{name}.h" not in g_clean
             or not _is_nonempty_body(g_body)
-            or f"im_{name}_" not in (g_body or "")
+            or not re.search(rf"\bim_{re.escape(name)}_init\s*\(", g_body or "")
         ):
             failures.append(
-                ("gallery_page", f"samples/gallery/{name}.c must include ui/controls/{name}.h and exercise im_{name}_ in gallery_page_{name}")
+                ("gallery_page", f"samples/gallery/{name}.c must include ui/controls/{name}.h and invoke im_{name}_init(...) in gallery_page_{name}")
             )
 
     # 13. matrix_row (validated via reference/run.py:load_case_specs for this control's case_group)
     if case_err is not None or cases is None or ref_mode not in {"winui_package", "compiled_template"} or len(case_states) < 2:
         failures.append(("matrix_row", case_err or f"invalid matrix cases for {name}"))
 
-    # 14. test_file (5th generated file promised by docs/control-contract.md)
-    test_path = root / "tests" / f"test_control_{name}.py"
-    if not test_path.is_file() or not test_path.read_text(encoding="utf-8").strip():
-        failures.append(("test_file", f"missing non-empty tests/test_control_{name}.py"))
+    # 14. test_file (5th generated file: must define a discoverable non-skipped behavioural unittest)
+    if not test_path.is_file() or not has_ctrl_test_behaviour:
+        failures.append(("test_file", f"missing discoverable non-skipped behavioural unittest in tests/test_control_{name}.py"))
 
     return failures
 
 
 def audit_all_controls(root: pathlib.Path, strict: bool = False) -> list[str]:
-    """Audit all controls under ui/controls/*.c by running check_control() on every control.
-
-    For the four Phase-1 controls shipped in D01 T01 §7, only points explicitly assigned
-    in PHASE1_DEFERRED_OBLIGATIONS (validated against actual TODO sections) are deferred
-    unless --strict is passed. Any non-deferred failure (including template/raw-colour
-    violations) fails immediately.
-    """
+    """Audit all controls under ui/controls/*.{c,h} and ensure shipped Phase-1 controls are present."""
     ctrl_dir = root / "ui" / "controls"
     if not ctrl_dir.is_dir():
         return [f"missing {ctrl_dir}"]
@@ -413,8 +436,11 @@ def audit_all_controls(root: pathlib.Path, strict: bool = False) -> list[str]:
         for pt, sec in sorted(defer_map.items()):
             if sec not in valid_refs:
                 errors.append(f"PHASE1_DEFERRED_OBLIGATIONS[{ctrl}][{pt}]: unknown TODO section ref {sec!r}")
-    for c_file in sorted(ctrl_dir.glob("*.c")):
-        name = c_file.stem
+    discovered = sorted({p.stem for p in ctrl_dir.glob("*.c")} | {p.stem for p in ctrl_dir.glob("*.h")})
+    missing_shipped = sorted(set(PHASE1_DEFERRED_OBLIGATIONS.keys()) - set(discovered))
+    for ms in missing_shipped:
+        errors.append(f"{ms} [template]: shipped Phase-1 control missing from ui/controls/")
+    for name in discovered:
         fails = check_control(root, name)
         defer_map = {} if strict else PHASE1_DEFERRED_OBLIGATIONS.get(name, {})
         for pt, reason in fails:

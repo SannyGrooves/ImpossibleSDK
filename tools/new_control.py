@@ -35,15 +35,15 @@ def _write_exclusive(path: pathlib.Path, content: str, created: list[pathlib.Pat
     created.append(path)
 
 
-def _load_missing_reference_controls(root: pathlib.Path) -> dict[str, str]:
+def _load_missing_reference_controls(root: pathlib.Path) -> dict[str, dict]:
     pkg_path = root / "reference" / "package.json"
     if not pkg_path.is_file():
         return {}
     pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
-    out: dict[str, str] = {}
+    out: dict[str, dict] = {}
     for entry in pkg.get("missing_controls", []):
         if isinstance(entry, dict) and isinstance(entry.get("control"), str) and isinstance(entry.get("compiled_template"), str):
-            out[entry["control"]] = entry["compiled_template"]
+            out[entry["control"]] = entry
     return out
 
 
@@ -62,14 +62,16 @@ def scaffold_control(
     camel = "".join(part.capitalize() for part in name.split("_"))
     tpl_key = template_key or camel
 
+    missing_entry: dict | None = None
     if reference_mode == "compiled_template":
         missing_map = _load_missing_reference_controls(root)
-        expected_tpl = missing_map.get(camel)
-        if expected_tpl is None:
+        missing_entry = missing_map.get(camel)
+        if missing_entry is None:
             raise ValueError(
                 f"control {camel!r} is not declared in reference/package.json missing_controls; "
                 f"cannot use compiled_template fallback (eligible: {sorted(missing_map)})"
             )
+        expected_tpl = missing_entry["compiled_template"]
         if template_key is None:
             tpl_key = expected_tpl
         elif tpl_key != expected_tpl:
@@ -225,7 +227,50 @@ def scaffold_control(
     ])
     case_content = json.dumps({"cases": cases_list}, indent=2) + "\n"
 
+    if reference_mode == "compiled_template":
+        tpl_check_body = (
+            f"        pkg = json.loads((root / \"reference\" / \"package.json\").read_text(encoding=\"utf-8\"))\n"
+            f"        entries = {{e[\"control\"]: e for e in pkg.get(\"missing_controls\", [])}}\n"
+            f"        self.assertIn(\"{camel}\", entries, \"missing_controls entry required for compiled_template mode\")\n"
+            f"        want_tpl = entries[\"{camel}\"][\"compiled_template\"]\n"
+            f"        tpl_src = root / entries[\"{camel}\"][\"template_source\"]\n"
+            f"        self.assertTrue(tpl_src.is_file(), f\"compiled_template source missing: {{tpl_src}}\")\n"
+            f"        driver = (\n"
+            f"            '#include <string.h>\\n'\n"
+            f"            '#include \"ui/template.h\"\\n'\n"
+            f"            '#include \"ui/controls/{name}.h\"\\n'\n"
+            f"            'int main(void) {{\\n'\n"
+            f"            '    const char *tpl = im_template_{name}();\\n'\n"
+            f"            '    if (!tpl) return 1;\\n'\n"
+            f"            '    if (strcmp(tpl, IM_CONTROL_TEMPLATE_KEY) != 0) return 2;\\n'\n"
+            f"            '    (void)IM_TEMPLATE_COUNT; (void)im_templates;\\n'\n"
+            f"            f'    return strcmp(tpl, \"{{want_tpl}}\") == 0 ? 0 : 3;\\n'\n"
+            f"            '}}\\n'\n"
+            f"        )\n"
+        )
+    else:
+        tpl_check_body = (
+            f"        driver = (\n"
+            f"            '#include <string.h>\\n'\n"
+            f"            '#include \"ui/template.h\"\\n'\n"
+            f"            '#include \"ui/controls/{name}.h\"\\n'\n"
+            f"            'int main(void) {{\\n'\n"
+            f"            '    const char *tpl = im_template_{name}();\\n'\n"
+            f"            '    if (!tpl) return 1;\\n'\n"
+            f"            '    if (strcmp(tpl, IM_CONTROL_TEMPLATE_KEY) != 0) return 2;\\n'\n"
+            f"            '    for (int i = 0; i < IM_TEMPLATE_COUNT; i++) {{\\n'\n"
+            f"            '        if ((im_templates[i].key && strcmp(tpl, im_templates[i].key) == 0) ||\\n'\n"
+            f"            '            (im_templates[i].target_type && strcmp(tpl, im_templates[i].target_type) == 0)) {{\\n'\n"
+            f"            '            return 0;\\n'\n"
+            f"            '        }}\\n'\n"
+            f"            '    }}\\n'\n"
+            f"            '    return 1;\\n'\n"
+            f"            '}}\\n'\n"
+            f"        )\n"
+        )
+
     test_content = (
+        f"import json\n"
         f"import os\n"
         f"import pathlib\n"
         f"import shutil\n"
@@ -261,23 +306,7 @@ def scaffold_control(
         f"        root = pathlib.Path(__file__).resolve().parent.parent\n"
         f"        cc = os.environ.get(\"CC\") or shutil.which(\"cc\") or shutil.which(\"clang\") or shutil.which(\"gcc\")\n"
         f"        self.assertIsNotNone(cc, \"C compiler required to verify compiled template registry\")\n"
-        f"        driver = (\n"
-        f"            '#include <string.h>\\n'\n"
-        f"            '#include \"ui/template.h\"\\n'\n"
-        f"            '#include \"ui/controls/{name}.h\"\\n'\n"
-        f"            'int main(void) {{\\n'\n"
-        f"            '    const char *tpl = im_template_{name}();\\n'\n"
-        f"            '    if (!tpl) return 1;\\n'\n"
-        f"            '    if (strcmp(tpl, IM_CONTROL_TEMPLATE_KEY) != 0) return 2;\\n'\n"
-        f"            '    for (int i = 0; i < IM_TEMPLATE_COUNT; i++) {{\\n'\n"
-        f"            '        if ((im_templates[i].key && strcmp(tpl, im_templates[i].key) == 0) ||\\n'\n"
-        f"            '            (im_templates[i].target_type && strcmp(tpl, im_templates[i].target_type) == 0)) {{\\n'\n"
-        f"            '            return 0;\\n'\n"
-        f"            '        }}\\n'\n"
-        f"            '    }}\\n'\n"
-        f"            '    return 1;\\n'\n"
-        f"            '}}\\n'\n"
-        f"        )\n"
+        f"{tpl_check_body}"
         f"        with tempfile.TemporaryDirectory() as td:\n"
         f"            drv = pathlib.Path(td) / \"tpl_driver.c\"\n"
         f"            exe = pathlib.Path(td) / \"tpl_driver.exe\"\n"
@@ -309,7 +338,7 @@ def scaffold_control(
     try:
         for p, text in plan:
             _write_exclusive(p, text, created)
-    except Exception:
+    except BaseException:
         for p in reversed(created):
             p.unlink(missing_ok=True)
         raise
