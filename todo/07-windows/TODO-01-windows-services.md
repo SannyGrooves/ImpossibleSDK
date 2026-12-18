@@ -58,6 +58,8 @@ title: "TODO-01 -- Windows Services"
 | 24 | §24 | Retain logical client size across monitor DPI moves | §1 | [ ] |
 | 25 | §25 | Live logical client resize for open top-level windows | §1 | [ ] |
 | 26 | §26 | Window client pointer-leave event | §1 | [ ] |
+| 27 | §27 | File test observers, disk-full and im_move OOM | §23 | [ ] |
+| 28 | §28 | Cancellable user window close callback | §1 | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -713,6 +715,47 @@ Expose `IM_POINTER_LEAVE` in `include/impossible/window.h` and implement Windows
 - [ ] Commit: `win: add IM_POINTER_LEAVE client exit tracking`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the pointer-leave test in `tests/fixtures/test_windows.c` fails when leave tracking or re-arming is suppressed.
+
+## 27. File test observers, disk-full and im_move OOM
+
+Extend `D07 T01 §23` (`include/impossible/file.h`, `include/impossible/file_test.h`, `src/file.c`) with distinct `IM_NO_MEMORY` reporting in `im_move` on wide-path allocation failure, an independent `IM_FILE_FAULT_DISK_FULL` fault hook after a partial staging write, and a test-only `im_file_test_set_observer` callback firing synchronously at staging creation, after writing before flush, after flush before replacement, and after publication before return so multi-process crash-kill tests can synchronize at every transaction boundary while keeping all test hooks exclusive to `ImpossibleFileTest`.
+
+**Requested-by:** impossible/calculator 1797581979587338-33e9b1; impossible/sudoku 1797587050617943-ab4851
+**Phase:** 2
+**Needs:** windows-host
+**Surface:** no
+
+**Build order:**
+
+1. Update `include/impossible/file.h` (`im_move` returns `IM_NO_MEMORY` on wide-path allocation failure without moving), `include/impossible/file_test.h` (`IM_FILE_FAULT_DISK_FULL`, transaction boundary event enum, `im_file_test_set_observer`), and `src/file.c` (guarded by `IM_FILE_TEST_HOOKS`, keeping Tier 0 and shipping `.imtest` refusal intact), plus `docs/guide/text-and-files.md`. Done when: `tools/header_check.py`, `tools/check_parts.py`, `tools/check_imports.py`, and `tools/site/build.py --check` pass.
+2. Extend `tests/fixtures/file_storage_test.c` and `tests/test_file_storage.py` to test both `im_move` wide-path OOM failures with no move, `IM_FILE_FAULT_DISK_FULL` after a partial staging write, parent-synchronized child kill at each of the four observer boundaries with bytes/crash-release/cleanup verification, and shipping refusal. Done when: tests pass on Windows and fail on planted faults.
+
+- [ ] Return `IM_NO_MEMORY` distinctly in `im_move` on either valid path's wide-string allocation failure without moving, and document it in `include/impossible/file.h`. Done when: both path OOM faults return `IM_NO_MEMORY` and leave source/destination untouched. Cheaper substitute: returning `IM_FAILED`.
+- [ ] Add `IM_FILE_FAULT_DISK_FULL` (after a partial stage write) and `im_file_test_set_observer` (firing at staging creation, post-write pre-flush, post-flush pre-replace, and post-publish pre-return) exclusively under `ImpossibleFileTest` (`IM_FILE_TEST_HOOKS`). Done when: a parent process can block and kill a child at each boundary and verify bytes, crash lock release, and abandoned-stage cleanup while shipping builds stay clean. Cheaper substitute: post-return counters only.
+- [ ] Extend `tests/fixtures/file_storage_test.c`, `tests/test_file_storage.py`, and `docs/guide/text-and-files.md`. Done when: `python3 tools/build.py` and `tools/site/build.py --check` exit 0 and planted faults fail. Cheaper substitute: compile-only check.
+- [ ] Commit: `base: file test transaction observers, disk-full fault and im_move OOM`
+
+**Test checkpoint:** `python3 tools/build.py` exits 0 and `tests/test_file_storage.py` fails when `im_move` OOM status, `IM_FILE_FAULT_DISK_FULL`, or any observer boundary is reverted.
+
+## 28. Cancellable user window close callback
+
+Add an optional `on_close` callback to `im_window` (`include/impossible/window.h`, `src/window.c`) that runs on user close requests (title-bar close button, system menu Close, Alt+F4 / `WM_CLOSE`) and vetoes teardown when it returns `false` so applications can keep the live window and unsaved session open for retry on failed saves, while explicit programmatic `im_window_close` still closes unconditionally.
+
+**Requested-by:** impossible/sudoku 1797587050631349-a99068
+**Phase:** 2
+**Needs:** windows-host, display-session
+**Surface:** no
+
+**Build order:**
+
+1. Append optional `bool (*on_close)(im_window *window);` to `im_window` in `include/impossible/window.h` (zero-default compatible; when `NULL`, `WM_CLOSE` closes as before) and wire it in `src/window.c`'s `WM_CLOSE` handler while keeping programmatic `im_window_close` unconditional and updating `docs/guide/first-window.md`. Done when: `tools/header_check.py`, `tools/check_parts.py`, and `tools/site/build.py --check` pass.
+2. Add native Windows regression tests in `tests/fixtures/test_windows.c` and `tests/test_boundary.py` verifying `WM_CLOSE` veto (`on_close` returning `false` keeps window alive and paintable), allow (`on_close` returning `true` tears down cleanly), `NULL` default behavior, and explicit `im_window_close` bypass. Done when: tests pass on Windows and fail on planted faults.
+
+- [ ] Append `on_close` to `im_window` in `include/impossible/window.h` and intercept `WM_CLOSE` in `src/window.c` so returning `false` vetoes user close (title bar, system menu, Alt+F4) without tearing down the window while returning `true` or `NULL` closes normally and `im_window_close` always closes. Done when: vetoed user close keeps the window open and responsive and `im_window_close` tears it down cleanly. Cheaper substitute: destroying the window before notifying the app.
+- [ ] Add regression tests in `tests/fixtures/test_windows.c` and `tests/test_boundary.py` and update `docs/guide/first-window.md`. Done when: `python3 tools/build.py` and `tools/site/build.py --check` exit 0 and reverting `WM_CLOSE` veto fails the test. Cheaper substitute: compile-only check.
+- [ ] Commit: `win: add cancellable on_close callback for user close requests`
+
+**Test checkpoint:** `python3 tools/build.py` exits 0 and `tests/fixtures/test_windows.c` fails when `WM_CLOSE` ignores `on_close` returning `false`.
 
 ## Verification
 
