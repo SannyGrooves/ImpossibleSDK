@@ -580,6 +580,25 @@ static int cmd_app_data(const char *app_name) {
     return 1;
 }
 
+static int cmd_clean_abandoned(const char *target) {
+    im_file_lock *lk = NULL;
+    im_result r = im_file_lock_acquire(target, 0u, &lk);
+    if (r != IM_OK) {
+        say("CLEAN_LOCK_FAIL\n");
+        return 2;
+    }
+    size_t rem = 0;
+    im_result cr = im_file_lock_clean_abandoned(lk, &rem);
+    im_file_lock_release(lk);
+    im_text out = {0};
+    im_add(&out, cr == IM_OK ? "CLEAN_OK " : "CLEAN_ERR ");
+    im_add_number(&out, (uint64_t)rem, 1);
+    im_add(&out, "\n");
+    if (!out.failed) say(out.data);
+    im_text_free(&out);
+    return cr == IM_OK ? 0 : 1;
+}
+
 static int cmd_read_input_oom(void) {
     im_file_test_reset();
     im_file_test_fail_next(IM_FILE_FAULT_READ_ALLOC, 0u);
@@ -621,6 +640,8 @@ int im_main(void) {
         rc = cmd_rmw_worker(argv[2], parse_u32(argv[3]), parse_u32(argv[4]));
     } else if (im_equal(argv[1], "app-data") && argc == 3) {
         rc = cmd_app_data(argv[2]);
+    } else if (im_equal(argv[1], "clean-abandoned") && argc == 3) {
+        rc = cmd_clean_abandoned(argv[2]);
     } else if (im_equal(argv[1], "read-input-oom")) {
         rc = cmd_read_input_oom();
     }

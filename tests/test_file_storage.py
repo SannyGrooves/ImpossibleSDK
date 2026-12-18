@@ -152,6 +152,12 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
                 '    if (im_file_lock_write(lk, "v1", 2u, true) != IM_OK) { im_file_lock_release(lk); im_args_free(argv); return 3; }\n'
                 '    im_file_test_reset(); im_file_test_fail_next(IM_FILE_FAULT_WRITE, 0u);\n'
                 '    if (im_file_lock_write(lk, "v2", 2u, true) != IM_FAILED || im_file_test_get_stats().flush_calls != 0u) { im_file_lock_release(lk); im_args_free(argv); return 4; }\n'
+                '    im_file_test_reset(); im_file_test_fail_next(IM_FILE_FAULT_WRITE_ZERO, 0u);\n'
+                '    if (im_file_lock_write(lk, "v2", 2u, true) != IM_FAILED || im_file_test_get_stats().flush_calls != 0u) { im_file_lock_release(lk); im_args_free(argv); return 11; }\n'
+                '    im_file_test_reset(); im_file_test_fail_next(IM_FILE_FAULT_WRITE_SHORT, 0u);\n'
+                '    if (im_file_lock_write(lk, "v1short", 7u, true) != IM_OK || im_file_test_get_stats().write_calls < 2u) { im_file_lock_release(lk); im_args_free(argv); return 12; }\n'
+                '    im_file_test_reset(); im_file_test_fail_next(IM_FILE_FAULT_STAGE_EXISTS, 0u);\n'
+                '    if (im_file_lock_write(lk, "v1", 2u, true) != IM_OK || im_file_test_get_stats().collision_retries != 1u) { im_file_lock_release(lk); im_args_free(argv); return 13; }\n'
                 '    im_file_test_reset(); im_file_test_fail_next(IM_FILE_FAULT_FLUSH, 0u);\n'
                 '    if (im_file_lock_write(lk, "v2", 2u, true) != IM_FAILED || im_file_test_get_stats().replace_calls != 0u) { im_file_lock_release(lk); im_args_free(argv); return 5; }\n'
                 '    im_file_test_reset(); im_file_test_fail_next(IM_FILE_FAULT_REPLACE, 0u);\n'
@@ -217,10 +223,27 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
                 app_build.refuse_test_builds(build_dir)
             self.assertIn(".imtest", str(ctx.exception))
 
-            # Marker-removal mutation: removing .imtest flips check_imports.is_test_build from True to False.
-            mutated = harness_bytes.replace(b".imtest\x00", b".xmtext\x00", 1)
-            self.assertNotEqual(mutated, harness_bytes, "expected .imtest section header in external harness")
-            self.assertFalse(check_imports.is_test_build(mutated), "removing .imtest must flip is_test_build")
+            # Source-level marker-removal mutation: removing __attribute__((section(".imtest"), used)) from src/file.c
+            # produces a binary that check_imports.is_test_build no longer flags (proving the marker in src/file.c is what fires).
+            file_c_text = (ROOT / "src" / "file.c").read_text(encoding="utf-8")
+            marker_attr = '__attribute__((section(".imtest"), used))\nconst char im_file_test_marker[16] = "IMPOSSIBLE_TEST";'
+            self.assertIn(marker_attr, file_c_text, "expected im_file_test_marker in src/file.c")
+            mut_file_c = root / "file_no_marker.c"
+            mut_file_c.write_text(file_c_text.replace(marker_attr, 'const char im_file_test_marker[16] = "IMPOSSIBLE_TEST";', 1), encoding="utf-8")
+            mut_no_marker_exe = root / "ext_no_marker.exe"
+            rc_nm, out_nm, err_nm = run_with_watchdog([
+                cc, "-std=c23", "-O2", "-ffunction-sections", "-fdata-sections", "-nostdlib", "-fno-builtin",
+                "-DIM_FILE_TEST_HOOKS=1",
+                "-include", str(BUILD / "generated" / "im_private.h"),
+                "-I", str(ROOT / "include"),
+                "-Wl,--gc-sections", "-Wl,-u,impossible_start", "-Wl,-e,impossible_start", "-Wl,--subsystem,console",
+                str(src_dir / "harness.c"), str(mut_file_c), str(ROOT / "src" / "text.c"),
+                str(BUILD / "libImpossibleSDK.a"), str(BUILD / "generated" / "libim_win.a"),
+                "-o", str(mut_no_marker_exe),
+            ])
+            self.assertEqual(rc_nm, 0, f"marker-removal mutation build failed:\n{out_nm}\n{err_nm}")
+            self.assertFalse(check_imports.is_test_build(mut_no_marker_exe.read_bytes()),
+                             "removing .imtest attribute from src/file.c must drop .imtest from binary")
 
             # A shipping consumer calling im_file_test_* against ImpossibleSDK must fail to link with exact symbol diagnostic.
             bad_ship = root / "bad_ship.exe"
@@ -364,6 +387,16 @@ class FileStorageWindows(unittest.TestCase):
             rc_ld, out_ld, _ = run_with_watchdog([str(self.exe), "acquire-once", str(root / "dir_sidecar.bin"), "500"])
             self.assertEqual(rc_ld, 11, f"expected ACCESS_DENIED (11) on dir sidecar, got {rc_ld}: {out_ld}")
             self.assertLess(time.monotonic() - t0, 0.4, "directory sidecar error must not spin for timeout_ms")
+
+            # 2e. Reparse point (junction) matching exact staging pattern must be skipped by im_file_lock_clean_abandoned.
+            clean_target = root / "clean_target"
+            junc_stage = root / "clean_target.imtx-01234567-0123456789abcdef-01234567.part"
+            rc_jc, out_jc, err_jc = run_with_watchdog(["cmd", "/c", "mklink", "/J", str(junc_stage), str(sentinel_dir)])
+            self.assertEqual(rc_jc, 0, f"mklink /J stage failed: {out_jc}\n{err_jc}")
+            rc_cl, out_cl, err_cl = run_with_watchdog([str(self.exe), "clean-abandoned", str(clean_target)])
+            self.assertEqual(rc_cl, 0, f"clean-abandoned failed: {out_cl}\n{err_cl}")
+            self.assertIn("CLEAN_OK 0", out_cl)
+            self.assertTrue(junc_stage.exists(), "reparse point matching staging pattern must be preserved")
 
             # 3. Concurrent app-data folder creation (4 processes) with whole-tree teardown.
             flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
