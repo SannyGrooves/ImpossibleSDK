@@ -205,9 +205,11 @@ static bool is_reserved_device_name(const char *comp, size_t len) {
     return false;
 }
 
-/* Validates a single Windows path component (strict UTF-8, forbidden chars, controls, trailing space/dot, device names,
-   8.3 short names). When app_mode is true, also forbids leading space and enforces <= 128 bytes. */
-static bool is_valid_component(const char *comp, size_t len, bool app_mode) {
+/* Validates a single Windows path component (strict UTF-8, forbidden chars, controls, trailing space/dot, device names).
+   When app_mode is true, also forbids leading space and enforces <= 128 bytes.
+   When reject_short_name is true (app_name and lock target basename), also rejects 8.3 '~<digits>' aliases
+   (ancestor directories such as Windows's own C:\Users\RUNNER~1\AppData\Local\Temp are allowed). */
+static bool is_valid_component(const char *comp, size_t len, bool app_mode, bool reject_short_name) {
     if (!comp || len == 0u) return false;
     if (app_mode && len > 128u) return false;
     if (!is_valid_utf8(comp, len)) return false;
@@ -221,7 +223,7 @@ static bool is_valid_component(const char *comp, size_t len, bool app_mode) {
             return false;
     }
     if (is_reserved_device_name(comp, len)) return false;
-    if (has_short_name_tilde(comp, len)) return false;
+    if (reject_short_name && has_short_name_tilde(comp, len)) return false;
     return true;
 }
 
@@ -655,7 +657,7 @@ im_result im_app_data_dir(const char *app_name, char **out_path) {
     if (out_path) *out_path = NULL;
     if (!app_name || !out_path) return IM_INVALID;
     size_t name_len = im_length(app_name);
-    if (!is_valid_component(app_name, name_len, true)) return IM_INVALID;
+    if (!is_valid_component(app_name, name_len, true, true)) return IM_INVALID;
 
     char *root = NULL;
     bool used_fallback = false;
@@ -817,7 +819,8 @@ static im_result resolve_and_validate_lock_path(const char *path, char **out_abs
         while (i < slen && s[i] != '\\' && s[i] != '/') i++;
         size_t clen = i - start;
         if (clen == 1u && s[start] == '.') continue;
-        if (!is_valid_component(s + start, clen, false)) {
+        bool is_final = (i >= slen);
+        if (!is_valid_component(s + start, clen, false, is_final)) {
             im_text_free(&full);
             im_text_free(&norm);
             return IM_INVALID;

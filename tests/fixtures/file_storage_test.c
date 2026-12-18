@@ -286,6 +286,17 @@ static void test_lock_and_fault_boundaries(const char *work) {
     check(im_file_lock_acquire(p_tx, 0u, &bad) == IM_INVALID && bad == NULL, "lock .imtx target");
     check(im_file_lock_acquire(p_par, 0u, &bad) == IM_INVALID && bad == NULL, "lock .. path");
 
+    /* Ancestor directory with Windows 8.3 short name (such as C:\Users\RUNNER~1\AppData\Local\Temp) is allowed. */
+    char *short_anc = join2(work, "RUNNER~1");
+    check(im_make_folder(short_anc) == IM_OK, "create RUNNER~1 ancestor");
+    char *short_anc_target = join2(short_anc, "save.bin");
+    im_file_lock *short_anc_lk = NULL;
+    check(im_file_lock_acquire(short_anc_target, 0u, &short_anc_lk) == IM_OK && short_anc_lk != NULL,
+          "lock under RUNNER~1 ancestor succeeds");
+    im_file_lock_release(short_anc_lk);
+    im_free(short_anc_target);
+    im_free(short_anc);
+
     /* Ordinary im_write also rejects reserved destination (including Windows-normalized trailing dot/space) and reserved constructed temp name. */
     check(im_write(p_tx, "x", 1u, true, "u1") == IM_INVALID, "im_write rejects reserved target");
     check(im_write(p_lck, "x", 1u, true, "u1") == IM_INVALID, "im_write rejects .lock target");
