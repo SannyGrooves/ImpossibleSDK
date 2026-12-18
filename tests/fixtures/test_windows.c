@@ -2466,6 +2466,9 @@ typedef struct pl_rec {
     int touch_cancel_count;
     int leave_count;
     int paint_count;
+    int event_seq;
+    int last_up_seq;
+    int last_leave_seq;
     im_event last_leave;
     bool return_true_on_leave;
     bool close_on_leave;
@@ -2488,6 +2491,7 @@ static bool pl_event(im_window *w, const im_event *ev) {
     if (ev->kind == IM_POINTER_DOWN) { r->down_count++; return false; }
     if (ev->kind == IM_POINTER_UP) {
         r->up_count++;
+        r->last_up_seq = ++r->event_seq;
         if (r->transfer_capture_on_up) {
             SendMessageW(r->transfer_capture_on_up, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(15, 15));
         }
@@ -2500,6 +2504,7 @@ static bool pl_event(im_window *w, const im_event *ev) {
     if (ev->kind == IM_TOUCH_CANCEL) { r->touch_cancel_count++; return false; }
     if (ev->kind == IM_POINTER_LEAVE) {
         r->leave_count++;
+        r->last_leave_seq = ++r->event_seq;
         r->last_leave = *ev;
         if (r->close_on_leave) {
             im_window_close(w);
@@ -2572,14 +2577,22 @@ static int test_pointer_leave(void) {
     SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
     CHECK(r1.leave_count == 3, "WM_MOUSELEAVE after retry delivered IM_POINTER_LEAVE");
 
-    /* Case D: delayed queued WM_MOUSELEAVE drained on re-entry, preserving external WM_QUIT (0 and 7). */
+    /* Case D: delayed queued WM_MOUSELEAVE drained on re-entry (both while outside AND rapid re-entry while mouse_inside is still true), preserving external WM_QUIT (0 and 7). */
     PostMessageW(h1, WM_MOUSELEAVE, 0, 0);
     SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(40, 40));
     pl_pump(h1);
     CHECK(r1.leave_count == 3 && w1.state->mouse_leave_armed,
           "re-entry WM_MOUSEMOVE drained stale queued WM_MOUSELEAVE without false leave");
+
+    /* Rapid exit + re-entry while mouse_inside and mouse_leave_armed are BOTH still true. */
+    int arms_before_rapid = spy.arm_calls;
+    PostMessageW(h1, WM_MOUSELEAVE, 0, 0);
+    SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(42, 42));
+    pl_pump(h1);
+    CHECK(r1.leave_count == 3 && w1.state->mouse_leave_armed && spy.arm_calls == arms_before_rapid + 1,
+          "rapid re-entry while mouse_inside==true drained stale WM_MOUSELEAVE and re-armed TrackMouseEvent");
     SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
-    CHECK(r1.leave_count == 4, "fresh WM_MOUSELEAVE after stale drain delivered IM_POINTER_LEAVE");
+    CHECK(r1.leave_count == 4, "fresh WM_MOUSELEAVE after rapid re-entry delivered IM_POINTER_LEAVE");
 
     int qcodes_pl[2] = {0, 7};
     for (int qi = 0; qi < 2; qi++) {
@@ -2632,10 +2645,11 @@ static int test_pointer_leave(void) {
         SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM((short)out_pts[oi][0], (short)out_pts[oi][1]));
         pl_pump(h1);
         CHECK(r1.leave_count == prev_leaves + 1 && r1.cancel_count == 0 &&
+              r1.last_up_seq < r1.last_leave_seq &&
               r1.last_leave.x == out_pts[oi][0] && r1.last_leave.y == out_pts[oi][1] &&
               r1.last_leave.pointer_id == 0u && r1.last_leave.pointer_kind == IM_POINTER_KIND_MOUSE &&
               r1.last_leave.timestamp_ms != 0u,
-              "outside/boundary/HTCAPTION WM_LBUTTONUP emitted single IM_POINTER_LEAVE with release coords");
+              "outside/boundary/HTCAPTION WM_LBUTTONUP emitted IM_POINTER_UP strictly before single IM_POINTER_LEAVE with release coords");
         SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
         CHECK(r1.leave_count == prev_leaves + 1, "trailing WM_MOUSELEAVE after outside release suppressed");
     }

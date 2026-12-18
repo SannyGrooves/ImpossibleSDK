@@ -83,8 +83,9 @@ static BOOL call_track_mouse_event(LPTRACKMOUSEEVENT tme) {
     return TrackMouseEvent(tme);
 }
 
-static void drain_stale_mouse_leave(HWND handle) {
+static bool drain_stale_mouse_leave(HWND handle) {
     MSG stale;
+    bool drained = false;
     while (PeekMessageW(&stale, handle, WM_MOUSELEAVE, WM_MOUSELEAVE, PM_NOREMOVE)) {
         if (stale.message != WM_MOUSELEAVE) break;
         if (!PeekMessageW(&stale, handle, WM_MOUSELEAVE, WM_MOUSELEAVE, PM_REMOVE)) break;
@@ -92,7 +93,9 @@ static void drain_stale_mouse_leave(HWND handle) {
             PostQuitMessage((int)stale.wParam);
             break;
         }
+        drained = true;
     }
+    return drained;
 }
 
 static void arm_mouse_leave(im_window *window, HWND handle) {
@@ -850,14 +853,11 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
     case WM_MOUSEMOVE:
         if (window->state == st && st && st->instance_id == sid &&
             !st->closing && !st->close_pending && !st->mouse_captured) {
-            if (!st->mouse_inside) {
-                drain_stale_mouse_leave(handle);
-                if (window->state == st && st->instance_id == sid &&
-                    !st->closing && !st->close_pending && !st->mouse_captured) {
-                    st->mouse_inside = true;
-                    arm_mouse_leave(window, handle);
-                }
-            } else {
+            bool drained = drain_stale_mouse_leave(handle);
+            if (window->state == st && st->instance_id == sid &&
+                !st->closing && !st->close_pending && !st->mouse_captured) {
+                if (drained) st->mouse_leave_armed = false;
+                st->mouse_inside = true;
                 arm_mouse_leave(window, handle);
             }
         }
