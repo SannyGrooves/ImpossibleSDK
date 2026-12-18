@@ -176,18 +176,47 @@ def load_control_cases(root: pathlib.Path, name: str) -> tuple[list[dict] | None
     return matching, mode, None
 
 
-def _compiled_template_exists(root: pathlib.Path, template_key: str) -> bool:
-    """Verify template_key exists in the compiled template registry (ui/template_data.h or ui/template_data.c)."""
+def load_compiled_template_registry(root: pathlib.Path) -> tuple[set[str], set[str]]:
+    """Parse ONLY the authoritative compiled template registry tables in ui/template_data.{h,c}.
+
+    Returns (template_names_and_targets, template_enum_ids).
+    Never scans setter, element, or property tables so unrelated strings like
+    'ContentPresenter' or 'Background' can never match.
+    """
+    names: set[str] = set()
+    enum_ids: set[str] = set()
+
     tpl_h = root / "ui" / "template_data.h"
+    if tpl_h.is_file():
+        h_txt = strip_c_comments(tpl_h.read_text(encoding="utf-8", errors="replace"))
+        em = re.search(r"typedef\s+enum\s+im_template_id\s*\{([^}]+)\}\s*im_template_id\s*;", h_txt, re.S)
+        if em:
+            for ident in re.findall(r"\b(IM_TEMPLATE_[A-Z0-9_]+)\s*=", em.group(1)):
+                if ident != "IM_TEMPLATE_COUNT":
+                    enum_ids.add(ident)
+
     tpl_c = root / "ui" / "template_data.c"
-    snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", template_key).upper()
-    enum_sym = template_key if template_key.startswith("IM_TEMPLATE_") else f"IM_TEMPLATE_{snake}"
-    if tpl_h.is_file() and re.search(rf"\b{re.escape(enum_sym)}\b", tpl_h.read_text(encoding="utf-8", errors="replace")):
-        return True
     if tpl_c.is_file():
-        c_txt = tpl_c.read_text(encoding="utf-8", errors="replace")
-        if f'"{template_key}"' in c_txt or re.search(rf"\b{re.escape(enum_sym)}\b", c_txt):
-            return True
+        c_txt = strip_c_comments(tpl_c.read_text(encoding="utf-8", errors="replace"))
+        tm = re.search(r"const\s+im_template\s+im_templates\s*\[[^\]]*\]\s*=\s*\{(.*?)\}\s*;", c_txt, re.S)
+        if tm:
+            for style_name, target_type in re.findall(r'\{\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,', tm.group(1)):
+                names.add(style_name)
+                names.add(target_type)
+
+    return names, enum_ids
+
+
+def _compiled_template_exists(root: pathlib.Path, template_key: str) -> bool:
+    """Verify template_key matches an actual entry in im_templates[] or enum im_template_id."""
+    if not template_key:
+        return False
+    names, enum_ids = load_compiled_template_registry(root)
+    if template_key in names or template_key in enum_ids:
+        return True
+    snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", template_key).upper()
+    if f"IM_TEMPLATE_{snake}" in enum_ids:
+        return True
     return False
 
 

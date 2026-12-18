@@ -9810,19 +9810,23 @@ class ControlsContractTests(unittest.TestCase):
             )
             self.assertEqual(r_tchk.returncode, 0, r_tchk.stdout + r_tchk.stderr)
 
-            r_bad_tpl = subprocess.run(
-                [sys.executable, str(ROOT / "tools" / "new_control.py"), "uncompiled_widget",
-                 "--inventory-id", "controls:AppBarButton", "--template-key", "AppBar",
-                 "--reference-mode", "compiled_template", "--root", str(tr)],
-                capture_output=True, text=True, timeout=30,
-            )
-            self.assertEqual(r_bad_tpl.returncode, 0, r_bad_tpl.stdout + r_bad_tpl.stderr)
-            r_btchk = subprocess.run(
-                [sys.executable, str(ROOT / "tools" / "check_control.py"), "uncompiled_widget", "--root", str(tr)],
-                capture_output=True, text=True, timeout=30,
-            )
-            self.assertNotEqual(r_btchk.returncode, 0, "compiled_template mode must refuse template absent from ui/template_data")
-            self.assertIn("[template]", r_btchk.stderr)
+            # Compiled-template fallback refuses AppBar (only in winui-coverage.json), ContentPresenter
+            # (element name in template_data.c), Background (property name in template_data.c), and IM_TEMPLATE_COUNT.
+            for idx, bad_key in enumerate(("AppBar", "ContentPresenter", "Background", "IM_TEMPLATE_COUNT")):
+                wname = f"uncompiled_widget_{idx}"
+                r_bad_tpl = subprocess.run(
+                    [sys.executable, str(ROOT / "tools" / "new_control.py"), wname,
+                     "--inventory-id", "controls:AppBarButton", "--template-key", bad_key,
+                     "--reference-mode", "compiled_template", "--root", str(tr)],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(r_bad_tpl.returncode, 0, r_bad_tpl.stdout + r_bad_tpl.stderr)
+                r_btchk = subprocess.run(
+                    [sys.executable, str(ROOT / "tools" / "check_control.py"), wname, "--root", str(tr)],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertNotEqual(r_btchk.returncode, 0, f"compiled_template mode must refuse non-registry key {bad_key!r}")
+                self.assertIn("[template]", r_btchk.stderr)
 
             # Generated C-executing test lives on normal unittest discovery path (tests/test_control_*.py):
             # 1) untouched stub fails with AssertionError;
