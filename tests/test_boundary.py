@@ -1073,6 +1073,37 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 rr = _run_kill_tree([str(mut_exe)], timeout=30)
                 self.assertEqual(rr.returncode, 9, f"mutation {label} must fail test_dpi_logical_client_size (exit 9), got {rr.returncode}: {rr.stdout}{rr.stderr}")
 
+            resize_mutations = [
+                ("resize_ignore_dpi",
+                 "bool fitted = fit_client_for_dpi(window, handle, width_dip, height_dip, dpi, NULL, my_gen);",
+                 "bool fitted = fit_client_for_dpi(window, handle, width_dip, height_dip, 96, NULL, my_gen);"),
+                ("resize_skip_min_refusal",
+                 "    if ((window->min_width > 0 && width_dip < window->min_width) ||\n        (window->min_height > 0 && height_dip < window->min_height)) {",
+                 "    if (false && ((window->min_width > 0 && width_dip < window->min_width) ||\n        (window->min_height > 0 && height_dip < window->min_height))) {"),
+                ("resize_skip_max_refusal",
+                 "    if ((GetWindowLongPtrW(handle, GWL_STYLE) & (WS_MAXIMIZE | WS_MINIMIZE)) != 0) {\n        window->last_error = IM_WINDOW_ERR_INVALID_SIZE;",
+                 "    if (false && (GetWindowLongPtrW(handle, GWL_STYLE) & (WS_MAXIMIZE | WS_MINIMIZE)) != 0) {\n        window->last_error = IM_WINDOW_ERR_INVALID_SIZE;"),
+                ("resize_skip_redraw",
+                 "if (st->full_invalidate_count == inv_before && st->invalidate_fail_seq == fail_seq_before) {\n        (void)window_invalidate_full(window, handle);\n    }",
+                 "if (false) {\n        (void)window_invalidate_full(window, handle);\n    }"),
+            ]
+            for label, old, new in resize_mutations:
+                mut_text = orig_win.replace(old, new, 1)
+                self.assertNotEqual(orig_win, mut_text, f"mutation {label} did not match src/window.c")
+                mut_c = tmp / f"{label}.c"
+                mut_o = tmp / f"{label}.o"
+                mut_exe = tmp / f"{label}.exe"
+                mut_c.write_text(mut_text, encoding="utf-8")
+                rc = _run_kill_tree([cc, *cflags, "-c", str(mut_c), "-o", str(mut_o)], timeout=60)
+                self.assertEqual(rc.returncode, 0, f"compile {label}: {rc.stderr}{rc.stdout}")
+                rl = _run_kill_tree([
+                    cc, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,windows",
+                    str(mut_o), str(ok_ptr_obj), *base_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(mut_exe),
+                ], timeout=60)
+                self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
+                rr = _run_kill_tree([str(mut_exe)], timeout=30)
+                self.assertEqual(rr.returncode, 10, f"mutation {label} must fail test_live_client_resize (exit 10), got {rr.returncode}: {rr.stdout}{rr.stderr}")
+
     def test_window_reopen_1000_cycles_no_heap_or_gui_leak(self):
         if not _windows_host_available():
             self.skipTest("needs Windows host")

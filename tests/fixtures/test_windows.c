@@ -3262,6 +3262,214 @@ static int test_dpi_logical_client_size(void) {
     return 0;
 }
 
+typedef struct resize_rec {
+    int paint_count;
+    int last_w;
+    int last_h;
+    bool last_full_redraw;
+} resize_rec;
+
+static void resize_paint(im_window *w, im_canvas *c) {
+    resize_rec *r = (resize_rec *)w->user;
+    if (r && c) {
+        r->paint_count++;
+        r->last_w = c->width;
+        r->last_h = c->height;
+        r->last_full_redraw = c->full_redraw;
+    }
+    if (c && c->pixels && c->width > 0 && c->height > 0) {
+        c->pixels[0] = 0x00335577u;
+    }
+}
+
+static void resize_popup_nested_resize(im_popup_handle p, void *user) {
+    (void)p;
+    im_window *owner = (im_window *)user;
+    if (owner) (void)im_window_set_client_size(owner, 360, 382);
+}
+
+static int test_live_client_resize(void) {
+    /* 1. NULL and unopened window refusals. */
+    CHECK(!im_window_set_client_size(NULL, 320, 481), "NULL window refused");
+    resize_rec r = {0};
+    im_window w = {.title = L"LiveResize", .width = 320, .height = 481, .user = &r, .paint = resize_paint};
+    CHECK(!im_window_set_client_size(&w, 474, 528) && im_window_last_error(&w) == IM_WINDOW_ERR_NOT_OPEN,
+          "unopened window refused with IM_WINDOW_ERR_NOT_OPEN");
+
+    /* 2. Calculator page switches at 96 DPI: Standard 320x481 -> Scientific 474x528 -> Standard 320x481 -> Date 360x352 -> 360x382. */
+    im_win_test_set_dpi_override(96);
+    CHECK(im_window_open(&w, false), "open LiveResize at 96 DPI");
+    im_win_test_set_dpi_override(0);
+    HWND h = w.state->native;
+    RECT rc = {0}, outer0 = {0}, outer1 = {0};
+    CHECK(GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481, "initial 320x481 at 96 DPI");
+    CHECK(GetWindowRect(h, &outer0), "initial outer rect");
+    pl_pump(h);
+
+    CHECK(im_window_set_client_size(&w, 474, 528) && im_window_last_error(&w) == IM_WINDOW_OK,
+          "Standard 320x481 -> Scientific 474x528");
+    pl_pump(h);
+    CHECK(GetClientRect(h, &rc) && rc.right == 474 && rc.bottom == 528 &&
+          GetWindowRect(h, &outer1) && outer1.left == outer0.left && outer1.top == outer0.top &&
+          r.last_w == 474 && r.last_h == 528 && r.last_full_redraw,
+          "Scientific 474x528 client rect, top-left anchor, and full redraw paint");
+
+    CHECK(im_window_set_client_size(&w, 320, 481) && GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481,
+          "Scientific -> Standard 320x481");
+    CHECK(im_window_set_client_size(&w, 360, 352) && GetClientRect(h, &rc) && rc.right == 360 && rc.bottom == 352,
+          "Standard -> Date 360x352");
+    CHECK(im_window_set_client_size(&w, 360, 382) && GetClientRect(h, &rc) && rc.right == 360 && rc.bottom == 382,
+          "Date 360x352 -> 360x382");
+
+    /* 3. Isolated same-size call after draining paints must still trigger a fresh full-client paint. */
+    pl_pump(h);
+    int paints_before_same = r.paint_count;
+    r.last_full_redraw = false;
+    CHECK(im_window_set_client_size(&w, 360, 382) && im_window_last_error(&w) == IM_WINDOW_OK,
+          "same-size 360x382 call succeeded");
+    pl_pump(h);
+    CHECK(r.paint_count > paints_before_same && r.last_full_redraw && r.last_w == 360 && r.last_h == 382,
+          "same-size call triggered fresh full-client repaint");
+
+    /* 4. DPI-aware resizing at 144 DPI and 192 DPI, plus post-resize WM_DPICHANGED preservation. */
+    RECT sug_144 = {120, 120, 120 + 500, 120 + 500};
+    SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(144, 144), (LPARAM)&sug_144);
+    CHECK(im_window_set_client_size(&w, 320, 481) && GetClientRect(h, &rc) && rc.right == 480 && rc.bottom == 722,
+          "144 DPI Standard 320x481 -> 480x722");
+    CHECK(im_window_set_client_size(&w, 474, 528) && GetClientRect(h, &rc) && rc.right == 711 && rc.bottom == 792,
+          "144 DPI Scientific 474x528 -> 711x792");
+    CHECK(im_window_set_client_size(&w, 360, 352) && GetClientRect(h, &rc) && rc.right == 540 && rc.bottom == 528,
+          "144 DPI Date 360x352 -> 540x528");
+    CHECK(im_window_set_client_size(&w, 360, 382) && GetClientRect(h, &rc) && rc.right == 540 && rc.bottom == 573,
+          "144 DPI Date 360x382 -> 540x573");
+
+    RECT sug_192 = {120, 120, 120 + 600, 120 + 600};
+    SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(192, 192), (LPARAM)&sug_192);
+    CHECK(im_window_set_client_size(&w, 320, 481) && GetClientRect(h, &rc) && rc.right == 640 && rc.bottom == 962,
+          "192 DPI Standard 320x481 -> 640x962");
+    RECT sug_96 = {120, 120, 120 + 300, 120 + 400};
+    SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(96, 96), (LPARAM)&sug_96);
+    CHECK(GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481,
+          "post-resize WM_DPICHANGED 192 -> 96 preserved logical 320x481");
+
+    /* 5. Refusals leave client rect, logical size, and invalidation count completely unchanged. */
+    int inv_ref = w.state->full_invalidate_count;
+    CHECK(!im_window_set_client_size(&w, 0, 481) && im_window_last_error(&w) == IM_WINDOW_ERR_INVALID_SIZE, "zero width refused");
+    CHECK(!im_window_set_client_size(&w, 320, -5) && im_window_last_error(&w) == IM_WINDOW_ERR_INVALID_SIZE, "negative height refused");
+    CHECK(!im_window_set_client_size(&w, 32768, 481) && im_window_last_error(&w) == IM_WINDOW_ERR_INVALID_SIZE, ">32767 width refused");
+    CHECK(GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481 &&
+          w.state->logical_width == 320 && w.state->logical_height == 481 && w.state->full_invalidate_count == inv_ref,
+          "invalid dimension refusals left window unchanged");
+
+    /* Native tracking constraint refusal (1x1 DIP is below Windows minimum track width). */
+    CHECK(!im_window_set_client_size(&w, 1, 1) && im_window_last_error(&w) == IM_WINDOW_ERR_INVALID_SIZE &&
+          GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481 &&
+          w.state->logical_width == 320 && w.state->logical_height == 481,
+          "native constraint refusal (1x1) rolled back and left window unchanged");
+
+    /* Min-size refusal must reject before touching native sizing or invalidation. */
+    CHECK(im_window_set_min_size(&w, 320, 400), "set min size 320x400");
+    int inv_before_min = w.state->full_invalidate_count;
+    CHECK(!im_window_set_client_size(&w, 300, 481) && im_window_last_error(&w) == IM_WINDOW_ERR_INVALID_SIZE &&
+          !im_window_set_client_size(&w, 320, 350) && im_window_last_error(&w) == IM_WINDOW_ERR_INVALID_SIZE &&
+          GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481 &&
+          w.state->logical_width == 320 && w.state->logical_height == 481 &&
+          w.state->full_invalidate_count == inv_before_min,
+          "below min_width/min_height refused before native sizing or invalidation");
+    CHECK(im_window_set_min_size(&w, 0, 0), "clear min size");
+
+    /* Maximized and minimized refusals must reject before fitting or setting pending_dpi_fit_on_restore. */
+    CHECK(im_window_set_state(&w, IM_WINDOW_MAXIMIZED), "maximize LiveResize");
+    CHECK(!im_window_set_client_size(&w, 474, 528) && im_window_last_error(&w) == IM_WINDOW_ERR_INVALID_SIZE &&
+          im_window_get_state(&w) == IM_WINDOW_MAXIMIZED && !w.state->pending_dpi_fit_on_restore &&
+          w.state->logical_width == 320 && w.state->logical_height == 481,
+          "maximized window refused without mutation");
+    CHECK(im_window_set_state(&w, IM_WINDOW_MINIMIZED), "minimize LiveResize");
+    CHECK(!im_window_set_client_size(&w, 474, 528) && im_window_last_error(&w) == IM_WINDOW_ERR_INVALID_SIZE &&
+          im_window_get_state(&w) == IM_WINDOW_MINIMIZED && !w.state->pending_dpi_fit_on_restore &&
+          w.state->logical_width == 320 && w.state->logical_height == 481,
+          "minimized window refused without mutation");
+    CHECK(im_window_set_state(&w, IM_WINDOW_NORMAL) && GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481,
+          "restore LiveResize back to 320x481");
+
+    /* 6. Pass-1 native failure rolls back both native geometry and logical dimensions. */
+    im_win_test_set_dpi_fit_faults(0, -1, 0, 8);
+    CHECK(!im_window_set_client_size(&w, 474, 528) && im_window_last_error(&w) == IM_WINDOW_ERR_DRAW_FAILED &&
+          GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481 &&
+          w.state->logical_width == 320 && w.state->logical_height == 481 && w.state->dpi_change_depth == 0,
+          "pass-1 GetClientRect failure rolled back native and logical dimensions");
+    im_win_test_set_dpi_fit_faults(0, 0, -1, 8);
+    CHECK(!im_window_set_client_size(&w, 474, 528) && im_window_last_error(&w) == IM_WINDOW_ERR_DRAW_FAILED &&
+          GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481 &&
+          w.state->logical_width == 320 && w.state->logical_height == 481 && w.state->dpi_change_depth == 0,
+          "pass-1 SetWindowPos failure rolled back native and logical dimensions");
+    im_win_test_set_dpi_fit_faults(0, 0, 0, 0);
+
+    /* 7. Redraw failure (InvalidateRect) rolls back on both dimension-changing and same-size calls. */
+    im_win_test_fail_next_invalidate(1);
+    CHECK(!im_window_set_client_size(&w, 474, 528) && im_window_last_error(&w) == IM_WINDOW_ERR_DRAW_FAILED &&
+          GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481 &&
+          w.state->logical_width == 320 && w.state->logical_height == 481,
+          "InvalidateRect failure during resize rolled back geometry and reported IM_WINDOW_ERR_DRAW_FAILED");
+    im_win_test_fail_next_invalidate(1);
+    CHECK(!im_window_set_client_size(&w, 320, 481) && im_window_last_error(&w) == IM_WINDOW_ERR_DRAW_FAILED &&
+          GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481,
+          "InvalidateRect failure during same-size call reported IM_WINDOW_ERR_DRAW_FAILED");
+    im_win_test_fail_next_invalidate(0);
+
+    /* 8. Re-entrant superseding nested resize, superseding DPI, maximize, and close via popup on_dismiss. */
+    im_popup_config nest_cfg = {
+        .anchor = {10, 10, 40, 30}, .width_dip = 100, .height_dip = 60,
+        .placement = IM_POPUP_EDGE_BELOW, .anchor_is_client_dip = true,
+        .user = &w, .paint = dpi_popup_paint, .on_dismiss = resize_popup_nested_resize
+    };
+    CHECK(im_popup_open(&w, &nest_cfg) != 0, "open popup for nested resize");
+    CHECK(!im_window_set_client_size(&w, 474, 528) &&
+          GetClientRect(h, &rc) && rc.right == 360 && rc.bottom == 382 &&
+          w.state->logical_width == 360 && w.state->logical_height == 382,
+          "superseding nested resize (360x382) preserved over outer resize (474x528)");
+
+    im_popup_config sup_dpi_cfg = {
+        .anchor = {10, 10, 40, 30}, .width_dip = 100, .height_dip = 60,
+        .placement = IM_POPUP_EDGE_BELOW, .anchor_is_client_dip = true,
+        .user = &w, .paint = dpi_popup_paint, .on_dismiss = dpi_popup_supersede_dpi
+    };
+    CHECK(im_popup_open(&w, &sup_dpi_cfg) != 0, "open popup for superseding DPI");
+    CHECK(!im_window_set_client_size(&w, 474, 528) &&
+          w.state->current_dpi == 192 && w.state->logical_width == 360 && w.state->logical_height == 382 &&
+          GetClientRect(h, &rc) && rc.right == 720 && rc.bottom == 764,
+          "superseding WM_DPICHANGED(192) preserved over outer resize");
+    SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(96, 96), (LPARAM)&sug_96);
+
+    im_popup_config max_cfg = {
+        .anchor = {10, 10, 40, 30}, .width_dip = 100, .height_dip = 60,
+        .placement = IM_POPUP_EDGE_BELOW, .anchor_is_client_dip = true,
+        .user = &w, .paint = dpi_popup_paint, .on_dismiss = dpi_popup_maximize_owner
+    };
+    CHECK(im_popup_open(&w, &max_cfg) != 0, "open popup for re-entrant maximize");
+    CHECK(!im_window_set_client_size(&w, 474, 528) &&
+          im_window_get_state(&w) == IM_WINDOW_MAXIMIZED &&
+          w.state->logical_width == 360 && w.state->logical_height == 382,
+          "re-entrant maximize preserved maximized state and prior logical size");
+    CHECK(im_window_set_state(&w, IM_WINDOW_NORMAL) && GetClientRect(h, &rc) && rc.right == 360 && rc.bottom == 382,
+          "restore after re-entrant maximize landed at 360x382");
+
+    im_popup_config close_cfg = {
+        .anchor = {10, 10, 40, 30}, .width_dip = 100, .height_dip = 60,
+        .placement = IM_POPUP_EDGE_BELOW, .anchor_is_client_dip = true,
+        .user = &w, .paint = dpi_popup_paint, .on_dismiss = dpi_popup_close_owner
+    };
+    CHECK(im_popup_open(&w, &close_cfg) != 0, "open popup for re-entrant close");
+    CHECK(!im_window_set_client_size(&w, 474, 528) && im_window_last_error(&w) == IM_WINDOW_ERR_NOT_OPEN &&
+          w.state == NULL && im_window_open_count() == 0,
+          "re-entrant close during resize tore down cleanly with IM_WINDOW_ERR_NOT_OPEN");
+
+    /* Closed window refusal. */
+    CHECK(!im_window_set_client_size(&w, 320, 481) && im_window_last_error(&w) == IM_WINDOW_ERR_NOT_OPEN,
+          "closed window refused with IM_WINDOW_ERR_NOT_OPEN");
+    return 0;
+}
+
 int im_main(void) {
     const wchar_t *cmdline = GetCommandLineW();
     if (wcs_contains(cmdline, L"--minimized-startup")) return run_minimized_startup_mode();
@@ -3277,6 +3485,7 @@ int im_main(void) {
     if (test_activation_and_redraw() != 0) return 7;
     if (test_pointer_leave() != 0) return 8;
     if (test_dpi_logical_client_size() != 0) return 9;
+    if (test_live_client_resize() != 0) return 10;
     write_str("test-windows OK\n");
     return 0;
 }

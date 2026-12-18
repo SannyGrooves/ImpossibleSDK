@@ -211,6 +211,11 @@ bool im_window_set_backdrop(im_window *window, im_backdrop_kind backdrop);
 /* Set per-window minimum client size at 96 DPI (0 clears that axis). Valid before open or while open. */
 bool im_window_set_min_size(im_window *window, int min_width_dip, int min_height_dip);
 
+/* Resize an open normal top-level window's client area to logical 96-DPI DIP dimensions (1..32767) at its current DPI.
+   Returns false and leaves the window unchanged (setting window->last_error) if window is NULL, not open,
+   minimized or maximized, dimensions are out of range or below min_width/min_height, or native sizing/redraw fails. */
+bool im_window_set_client_size(im_window *window, int width_dip, int height_dip);
+
 /* Request normal, minimized, or maximized state on an open window. Returns false if not open or invalid. */
 bool im_window_set_state(im_window *window, im_window_state_kind state);
 
