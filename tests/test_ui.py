@@ -9024,18 +9024,23 @@ class HostEngineInterface(unittest.TestCase):
             self.assertEqual(run_alt.returncode, 0, run_alt.stdout + run_alt.stderr)
             self.assertIn("test-engine-controls: ok", run_alt.stdout)
 
-            # 3. Planted behavioural mutation: all symbols present with exact signatures, but focus visual suppressed -> must FAIL.
-            bad_alt_exe = tdp / "controls_on_alt_bad.exe"
-            rb = subprocess.run(
-                [str(cc), *c_flags, "-DALT_ENGINE_PLANT_BAD_STATE", str(suite_obj), *ctrl_objs,
-                 str(ROOT / "tests" / "fixtures" / "engine_alt.c"), *non_eng_objs,
-                 str(BUILD / "libImpossibleParts.a"),
-                 "-o", str(bad_alt_exe)],
-                capture_output=True, text=True, timeout=60,
-            )
-            self.assertEqual(rb.returncode, 0, rb.stdout + rb.stderr)
-            run_bad = subprocess.run([str(bad_alt_exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
-            self.assertNotEqual(run_bad.returncode, 0, "behavioural mutation in second engine must fail four-control suite")
+            # 3. Planted behavioural mutations: all symbols present with exact signatures, but
+            #    (a) focus visual suppressed, or (b) OnContent/MultiSelect/DataPlaceholder states suppressed -> both must FAIL.
+            for macro, label in (
+                ("-DALT_ENGINE_PLANT_BAD_STATE", "focus-visual suppression"),
+                ("-DALT_ENGINE_PLANT_BAD_CONTENT", "content/multi-select/placeholder suppression"),
+            ):
+                bad_alt_exe = tdp / f"controls_on_alt_{macro[2:]}.exe"
+                rb = subprocess.run(
+                    [str(cc), *c_flags, macro, str(suite_obj), *ctrl_objs,
+                     str(ROOT / "tests" / "fixtures" / "engine_alt.c"), *non_eng_objs,
+                     str(BUILD / "libImpossibleParts.a"),
+                     "-o", str(bad_alt_exe)],
+                    capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(rb.returncode, 0, rb.stdout + rb.stderr)
+                run_bad = subprocess.run([str(bad_alt_exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+                self.assertNotEqual(run_bad.returncode, 0, f"behavioural mutation ({label}) in second engine must fail four-control suite")
 
             # 4. Standalone C++23 consumer linked against BOTH kit engine and alternate engine.
             cxx_src = tdp / "engine_cxx23.cpp"

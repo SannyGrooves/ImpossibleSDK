@@ -291,17 +291,33 @@ bool im_engine_states_go_to(im_engine_state *sm, const char *state_name, uint32_
         }
         a.toggle = next;
     } else if (alt_streq(state_name, "OnContent")) {
+#ifdef ALT_ENGINE_PLANT_BAD_CONTENT
+        ch = false;
+#else
         ch = !a.on_content;
         a.on_content = true;
+#endif
     } else if (alt_streq(state_name, "OffContent")) {
+#ifdef ALT_ENGINE_PLANT_BAD_CONTENT
+        ch = false;
+#else
         ch = a.on_content;
         a.on_content = false;
+#endif
     } else if (alt_streq(state_name, "MultiSelectEnabled")) {
+#ifdef ALT_ENGINE_PLANT_BAD_CONTENT
+        ch = false;
+#else
         ch = !a.multi_select;
         a.multi_select = true;
+#endif
     } else if (alt_streq(state_name, "MultiSelectDisabled")) {
+#ifdef ALT_ENGINE_PLANT_BAD_CONTENT
+        ch = false;
+#else
         ch = a.multi_select;
         a.multi_select = false;
+#endif
     } else if (alt_streq(state_name, "ButtonVisible")) {
         ch = !a.delete_visible;
         a.delete_visible = true;
@@ -309,11 +325,19 @@ bool im_engine_states_go_to(im_engine_state *sm, const char *state_name, uint32_
         ch = a.delete_visible;
         a.delete_visible = false;
     } else if (alt_streq(state_name, "DataPlaceholder")) {
+#ifdef ALT_ENGINE_PLANT_BAD_CONTENT
+        ch = false;
+#else
         ch = !a.placeholder_row;
         a.placeholder_row = true;
+#endif
     } else if (alt_streq(state_name, "DataAvailable")) {
+#ifdef ALT_ENGINE_PLANT_BAD_CONTENT
+        ch = false;
+#else
         ch = a.placeholder_row;
         a.placeholder_row = false;
+#endif
     }
     alt_sm_store(sm, &a);
     return ch;

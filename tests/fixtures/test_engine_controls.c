@@ -126,6 +126,43 @@ static im_input_event ev_wheel(int x, int y, int32_t dy, uint32_t ts) {
     return e;
 }
 
+static bool load_bundled_font(im_font *out_font, uint8_t **out_buf, size_t *out_len) {
+    *out_buf = NULL;
+    *out_len = 0u;
+    HANDLE f = CreateFileA("fonts\\selawk.ttf", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        f = CreateFileA("fonts/selawk.ttf", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    }
+    if (f == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER sz = {0};
+    if (!GetFileSizeEx(f, &sz) || sz.QuadPart <= 0 || sz.QuadPart > 8 * 1024 * 1024) {
+        CloseHandle(f);
+        return false;
+    }
+    size_t n = (size_t)sz.QuadPart;
+    uint8_t *buf = (uint8_t *)HeapAlloc(GetProcessHeap(), 0, n);
+    if (!buf) { CloseHandle(f); return false; }
+    DWORD rd = 0u;
+    bool ok = ReadFile(f, buf, (DWORD)n, &rd, NULL) && rd == (DWORD)n;
+    CloseHandle(f);
+    if (!ok || !im_font_init(out_font, buf, n)) {
+        HeapFree(GetProcessHeap(), 0, buf);
+        return false;
+    }
+    *out_buf = buf;
+    *out_len = n;
+    return true;
+}
+
+static bool px_region_equal(const uint32_t *a, const uint32_t *b, int stride, int x0, int y0, int x1, int y1) {
+    for (int y = y0; y < y1; y++) {
+        for (int x = x0; x < x1; x++) {
+            if (a[y * stride + x] != b[y * stride + x]) return false;
+        }
+    }
+    return true;
+}
+
 /* ---------- 1. Storage validation and NULL/invalid boundary checks ---------- */
 static void test_storage_and_null_guards(void) {
     check(im_engine_state_validate(IM_ENGINE_STATE_BYTES, IM_ENGINE_STATE_ALIGN), "valid state storage passes");
@@ -269,7 +306,7 @@ static void on_toggle_cb(im_toggle *t, bool is_on, IM_CONTEXT void *vctx) {
     *p = is_on ? (*p + 1) : (*p - 1);
 }
 
-static void test_toggle_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, const im_palette *dark) {
+static void test_toggle_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, const im_palette *dark, const im_font *font) {
     im_rect b = { FX(10), FX(10), FX(120), FX(42) };
     im_node *rtl_parent = im_eng_test_create_node(ectx, NULL, (im_rect){0, 0, FX(140), FX(64)});
     im_node *node = im_eng_test_create_node(ectx, rtl_parent, b);
@@ -278,9 +315,14 @@ static void test_toggle_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, con
     im_toggle tg;
     im_toggle_init(&tg, dark);
     im_toggle_attach_node(&tg, node, dark);
+    im_toggle_set_labels(&tg, font, NULL, 0u, "On", 2u, "Off", 3u);
     int toggled_score = 0;
     tg.on_toggled = on_toggle_cb;
     tg.on_toggled_ctx = &toggled_score;
+
+    /* Verify OnContent / OffContent state transitions on the engine state machine. */
+    check(im_engine_states_go_to(&tg.sm, "OnContent", 50u), "tg engine transitions to OnContent");
+    check(im_engine_states_go_to(&tg.sm, "OffContent", 60u), "tg engine transitions back to OffContent");
 
     /* LTR drag right past midpoint turns toggle On and triggers animation. */
     bool rep = false;
@@ -322,11 +364,19 @@ static void test_toggle_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, con
     im_toggle_handle_event(&tg, &e, b, IM_ONE, fm, 1220u, &rep);
     check(tg.is_on, "tg pointer cancel preserves state");
 
-    uint32_t px[140 * 64];
-    fill_px(px, 140 * 64, 0x00181818u);
-    im_surface surf = { px, 140, 64, 140, *dark, IM_ONE, NULL, NULL, NULL };
-    im_toggle_draw(&tg, &surf, b, alloc, 1220u);
-    check(px_changed(px, 0x00181818u, 140 * 64) > 200, "tg draws visible pixels");
+    /* Render On vs Off in LTR and verify the content-label region (x=54..130) differs visually. */
+    im_eng_test_node_set_rtl(ectx, rtl_parent, false);
+    uint32_t px_on[140 * 64], px_off[140 * 64];
+    fill_px(px_on, 140 * 64, 0x00181818u);
+    fill_px(px_off, 140 * 64, 0x00181818u);
+    im_surface s_on = { px_on, 140, 64, 140, *dark, IM_ONE, NULL, NULL, NULL };
+    im_surface s_off = { px_off, 140, 64, 140, *dark, IM_ONE, NULL, NULL, NULL };
+    im_toggle_set_on(&tg, true, 1250u);
+    im_toggle_draw(&tg, &s_on, b, alloc, 1250u);
+    im_toggle_set_on(&tg, false, 1260u);
+    im_toggle_draw(&tg, &s_off, b, alloc, 1260u);
+    check(px_changed(px_on, 0x00181818u, 140 * 64) > 200, "tg draws visible pixels");
+    check(!px_region_equal(px_on, px_off, 140, 54, 10, 130, 44), "tg On vs Off content label region differs visually");
     im_toggle_destroy(&tg);
 }
 
@@ -402,16 +452,24 @@ static void test_textbox_on_engine(im_eng_test_ctx *ectx, test_heap *th, im_allo
     im_textbox_handle_event(&tb, &e, b, IM_ONE, fm, 108u, &rep);
     check(tb.text_len == 0u, "tb DeleteButton click clears text");
 
-    /* Oversized Cut (> 4096 bytes) fails atomically: preserves text, selection, and existing clipboard. */
+    /* Oversized Cut (> 4096 bytes) fails atomically: preserves exact bytes, selection bounds, and existing clipboard. */
     static char big_text[4200];
-    for (int i = 0; i < 4200; i++) big_text[i] = 'x';
+    for (int i = 0; i < 4200; i++) big_text[i] = (char)('a' + (i % 26));
     check(im_textbox_set_text(&tb, big_text, 4200u, 109u), "tb set 4200-byte text");
     im_eng_test_clipboard_seed(ectx, "KEEP", 4u);
     e = ev_key(IM_INPUT_KEY_DOWN, 'A', IM_INPUT_MOD_CTRL, 109u);
     im_textbox_handle_event(&tb, &e, b, IM_ONE, fm, 109u, &rep);
     e = ev_key(IM_INPUT_KEY_DOWN, 'X', IM_INPUT_MOD_CTRL, 109u);
     im_textbox_handle_event(&tb, &e, b, IM_ONE, fm, 109u, &rep);
-    check(tb.text_len == 4200u, "tb oversized Ctrl+X preserves full 4200-byte text");
+    check(tb.text_len == 4200u, "tb oversized Ctrl+X preserves full 4200-byte length");
+    bool big_exact = (tb.text != NULL && tb.text_len == 4200u);
+    for (int i = 0; big_exact && i < 4200; i++) {
+        if (tb.text[i] != big_text[i]) big_exact = false;
+    }
+    check(big_exact, "tb oversized Ctrl+X preserves every byte of text");
+    uint32_t sel_start = 999u, sel_len = 0u;
+    im_textbox_selection_utf16(&tb, &sel_start, &sel_len);
+    check(sel_start == 0u && sel_len == 4200u, "tb oversized Ctrl+X preserves full selection");
     clen = im_eng_test_clipboard_read(ectx, clip, sizeof(clip));
     check(streq_n(clip, clen, "KEEP"), "tb oversized Ctrl+X preserves prior clipboard");
 
@@ -463,7 +521,7 @@ static bool lv_provider(IM_CONTEXT void *ctx, uint32_t idx, im_list_item *out) {
     return true;
 }
 
-static void test_listview_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, const im_palette *dark) {
+static void test_listview_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, const im_palette *dark, const im_font *font) {
     im_rect b = { FX(0), FX(0), FX(200), FX(160) };
     im_node *node = im_eng_test_create_node(ectx, NULL, b);
     im_focus_manager *fm = im_eng_test_focus(ectx);
@@ -471,7 +529,16 @@ static void test_listview_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, c
     im_listview lv;
     check(im_listview_init(&lv, alloc, dark), "lv init");
     im_listview_attach_node(&lv, node, dark);
+    im_listview_set_font(&lv, font);
     im_listview_set_items(&lv, 100000u, lv_provider, NULL);
+
+    /* Verify MultiSelectEnabled / DataPlaceholder engine state transitions directly. */
+    im_engine_state probe_sm;
+    im_engine_states_init(&probe_sm, IM_ENGINE_TEMPLATE_LIST_VIEW_ITEM_EXPANDED, dark);
+    check(im_engine_states_go_to(&probe_sm, "MultiSelectEnabled", 0u), "lv engine transitions to MultiSelectEnabled");
+    check(im_engine_states_go_to(&probe_sm, "MultiSelectDisabled", 0u), "lv engine transitions to MultiSelectDisabled");
+    check(im_engine_states_go_to(&probe_sm, "DataPlaceholder", 0u), "lv engine transitions to DataPlaceholder");
+    check(im_engine_states_go_to(&probe_sm, "DataAvailable", 0u), "lv engine transitions to DataAvailable");
     /* Test all 4 selection modes: NONE, SINGLE, MULTIPLE, EXTENDED. */
     im_listview_set_selection_mode(&lv, IM_LIST_SELECT_NONE);
     bool rep = false;
@@ -528,6 +595,25 @@ static void test_listview_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, c
     im_listview_draw(&lv, &su, b, 50u);
     check(!px_equal(px_foc, px_unfoc, 200 * 160), "lv row focus visual visibly paints ring");
 
+    /* Multi-select visuals differ from single-select visuals, and placeholder row 3 differs from normal row 0. */
+    uint32_t px_single[200 * 160];
+    fill_px(px_single, 200 * 160, 0x00181818u);
+    im_surface ss = { px_single, 200, 160, 200, *dark, IM_ONE, NULL, NULL, NULL };
+    im_listview_set_selection_mode(&lv, IM_LIST_SELECT_SINGLE);
+    im_listview_draw(&lv, &ss, b, 55u);
+    check(!px_equal(px_unfoc, px_single, 200 * 160), "lv MULTIPLE vs SINGLE renders distinct multi-select visuals");
+    /* Row 0 (y=0..40) has text "Row"; row 3 (y=120..160) is placeholder -> pixels must differ. */
+    bool ph_differs = false;
+    for (int y = 0; y < 40 && !ph_differs; y++) {
+        for (int x = 0; x < 200; x++) {
+            if (px_single[y * 200 + x] != px_single[(120 + y) * 200 + x]) {
+                ph_differs = true;
+                break;
+            }
+        }
+    }
+    check(ph_differs, "lv placeholder row 3 renders distinctly from normal row 0");
+
     /* Wheel scroll down advances scroll_y. */
     e = ev_wheel(40, 40, -120, 60u);
     im_listview_handle_event(&lv, &e, b, IM_ONE, fm, 60u, &rep);
@@ -544,17 +630,23 @@ int main(void) {
     im_accent_fill_palette(&dark, 0xFF0078D4u);
     im_accent_fill_palette(&light, 0xFF0078D4u);
 
+    im_font font = {0};
+    uint8_t *font_buf = NULL;
+    size_t font_len = 0u;
+    check(load_bundled_font(&font, &font_buf, &font_len), "load bundled fonts/selawk.ttf");
+
     test_storage_and_null_guards();
 
     im_eng_test_ctx *ectx = NULL;
     check(im_eng_test_init(&ectx, alloc, &dark), "engine test ctx init");
     if (ectx) {
         test_button_on_engine(ectx, alloc, &dark, &light);
-        test_toggle_on_engine(ectx, alloc, &dark);
+        test_toggle_on_engine(ectx, alloc, &dark, font_buf ? &font : NULL);
         test_textbox_on_engine(ectx, &th, alloc, &dark);
-        test_listview_on_engine(ectx, alloc, &dark);
+        test_listview_on_engine(ectx, alloc, &dark, font_buf ? &font : NULL);
         im_eng_test_destroy(ectx);
     }
+    if (font_buf) HeapFree(GetProcessHeap(), 0, font_buf);
 
     if (g_fail > 0) {
         out_str(STD_ERROR_HANDLE, "test-engine-controls FAILED\n");
