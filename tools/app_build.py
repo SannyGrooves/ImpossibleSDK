@@ -353,9 +353,14 @@ def main():
     sdk = SDK if args.any_sdk else sdk_at(pinned(program))
     if sdk != SDK:
         print(f"Impossible SDK {sdk.name}", flush=True)
-        subprocess.run([sys.executable, "-B", str(sdk / "tools/app_build.py"), str(program), "--any-sdk", "--out", str(out),
-                        *(["--no-test"] if args.no_test else [])],
-                       check=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        del_cmd = [sys.executable, "-B", str(sdk / "tools/app_build.py"), str(program), "--any-sdk", "--out", str(out),
+                   *(["--no-test"] if args.no_test else [])]
+        del_env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        import private_desktop
+        if not args.no_test and os.name == "nt" and private_desktop.should_use_private_desktop(del_env):
+            private_desktop.run(del_cmd, check=True, env=del_env, timeout=None)
+        else:
+            subprocess.run(del_cmd, check=True, env=del_env)
     else:
         _prepare_cmake_file_api(out)
         build(program, out, test=not args.no_test, definitions={"IMPOSSIBLE_SDK_DIR": SDK})

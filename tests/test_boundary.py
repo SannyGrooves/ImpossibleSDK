@@ -1368,6 +1368,12 @@ class OpaqueWindowBoundary(unittest.TestCase):
         r_run = _run_kill_tree([str(exe)], timeout=120)
         self.assertEqual(r_run.returncode, 0, f"test-windows failed rc={r_run.returncode}: {r_run.stdout}{r_run.stderr}")
         self.assertIn("test-windows OK", r_run.stdout)
+        self.assertTrue(
+            "real-dpi-move: ran" in r_run.stdout or "real-dpi-move: skipped" in r_run.stdout,
+            f"test-windows must explicitly report real-dpi-move status: {r_run.stdout}",
+        )
+        if os.environ.get("IMPOSSIBLE_REQUIRE_MIXED_DPI") == "1":
+            self.assertIn("real-dpi-move: ran", r_run.stdout, "mixed-DPI proof host must run real-dpi-move")
         if sys.platform == "win32":
             for arg, show_cmd, marker in (
                 ("--minimized-startup", 2, "test-windows minimized-startup OK"),
