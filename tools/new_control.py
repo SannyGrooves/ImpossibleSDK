@@ -57,6 +57,32 @@ def _load_missing_reference_controls(root: pathlib.Path) -> dict[str, dict]:
     return out
 
 
+def recover_scaffold(root: pathlib.Path, name: str) -> list[pathlib.Path]:
+    """Remove any leftover files recorded from a previously interrupted/locked scaffold of name."""
+    journal = root / f".im_scaffold_cleanup_{name}.json"
+    if not journal.is_file():
+        return []
+    rels = json.loads(journal.read_text(encoding="utf-8"))
+    still_locked: list[str] = []
+    removed: list[pathlib.Path] = []
+    first_err: OSError | None = None
+    for rel in rels:
+        p = root / rel
+        try:
+            p.unlink(missing_ok=True)
+            removed.append(p)
+        except OSError as exc:
+            if first_err is None:
+                first_err = exc
+            still_locked.append(rel)
+    if still_locked:
+        journal.write_text(json.dumps(still_locked, indent=2) + "\n", encoding="utf-8")
+        assert first_err is not None
+        raise first_err
+    journal.unlink(missing_ok=True)
+    return removed
+
+
 def scaffold_control(
     root: pathlib.Path,
     name: str,
@@ -65,6 +91,7 @@ def scaffold_control(
     template_key: str | None = None,
 ) -> list[pathlib.Path]:
     validate_name(name)
+    recover_scaffold(root, name)
     if reference_mode not in {"winui_package", "compiled_template"}:
         raise ValueError(f"invalid reference_mode {reference_mode!r}")
 
@@ -357,8 +384,16 @@ def scaffold_control(
         for p, text in plan:
             _write_exclusive(p, text, created)
     except BaseException:
+        still_locked: list[str] = []
         for p in reversed(created):
-            p.unlink(missing_ok=True)
+            try:
+                p.unlink(missing_ok=True)
+            except OSError as rb_err:
+                sys.stderr.write(f"scaffold cleanup deferred for {p}: {rb_err}\n")
+                still_locked.append(str(p.relative_to(root)))
+        if still_locked:
+            journal = root / f".im_scaffold_cleanup_{name}.json"
+            journal.write_text(json.dumps(still_locked, indent=2) + "\n", encoding="utf-8")
         raise
     return created
 

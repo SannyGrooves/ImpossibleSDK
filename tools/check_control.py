@@ -179,24 +179,96 @@ def _load_missing_reference_controls(root: pathlib.Path) -> dict[str, str]:
     return out
 
 
-def _is_skipped_node(node: ast.AST, seg: str) -> bool:
+def _ast_has_skip_call(node: ast.AST) -> bool:
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Call):
+            fn = sub.func
+            if isinstance(fn, ast.Attribute) and fn.attr == "skipTest":
+                return True
+            if isinstance(fn, ast.Name) and fn.id == "SkipTest":
+                return True
+    return False
+
+
+def _ast_has_assert_call(node: ast.AST) -> bool:
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Assert):
+            return True
+        if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute) and sub.func.attr.startswith("assert"):
+            return True
+    return False
+
+
+def _ast_string_and_id_tokens(node: ast.AST) -> str:
+    """Extract only executable AST string literals and identifiers (ignoring all comments)."""
+    parts: list[str] = []
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+            parts.append(sub.value)
+        elif isinstance(sub, ast.Name):
+            parts.append(sub.id)
+        elif isinstance(sub, ast.Attribute):
+            parts.append(sub.attr)
+    return "\n".join(parts)
+
+
+def _eval_int_macro(expr: str) -> int | None:
+    """Safely evaluate a C integer constant expression (e.g. '40', '(40 - 10)', '40u') to int, else None."""
+    s = re.sub(r"\b(\d+)[uUlL]+\b", r"\1", expr.strip())
+    if not s:
+        return None
+    try:
+        tree = ast.parse(s, mode="eval")
+    except SyntaxError:
+        return None
+
+    def _ev(n: ast.AST) -> int:
+        if isinstance(n, ast.Expression):
+            return _ev(n.body)
+        if isinstance(n, ast.Constant) and isinstance(n.value, int) and not isinstance(n.value, bool):
+            return int(n.value)
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.UAdd, ast.USub)):
+            v = _ev(n.operand)
+            return v if isinstance(n.op, ast.UAdd) else -v
+        if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv, ast.Div)):
+            a, b = _ev(n.left), _ev(n.right)
+            if isinstance(n.op, ast.Add):
+                return a + b
+            if isinstance(n.op, ast.Sub):
+                return a - b
+            if isinstance(n.op, ast.Mult):
+                return a * b
+            if b == 0:
+                raise ValueError("div by zero")
+            return a // b
+        raise ValueError("unsupported expression")
+
+    try:
+        return _ev(tree)
+    except ValueError:
+        return None
+
+
+def _is_skipped_node(node: ast.AST) -> bool:
     for dec in getattr(node, "decorator_list", ()):
         dec_src = ast.unparse(dec)
         if any(tok in dec_src for tok in ("skip", "expectedFailure")):
             return True
-    return "skipTest(" in seg
+    return _ast_has_skip_call(node)
 
 
 def _check_control_test_file(test_text: str, name: str) -> tuple[bool, bool]:
-    """Return (has_discoverable_registry_test, has_discoverable_behaviour_test) from AST,
-    rejecting class-level and method-level skips."""
+    """Return (has_discoverable_registry_test, has_discoverable_behaviour_test) from executable AST,
+    rejecting comment-only bodies, missing assertions, and class/method/setUp skips."""
     if not test_text.strip():
         return False, False
     try:
         tree = ast.parse(test_text)
     except SyntaxError:
         return False, False
-    lines = test_text.splitlines()
+    for top in tree.body:
+        if isinstance(top, ast.FunctionDef) and top.name == "setUpModule" and _ast_has_skip_call(top):
+            return False, False
     has_reg = False
     has_beh = False
     for node in tree.body:
@@ -207,21 +279,28 @@ def _check_control_test_file(test_text: str, name: str) -> tuple[bool, bool]:
             or (isinstance(b, ast.Name) and b.id == "TestCase")
             for b in node.bases
         )
-        if not is_tc or _is_skipped_node(node, ""):
+        if not is_tc or _is_skipped_node(node):
+            continue
+        # Reject TestCase classes whose setUp / setUpClass skips all tests.
+        fixture_skips = any(
+            isinstance(m, ast.FunctionDef) and m.name in ("setUp", "setUpClass") and _ast_has_skip_call(m)
+            for m in node.body
+        )
+        if fixture_skips:
             continue
         for item in node.body:
             if isinstance(item, ast.FunctionDef) and item.name.startswith("test_"):
-                seg = "\n".join(lines[item.lineno - 1 : item.end_lineno])
-                if _is_skipped_node(item, seg):
+                if _is_skipped_node(item) or not _ast_has_assert_call(item):
                     continue
+                tokens = _ast_string_and_id_tokens(item)
                 if (
-                    f"im_template_{name}" in seg
-                    and "IM_CONTROL_TEMPLATE_KEY" in seg
-                    and "im_templates" in seg
-                    and "IM_TEMPLATE_COUNT" in seg
+                    f"im_template_{name}" in tokens
+                    and "IM_CONTROL_TEMPLATE_KEY" in tokens
+                    and "im_templates" in tokens
+                    and "IM_TEMPLATE_COUNT" in tokens
                 ):
                     has_reg = True
-                if f"im_{name}_activate" in seg or f"im_{name}_init" in seg:
+                if f"im_{name}_activate" in tokens or f"im_{name}_init" in tokens:
                     has_beh = True
     return has_reg, has_beh
 
@@ -363,12 +442,13 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     if not _is_nonempty_body(ptr_body) and not re.search(r"\bIM_EVENT_POINTER[A-Za-z0-9_]*\b", c_clean):
         failures.append(("pointer", f"ui/controls/{name}.c missing non-empty pointer handler"))
 
-    # 5. touch (>= 40 DIP hit target from stripped header + non-empty touch handler)
-    touch_min_m = re.search(r"#\s*define\s+IM_TOUCH_MIN_DIP\s+(\d+)", h_clean)
-    touch_ok = touch_min_m is not None and int(touch_min_m.group(1)) >= 40
+    # 5. touch (>= 40 DIP evaluated integer expression from stripped header + non-empty touch handler)
+    touch_min_m = re.search(r"#\s*define\s+IM_TOUCH_MIN_DIP[ \t]+([^\n]+)", h_clean)
+    touch_val = _eval_int_macro(touch_min_m.group(1)) if touch_min_m else None
+    touch_ok = touch_val is not None and touch_val >= 40
     touch_body = find_c_func_body(c_clean, r"on_touch")
     if not touch_ok or not (_is_nonempty_body(touch_body) or re.search(r"\bIM_POINTER_TOUCH\b", c_clean)):
-        failures.append(("touch", f"ui/controls/{name}.{{h,c}} missing active IM_TOUCH_MIN_DIP >= 40 or non-empty touch handler"))
+        failures.append(("touch", f"ui/controls/{name}.{{h,c}} missing active IM_TOUCH_MIN_DIP >= 40 (got {touch_val!r}) or non-empty touch handler"))
 
     # 6. pen
     pen_body = find_c_func_body(c_clean, r"on_pen")

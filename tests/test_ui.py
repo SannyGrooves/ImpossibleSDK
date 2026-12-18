@@ -9912,6 +9912,31 @@ class ControlsContractTests(unittest.TestCase):
                     _nc_mod.scaffold_control(tr, "interrupted_widget", "controls:Button", "winui_package", "Button")
             self.assertFalse((tr / "ui" / "controls" / "interrupted_widget.h").exists(), "KeyboardInterrupt must not leave orphan .h")
             self.assertFalse((tr / "ui" / "controls" / "interrupted_widget.c").exists(), "KeyboardInterrupt must not leave orphan .c")
+            # Gap 3 (scaffold-rollback-file-lock): lock on 2nd created file during rollback still cleans 1st file,
+            # records locked file in cleanup journal, and follow-up scaffold recovers and succeeds once lock clears.
+            orig_unlink = Path.unlink
+            write_calls = [0]
+            real_write_ex = _nc_mod._write_exclusive
+            def _locked_unlink(self_p, *args, **kwargs):
+                if self_p.name == "locked_widget.c":
+                    raise OSError("simulated Windows sharing lock on locked_widget.c")
+                return orig_unlink(self_p, *args, **kwargs)
+            def _fail_third_w(path, content, created):
+                write_calls[0] += 1
+                if write_calls[0] == 3:
+                    raise OSError("simulated failure on gallery file")
+                return real_write_ex(path, content, created)
+            write_calls[0] = 0
+            with mock.patch.object(_nc_mod, "_write_exclusive", side_effect=_fail_third_w), \
+                 mock.patch.object(Path, "unlink", _locked_unlink):
+                with self.assertRaises(OSError):
+                    _nc_mod.scaffold_control(tr, "locked_widget", "controls:Button", "winui_package", "Button")
+            self.assertFalse((tr / "ui" / "controls" / "locked_widget.h").exists(), "1st file must still be cleaned when 2nd is locked")
+            self.assertTrue((tr / ".im_scaffold_cleanup_locked_widget.json").is_file(), "cleanup journal must record locked file")
+            # Lock cleared: follow-up scaffold_control recovers locked_widget.c and succeeds!
+            recovered = _nc_mod.scaffold_control(tr, "locked_widget", "controls:Button", "winui_package", "Button")
+            self.assertEqual(len(recovered), 5)
+            self.assertFalse((tr / ".im_scaffold_cleanup_locked_widget.json").is_file())
             # Finding #3: eligible compiled_template control (data_grid) must pass its generated registry test!
             test_env_dg = os.environ.copy()
             if not (shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")):
@@ -10097,6 +10122,39 @@ class ControlsContractTests(unittest.TestCase):
             self.assertNotEqual(r_bh.returncode, 0, "renaming activation test to helper_ must fail [test_file]")
             self.assertIn("[test_file]", r_bh.stderr)
             t_path.write_text(orig_t, encoding="utf-8")
+
+            # Gap 1 (test-source-token-validation): comment-only pass methods and setUp(skipTest) must both fail.
+            t_path.write_text(
+                "import unittest\nclass TestControlSampleWidget(unittest.TestCase):\n"
+                "    def test_sample_widget_template_in_registry(self):\n"
+                "        # im_template_sample_widget IM_CONTROL_TEMPLATE_KEY im_templates IM_TEMPLATE_COUNT\n"
+                "        pass\n"
+                "    def test_sample_widget_activation_implemented(self):\n"
+                "        # im_sample_widget_activate im_sample_widget_init\n"
+                "        pass\n",
+                encoding="utf-8",
+            )
+            r_cmt = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(r_cmt.returncode, 0, "comment-only pass tests must fail [template] and [test_file]")
+            self.assertIn("[template]", r_cmt.stderr)
+            self.assertIn("[test_file]", r_cmt.stderr)
+            t_path.write_text(
+                orig_t.replace("class TestControlSampleWidget(unittest.TestCase):\n",
+                               "class TestControlSampleWidget(unittest.TestCase):\n    def setUp(self):\n        self.skipTest('waiting')\n"),
+                encoding="utf-8",
+            )
+            r_su = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(r_su.returncode, 0, "setUp() calling skipTest must fail [template] and [test_file]")
+            self.assertIn("[template]", r_su.stderr)
+            self.assertIn("[test_file]", r_su.stderr)
+            t_path.write_text(orig_t, encoding="utf-8")
+
+            # Gap 2 (touch-macro-prefix-validation): expression evaluating below 40 DIP (#define IM_TOUCH_MIN_DIP 40 - 10) must fail [touch].
+            h_path.write_text(orig_h.replace("#define IM_TOUCH_MIN_DIP 40", "#define IM_TOUCH_MIN_DIP 40 - 10"), encoding="utf-8")
+            r_te = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(r_te.returncode, 0, "IM_TOUCH_MIN_DIP 40 - 10 (30 DIP) must fail [touch]")
+            self.assertIn("[touch]", r_te.stderr)
+            h_path.write_text(orig_h, encoding="utf-8")
 
             # Round 1 #4: commented-out valid IM_TOUCH_MIN_DIP / IM_CONTROL_INVENTORY_ID followed by invalid active ones must fail.
             h_path.write_text(
