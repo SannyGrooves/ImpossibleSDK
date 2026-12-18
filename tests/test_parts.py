@@ -3707,6 +3707,7 @@ class CxxLifecycle(unittest.TestCase):
             ("kernel32.dll", "GetCommandLineW"),
             ("kernel32.dll", "GetCurrentThreadId"),
             ("kernel32.dll", "GetEnvironmentVariableW"),
+            ("kernel32.dll", "GetFileAttributesW"),
             ("kernel32.dll", "GetFileSizeEx"),
             ("kernel32.dll", "GetLastError"),
             ("kernel32.dll", "GetModuleHandleW"),
