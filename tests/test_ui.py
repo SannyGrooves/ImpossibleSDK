@@ -6136,6 +6136,9 @@ public static class DwFallbackProbe {
     [ComImport, Guid("acd16696-8c14-4f5d-877e-fe3fc1d32737"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IDWriteFont {
         [PreserveSig] int GetFontFamily(out IDWriteFontFamily fontFamily);
+        [PreserveSig] int GetWeight();
+        [PreserveSig] int GetStretch();
+        [PreserveSig] int GetStyle();
     }
 
     [ComImport, Guid("da20d8ef-812a-4c43-9802-62ec4abd7add"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -6190,6 +6193,8 @@ public static class DwFallbackProbe {
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     delegate int CreateFontFileRefFn(IntPtr self, [MarshalAs(UnmanagedType.LPWStr)] string path, IntPtr lastWrite, out IntPtr fontFile);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int GetSystemFontFallbackFn(IntPtr self, out IDWriteFontFallback fb);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     delegate int CreateFallbackBuilderFn(IntPtr self, out IDWriteFontFallbackBuilder builder);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     delegate int CreateFontSetBuilder1Fn(IntPtr self, out IDWriteFontSetBuilder1 builder);
@@ -6215,6 +6220,7 @@ public static class DwFallbackProbe {
             string pLib = Path.Combine(tmp, "lib.ttf"); File.Copy(libPath, pLib, true);
 
             var createFile = Vtbl<CreateFontFileRefFn>(fac, 7);
+            var getSysFb = Vtbl<GetSystemFontFallbackFn>(fac, 26);
             var createFbBuilder = Vtbl<CreateFallbackBuilderFn>(fac, 27);
             var createSetBuilder1 = Vtbl<CreateFontSetBuilder1Fn>(fac, 43); // IDWriteFactory5::CreateFontSetBuilder
             var createCollFromSet = Vtbl<CreateCollectionFromSetFn>(fac, 37); // IDWriteFactory3::CreateFontCollectionFromFontSet
@@ -6235,7 +6241,7 @@ public static class DwFallbackProbe {
             IDWriteFontFallbackBuilder fbb;
             Marshal.ThrowExceptionForHR(createFbBuilder(fac, out fbb));
             var ranges = new[] { new DWRITE_UNICODE_RANGE { first = 0, last = 0x10FFFF } };
-            Marshal.ThrowExceptionForHR(fbb.AddMapping(ranges, 1, new[] { "Cascadia Code", "Lato" }, 2, fcoll, "", null, 1.0f));
+            Marshal.ThrowExceptionForHR(fbb.AddMapping(ranges, 1, new[] { "Cascadia Code", "Lato", "Liberation Sans" }, 3, fcoll, "", null, 1.0f));
             IDWriteFontFallback fb;
             Marshal.ThrowExceptionForHR(fbb.CreateFontFallback(out fb));
 
@@ -6261,6 +6267,7 @@ public static class DwFallbackProbe {
                     uint mlen; IDWriteFont mf; float scale;
                     Marshal.ThrowExceptionForHR(fb.MapCharacters(src, pos, (uint)text.Length - pos, fcoll, "Selawik", 400, 0, 5, out mlen, out mf, out scale));
                     string fam = "MISSING";
+                    int w = 0, st = 0, sl = 0;
                     if (mf != null) {
                         IDWriteFontFamily ffam;
                         Marshal.ThrowExceptionForHR(mf.GetFontFamily(out ffam));
@@ -6271,10 +6278,23 @@ public static class DwFallbackProbe {
                         var sbuf = new StringBuilder((int)slen + 1);
                         Marshal.ThrowExceptionForHR(names.GetString(0, sbuf, slen + 1));
                         fam = sbuf.ToString();
+                        w = mf.GetWeight(); st = mf.GetStretch(); sl = mf.GetStyle();
                     }
-                    Console.WriteLine(u8off[pos] + " " + u8off[pos + mlen] + " " + fam);
+                    Console.WriteLine("CUSTOM " + u8off[pos] + " " + u8off[pos + mlen] + " " + w + " " + st + " " + sl + " " + fam);
                     pos += mlen;
                 }
+                // Also probe Windows system IDWriteFontFallback on a mixed math+Greek+Cyrillic prefix.
+                IDWriteFontFallback sysFb;
+                Marshal.ThrowExceptionForHR(getSysFb(fac, out sysFb));
+                uint sp = 0;
+                uint sysRuns = 0;
+                while (sp < (uint)text.Length) {
+                    uint mlen; IDWriteFont mf; float scale;
+                    Marshal.ThrowExceptionForHR(sysFb.MapCharacters(src, sp, (uint)text.Length - sp, IntPtr.Zero, "Segoe UI", 400, 0, 5, out mlen, out mf, out scale));
+                    if (mf != null) ++sysRuns;
+                    sp += mlen;
+                }
+                Console.WriteLine("SYSTEM_MAPPED_RUNS " + sysRuns);
             }
             Marshal.Release(fcoll);
             Marshal.Release(fset);
@@ -6300,11 +6320,19 @@ public static class DwFallbackProbe {
             )
             self.assertEqual(ps_res.returncode, 0, ps_res.stdout + ps_res.stderr)
             dw_runs = []
+            sys_mapped_runs = 0
             for ln in ps_res.stdout.splitlines():
                 parts = ln.strip().split()
-                if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit():
-                    dw_runs.append((int(parts[0]), int(parts[1]), " ".join(parts[2:])))
+                if len(parts) >= 7 and parts[0] == "CUSTOM":
+                    b0, b1, w, st_v, sl_v = int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4]), int(parts[5])
+                    fam = " ".join(parts[6:])
+                    if fam != "MISSING":
+                        self.assertEqual((w, st_v, sl_v), (400, 5, 0), f"DirectWrite selected non-Regular face for {fam}: {(w, st_v, sl_v)}")
+                    dw_runs.append((b0, b1, fam))
+                elif len(parts) == 2 and parts[0] == "SYSTEM_MAPPED_RUNS":
+                    sys_mapped_runs = int(parts[1])
             self.assertGreaterEqual(len(dw_runs), 4, f"unexpected DirectWrite runs: {dw_runs}")
+            self.assertGreaterEqual(sys_mapped_runs, 1, "system IDWriteFontFallback mapped 0 runs")
 
             # Coalesce adjacent same-family runs on both sides (SDK splits by script too and keeps
             # distinct missing PUA clusters; DirectWrite coalesces adjacent missing clusters).
@@ -6355,6 +6383,12 @@ public static class DwFallbackProbe {
                 "if (adv_px < min_box_w + 2) adv_px = min_box_w + 2;",
                 "adv_px = 4;",
             ),
+            (
+                "corrupt_supp_digits",
+                16,
+                "int ndigits = six ? 6 : 4;",
+                "int ndigits = 4;",
+            ),
         ]
         probe_c = r'''
 #include <stdio.h>
@@ -6402,6 +6436,25 @@ int main(int argc, char **argv) {
     free(runs);
     /* Check 5 (rc=15): 12px missing-glyph advance strictly encloses minimum frame + margins. */
     if (im_fallback_missing_glyph_advance(12 * IM_ONE, 0xE000u) < 13 * IM_ONE) return 15;
+    /* Check 6 (rc=16): supplementary 6-digit box draws ink in the 3rd digit column (distinct from 4-digit). */
+    uint32_t ps6[48 * 48] = {0}, ps6_alt[48 * 48] = {0};
+    im_surface s6 = { .pixels = ps6, .width = 48, .height = 48, .stride = 48, .scale = IM_ONE };
+    im_surface s6a = { .pixels = ps6_alt, .width = 48, .height = 48, .stride = 48, .scale = IM_ONE };
+    im_fallback_draw_missing_glyph(&s6, 4 * IM_ONE, 32 * IM_ONE, 24 * IM_ONE, 0xFFFFFFFFu, 0x10FFFDu);
+    im_fallback_draw_missing_glyph(&s6a, 4 * IM_ONE, 32 * IM_ONE, 24 * IM_ONE, 0xFFFFFFFFu, 0x01FFFDu);
+    if (memcmp(ps6, ps6_alt, sizeof(ps6)) == 0) return 16;
+    /* Check 7 (rc=17): Calculator √ raster through im_text_layout_draw matches direct Lato draw. */
+    im_text_style tst = { .font = &f_sel, .font_size = 24 * IM_ONE, .color = 0xFFFFFFFFu, .fallback = &fb };
+    im_text_layout tlay;
+    if (!im_text_layout_build(&tlay, alloc, "\xE2\x88\x9A", 3, &tst)) return 17;
+    uint32_t pc0[48 * 48] = {0}, pc1[48 * 48] = {0};
+    im_surface sc0 = { .pixels = pc0, .width = 48, .height = 48, .stride = 48, .scale = IM_ONE };
+    im_surface sc1 = { .pixels = pc1, .width = 48, .height = 48, .stride = 48, .scale = IM_ONE };
+    im_text_layout_draw(&sc0, alloc, &tlay, &tst, 4 * IM_ONE, 4 * IM_ONE);
+    im_font_draw_glyph(&sc1, alloc, &f_lato, im_font_glyph_index(&f_lato, 0x221Au),
+                       4 * IM_ONE + tlay.glyphs[0].x, 4 * IM_ONE + tlay.glyphs[0].y, tst.font_size, tst.color);
+    im_text_layout_destroy(&tlay);
+    if (memcmp(pc0, pc1, sizeof(pc0)) != 0) return 17;
     im_font_fallback_destroy(&fb);
     free(s_buf); free(l_buf);
     return 0;
@@ -6455,6 +6508,23 @@ int main(int argc, char **argv) {
                 rr = subprocess.run([str(m_exe), w_sel, w_lato],
                                     capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
                 self.assertEqual(rr.returncode, expected_rc, f"planted fault {name}: got rc={rr.returncode}, expected {expected_rc}")
+
+            # 7th independent mutation in ui/text.c: drawing fallback glyph_id with style->font instead of g->font must fail rc=17.
+            orig_text_c = (ROOT / "ui" / "text.c").read_text(encoding="utf-8")
+            text_anchor = "im_font_draw_glyph(surface, alloc, g->font, g->glyph_id, gx, gy, style->font_size, style->color)"
+            self.assertIn(text_anchor, orig_text_c)
+            m_text = mp / "text_corrupt_raster.c"
+            m_text.write_text(orig_text_c.replace(text_anchor, text_anchor.replace("g->font", "style->font"), 1), encoding="utf-8")
+            non_text_objs = [o for o in base_objs if Path(o).name != "text.o"]
+            m_exe7 = mp / "mut_corrupt_calc_raster.exe"
+            cr = subprocess.run(
+                [str(cc), *c_flags, str(ROOT / "ui" / "fallback.c"), str(m_text), str(probe_o), *non_text_objs, "-o", str(m_exe7)],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(cr.returncode, 0, f"mutated corrupt_calc_raster failed to compile: {cr.stdout + cr.stderr}")
+            rr = subprocess.run([str(m_exe7), w_sel, w_lato],
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            self.assertEqual(rr.returncode, 17, f"planted fault corrupt_calc_raster: got rc={rr.returncode}, expected 17")
 
     def test_fixed_point_text_and_fonts(self):
         exe = BUILD / "test" / "test-text.exe"

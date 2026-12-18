@@ -848,9 +848,12 @@ bool im_fallback_draw_missing_glyph(im_surface *surface, im_fixed x, im_fixed y,
     int32_t box_w_px = 0, box_h_px = 0;
     fb_missing_box_geom(font_size, cp, NULL, &box_w_px, &box_h_px);
 
-    im_fixed bx = fb_sat_add(x, px);
+    /* Snap box origin to whole pixels so the 1 px border and 3x5 hex digits are crisp at any baseline. */
+    im_fixed sx_snap = (im_fixed)((((int64_t)x + (IM_ONE / 2)) >> 16) << 16);
+    im_fixed sy_snap = (im_fixed)((((int64_t)y + (IM_ONE / 2)) >> 16) << 16);
+    im_fixed bx = fb_sat_add(sx_snap, px);
     im_fixed ascent_fx = (im_fixed)(((int64_t)box_h_px * 85 / 100) * (int64_t)IM_ONE);
-    im_fixed by = fb_sat_add(y, -ascent_fx);
+    im_fixed by = fb_sat_add(sy_snap, -ascent_fx);
     im_fixed bw = (im_fixed)((int64_t)box_w_px * (int64_t)IM_ONE);
     im_fixed bh = (im_fixed)((int64_t)box_h_px * (int64_t)IM_ONE);
     im_radii zr = { 0, 0, 0, 0 };

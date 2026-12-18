@@ -260,6 +260,40 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
     }
     im_fallback_list_destroy(&l_surr);
 
+    /* 1b. JSON 64 KiB byte limit and 256/257 rule-count boundary tests. */
+    size_t big_sz = IM_FALLBACK_MAX_JSON_BYTES + 1u;
+    char *big_json = (char *)im_alloc(big_sz);
+    if (!big_json) return fail_msg("alloc big_json") ? 0 : 1;
+    for (size_t i = 0; i < big_sz; ++i) big_json[i] = ' ';
+    big_json[0] = '{'; big_json[big_sz - 1u] = '}';
+    if (im_fallback_list_parse_json(&list, alloc, big_json, big_sz)) {
+        im_free(big_json);
+        return fail_msg("accepted > 64 KiB JSON") ? 0 : 1;
+    }
+    im_free(big_json);
+
+    im_text r256 = {0}, r257 = {0};
+    im_add_bytes(&r256, "{\"version\":1,\"default\":[", 24u);
+    im_add_bytes(&r257, "{\"version\":1,\"default\":[", 24u);
+    for (uint32_t i = 0; i < IM_FALLBACK_MAX_RULES; ++i) {
+        if (i > 0u) { im_add_bytes(&r256, ",", 1u); im_add_bytes(&r257, ",", 1u); }
+        im_add_bytes(&r256, "\"A\"", 3u);
+        im_add_bytes(&r257, "\"A\"", 3u);
+    }
+    im_add_bytes(&r256, "]}", 2u);
+    im_add_bytes(&r257, ",\"A\"]}", 6u);
+    im_fallback_list l_lim;
+    im_fallback_list_init(&l_lim, alloc);
+    if (!im_fallback_list_parse_json(&l_lim, alloc, r256.data, r256.length) || l_lim.count != IM_FALLBACK_MAX_RULES) {
+        return fail_msg("256-rule boundary JSON rejected") ? 0 : 1;
+    }
+    if (im_fallback_list_parse_json(&l_lim, alloc, r257.data, r257.length) || l_lim.count != IM_FALLBACK_MAX_RULES) {
+        return fail_msg("257-rule JSON accepted or corrupted prior 256-rule list") ? 0 : 1;
+    }
+    im_fallback_list_destroy(&l_lim);
+    im_text_free(&r256);
+    im_text_free(&r257);
+
     /* 2. Exact-family resolution without silent fontset fallback substitution + order sensitivity. */
     im_fontset fs;
     im_fontset_init(&fs, alloc);
@@ -578,6 +612,55 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
     if (pixels_equal(box0, box1, bw * bh) || pixels_equal(box0, box6, bw * bh)) {
         return fail_msg("distinct PUA codepoints drew identical boxes (hex digits missing)") ? 0 : 1;
     }
+    /* Independent exact pixel-level hex-digit oracle: verify EVERY expected foreground and
+       background pixel inside the 2x2 (U+E000, U+E001) and 3x2 (U+10FFFD) hex grids! */
+    static const uint8_t k_exp_3x5[16][5] = {
+        { 0x7, 0x5, 0x5, 0x5, 0x7 }, { 0x2, 0x6, 0x2, 0x2, 0x7 },
+        { 0x7, 0x1, 0x7, 0x4, 0x7 }, { 0x7, 0x1, 0x7, 0x1, 0x7 },
+        { 0x5, 0x5, 0x7, 0x1, 0x1 }, { 0x7, 0x4, 0x7, 0x1, 0x7 },
+        { 0x7, 0x4, 0x7, 0x5, 0x7 }, { 0x7, 0x1, 0x2, 0x2, 0x2 },
+        { 0x7, 0x5, 0x7, 0x5, 0x7 }, { 0x7, 0x5, 0x7, 0x1, 0x7 },
+        { 0x2, 0x5, 0x7, 0x5, 0x5 }, { 0x6, 0x5, 0x6, 0x5, 0x6 },
+        { 0x7, 0x4, 0x4, 0x4, 0x7 }, { 0x6, 0x5, 0x5, 0x5, 0x6 },
+        { 0x7, 0x4, 0x6, 0x4, 0x7 }, { 0x7, 0x4, 0x6, 0x4, 0x4 },
+    };
+    const struct { const uint32_t *pix; const im_text_layout *lay; uint32_t cp; } k_boxes[3] = {
+        { box0, &l0, 0xE000u }, { box1, &l1, 0xE001u }, { box6, &l6, 0x10FFFDu }
+    };
+    for (int bi = 0; bi < 3; ++bi) {
+        uint32_t cp = k_boxes[bi].cp;
+        bool six = (cp > 0xFFFFu);
+        int cols = six ? 3 : 2;
+        int ndigits = six ? 6 : 4;
+        int32_t adv_px = (int32_t)(im_fallback_missing_glyph_advance(st.font_size, cp) >> 16);
+        int32_t box_w = adv_px - 2;
+        int32_t box_h = (int32_t)((((int64_t)st.font_size * 9 + 5) / 10 + (IM_ONE / 2)) >> 16);
+        if (box_h < 15) box_h = 15;
+        int32_t bx_px = (int32_t)(((int64_t)2 * IM_ONE + k_boxes[bi].lay->glyphs[0].x + (IM_ONE / 2)) >> 16) + 1;
+        int32_t by_px = (int32_t)(((int64_t)2 * IM_ONE + k_boxes[bi].lay->glyphs[0].y + (IM_ONE / 2)) >> 16) - (box_h * 85 / 100);
+        int32_t gw = cols * 3 + (cols - 1);
+        int32_t gh = 11;
+        int32_t cell = ((box_w - 4) / gw < (box_h - 4) / gh) ? ((box_w - 4) / gw) : ((box_h - 4) / gh);
+        if (cell < 1) cell = 1;
+        int32_t px0 = bx_px + 2 + ((box_w - 4) - gw * cell) / 2;
+        int32_t py0 = by_px + 2 + ((box_h - 4) - gh * cell) / 2;
+        for (int d = 0; d < ndigits; ++d) {
+            uint8_t dig = (uint8_t)((cp >> ((ndigits - 1 - d) * 4)) & 0xFu);
+            int row = d / cols, col = d % cols;
+            for (int r = 0; r < 5; ++r) {
+                for (int c = 0; c < 3; ++c) {
+                    bool lit = ((k_exp_3x5[dig][r] & (uint8_t)(1u << (2 - c))) != 0u);
+                    int32_t sx = px0 + (col * 4 + c) * cell;
+                    int32_t sy = py0 + (row * 6 + r) * cell;
+                    uint32_t got = k_boxes[bi].pix[sy * bw + sx] & 0x00FFFFFFu;
+                    uint32_t want = lit ? 0x00FFFFFFu : 0x00000000u;
+                    if (got != want) {
+                        return fail_msg("hex digit pixel oracle mismatch inside missing-glyph box") ? 0 : 1;
+                    }
+                }
+            }
+        }
+    }
     /* Verify 12px UI size: adjacent missing boxes fit strictly within their measured advances (no overlap). */
     im_fixed adv12_4 = im_fallback_missing_glyph_advance(12 * IM_ONE, 0xE000u);
     im_fixed adv12_6 = im_fallback_missing_glyph_advance(12 * IM_ONE, 0x10FFFDu);
@@ -675,12 +758,20 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
         }
     }
     for (int step = 0; step < 6; ++step) {
-        test_alloc_ctx octx = { 0u, 0u, step };
+        test_alloc_ctx octx = { 0u, 0u, -1 };
         im_allocator oalloc = make_alloc(&octx);
         im_font_fallback ofb;
         im_font_fallback_init(&ofb, oalloc);
+        if (!im_font_fallback_add(&ofb, 0u, "Lato", &f_lato)) {
+            return fail_msg("OOM fontset seed add failed") ? 0 : 1;
+        }
+        octx.fail_after = step;
         bool ok = im_font_fallback_build_from_fontset(&ofb, oalloc, &l_cas, &fs, 400u, IM_FONT_STRETCH_NORMAL, IM_FONT_SLOPE_NORMAL);
-        if (ok) im_font_fallback_destroy(&ofb);
+        octx.fail_after = -1;
+        if (!ok && (ofb.count != 1u || ofb.entries[0].font != &f_lato)) {
+            return fail_msg("OOM in build_from_fontset corrupted populated prior chain") ? 0 : 1;
+        }
+        im_font_fallback_destroy(&ofb);
         if (octx.live_blocks != 0u || octx.live_bytes != 0u) {
             return fail_msg("OOM in im_font_fallback_build_from_fontset leaked memory") ? 0 : 1;
         }
@@ -731,6 +822,22 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
             hchain.entries[1].font->face_id != f_lato.face_id ||
             store.count < 1u) {
             return fail_msg("host loader did not pick Regular over Bold or apply host->bundled precedence") ? 0 : 1;
+        }
+        /* Populated host-loader OOM rollback: failed reload preserves prior store and chain intact. */
+        uint32_t prev_sc = store.count;
+        uint32_t prev_cc = hchain.count;
+        uint64_t prev_fid0 = hchain.entries[0].font->face_id;
+        wchar_t *wdir2 = im_wide(override_dir_utf8);
+        if (!wdir2) return fail_msg("wdir2 alloc") ? 0 : 1;
+        test_alloc_ctx hoctx = { 0u, 0u, 0 };
+        im_allocator hoalloc = make_alloc(&hoctx);
+        if (im_win_fonts_load_fallback(&store, &hchain, &hoalloc, k_host_json, sizeof(k_host_json) - 1u, wdir2, &fs)) {
+            im_free(wdir2);
+            return fail_msg("expected OOM failure in host fallback reload") ? 0 : 1;
+        }
+        im_free(wdir2);
+        if (store.count != prev_sc || hchain.count != prev_cc || hchain.entries[0].font->face_id != prev_fid0) {
+            return fail_msg("OOM host reload corrupted prior store/chain") ? 0 : 1;
         }
         im_font_fallback_destroy(&hchain);
         im_win_font_fallback_store_destroy(&store);
