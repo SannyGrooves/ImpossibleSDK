@@ -1,0 +1,305 @@
+{
+  "metrics": {
+    "elevation": {
+      "_comment": "Drop shadows as [offset_y, blur, alpha 0-255] for gfx_drop_shadow; one key light from above.",
+      "card": [
+        2,
+        4,
+        24
+      ],
+      "control": [
+        1,
+        2,
+        20
+      ],
+      "flyout": [
+        8,
+        16,
+        56
+      ],
+      "start": [
+        16,
+        32,
+        72
+      ],
+      "tooltip": [
+        4,
+        8,
+        36
+      ],
+      "window_active": [
+        16,
+        32,
+        94
+      ],
+      "window_inactive": [
+        8,
+        16,
+        48
+      ]
+    },
+    "radius": {
+      "card": 8,
+      "check_box": 4,
+      "control": 4,
+      "dialog": 8,
+      "overlay": 8,
+      "search_box": 18,
+      "start_tile": 4,
+      "taskbar_button": 4,
+      "toggle": 10,
+      "tooltip": 4,
+      "window": 8
+    },
+    "size": {
+      "alt_tab_thumb_height": 158,
+      "app_installer_height": 480,
+      "app_installer_width": 640,
+      "badge_height": 16,
+      "badge_min_width": 16,
+      "boot_logo": 128,
+      "boot_progress_width": 240,
+      "boot_spinner": 40,
+      "caption_button_width": 46,
+      "caption_glyph": 10,
+      "caption_height": 32,
+      "check_box": 20,
+      "clipboard_max_height": 480,
+      "clipboard_width": 360,
+      "command_bar_height": 48,
+      "context_menu_icon_row_height": 40,
+      "context_menu_item_height": 32,
+      "context_menu_width": 256,
+      "control_glyph": 16,
+      "control_height": 32,
+      "control_min_width": 96,
+      "control_padding_x": 12,
+      "desktop_cell_height": 86,
+      "desktop_cell_large_height": 132,
+      "desktop_cell_large_width": 120,
+      "desktop_cell_small_height": 70,
+      "desktop_cell_small_width": 64,
+      "desktop_cell_width": 76,
+      "desktop_icon": 48,
+      "desktop_icon_large": 96,
+      "desktop_icon_small": 32,
+      "desktop_margin": 8,
+      "dialog_footer_height": 80,
+      "dialog_max_width": 548,
+      "dialog_min_width": 320,
+      "dialog_padding": 24,
+      "explorer_header_height": 32,
+      "explorer_tile_width": 96,
+      "flyout_rise": 12,
+      "flyout_width": 360,
+      "keypad_button_min": 40,
+      "list_item_height": 32,
+      "lock_clock": 96,
+      "login_avatar": 192,
+      "login_field_width": 296,
+      "magnifier_lens_height": 300,
+      "magnifier_lens_width": 400,
+      "message_icon": 32,
+      "nav_item_height": 36,
+      "nav_pane_width": 280,
+      "osd_height": 48,
+      "osd_width": 196,
+      "progress_bar": 3,
+      "progress_track": 1,
+      "radio": 20,
+      "radio_dot": 12,
+      "resize_margin": 5,
+      "scrollbar_collapsed": 2,
+      "scrollbar_expanded": 6,
+      "selection_pill_height": 16,
+      "selection_pill_width": 3,
+      "settings_card_min_height": 64,
+      "shield_glyph": 16,
+      "shortcut_overlay_ratio_pct": 33,
+      "show_desktop_width": 8,
+      "slider_thumb": 20,
+      "slider_thumb_inner": 12,
+      "slider_track": 4,
+      "snap_flyout_tile": 72,
+      "snip_toolbar_height": 48,
+      "start_footer_height": 64,
+      "start_height": 720,
+      "start_offset_bottom": 12,
+      "start_pinned_cols": 6,
+      "start_pinned_rows": 3,
+      "start_search_height": 36,
+      "start_slide": 48,
+      "start_tile_height": 84,
+      "start_tile_icon": 32,
+      "start_tile_width": 96,
+      "start_width": 640,
+      "status_bar_height": 24,
+      "tab_height": 32,
+      "taskbar_button": 40,
+      "taskbar_gap": 4,
+      "taskbar_height": 48,
+      "taskbar_icon": 24,
+      "taskbar_indicator_height": 3,
+      "taskbar_indicator_width_active": 16,
+      "taskbar_indicator_width_idle": 6,
+      "taskbar_preview_height": 120,
+      "taskbar_preview_width": 200,
+      "text_box_underline": 1,
+      "text_box_underline_focused": 2,
+      "toast_gap": 12,
+      "toast_width": 364,
+      "toggle_height": 20,
+      "toggle_knob": 12,
+      "toggle_knob_hover": 14,
+      "toggle_width": 40,
+      "tooltip_max_width": 320,
+      "tray_clock_width": 76,
+      "window_border": 1,
+      "window_open_scale_pct": 96
+    },
+    "spacing": {
+      "_comment": "4px grid.",
+      "l": 16,
+      "m": 12,
+      "s": 8,
+      "xl": 24,
+      "xs": 4,
+      "xxl": 32,
+      "xxs": 2
+    },
+    "type": {
+      "family_mono": "Cascadia Code",
+      "family_ui": "Selawik",
+      "family_ui_web": "\"Segoe UI Variable Text\", \"Segoe UI\", Selawik, Inter, system-ui, sans-serif",
+      "ramp": {
+        "body": {
+          "line": 20,
+          "size": 14,
+          "weight": 400
+        },
+        "body_large": {
+          "line": 24,
+          "size": 18,
+          "weight": 400
+        },
+        "body_strong": {
+          "line": 20,
+          "size": 14,
+          "weight": 600
+        },
+        "caption": {
+          "line": 16,
+          "size": 12,
+          "weight": 400
+        },
+        "display": {
+          "line": 92,
+          "size": 68,
+          "weight": 600
+        },
+        "subtitle": {
+          "line": 28,
+          "size": 20,
+          "weight": 600
+        },
+        "title": {
+          "line": 36,
+          "size": 28,
+          "weight": 600
+        },
+        "title_large": {
+          "line": 52,
+          "size": 40,
+          "weight": 600
+        }
+      }
+    }
+  },
+  "motions": {
+    "_comment": "Durations in ms; curves as cubic-bezier control points.",
+    "ease_accelerate": [
+      1.0,
+      0.0,
+      1.0,
+      1.0
+    ],
+    "ease_decelerate": [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "ease_standard": [
+      0.8,
+      0.0,
+      0.2,
+      1.0
+    ],
+    "fast": 83,
+    "flyout_open": 167,
+    "normal": 167,
+    "peek_delay": 500,
+    "slow": 250,
+    "snap_hover_delay": 500,
+    "start_close": 167,
+    "start_open": 250,
+    "taskbar_preview_delay": 400,
+    "toast_dwell": 5000,
+    "toast_in": 250,
+    "tooltip_delay": 400
+  },
+  "record_kind_counts": {
+    "dialogs_common": {
+      "control": 419,
+      "dialog": 31,
+      "group": 9,
+      "menu": 3,
+      "menuItem": 3,
+      "metric": 1,
+      "region": 81,
+      "sound": 4,
+      "state": 2
+    },
+    "window_chrome": {
+      "contextMenu": 1,
+      "control": 35,
+      "cursor": 3,
+      "gesture": 7,
+      "group": 1,
+      "menu": 11,
+      "menuItem": 17,
+      "metric": 64,
+      "region": 4,
+      "state": 17,
+      "surface": 3
+    }
+  },
+  "states": {
+    "common_control_states": [
+      "Normal",
+      "PointerOver",
+      "Pressed",
+      "Disabled",
+      "Focused"
+    ],
+    "window_chrome_states": [
+      "win11.window.classic-close-hover",
+      "win11.window.classic-title-bar-accent",
+      "win11.window.classic-title-bar-accent.fill",
+      "win11.window.classic-title-bar-inactive",
+      "win11.window.classic-title-bar-maximized",
+      "win11.window.classic-title-bar.close-hover",
+      "win11.window.classic-title-bar.close-pressed",
+      "win11.window.classic-title-bar.close-rest",
+      "win11.window.classic-title-bar.maximize-hover",
+      "win11.window.classic-title-bar.maximize-pressed",
+      "win11.window.classic-title-bar.maximize-rest",
+      "win11.window.classic-title-bar.minimize-hover",
+      "win11.window.classic-title-bar.minimize-pressed",
+      "win11.window.classic-title-bar.minimize-rest",
+      "win11.window.explorer-title-bar-inactive",
+      "win11.window.notepad-title-bar-inactive",
+      "win11.window.settings-title-bar-inactive"
+    ]
+  }
+}

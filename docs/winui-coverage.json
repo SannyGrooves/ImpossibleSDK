@@ -1,0 +1,1221 @@
+{
+  "schema_version": 2,
+  "winui_commit": "5417e89b32818cfd85f757e9d1290203dc3cfecb",
+  "controls_dev": {
+    "AnimatedIcon": {
+      "section": "D05 T02 \u00a73",
+      "reason": "Animated icons"
+    },
+    "AnimatedVisualPlayer": {
+      "section": "D05 T02 \u00a74",
+      "reason": "Animated visuals"
+    },
+    "AnnotatedScrollBar": {
+      "section": "D05 T02 \u00a77",
+      "reason": "Annotated scroll bar"
+    },
+    "AutoSuggestBox": {
+      "section": "D05 T01 \u00a740",
+      "reason": "Auto-suggest and search box"
+    },
+    "Breadcrumb": {
+      "section": "D05 T01 \u00a747",
+      "reason": "Breadcrumb bar"
+    },
+    "Charts": {
+      "section": null,
+      "exclusion_category": "tests-only-in-pinned-commit",
+      "reason": "Charts has only tests in the pinned WinUI commit"
+    },
+    "Collections": {
+      "section": "D05 T01 \u00a74",
+      "reason": "Commands and data lists"
+    },
+    "ColorPicker": {
+      "section": "D05 T01 \u00a725",
+      "reason": "Colour picker"
+    },
+    "ComboBox": {
+      "section": "D05 T01 \u00a711",
+      "reason": "Combo box"
+    },
+    "CommandBarFlyout": {
+      "section": "D05 T01 \u00a742",
+      "reason": "Command bar flyout"
+    },
+    "Common": {
+      "section": null,
+      "exclusion_category": "winui-internal-helper",
+      "reason": "Shared WinUI C++ helper utilities"
+    },
+    "CommonManaged": {
+      "section": null,
+      "exclusion_category": "winui-build-infrastructure",
+      "reason": "Managed C# WinUI build helpers"
+    },
+    "CommonStyles": {
+      "section": "D01 T01 \u00a72",
+      "reason": "Shared WinUI theme resource dictionaries compiled by tools/winui/templates.py"
+    },
+    "DllHost": {
+      "section": null,
+      "exclusion_category": "winui-build-infrastructure",
+      "reason": "WinUI DLL host scaffolding"
+    },
+    "DropDownButton": {
+      "section": "D05 T01 \u00a732",
+      "reason": "Split, toggle split and drop-down buttons"
+    },
+    "Effects": {
+      "section": "D01 T01 \u00a712",
+      "reason": "Shadows, blur, and visual effects"
+    },
+    "Expander": {
+      "section": "D05 T01 \u00a719",
+      "reason": "Expander"
+    },
+    "Generated": {
+      "section": null,
+      "exclusion_category": "winui-build-infrastructure",
+      "reason": "WinUI codegen output folder"
+    },
+    "GroupedSourceAdapter": {
+      "section": "D05 T01 \u00a750",
+      "reason": "Grouped list data adapter"
+    },
+    "HierarchicalSourceAdapter": {
+      "section": "D05 T01 \u00a721",
+      "reason": "Hierarchical tree data adapter"
+    },
+    "IconSource": {
+      "section": "D05 T02 \u00a72",
+      "reason": "Image and icon elements"
+    },
+    "ImageIcon": {
+      "section": "D05 T02 \u00a72",
+      "reason": "Image and icon elements"
+    },
+    "InfoBadge": {
+      "section": "D05 T01 \u00a744",
+      "reason": "Info badge"
+    },
+    "InfoBar": {
+      "section": "D05 T01 \u00a716",
+      "reason": "Info bar"
+    },
+    "InkCanvas": {
+      "section": "D05 T02 \u00a718",
+      "reason": "Ink canvas"
+    },
+    "InkToolbar": {
+      "section": "D05 T02 \u00a719",
+      "reason": "Ink tool bar"
+    },
+    "Interactions": {
+      "section": "D01 T01 \u00a76",
+      "reason": "Input and interaction helpers"
+    },
+    "ItemContainer": {
+      "section": "D05 T01 \u00a720",
+      "reason": "Items repeater and items view"
+    },
+    "ItemsView": {
+      "section": "D05 T01 \u00a720",
+      "reason": "Items repeater and items view"
+    },
+    "LayoutPanel": {
+      "section": "D05 T02 \u00a721",
+      "reason": "Layout panel and monochrome overlay"
+    },
+    "Lights": {
+      "section": "D01 T01 \u00a712",
+      "reason": "Visual lighting and elevation materials"
+    },
+    "Lightup": {
+      "section": null,
+      "exclusion_category": "winui-internal-helper",
+      "reason": "WinUI OS version light-up shim"
+    },
+    "MapControl": {
+      "section": null,
+      "exclusion_category": "service-map-provider",
+      "reason": "MapControl is a service of a map provider"
+    },
+    "Materials": {
+      "section": "D01 T01 \u00a712",
+      "reason": "Shadows and materials"
+    },
+    "MenuBar": {
+      "section": "D05 T01 \u00a741",
+      "reason": "Menu bar"
+    },
+    "Microsoft.UI.Xaml.Design": {
+      "section": null,
+      "exclusion_category": "winui-build-infrastructure",
+      "reason": "Visual Studio designer metadata package"
+    },
+    "Microsoft.UI.Xaml.FrameworkPackagePRI": {
+      "section": null,
+      "exclusion_category": "winui-build-infrastructure",
+      "reason": "WinUI PRI resource packaging"
+    },
+    "MonochromaticOverlayPresenter": {
+      "section": "D05 T02 \u00a721",
+      "reason": "Layout panel and monochrome overlay"
+    },
+    "NavigationView": {
+      "section": "D05 T01 \u00a718",
+      "reason": "Navigation view"
+    },
+    "NumberBox": {
+      "section": "D05 T01 \u00a710",
+      "reason": "Number box"
+    },
+    "PagerControl": {
+      "section": "D05 T02 \u00a79",
+      "reason": "Pager control"
+    },
+    "ParallaxView": {
+      "section": "D05 T02 \u00a78",
+      "reason": "Parallax view"
+    },
+    "PersonPicture": {
+      "section": "D05 T01 \u00a745",
+      "reason": "Person picture"
+    },
+    "PipsPager": {
+      "section": "D05 T01 \u00a722",
+      "reason": "Flip view and pips pager"
+    },
+    "ProgressBar": {
+      "section": "D05 T01 \u00a735",
+      "reason": "Progress bar"
+    },
+    "ProgressRing": {
+      "section": "D05 T01 \u00a736",
+      "reason": "Progress ring"
+    },
+    "PullToRefresh": {
+      "section": "D05 T02 \u00a76",
+      "reason": "Pull to refresh"
+    },
+    "RadialGradientBrush": {
+      "section": "D01 T01 \u00a713",
+      "reason": "Paths, arcs and gradients"
+    },
+    "RadioButtons": {
+      "section": "D05 T01 \u00a733",
+      "reason": "Radio buttons"
+    },
+    "RadioMenuFlyoutItem": {
+      "section": "D05 T01 \u00a712",
+      "reason": "Menu flyout and context menu"
+    },
+    "RatingControl": {
+      "section": "D05 T01 \u00a726",
+      "reason": "Rating control"
+    },
+    "Repeater": {
+      "section": "D05 T01 \u00a720",
+      "reason": "Items repeater and items view"
+    },
+    "ResizeGripper": {
+      "section": "D05 T02 \u00a720",
+      "reason": "Resize gripper and backdrop element"
+    },
+    "ResourceHelper": {
+      "section": null,
+      "exclusion_category": "winui-internal-helper",
+      "reason": "WinUI resource lookup helper"
+    },
+    "ScrollPresenter": {
+      "section": "D05 T01 \u00a72",
+      "reason": "Scroll view"
+    },
+    "ScrollView": {
+      "section": "D05 T01 \u00a72",
+      "reason": "Scroll view"
+    },
+    "SelectorBar": {
+      "section": "D05 T01 \u00a746",
+      "reason": "Selector bar and segmented control"
+    },
+    "ShapedItemsSource": {
+      "section": "D05 T02 \u00a715",
+      "reason": "Table view shaped items source"
+    },
+    "SortIndicator": {
+      "section": "D05 T02 \u00a714",
+      "reason": "Table view columns and header"
+    },
+    "SplitButton": {
+      "section": "D05 T01 \u00a732",
+      "reason": "Split, toggle split and drop-down buttons"
+    },
+    "SplitView": {
+      "section": "D05 T01 \u00a723",
+      "reason": "Split view"
+    },
+    "SwipeControl": {
+      "section": "D05 T02 \u00a75",
+      "reason": "Swipe control"
+    },
+    "SystemBackdropElement": {
+      "section": "D05 T02 \u00a720",
+      "reason": "Resize gripper and backdrop element"
+    },
+    "TabView": {
+      "section": "D05 T01 \u00a717",
+      "reason": "Tab view"
+    },
+    "TableView": {
+      "section": "D05 T02 \u00a714",
+      "reason": "Table view"
+    },
+    "TabularShaping": {
+      "section": "D05 T02 \u00a714",
+      "reason": "Table view tabular shaping"
+    },
+    "TeachingTip": {
+      "section": "D05 T01 \u00a743",
+      "reason": "Teaching tip"
+    },
+    "Telemetry": {
+      "section": null,
+      "exclusion_category": "winui-build-infrastructure",
+      "reason": "WinUI telemetry instrumentation"
+    },
+    "TestHooks": {
+      "section": null,
+      "exclusion_category": "winui-build-infrastructure",
+      "reason": "WinUI internal test hooks"
+    },
+    "TitleBar": {
+      "section": "D05 T01 \u00a727",
+      "reason": "Title bar"
+    },
+    "TreeView": {
+      "section": "D05 T01 \u00a721",
+      "reason": "Tree view"
+    },
+    "TwoPaneView": {
+      "section": "D05 T01 \u00a752",
+      "reason": "Two-pane view and splitter"
+    },
+    "WebView2": {
+      "section": null,
+      "exclusion_category": "service-browser",
+      "reason": "WebView2 is a service of a browser"
+    },
+    "WrapPanel": {
+      "section": "D01 T01 \u00a716",
+      "reason": "Remaining panels"
+    },
+    "dll": {
+      "section": null,
+      "exclusion_category": "winui-build-infrastructure",
+      "reason": "WinUI DLL entry and exports"
+    },
+    "dll-tabular": {
+      "section": null,
+      "exclusion_category": "winui-build-infrastructure",
+      "reason": "WinUI tabular DLL packaging"
+    },
+    "inc": {
+      "section": null,
+      "exclusion_category": "winui-internal-helper",
+      "reason": "Shared WinUI C++ headers"
+    }
+  },
+  "generic_xaml_templates": {
+    "AppBar#implicit#1": {
+      "target_type": "AppBar",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a713",
+      "reason": "Command bar and tool bar (implicit #1)"
+    },
+    "AppBarButton#AppBarButtonRevealStyle#1": {
+      "target_type": "AppBarButton",
+      "key": "AppBarButtonRevealStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a713",
+      "reason": "Command bar and tool bar (AppBarButtonRevealStyle #1)"
+    },
+    "AppBarButton#CommandBarFlyoutAppBarButtonStyleBase#1": {
+      "target_type": "AppBarButton",
+      "key": "CommandBarFlyoutAppBarButtonStyleBase",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a713",
+      "reason": "Command bar and tool bar (CommandBarFlyoutAppBarButtonStyleBase #1)"
+    },
+    "AppBarButton#SwipeItemStyle#1": {
+      "target_type": "AppBarButton",
+      "key": "SwipeItemStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a713",
+      "reason": "Command bar and tool bar (SwipeItemStyle #1)"
+    },
+    "AppBarButton#implicit#1": {
+      "target_type": "AppBarButton",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a713",
+      "reason": "Command bar and tool bar (implicit #1)"
+    },
+    "AppBarElementContainer#implicit#1": {
+      "target_type": "AppBarElementContainer",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a713",
+      "reason": "Command bar and tool bar (implicit #1)"
+    },
+    "AppBarSeparator#implicit#1": {
+      "target_type": "AppBarSeparator",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a713",
+      "reason": "Command bar and tool bar (implicit #1)"
+    },
+    "AppBarToggleButton#AppBarToggleButtonRevealStyle#1": {
+      "target_type": "AppBarToggleButton",
+      "key": "AppBarToggleButtonRevealStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a713",
+      "reason": "Command bar and tool bar (AppBarToggleButtonRevealStyle #1)"
+    },
+    "AppBarToggleButton#CommandBarFlyoutAppBarToggleButtonStyleBase#1": {
+      "target_type": "AppBarToggleButton",
+      "key": "CommandBarFlyoutAppBarToggleButtonStyleBase",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a713",
+      "reason": "Command bar and tool bar (CommandBarFlyoutAppBarToggleButtonStyleBase #1)"
+    },
+    "AppBarToggleButton#implicit#1": {
+      "target_type": "AppBarToggleButton",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a713",
+      "reason": "Command bar and tool bar (implicit #1)"
+    },
+    "AutoSuggestBox#implicit#1": {
+      "target_type": "AutoSuggestBox",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a740",
+      "reason": "Auto-suggest and search box (implicit #1)"
+    },
+    "Button#AccentButtonStyle#1": {
+      "target_type": "Button",
+      "key": "AccentButtonStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (AccentButtonStyle #1)"
+    },
+    "Button#ButtonRevealStyle#1": {
+      "target_type": "Button",
+      "key": "ButtonRevealStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (ButtonRevealStyle #1)"
+    },
+    "Button#DatePickerFlyoutButtonStyle#1": {
+      "target_type": "Button",
+      "key": "DatePickerFlyoutButtonStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (DatePickerFlyoutButtonStyle #1)"
+    },
+    "Button#DeleteButtonStyle#1": {
+      "target_type": "Button",
+      "key": "DeleteButtonStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (DeleteButtonStyle #1)"
+    },
+    "Button#DeleteButtonStyle#2": {
+      "target_type": "Button",
+      "key": "DeleteButtonStyle",
+      "occurrence": 2,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (DeleteButtonStyle #2)"
+    },
+    "Button#EllipsisButton#1": {
+      "target_type": "Button",
+      "key": "EllipsisButton",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (EllipsisButton #1)"
+    },
+    "Button#EllipsisButtonRevealStyle#1": {
+      "target_type": "Button",
+      "key": "EllipsisButtonRevealStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (EllipsisButtonRevealStyle #1)"
+    },
+    "Button#HeaderButtonTemplate#1": {
+      "target_type": "Button",
+      "key": "HeaderButtonTemplate",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (HeaderButtonTemplate #1)"
+    },
+    "Button#HorizontalNextTemplate#1": {
+      "target_type": "Button",
+      "key": "HorizontalNextTemplate",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (HorizontalNextTemplate #1)"
+    },
+    "Button#HorizontalPreviousTemplate#1": {
+      "target_type": "Button",
+      "key": "HorizontalPreviousTemplate",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (HorizontalPreviousTemplate #1)"
+    },
+    "Button#NavigationBackButtonNormalStyle#1": {
+      "target_type": "Button",
+      "key": "NavigationBackButtonNormalStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (NavigationBackButtonNormalStyle #1)"
+    },
+    "Button#NavigationButtonStyle#1": {
+      "target_type": "Button",
+      "key": "NavigationButtonStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (NavigationButtonStyle #1)"
+    },
+    "Button#NavigationViewOverflowButtonStyleWhenPaneOnTop#1": {
+      "target_type": "Button",
+      "key": "NavigationViewOverflowButtonStyleWhenPaneOnTop",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (NavigationViewOverflowButtonStyleWhenPaneOnTop #1)"
+    },
+    "Button#NextTemplate#1": {
+      "target_type": "Button",
+      "key": "NextTemplate",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (NextTemplate #1)"
+    },
+    "Button#PaneToggleButtonStyle#1": {
+      "target_type": "Button",
+      "key": "PaneToggleButtonStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (PaneToggleButtonStyle #1)"
+    },
+    "Button#PreviousTemplate#1": {
+      "target_type": "Button",
+      "key": "PreviousTemplate",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (PreviousTemplate #1)"
+    },
+    "Button#QueryButtonStyle#1": {
+      "target_type": "Button",
+      "key": "QueryButtonStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (QueryButtonStyle #1)"
+    },
+    "Button#TimePickerFlyoutButtonStyle#1": {
+      "target_type": "Button",
+      "key": "TimePickerFlyoutButtonStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (TimePickerFlyoutButtonStyle #1)"
+    },
+    "Button#VerticalNextTemplate#1": {
+      "target_type": "Button",
+      "key": "VerticalNextTemplate",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (VerticalNextTemplate #1)"
+    },
+    "Button#VerticalPreviousTemplate#1": {
+      "target_type": "Button",
+      "key": "VerticalPreviousTemplate",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (VerticalPreviousTemplate #1)"
+    },
+    "Button#WindowCaptionButton#1": {
+      "target_type": "Button",
+      "key": "WindowCaptionButton",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (WindowCaptionButton #1)"
+    },
+    "Button#implicit#1": {
+      "target_type": "Button",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (implicit #1)"
+    },
+    "ButtonBase#DateTimePickerFlyoutButtonStyle#1": {
+      "target_type": "ButtonBase",
+      "key": "DateTimePickerFlyoutButtonStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Base button template (DateTimePickerFlyoutButtonStyle #1)"
+    },
+    "ButtonBase#TextBlockButtonStyle#1": {
+      "target_type": "ButtonBase",
+      "key": "TextBlockButtonStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Base button template (TextBlockButtonStyle #1)"
+    },
+    "CalendarDatePicker#implicit#1": {
+      "target_type": "CalendarDatePicker",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a753",
+      "reason": "Date and time pickers (implicit #1)"
+    },
+    "CalendarView#CalendarViewRevealStyle#1": {
+      "target_type": "CalendarView",
+      "key": "CalendarViewRevealStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a724",
+      "reason": "Calendar view (CalendarViewRevealStyle #1)"
+    },
+    "CalendarViewDayItem#CalendarViewDayItemRevealStyle#1": {
+      "target_type": "CalendarViewDayItem",
+      "key": "CalendarViewDayItemRevealStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a724",
+      "reason": "Calendar view (CalendarViewDayItemRevealStyle #1)"
+    },
+    "CheckBox#implicit#1": {
+      "target_type": "CheckBox",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a77",
+      "reason": "Check box (implicit #1)"
+    },
+    "ComboBox#implicit#1": {
+      "target_type": "ComboBox",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a711",
+      "reason": "Combo box (implicit #1)"
+    },
+    "ComboBoxItem#ComboBoxItemRevealStyle#1": {
+      "target_type": "ComboBoxItem",
+      "key": "ComboBoxItemRevealStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a711",
+      "reason": "Combo box (ComboBoxItemRevealStyle #1)"
+    },
+    "CommandBar#CommandBarRevealStyle#1": {
+      "target_type": "CommandBar",
+      "key": "CommandBarRevealStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a713",
+      "reason": "Command bar and tool bar (CommandBarRevealStyle #1)"
+    },
+    "CommandBar#CommandBarWithoutRevealStyle#1": {
+      "target_type": "CommandBar",
+      "key": "CommandBarWithoutRevealStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a713",
+      "reason": "Command bar and tool bar (CommandBarWithoutRevealStyle #1)"
+    },
+    "CommandBarOverflowPresenter#CommandBarFlyoutCommandBarOverflowPresenterStyle#1": {
+      "target_type": "CommandBarOverflowPresenter",
+      "key": "CommandBarFlyoutCommandBarOverflowPresenterStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a713",
+      "reason": "Command bar and tool bar (CommandBarFlyoutCommandBarOverflowPresenterStyle #1)"
+    },
+    "CommandBarOverflowPresenter#implicit#1": {
+      "target_type": "CommandBarOverflowPresenter",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a713",
+      "reason": "Command bar and tool bar (implicit #1)"
+    },
+    "ContentControl#BaseContentControlStyle#1": {
+      "target_type": "ContentControl",
+      "key": "BaseContentControlStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a73",
+      "reason": "Element tree and layout (BaseContentControlStyle #1)"
+    },
+    "ContentControl#WindowChromeStyle#1": {
+      "target_type": "ContentControl",
+      "key": "WindowChromeStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a73",
+      "reason": "Element tree and layout (WindowChromeStyle #1)"
+    },
+    "ContentControl#implicit#1": {
+      "target_type": "ContentControl",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a73",
+      "reason": "Element tree and layout (implicit #1)"
+    },
+    "ContentControl#implicit#2": {
+      "target_type": "ContentControl",
+      "key": "implicit",
+      "occurrence": 2,
+      "section": "D01 T01 \u00a73",
+      "reason": "Element tree and layout (implicit #2)"
+    },
+    "ContentDialog#implicit#1": {
+      "target_type": "ContentDialog",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a715",
+      "reason": "Content dialog (implicit #1)"
+    },
+    "Control#implicit#1": {
+      "target_type": "Control",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a73",
+      "reason": "Base control template in element tree (implicit #1)"
+    },
+    "DatePicker#implicit#1": {
+      "target_type": "DatePicker",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a753",
+      "reason": "Date and time pickers (implicit #1)"
+    },
+    "DatePickerFlyoutPresenter#implicit#1": {
+      "target_type": "DatePickerFlyoutPresenter",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a753",
+      "reason": "Date and time pickers (implicit #1)"
+    },
+    "FlipView#implicit#1": {
+      "target_type": "FlipView",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a722",
+      "reason": "Flip view and pips pager (implicit #1)"
+    },
+    "FlipViewItem#implicit#1": {
+      "target_type": "FlipViewItem",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a722",
+      "reason": "Flip view and pips pager (implicit #1)"
+    },
+    "FlyoutPresenter#implicit#1": {
+      "target_type": "FlyoutPresenter",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a73",
+      "reason": "Pop-ups, flyouts and light dismissal (implicit #1)"
+    },
+    "FlyoutPresenter#implicit#2": {
+      "target_type": "FlyoutPresenter",
+      "key": "implicit",
+      "occurrence": 2,
+      "section": "D05 T01 \u00a73",
+      "reason": "Pop-ups, flyouts and light dismissal (implicit #2)"
+    },
+    "Frame#implicit#1": {
+      "target_type": "Frame",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T02 \u00a713",
+      "reason": "Frame and page navigation (implicit #1)"
+    },
+    "GridView#implicit#1": {
+      "target_type": "GridView",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a749",
+      "reason": "Grid view (implicit #1)"
+    },
+    "GridViewHeaderItem#implicit#1": {
+      "target_type": "GridViewHeaderItem",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a749",
+      "reason": "Grid view (implicit #1)"
+    },
+    "GridViewItem#GridViewItemExpanded#1": {
+      "target_type": "GridViewItem",
+      "key": "GridViewItemExpanded",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a749",
+      "reason": "Grid view (GridViewItemExpanded #1)"
+    },
+    "GridViewItem#GridViewItemRevealBackgroundShowsAboveContentStyle#1": {
+      "target_type": "GridViewItem",
+      "key": "GridViewItemRevealBackgroundShowsAboveContentStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a749",
+      "reason": "Grid view (GridViewItemRevealBackgroundShowsAboveContentStyle #1)"
+    },
+    "GridViewItem#GridViewItemRevealStyle#1": {
+      "target_type": "GridViewItem",
+      "key": "GridViewItemRevealStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a749",
+      "reason": "Grid view (GridViewItemRevealStyle #1)"
+    },
+    "GroupItem#implicit#1": {
+      "target_type": "GroupItem",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a750",
+      "reason": "List view groups, reorder and columns (implicit #1)"
+    },
+    "Hub#implicit#1": {
+      "target_type": "Hub",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T02 \u00a711",
+      "reason": "Hub (implicit #1)"
+    },
+    "HubSection#implicit#1": {
+      "target_type": "HubSection",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T02 \u00a711",
+      "reason": "Hub (implicit #1)"
+    },
+    "HyperlinkButton#implicit#1": {
+      "target_type": "HyperlinkButton",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a76",
+      "reason": "Repeat, toggle and hyperlink buttons (implicit #1)"
+    },
+    "ListBox#implicit#1": {
+      "target_type": "ListBox",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T02 \u00a712",
+      "reason": "List box (implicit #1)"
+    },
+    "ListBoxItem#implicit#1": {
+      "target_type": "ListBoxItem",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T02 \u00a712",
+      "reason": "List box (implicit #1)"
+    },
+    "ListPickerFlyoutPresenter#implicit#1": {
+      "target_type": "ListPickerFlyoutPresenter",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a73",
+      "reason": "Pop-ups, flyouts and light dismissal (implicit #1)"
+    },
+    "ListView#implicit#1": {
+      "target_type": "ListView",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (implicit #1)"
+    },
+    "ListViewHeaderItem#implicit#1": {
+      "target_type": "ListViewHeaderItem",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a750",
+      "reason": "List view groups, reorder and columns (implicit #1)"
+    },
+    "ListViewItem#ListPickerFlyoutPresenterItemStyle#1": {
+      "target_type": "ListViewItem",
+      "key": "ListPickerFlyoutPresenterItemStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (ListPickerFlyoutPresenterItemStyle #1)"
+    },
+    "ListViewItem#ListViewItemExpanded#1": {
+      "target_type": "ListViewItem",
+      "key": "ListViewItemExpanded",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (ListViewItemExpanded #1)"
+    },
+    "ListViewItem#ListViewItemRevealBackgroundShowsAboveContentStyle#1": {
+      "target_type": "ListViewItem",
+      "key": "ListViewItemRevealBackgroundShowsAboveContentStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (ListViewItemRevealBackgroundShowsAboveContentStyle #1)"
+    },
+    "ListViewItem#ListViewItemRevealStyle#1": {
+      "target_type": "ListViewItem",
+      "key": "ListViewItemRevealStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (ListViewItemRevealStyle #1)"
+    },
+    "ListViewItem#RadioButtonsItemStyle#1": {
+      "target_type": "ListViewItem",
+      "key": "RadioButtonsItemStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (RadioButtonsItemStyle #1)"
+    },
+    "LoopingSelectorItem#implicit#1": {
+      "target_type": "LoopingSelectorItem",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a753",
+      "reason": "Date and time pickers (implicit #1)"
+    },
+    "MediaPlayerElement#implicit#1": {
+      "target_type": "MediaPlayerElement",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a728",
+      "reason": "Media transport controls (implicit #1)"
+    },
+    "MediaTransportControls#implicit#1": {
+      "target_type": "MediaTransportControls",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a728",
+      "reason": "Media transport controls (implicit #1)"
+    },
+    "MenuFlyoutItem#LanguageSwitcherMenuFlyoutItemStyle#1": {
+      "target_type": "MenuFlyoutItem",
+      "key": "LanguageSwitcherMenuFlyoutItemStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a712",
+      "reason": "Menu flyout and context menu (LanguageSwitcherMenuFlyoutItemStyle #1)"
+    },
+    "MenuFlyoutItem#LanguageSwitcherMenuFlyoutSettingsRowStyle#1": {
+      "target_type": "MenuFlyoutItem",
+      "key": "LanguageSwitcherMenuFlyoutSettingsRowStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a712",
+      "reason": "Menu flyout and context menu (LanguageSwitcherMenuFlyoutSettingsRowStyle #1)"
+    },
+    "MenuFlyoutItem#MenuFlyoutItemRevealStyle#1": {
+      "target_type": "MenuFlyoutItem",
+      "key": "MenuFlyoutItemRevealStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a712",
+      "reason": "Menu flyout and context menu (MenuFlyoutItemRevealStyle #1)"
+    },
+    "MenuFlyoutPresenter#DefaultMenuFlyoutPresenterStyle#1": {
+      "target_type": "MenuFlyoutPresenter",
+      "key": "DefaultMenuFlyoutPresenterStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a712",
+      "reason": "Menu flyout and context menu (DefaultMenuFlyoutPresenterStyle #1)"
+    },
+    "MenuFlyoutSeparator#implicit#1": {
+      "target_type": "MenuFlyoutSeparator",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a712",
+      "reason": "Menu flyout and context menu (implicit #1)"
+    },
+    "MenuFlyoutSubItem#MenuFlyoutSubItemRevealStyle#1": {
+      "target_type": "MenuFlyoutSubItem",
+      "key": "MenuFlyoutSubItemRevealStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a712",
+      "reason": "Menu flyout and context menu (MenuFlyoutSubItemRevealStyle #1)"
+    },
+    "PasswordBox#implicit#1": {
+      "target_type": "PasswordBox",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a737",
+      "reason": "Password box (implicit #1)"
+    },
+    "PickerFlyoutPresenter#implicit#1": {
+      "target_type": "PickerFlyoutPresenter",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a753",
+      "reason": "Date and time pickers (implicit #1)"
+    },
+    "Pivot#implicit#1": {
+      "target_type": "Pivot",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T02 \u00a710",
+      "reason": "Pivot (implicit #1)"
+    },
+    "PivotHeaderItem#implicit#1": {
+      "target_type": "PivotHeaderItem",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T02 \u00a710",
+      "reason": "Pivot (implicit #1)"
+    },
+    "PivotItem#implicit#1": {
+      "target_type": "PivotItem",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T02 \u00a710",
+      "reason": "Pivot (implicit #1)"
+    },
+    "RadioButton#implicit#1": {
+      "target_type": "RadioButton",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a733",
+      "reason": "Radio buttons (implicit #1)"
+    },
+    "RepeatButton#HorizontalDecrementTemplate#1": {
+      "target_type": "RepeatButton",
+      "key": "HorizontalDecrementTemplate",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a76",
+      "reason": "Repeat, toggle and hyperlink buttons (HorizontalDecrementTemplate #1)"
+    },
+    "RepeatButton#HorizontalIncrementTemplate#1": {
+      "target_type": "RepeatButton",
+      "key": "HorizontalIncrementTemplate",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a76",
+      "reason": "Repeat, toggle and hyperlink buttons (HorizontalIncrementTemplate #1)"
+    },
+    "RepeatButton#RepeatButtonRevealStyle#1": {
+      "target_type": "RepeatButton",
+      "key": "RepeatButtonRevealStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a76",
+      "reason": "Repeat, toggle and hyperlink buttons (RepeatButtonRevealStyle #1)"
+    },
+    "RepeatButton#RepeatButtonTemplate#1": {
+      "target_type": "RepeatButton",
+      "key": "RepeatButtonTemplate",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a76",
+      "reason": "Repeat, toggle and hyperlink buttons (RepeatButtonTemplate #1)"
+    },
+    "RepeatButton#VerticalDecrementTemplate#1": {
+      "target_type": "RepeatButton",
+      "key": "VerticalDecrementTemplate",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a76",
+      "reason": "Repeat, toggle and hyperlink buttons (VerticalDecrementTemplate #1)"
+    },
+    "RepeatButton#VerticalIncrementTemplate#1": {
+      "target_type": "RepeatButton",
+      "key": "VerticalIncrementTemplate",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a76",
+      "reason": "Repeat, toggle and hyperlink buttons (VerticalIncrementTemplate #1)"
+    },
+    "RepeatButton#implicit#1": {
+      "target_type": "RepeatButton",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a76",
+      "reason": "Repeat, toggle and hyperlink buttons (implicit #1)"
+    },
+    "RichEditBox#implicit#1": {
+      "target_type": "RichEditBox",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a738",
+      "reason": "Rich edit box (implicit #1)"
+    },
+    "ScrollBar#implicit#1": {
+      "target_type": "ScrollBar",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a731",
+      "reason": "Scroll bars (implicit #1)"
+    },
+    "ScrollViewer#SemanticZoomRevealStyle#1": {
+      "target_type": "ScrollViewer",
+      "key": "SemanticZoomRevealStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a72",
+      "reason": "Scroll view (SemanticZoomRevealStyle #1)"
+    },
+    "ScrollViewer#implicit#1": {
+      "target_type": "ScrollViewer",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a72",
+      "reason": "Scroll view (implicit #1)"
+    },
+    "ScrollViewer#implicit#2": {
+      "target_type": "ScrollViewer",
+      "key": "implicit",
+      "occurrence": 2,
+      "section": "D05 T01 \u00a72",
+      "reason": "Scroll view (implicit #2)"
+    },
+    "ScrollViewer#implicit#3": {
+      "target_type": "ScrollViewer",
+      "key": "implicit",
+      "occurrence": 3,
+      "section": "D05 T01 \u00a72",
+      "reason": "Scroll view (implicit #3)"
+    },
+    "SemanticZoom#SemanticZoomRevealStyle#1": {
+      "target_type": "SemanticZoom",
+      "key": "SemanticZoomRevealStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a751",
+      "reason": "Semantic zoom (SemanticZoomRevealStyle #1)"
+    },
+    "SemanticZoom#implicit#1": {
+      "target_type": "SemanticZoom",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a751",
+      "reason": "Semantic zoom (implicit #1)"
+    },
+    "Slider#MediaSliderStyle#1": {
+      "target_type": "Slider",
+      "key": "MediaSliderStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a78",
+      "reason": "Slider (MediaSliderStyle #1)"
+    },
+    "Slider#implicit#1": {
+      "target_type": "Slider",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a78",
+      "reason": "Slider (implicit #1)"
+    },
+    "SplitView#implicit#1": {
+      "target_type": "SplitView",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a723",
+      "reason": "Split view (implicit #1)"
+    },
+    "TextBox#AutoSuggestBoxTextBoxStyle#1": {
+      "target_type": "TextBox",
+      "key": "AutoSuggestBoxTextBoxStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (AutoSuggestBoxTextBoxStyle #1)"
+    },
+    "TextBox#ComboBoxTextBoxStyle#1": {
+      "target_type": "TextBox",
+      "key": "ComboBoxTextBoxStyle",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (ComboBoxTextBoxStyle #1)"
+    },
+    "TextBox#implicit#1": {
+      "target_type": "TextBox",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (implicit #1)"
+    },
+    "Thumb#HorizontalThumbTemplate#1": {
+      "target_type": "Thumb",
+      "key": "HorizontalThumbTemplate",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a731",
+      "reason": "Scroll bars (HorizontalThumbTemplate #1)"
+    },
+    "Thumb#SliderThumbStyle#1": {
+      "target_type": "Thumb",
+      "key": "SliderThumbStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a731",
+      "reason": "Scroll bars (SliderThumbStyle #1)"
+    },
+    "Thumb#SliderThumbStyle#2": {
+      "target_type": "Thumb",
+      "key": "SliderThumbStyle",
+      "occurrence": 2,
+      "section": "D05 T01 \u00a731",
+      "reason": "Scroll bars (SliderThumbStyle #2)"
+    },
+    "Thumb#VerticalThumbTemplate#1": {
+      "target_type": "Thumb",
+      "key": "VerticalThumbTemplate",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a731",
+      "reason": "Scroll bars (VerticalThumbTemplate #1)"
+    },
+    "Thumb#implicit#1": {
+      "target_type": "Thumb",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a731",
+      "reason": "Scroll bars (implicit #1)"
+    },
+    "Thumb#implicit#2": {
+      "target_type": "Thumb",
+      "key": "implicit",
+      "occurrence": 2,
+      "section": "D05 T01 \u00a731",
+      "reason": "Scroll bars (implicit #2)"
+    },
+    "TimePicker#implicit#1": {
+      "target_type": "TimePicker",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a753",
+      "reason": "Date and time pickers (implicit #1)"
+    },
+    "TimePickerFlyoutPresenter#implicit#1": {
+      "target_type": "TimePickerFlyoutPresenter",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a753",
+      "reason": "Date and time pickers (implicit #1)"
+    },
+    "ToggleButton#RevealButtonStyle#1": {
+      "target_type": "ToggleButton",
+      "key": "RevealButtonStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a76",
+      "reason": "Repeat, toggle and hyperlink buttons (RevealButtonStyle #1)"
+    },
+    "ToggleButton#ToggleButtonRevealStyle#1": {
+      "target_type": "ToggleButton",
+      "key": "ToggleButtonRevealStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a76",
+      "reason": "Repeat, toggle and hyperlink buttons (ToggleButtonRevealStyle #1)"
+    },
+    "ToggleButton#implicit#1": {
+      "target_type": "ToggleButton",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a76",
+      "reason": "Repeat, toggle and hyperlink buttons (implicit #1)"
+    },
+    "ToggleMenuFlyoutItem#ToggleMenuFlyoutItemRevealStyle#1": {
+      "target_type": "ToggleMenuFlyoutItem",
+      "key": "ToggleMenuFlyoutItemRevealStyle",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a712",
+      "reason": "Menu flyout and context menu (ToggleMenuFlyoutItemRevealStyle #1)"
+    },
+    "ToggleSwitch#implicit#1": {
+      "target_type": "ToggleSwitch",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D01 T01 \u00a77",
+      "reason": "Button, toggle switch, text box and list view (implicit #1)"
+    },
+    "ToolTip#implicit#1": {
+      "target_type": "ToolTip",
+      "key": "implicit",
+      "occurrence": 1,
+      "section": "D05 T01 \u00a714",
+      "reason": "Tooltips (implicit #1)"
+    }
+  }
+}

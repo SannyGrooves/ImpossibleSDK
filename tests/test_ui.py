@@ -9643,5 +9643,374 @@ class HostEngineInterface(unittest.TestCase):
             self.assertEqual(subprocess.run([str(cxx_alt)], cwd=str(ROOT), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30).returncode, 0)
 
 
+class ControlsContractTests(unittest.TestCase):
+    """Unconditional verification for D05 T01 S1: pinned inventory, control contract, scaffolding, WinUI coverage, and OS roadmap mapping."""
+
+    def _copy_todo_tree(self, dst_root: Path) -> None:
+        shutil.copytree(ROOT / "todo", dst_root / "todo")
+
+    def test_inventory_passes_and_refuses_byte_provenance_record_and_derived_faults(self):
+        rc = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "inventory.py"), "--check"],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(rc.returncode, 0, rc.stdout + rc.stderr)
+        self.assertIn("855 records", rc.stdout)
+
+        with tempfile.TemporaryDirectory() as td:
+            tr = Path(td)
+            shutil.copy2(ROOT / "inventory.json", tr / "inventory.json")
+            shutil.copytree(ROOT / "docs" / "inventory", tr / "docs" / "inventory")
+            self._copy_todo_tree(tr)
+
+            # SDK-only checkout (no ../OS) passes offline.
+            r0 = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "inventory.py"), "--root", str(tr), "--check"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(r0.returncode, 0, r0.stdout + r0.stderr)
+
+            # Fault 1: flip a single byte in controls.md -> refused.
+            ctrl_md = tr / "docs" / "inventory" / "controls.md"
+            orig = ctrl_md.read_bytes()
+            mut = orig[:-1] + (b"X" if orig[-1:] != b"X" else b"Y")
+            ctrl_md.write_bytes(mut)
+            r1 = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "inventory.py"), "--root", str(tr), "--check"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(r1.returncode, 0, "changed byte in inventory file must be refused")
+            self.assertIn("sha256 mismatch", r1.stderr)
+
+            # Fault 2: changed source WITH refreshed manifest digest -> refused by independent provenance anchor.
+            inv = json.loads((tr / "inventory.json").read_text(encoding="utf-8"))
+            inv["files"]["docs/inventory/controls.md"]["sha256"] = hashlib.sha256(mut).hexdigest()
+            (tr / "inventory.json").write_text(json.dumps(inv, indent=2) + "\n", encoding="utf-8")
+            r2 = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "inventory.py"), "--root", str(tr), "--check"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(r2.returncode, 0, "changed source with refreshed manifest must fail provenance check")
+            self.assertIn("provenance sha256 mismatch", r2.stderr)
+            ctrl_md.write_bytes(orig)
+            shutil.copy2(ROOT / "inventory.json", tr / "inventory.json")
+
+            # Fault 3: drop one qualified record (controls:Button while classic-controls:Button stays) -> refused.
+            inv = json.loads((tr / "inventory.json").read_text(encoding="utf-8"))
+            self.assertIn("controls:Button", inv["records"])
+            self.assertIn("classic-controls:Button", inv["records"])
+            inv["records"].pop("controls:Button")
+            (tr / "inventory.json").write_text(json.dumps(inv, indent=2) + "\n", encoding="utf-8")
+            r3 = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "inventory.py"), "--root", str(tr), "--check"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(r3.returncode, 0, "dropped qualified record must be refused")
+            self.assertIn("controls:Button", r3.stderr)
+            shutil.copy2(ROOT / "inventory.json", tr / "inventory.json")
+
+            # Fault 4: alter a derived motion value in states-metrics-motions.json with refreshed manifest -> refused.
+            smm_path = tr / "docs" / "inventory" / "states-metrics-motions.json"
+            smm = json.loads(smm_path.read_text(encoding="utf-8"))
+            smm["motions"]["fast"] = 9999
+            smm_bytes = (json.dumps(smm, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            smm_path.write_bytes(smm_bytes)
+            inv = json.loads((tr / "inventory.json").read_text(encoding="utf-8"))
+            inv["files"]["docs/inventory/states-metrics-motions.json"]["sha256"] = hashlib.sha256(smm_bytes).hexdigest()
+            inv["files"]["docs/inventory/states-metrics-motions.json"]["bytes"] = len(smm_bytes)
+            (tr / "inventory.json").write_text(json.dumps(inv, indent=2) + "\n", encoding="utf-8")
+            r4 = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "inventory.py"), "--root", str(tr), "--check"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(r4.returncode, 0, "changed derived motion value must fail offline rederivation")
+            self.assertIn("drifted from pinned sources", r4.stderr)
+
+    def test_new_control_passes_structure_fails_first_test_and_check_control_catches_each_removed_point(self):
+        with tempfile.TemporaryDirectory() as td:
+            tr = Path(td)
+            shutil.copy2(ROOT / "inventory.json", tr / "inventory.json")
+            r_new = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "new_control.py"), "sample_widget",
+                 "--inventory-id", "controls:Button", "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(r_new.returncode, 0, r_new.stdout + r_new.stderr)
+
+            # Re-running new_control.py refuses overwrite without modifying existing files.
+            c_path = tr / "ui" / "controls" / "sample_widget.c"
+            orig_c = c_path.read_text(encoding="utf-8")
+            r_dup = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "new_control.py"), "sample_widget",
+                 "--inventory-id", "controls:Button", "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(r_dup.returncode, 0, "new_control.py must refuse overwriting an existing control")
+            self.assertEqual(c_path.read_text(encoding="utf-8"), orig_c)
+
+            # Generated reference/cases/sample_widget.json satisfies reference/run.py's strict cases-only schema.
+            sys.path.insert(0, str(ROOT / "reference"))
+            try:
+                import run as ref_run
+                loaded = ref_run.load_case_specs(tr / "reference" / "cases" / "sample_widget.json")
+                self.assertGreaterEqual(len(loaded), 5)
+            finally:
+                if str(ROOT / "reference") in sys.path:
+                    sys.path.remove(str(ROOT / "reference"))
+
+            # Scaffold passes check_control.py 13/13.
+            r_chk = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(r_chk.returncode, 0, r_chk.stdout + r_chk.stderr)
+            self.assertIn("13 of 13 points", r_chk.stdout)
+
+            # Compiled-template fallback mode (control absent from reference package) also passes 13/13.
+            r_tpl = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "new_control.py"), "tpl_only_widget",
+                 "--inventory-id", "controls:Slider", "--reference-mode", "compiled_template", "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(r_tpl.returncode, 0, r_tpl.stdout + r_tpl.stderr)
+            self.assertTrue((tr / "reference" / "template_cases" / "tpl_only_widget.json").is_file())
+            r_tchk = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "tpl_only_widget", "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(r_tchk.returncode, 0, r_tchk.stdout + r_tchk.stderr)
+
+            # Scaffold's first test fails with AssertionError (red-first), and turns green when implemented.
+            stub_test = tr / "tests" / "fixtures" / "test_control_sample_widget.py"
+            r_stub = subprocess.run(
+                [sys.executable, str(stub_test)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(r_stub.returncode, 0, "newly scaffolded control test stub must fail red-first")
+            self.assertIn("AssertionError:", r_stub.stderr)
+            stub_test.write_text(
+                stub_test.read_text(encoding="utf-8").replace(
+                    'self.fail("control \'sample_widget\' is a scaffold stub and has not been implemented yet")',
+                    "self.assertTrue(True)",
+                ),
+                encoding="utf-8",
+            )
+            r_green = subprocess.run(
+                [sys.executable, str(stub_test)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(r_green.returncode, 0, r_green.stdout + r_green.stderr)
+
+            # Removing each of the 13 mechanical points one by one must fail and name that exact point.
+            h_path = tr / "ui" / "controls" / "sample_widget.h"
+            g_path = tr / "samples" / "gallery" / "sample_widget.c"
+            j_path = tr / "reference" / "cases" / "sample_widget.json"
+            orig_h = h_path.read_text(encoding="utf-8")
+            orig_g = g_path.read_text(encoding="utf-8")
+            orig_j = j_path.read_text(encoding="utf-8")
+
+            mutations = [
+                ("template", lambda: c_path.write_text(orig_c.replace("im_template_sample_widget", "get_name"), encoding="utf-8")),
+                ("states", lambda: c_path.write_text(orig_c.replace("im_state_sample_widget", "im_vmode_sample_widget"), encoding="utf-8")),
+                ("keyboard", lambda: c_path.write_text(orig_c.replace("on_key", "handle_k"), encoding="utf-8")),
+                ("pointer", lambda: c_path.write_text(orig_c.replace("on_pointer", "handle_p"), encoding="utf-8")),
+                ("touch", lambda: c_path.write_text(orig_c.replace("on_touch", "handle_t"), encoding="utf-8")),
+                ("pen", lambda: c_path.write_text(orig_c.replace("on_pen", "handle_stylus"), encoding="utf-8")),
+                ("automation", lambda: h_path.write_text(orig_h.replace("controls:Button", "controls:MapControl"), encoding="utf-8")),
+                ("mirroring", lambda: j_path.write_text(orig_j.replace("RightToLeft", "LeftToRight"), encoding="utf-8")),
+                ("density", lambda: c_path.write_text(orig_c.replace("density", "spacing_mode"), encoding="utf-8")),
+                ("themes", lambda: j_path.write_text(orig_j.replace("HighContrast", "Dark"), encoding="utf-8")),
+                ("text_size", lambda: j_path.write_text(orig_j.replace("3.0", "1.0"), encoding="utf-8")),
+                ("gallery_page", lambda: g_path.write_text("/* empty stub mentioning sample_widget */\n", encoding="utf-8")),
+                ("matrix_row", lambda: j_path.write_text(orig_j.replace('"case_group": "sample_widget"', '"case_group": "other"'), encoding="utf-8")),
+            ]
+            for pt, mutate in mutations:
+                c_path.write_text(orig_c, encoding="utf-8")
+                h_path.write_text(orig_h, encoding="utf-8")
+                g_path.write_text(orig_g, encoding="utf-8")
+                j_path.write_text(orig_j, encoding="utf-8")
+                mutate()
+                rm = subprocess.run(
+                    [sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertNotEqual(rm.returncode, 0, f"removing {pt} must fail check_control.py")
+                self.assertIn(f"[{pt}]", rm.stderr, f"failure for {pt} must name [{pt}]: {rm.stderr}")
+
+            # Hardcoded hex colour literal in .c must fail [template].
+            c_path.write_text(orig_c + "\nstatic unsigned bad_rgb = 0x112233;\n", encoding="utf-8")
+            h_path.write_text(orig_h, encoding="utf-8")
+            g_path.write_text(orig_g, encoding="utf-8")
+            j_path.write_text(orig_j, encoding="utf-8")
+            rlit = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(rlit.returncode, 0, "hardcoded hex colour literal must fail check_control.py")
+            self.assertIn("[template]", rlit.stderr)
+
+    def test_winui_coverage_and_pin_move_fault(self):
+        rc = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "check_control.py"), "--winui-coverage"],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(rc.returncode, 0, rc.stdout + rc.stderr)
+        self.assertIn("77 controls/dev folders, 127 generic.xaml templates", rc.stdout)
+
+        with tempfile.TemporaryDirectory() as td:
+            tr = Path(td)
+            (tr / "docs").mkdir(parents=True, exist_ok=True)
+            (tr / "tools" / "winui").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / "docs" / "winui-coverage.json", tr / "docs" / "winui-coverage.json")
+            shutil.copy2(ROOT / "tools" / "winui" / "pin.json", tr / "tools" / "winui" / "pin.json")
+            self._copy_todo_tree(tr)
+
+            # Fault 1: missing WinUI checkout -> fails explicitly (never skips).
+            rmiss = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "--root", str(tr),
+                 "--winui-coverage", "--winui-root", str(tr / "nonexistent_winui")],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(rmiss.returncode, 0, "missing WinUI checkout must fail explicitly")
+
+            # Build a synthetic WinUI fixture matching all 77 folders + Charts test dirs + 127 templates.
+            fake_winui = tr / "fake_winui"
+            (fake_winui / "controls" / "dev").mkdir(parents=True, exist_ok=True)
+            cov = json.loads((tr / "docs" / "winui-coverage.json").read_text(encoding="utf-8"))
+            for folder in cov["controls_dev"]:
+                (fake_winui / "controls" / "dev" / folder).mkdir(exist_ok=True)
+            for sub in ("APITests", "InteractionTests", "TestUI"):
+                (fake_winui / "controls" / "dev" / "Charts" / sub).mkdir(exist_ok=True)
+            gx = fake_winui / "dxaml" / "xcp" / "dxaml" / "themes" / "generic.xaml"
+            gx.parent.mkdir(parents=True, exist_ok=True)
+            ns_hdr = '<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">\n'
+
+            def render_tpls(tids):
+                lines = [ns_hdr]
+                for tid in tids:
+                    tt, ck, _occ = tid.split("#", 2)
+                    k_attr = "" if ck == "implicit" else f' x:Key="{ck}"'
+                    lines.append(f'  <Style TargetType="{tt}"{k_attr}><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{tt}" /></Setter.Value></Setter></Style>')
+                lines.append("</ResourceDictionary>\n")
+                return "\n".join(lines)
+
+            base_tids = list(cov["generic_xaml_templates"].keys())
+            gx.write_text(render_tpls(base_tids), encoding="utf-8")
+            rok = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "--root", str(tr),
+                 "--winui-coverage", "--winui-root", str(fake_winui)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(rok.returncode, 0, rok.stdout + rok.stderr)
+
+            # Fault 2: pin move adds a new ControlTemplate for an existing TargetType (Button) -> fails.
+            gx.write_text(render_tpls(base_tids + ["Button#NewPinMoveButtonStyle#1"]), encoding="utf-8")
+            rf = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "--root", str(tr),
+                 "--winui-coverage", "--winui-root", str(fake_winui)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(rf.returncode, 0, "new Button template from pin move must fail")
+            self.assertIn("Button#NewPinMoveButtonStyle#1", rf.stderr)
+
+            # Fault 3: same-count template replacement -> fails.
+            swapped = [t for t in base_tids if t != "ToolTip#implicit#1"] + ["ToolTip#ReplacedKey#1"]
+            gx.write_text(render_tpls(swapped), encoding="utf-8")
+            rsw = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "--root", str(tr),
+                 "--winui-coverage", "--winui-root", str(fake_winui)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(rsw.returncode, 0, "same-count template replacement must fail")
+            self.assertIn("ToolTip#ReplacedKey#1", rsw.stderr)
+            gx.write_text(render_tpls(base_tids), encoding="utf-8")
+
+            # Fault 4: Charts gains a non-test folder -> fails.
+            (fake_winui / "controls" / "dev" / "Charts" / "RuntimeControl").mkdir()
+            rch = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "--root", str(tr),
+                 "--winui-coverage", "--winui-root", str(fake_winui)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(rch.returncode, 0, "non-test folder in Charts must fail")
+            self.assertIn("Charts", rch.stderr)
+            (fake_winui / "controls" / "dev" / "Charts" / "RuntimeControl").rmdir()
+
+            # Fault 5: assigning an approved exclusion reason to another folder (TreeView) -> fails.
+            cov["controls_dev"]["TreeView"] = {
+                "section": None, "exclusion_category": "service-browser", "reason": "misclassified"
+            }
+            (tr / "docs" / "winui-coverage.json").write_text(json.dumps(cov, indent=2) + "\n", encoding="utf-8")
+            rb = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "--root", str(tr),
+                 "--winui-coverage", "--winui-root", str(fake_winui)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(rb.returncode, 0, "misassigned exclusion category must fail")
+            self.assertIn("TreeView", rb.stderr)
+
+    def test_os_roadmap_answers_and_unmapped_or_shifted_item_faults(self):
+        rc = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "check_roadmap.py")],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(rc.returncode, 0, rc.stdout + rc.stderr)
+        self.assertIn("391 items mapped, 21 required items answered", rc.stdout)
+
+        with tempfile.TemporaryDirectory() as td:
+            tr = Path(td)
+            shutil.copytree(ROOT / "docs" / "os-roadmap", tr / "docs" / "os-roadmap")
+            shutil.copy2(ROOT / "docs" / "os-roadmap-answers.md", tr / "docs" / "os-roadmap-answers.md")
+            self._copy_todo_tree(tr)
+            for rel in ("tests/test_ui.py", "tools/check_control.py", "ui/controls/toggle.c", "docs/control-contract.md"):
+                dst = tr / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text("ok\n", encoding="utf-8")
+
+            # Fault 1: add an unmapped item outside controls roadmap (audio system) -> fails.
+            rm_file = tr / "docs" / "os-roadmap" / "10-platform-services-TODO-01-audio-system.md"
+            orig_rm = rm_file.read_text(encoding="utf-8")
+            rm_file.write_text(orig_rm + "\n- [ ] Unmapped synthetic audio item\n", encoding="utf-8")
+            r1 = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_roadmap.py"), "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(r1.returncode, 0, "unmapped os-roadmap item must fail check_roadmap.py")
+            self.assertIn("unmapped os-roadmap items", r1.stderr)
+
+            # Fault 2: count-preserving text replacement (same count, changed hash8) -> fails.
+            rm_file.write_text(orig_rm.replace("- [ ] ", "- [ ] Altered ", 1), encoding="utf-8")
+            r2 = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_roadmap.py"), "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(r2.returncode, 0, "count-preserving item replacement must fail check_roadmap.py")
+            rm_file.write_text(orig_rm, encoding="utf-8")
+
+            # Fault 3: drop a required detailed answer -> fails.
+            ans_path = tr / "docs" / "os-roadmap-answers.md"
+            orig_ans = ans_path.read_text(encoding="utf-8")
+            ans_lines = [
+                ln for ln in orig_ans.splitlines()
+                if not ("08-graphics-ui-TODO-19-fluent-component-library.md::S3::1::" in ln and "[test]:" in ln)
+            ]
+            ans_path.write_text("\n".join(ans_lines) + "\n", encoding="utf-8")
+            r3 = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_roadmap.py"), "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(r3.returncode, 0, "missing required S3 answer must fail check_roadmap.py")
+            self.assertIn("missing detailed answer", r3.stderr)
+
+            # Fault 4: invalid [need] section ref -> fails.
+            ans_path.write_text(orig_ans.replace("D05 T01 §5", "D99 T99 §999", 1), encoding="utf-8")
+            r4 = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_roadmap.py"), "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(r4.returncode, 0, "invalid TODO section ref in answer must fail check_roadmap.py")
+            self.assertIn("unknown TODO section ref", r4.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
