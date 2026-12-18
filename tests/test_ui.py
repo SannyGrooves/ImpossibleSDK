@@ -9910,6 +9910,18 @@ class ControlsContractTests(unittest.TestCase):
             )
             self.assertNotEqual(r_indir_bad.returncode, 0, "helper must not mask unresolved file-scope constant in im_template_<name>()")
             self.assertIn("[template]", r_indir_bad.stderr)
+            # Conditional ternary mixing a valid literal with an unresolved constant must fail [template].
+            tpl_c_path.write_text(
+                'static const char k_bad_tpl[] = "AppBar";\n'
+                + tpl_c_orig.replace('return "Button";', 'return (1 ? k_bad_tpl : "Button");'),
+                encoding="utf-8",
+            )
+            r_cond_bad = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "tpl_only_widget", "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(r_cond_bad.returncode, 0, "valid branch must not mask unresolved constant in im_template_<name>()")
+            self.assertIn("[template]", r_cond_bad.stderr)
             tpl_c_path.write_text(tpl_c_orig, encoding="utf-8")
 
             # Generated C-executing test lives on normal unittest discovery path (tests/test_control_*.py):

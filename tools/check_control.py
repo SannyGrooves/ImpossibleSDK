@@ -288,17 +288,29 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     if not c_path.is_file() or not h_path.is_file():
         failures.append(("template", f"missing ui/controls/{name}.h or ui/controls/{name}.c"))
     else:
-        own_tpl_body = find_c_func_body(c_clean, rf"im_template_{re.escape(name)}")
         tpl_bodies = find_all_c_func_bodies(c_clean, r"im_template_[A-Za-z0-9_]+")
-        # Extract every quoted string literal across all im_template_* functions; when im_template_<name>()
-        # is present, it must itself return/bind at least one literal (preventing helper masking of indirection).
-        own_tpl_keys = re.findall(r'"([^"\\]*(?:\\.[^"\\]*)*)"', own_tpl_body) if own_tpl_body is not None else []
-        tpl_keys = [k for body in tpl_bodies for k in re.findall(r'"([^"\\]*(?:\\.[^"\\]*)*)"', body)]
+        # Require every `return <expr>;` inside every im_template_* function to return a pure quoted
+        # string literal (no variable, helper call, or ternary indirection) and validate every key.
+        tpl_keys: list[str] = []
+        non_literal_returns: list[str] = []
+        for body in tpl_bodies:
+            rets = re.findall(r"\breturn\s+([^;]+);", body)
+            if not rets:
+                non_literal_returns.append("<missing-return>")
+            for expr in rets:
+                m_lit = re.fullmatch(r'\s*\(*\s*"([^"\\]*(?:\\.[^"\\]*)*)"\s*\)*\s*', expr)
+                if not m_lit:
+                    non_literal_returns.append(expr.strip())
+                else:
+                    tpl_keys.append(m_lit.group(1))
         direct_ids = re.findall(r"\bIM_(?:ENGINE_)?TEMPLATE_[A-Z0-9_]+\b", c_clean)
-        own_unresolved = own_tpl_body is not None and not own_tpl_keys and not direct_ids
-        has_tpl = (not own_unresolved) and ((any(_is_nonempty_body(b) for b in tpl_bodies) and bool(tpl_keys)) or bool(direct_ids))
+        has_tpl = (bool(tpl_bodies) and not non_literal_returns and bool(tpl_keys)) or (bool(direct_ids) and not non_literal_returns)
         raw_lits = has_raw_color_literal(c_text)
-        if not has_tpl:
+        if non_literal_returns:
+            failures.append(
+                ("template", f"ui/controls/{name}.c im_template_* must return only pure string literals; found {non_literal_returns[:5]}")
+            )
+        elif not has_tpl:
             failures.append(("template", f"ui/controls/{name}.c does not bind a compiled template"))
         elif raw_lits:
             failures.append(("template", f"ui/controls/{name}.c contains hardcoded hex literals: {raw_lits[:5]}"))
