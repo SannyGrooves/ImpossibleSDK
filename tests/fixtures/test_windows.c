@@ -3523,6 +3523,168 @@ static int test_live_client_resize(void) {
     return 0;
 }
 
+typedef struct close_rec {
+    int paint_count;
+    int on_close_calls;
+    int popup_dismiss_calls;
+    bool allow_close;
+    bool send_nested_wm_close;
+    bool call_explicit_close;
+    bool handle_alt_f4;
+    bool send_wm_close_on_dismiss;
+} close_rec;
+
+static void close_paint(im_window *w, im_canvas *c) {
+    close_rec *r = (close_rec *)w->user;
+    if (r) r->paint_count++;
+    if (c && c->pixels && c->width > 0 && c->height > 0) c->pixels[0] = 0x00446688u;
+}
+
+static bool close_event(im_window *w, const im_event *ev) {
+    close_rec *r = (close_rec *)w->user;
+    if (r && ev && ev->kind == IM_KEY_DOWN && ev->key == VK_F4) {
+        return r->handle_alt_f4;
+    }
+    return false;
+}
+
+static bool close_cb(im_window *w) {
+    close_rec *r = (close_rec *)w->user;
+    if (!r) return true;
+    r->on_close_calls++;
+    if (r->send_nested_wm_close && w->state && w->state->native) {
+        r->send_nested_wm_close = false;
+        SendMessageW(w->state->native, WM_CLOSE, 0, 0);
+    }
+    if (r->call_explicit_close) {
+        im_window_close(w);
+    }
+    return r->allow_close;
+}
+
+static void close_popup_dismiss(im_popup_handle p, void *user) {
+    (void)p;
+    im_window *owner = (im_window *)user;
+    close_rec *r = owner ? (close_rec *)owner->user : NULL;
+    if (r) {
+        r->popup_dismiss_calls++;
+        if (r->send_wm_close_on_dismiss && owner->state && owner->state->native) {
+            r->send_wm_close_on_dismiss = false;
+            SendMessageW(owner->state->native, WM_CLOSE, 0, 0);
+        }
+    }
+}
+
+static int test_on_close_callback(void) {
+    /* 1. Same-window veto (WM_CLOSE, WM_SYSCOMMAND(SC_CLOSE), Alt+F4 handled & unhandled) -> retry -> allow. */
+    close_rec r = {0};
+    r.allow_close = false;
+    r.send_nested_wm_close = true;
+    im_window w = {
+        .title = L"CloseVeto", .width = 320, .height = 240, .user = &r,
+        .paint = close_paint, .event = close_event, .on_close = close_cb
+    };
+    CHECK(im_window_open(&w, true), "open CloseVeto");
+    HWND h = w.state->native;
+    im_popup_config pcfg = {
+        .anchor = {10, 10, 40, 30}, .width_dip = 100, .height_dip = 60,
+        .placement = IM_POPUP_EDGE_BELOW, .anchor_is_client_dip = true,
+        .user = &w, .paint = dpi_popup_paint, .on_dismiss = close_popup_dismiss
+    };
+    im_popup_handle pop = im_popup_open(&w, &pcfg);
+    CHECK(pop != 0, "open owned popup on CloseVeto");
+
+    /* WM_CLOSE veto with nested WM_CLOSE inside on_close -> called once, stays live, paintable, popup intact. */
+    SendMessageW(h, WM_CLOSE, 0, 0);
+    CHECK(r.on_close_calls == 1 && w.state != NULL && im_window_open_count() == 1 && im_popup_is_open(pop),
+          "WM_CLOSE veto kept window live and popup intact and suppressed nested WM_CLOSE re-entry");
+    int paints_before = r.paint_count;
+    InvalidateRect(h, NULL, FALSE);
+    SendMessageW(h, WM_PAINT, 0, 0);
+    CHECK(r.paint_count > paints_before, "vetoed window remained paintable and responsive");
+
+    /* WM_SYSCOMMAND(SC_CLOSE) (title-bar close / system menu) reaches on_close and respects veto. */
+    SendMessageW(h, WM_SYSCOMMAND, SC_CLOSE, 0);
+    CHECK(r.on_close_calls == 2 && w.state != NULL && im_window_open_count() == 1,
+          "WM_SYSCOMMAND(SC_CLOSE) reached on_close and respected veto");
+
+    /* Handled Alt+F4 (WM_SYSKEYDOWN VK_F4 with Alt context bit) suppresses close without calling on_close. */
+    r.handle_alt_f4 = true;
+    SendMessageW(h, WM_SYSKEYDOWN, VK_F4, (LPARAM)((1u << 29) | (0x3Eu << 16) | 1u));
+    pl_pump(h);
+    CHECK(r.on_close_calls == 2 && w.state != NULL && im_window_open_count() == 1,
+          "handled Alt+F4 did not invoke on_close");
+
+    /* Unhandled Alt+F4 dispatches through DefWindowProcW -> posted WM_SYSCOMMAND(SC_CLOSE) -> WM_CLOSE -> on_close once. */
+    r.handle_alt_f4 = false;
+    SendMessageW(h, WM_SYSKEYDOWN, VK_F4, (LPARAM)((1u << 29) | (0x3Eu << 16) | 1u));
+    pl_pump(h);
+    CHECK(r.on_close_calls == 3 && w.state != NULL && im_window_open_count() == 1,
+          "unhandled Alt+F4 reached on_close once and respected veto");
+
+    /* Same-window retry after clearing veto (allow_close = true) closes cleanly. */
+    r.allow_close = true;
+    SendMessageW(h, WM_CLOSE, 0, 0);
+    CHECK(r.on_close_calls == 4 && w.state == NULL && im_window_open_count() == 0 &&
+          r.popup_dismiss_calls == 1 && im_window_last_error(&w) == IM_WINDOW_OK,
+          "same-window retry after veto closed cleanly with single popup dismissal");
+
+    /* 2. on_close calling explicit im_window_close(window) directly, returning both false and true. */
+    for (int ret_allow = 0; ret_allow <= 1; ret_allow++) {
+        close_rec re = {.allow_close = (ret_allow != 0), .call_explicit_close = true};
+        im_window we = {
+            .title = L"CloseExplicitInCb", .width = 300, .height = 200, .user = &re,
+            .paint = close_paint, .on_close = close_cb
+        };
+        CHECK(im_window_open(&we, false), "open CloseExplicitInCb");
+        im_popup_config ecfg = {
+            .anchor = {10, 10, 40, 30}, .width_dip = 80, .height_dip = 50,
+            .placement = IM_POPUP_EDGE_BELOW, .anchor_is_client_dip = true,
+            .user = &we, .paint = dpi_popup_paint, .on_dismiss = close_popup_dismiss
+        };
+        CHECK(im_popup_open(&we, &ecfg) != 0, "open popup on CloseExplicitInCb");
+        SendMessageW(we.state->native, WM_CLOSE, 0, 0);
+        CHECK(re.on_close_calls == 1 && we.state == NULL && im_window_open_count() == 0 &&
+              re.popup_dismiss_calls == 1 && im_window_last_error(&we) == IM_WINDOW_OK,
+              "explicit im_window_close inside on_close took precedence with single teardown and IM_WINDOW_OK");
+    }
+
+    /* 3. NULL on_close default behavior closes on WM_CLOSE as before. */
+    close_rec rn = {0};
+    im_window wn = {.title = L"CloseDefault", .width = 300, .height = 200, .user = &rn, .paint = close_paint};
+    CHECK(wn.on_close == NULL, "omitted on_close zero-initialized to NULL");
+    CHECK(im_window_open(&wn, false), "open CloseDefault");
+    SendMessageW(wn.state->native, WM_CLOSE, 0, 0);
+    CHECK(wn.state == NULL && im_window_open_count() == 0, "NULL on_close closed normally on WM_CLOSE");
+
+    /* 4. Explicit programmatic im_window_close bypasses on_close (even when vetoing) and suppresses WM_CLOSE from popup on_dismiss. */
+    close_rec rp = {.allow_close = false, .send_wm_close_on_dismiss = true};
+    im_window wp = {.title = L"CloseProg", .width = 300, .height = 200, .user = &rp, .paint = close_paint, .on_close = close_cb};
+    CHECK(im_window_open(&wp, false), "open CloseProg");
+    im_popup_config dcfg = {
+        .anchor = {10, 10, 40, 30}, .width_dip = 80, .height_dip = 50,
+        .placement = IM_POPUP_EDGE_BELOW, .anchor_is_client_dip = true,
+        .user = &wp, .paint = dpi_popup_paint, .on_dismiss = close_popup_dismiss
+    };
+    CHECK(im_popup_open(&wp, &dcfg) != 0, "open popup on CloseProg");
+    CHECK(im_window_close(&wp) && wp.state == NULL && im_window_open_count() == 0 &&
+          rp.on_close_calls == 0 && rp.popup_dismiss_calls == 1 && im_window_last_error(&wp) == IM_WINDOW_OK,
+          "programmatic im_window_close bypassed on_close and suppressed WM_CLOSE during teardown");
+
+    /* 5. WM_CLOSE while close_pending is set (e.g. draw failure) suppresses on_close and preserves last_error. */
+    close_rec rf = {.allow_close = false};
+    im_window wf = {.title = L"ClosePending", .width = 300, .height = 200, .user = &rf, .paint = close_paint, .on_close = close_cb};
+    CHECK(im_window_open(&wf, false), "open ClosePending");
+    wf.failed = true;
+    wf.last_error = IM_WINDOW_ERR_DRAW_FAILED;
+    wf.state->close_pending = true;
+    SendMessageW(wf.state->native, WM_CLOSE, 0, 0);
+    CHECK(rf.on_close_calls == 0 && im_window_last_error(&wf) == IM_WINDOW_ERR_DRAW_FAILED &&
+          wf.state == NULL && im_window_open_count() == 0,
+          "WM_CLOSE suppressed on_close while close_pending, preserved IM_WINDOW_ERR_DRAW_FAILED, and finished pending teardown");
+    return 0;
+}
+
 int im_main(void) {
     const wchar_t *cmdline = GetCommandLineW();
     if (wcs_contains(cmdline, L"--minimized-startup")) return run_minimized_startup_mode();
@@ -3539,6 +3701,7 @@ int im_main(void) {
     if (test_pointer_leave() != 0) return 8;
     if (test_dpi_logical_client_size() != 0) return 9;
     if (test_live_client_resize() != 0) return 10;
+    if (test_on_close_callback() != 0) return 11;
     write_str("test-windows OK\n");
     return 0;
 }

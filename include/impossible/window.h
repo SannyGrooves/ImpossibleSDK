@@ -132,7 +132,7 @@ typedef enum im_window_state_kind {
 /* Opaque host-owned window state allocated while im_window_run is active and NULL when closed. */
 struct im_window_state;
 
-/* Fill in from title to event; the rest belongs to the kit and starts as zero. */
+/* Fill in from title to event (and optional on_close at the end); the rest belongs to the kit and starts as zero. */
 typedef struct im_window {
     const wchar_t *title;
     int width, height; /* client size at 96 DPI, 1 to 32767 */
@@ -162,6 +162,7 @@ typedef struct im_window {
     int title_bar_height; /* optional custom title-bar drag strip at 96 DPI (0 = standard OS title bar) */
     im_window_error last_error; /* named error from the most recent operation on this window */
     bool active; /* true while this window (or one of its owned pop-ups) is the active window; false when closed */
+    bool (*on_close)(struct im_window *window); /* optional user close-request callback (WM_CLOSE from title bar, system menu, or unhandled Alt+F4; false vetoes close, NULL or true closes; does not intercept WM_QUERYENDSESSION logoff/shutdown) */
 } im_window;
 
 /* Return true while window is open and either window or one of its owned pop-ups is the active window (false when NULL or closed). */

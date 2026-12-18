@@ -27,6 +27,7 @@ typedef struct im_window_state {
     bool opening;
     bool closing;
     bool close_pending;
+    bool in_on_close;
     int dispatch_depth;
     int paint_depth;
     bool nested_paint_occurred;

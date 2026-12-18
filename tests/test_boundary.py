@@ -907,9 +907,13 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 'static_assert(offsetof(im_window, title) == 0);\n'
                 'static_assert(offsetof(im_window, last_error) > offsetof(im_window, title_bar_height));\n'
                 'static_assert(offsetof(im_window, active) > offsetof(im_window, last_error));\n'
+                'static_assert(offsetof(im_window, on_close) > offsetof(im_window, active));\n'
                 'static void p(im_window *w, im_canvas *c) { (void)w; (void)c; }\n'
+                'static bool oc(im_window *w) { (void)w; return false; }\n'
                 'int main() {\n'
                 '    im_window w = {.title = L"C++", .width = 0, .height = 0, .user = nullptr, .paint = p, .event = nullptr};\n'
+                '    if (w.on_close != nullptr) return 8;\n'
+                '    w.on_close = oc;\n'
                 '    if (im_window_is_active(nullptr)) return 6;\n'
                 '    if (im_window_is_active(&w) || w.active) return 7;\n'
                 '    if (im_window_run(&w, true)) return 1;\n'
@@ -1103,6 +1107,31 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
                 rr = _run_kill_tree([str(mut_exe)], timeout=30)
                 self.assertEqual(rr.returncode, 10, f"mutation {label} must fail test_live_client_resize (exit 10), got {rr.returncode}: {rr.stdout}{rr.stderr}")
+
+            close_mutations = [
+                ("close_ignore_veto",
+                 "            if (!allow) break;\n        }\n        im_window_close(window);",
+                 "            (void)allow;\n        }\n        im_window_close(window);"),
+                ("close_allow_reentrant_on_close",
+                 "        if (!window_is_live(window) || st->in_on_close) break;",
+                 "        if (!window_is_live(window)) break;"),
+            ]
+            for label, old, new in close_mutations:
+                mut_text = orig_win.replace(old, new, 1)
+                self.assertNotEqual(orig_win, mut_text, f"mutation {label} did not match src/window.c")
+                mut_c = tmp / f"{label}.c"
+                mut_o = tmp / f"{label}.o"
+                mut_exe = tmp / f"{label}.exe"
+                mut_c.write_text(mut_text, encoding="utf-8")
+                rc = _run_kill_tree([cc, *cflags, "-c", str(mut_c), "-o", str(mut_o)], timeout=60)
+                self.assertEqual(rc.returncode, 0, f"compile {label}: {rc.stderr}{rc.stdout}")
+                rl = _run_kill_tree([
+                    cc, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,windows",
+                    str(mut_o), str(ok_ptr_obj), *base_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(mut_exe),
+                ], timeout=60)
+                self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
+                rr = _run_kill_tree([str(mut_exe)], timeout=30)
+                self.assertEqual(rr.returncode, 11, f"mutation {label} must fail test_on_close_callback (exit 11), got {rr.returncode}: {rr.stdout}{rr.stderr}")
 
     def test_window_reopen_1000_cycles_no_heap_or_gui_leak(self):
         if not _windows_host_available():

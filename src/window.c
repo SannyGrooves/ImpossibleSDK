@@ -985,6 +985,17 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         break;
     }
     case WM_CLOSE:
+        if (!window_is_live(window) || st->in_on_close) break;
+        if (window->on_close) {
+            bool (*cb)(im_window *) = window->on_close;
+            st->in_on_close = true;
+            bool allow = cb(window);
+            if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) {
+                break;
+            }
+            st->in_on_close = false;
+            if (!allow) break;
+        }
         im_window_close(window);
         break;
     case WM_TIMER:
