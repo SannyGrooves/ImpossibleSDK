@@ -1224,6 +1224,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         if (window->state == st && st && st->instance_id == sid) {
             st->current_dpi = dpi;
             my_gen = ++st->dpi_fit_gen;
+            st->dpi_commit_gen++;
         }
         DWORD style = (DWORD)GetWindowLongPtrW(handle, GWL_STYLE);
         if ((style & (WS_MAXIMIZE | WS_MINIMIZE)) != 0) {
@@ -1634,19 +1635,26 @@ bool im_window_set_min_size(im_window *window, int min_width_dip, int min_height
     return true;
 }
 
-static void rollback_outer_size(im_window *window, HWND handle, im_window_state *st, uint64_t sid,
+static bool rollback_outer_size(im_window *window, HWND handle, im_window_state *st, uint64_t sid,
                                 const RECT *prev_outer) {
-    if (!window || !handle || !st || !prev_outer) return;
-    if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) return;
-    if ((GetWindowLongPtrW(handle, GWL_STYLE) & (WS_MAXIMIZE | WS_MINIMIZE)) != 0) return;
+    if (!window || !handle || !st || !prev_outer) return false;
+    if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) return false;
+    if ((GetWindowLongPtrW(handle, GWL_STYLE) & (WS_MAXIMIZE | WS_MINIMIZE)) != 0) return false;
     int pw = prev_outer->right - prev_outer->left;
     int ph = prev_outer->bottom - prev_outer->top;
-    if (pw <= 0 || ph <= 0) return;
+    if (pw <= 0 || ph <= 0) return false;
     st->dpi_change_depth++;
-    (void)SetWindowPos(handle, NULL, 0, 0, pw, ph, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    BOOL moved = consume_dpi_fit_fault(&g_dpi_fit_fail_set_window_pos)
+        ? FALSE
+        : SetWindowPos(handle, NULL, 0, 0, pw, ph, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     if (window->state == st && st->instance_id == sid && st->dpi_change_depth > 0) {
         st->dpi_change_depth--;
     }
+    if (!moved) return false;
+    if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) return false;
+    RECT after = {0, 0, 0, 0};
+    if (!GetWindowRect(handle, &after)) return false;
+    return (after.right - after.left) == pw && (after.bottom - after.top) == ph;
 }
 
 bool im_window_set_client_size(im_window *window, int width_dip, int height_dip) {
@@ -1680,6 +1688,7 @@ bool im_window_set_client_size(im_window *window, int width_dip, int height_dip)
     int target_cw = dip_to_px(width_dip, dpi);
     int target_ch = dip_to_px(height_dip, dpi);
     uint32_t my_gen = ++st->dpi_fit_gen;
+    uint32_t commit_before = st->dpi_commit_gen;
     int inv_before = st->full_invalidate_count;
     uint32_t fail_seq_before = st->invalidate_fail_seq;
 
@@ -1688,23 +1697,45 @@ bool im_window_set_client_size(im_window *window, int width_dip, int height_dip)
         window->last_error = IM_WINDOW_ERR_NOT_OPEN;
         return false;
     }
-    if (st->dpi_fit_gen != my_gen ||
-        (GetWindowLongPtrW(handle, GWL_STYLE) & (WS_MAXIMIZE | WS_MINIMIZE)) != 0) {
+    if ((GetWindowLongPtrW(handle, GWL_STYLE) & (WS_MAXIMIZE | WS_MINIMIZE)) != 0) {
         window->last_error = IM_WINDOW_ERR_INVALID_SIZE;
         return false;
     }
-    if (!fitted) {
-        rollback_outer_size(window, handle, st, sid, &prev_outer);
+    if (st->dpi_fit_gen != my_gen) {
+        if (st->dpi_commit_gen != commit_before) {
+            window->last_error = IM_WINDOW_ERR_INVALID_SIZE;
+            return false;
+        }
+        bool rb = rollback_outer_size(window, handle, st, sid, &prev_outer);
         if (window->state == st && st->instance_id == sid) {
+            if (!rb) st->pending_dpi_fit_on_restore = true;
+            window->last_error = rb ? IM_WINDOW_ERR_INVALID_SIZE : IM_WINDOW_ERR_DRAW_FAILED;
+        }
+        return false;
+    }
+    if (!fitted) {
+        bool rb = rollback_outer_size(window, handle, st, sid, &prev_outer);
+        if (window->state == st && st->instance_id == sid) {
+            if (!rb) st->pending_dpi_fit_on_restore = true;
             window->last_error = IM_WINDOW_ERR_DRAW_FAILED;
         }
         return false;
     }
     RECT actual = {0, 0, 0, 0};
-    if (!GetClientRect(handle, &actual) || actual.right != target_cw || actual.bottom != target_ch) {
-        rollback_outer_size(window, handle, st, sid, &prev_outer);
+    BOOL got_actual = consume_dpi_fit_fault(&g_dpi_fit_fail_client_rect) ? FALSE : GetClientRect(handle, &actual);
+    if (!got_actual) {
+        bool rb = rollback_outer_size(window, handle, st, sid, &prev_outer);
         if (window->state == st && st->instance_id == sid) {
-            window->last_error = IM_WINDOW_ERR_INVALID_SIZE;
+            if (!rb) st->pending_dpi_fit_on_restore = true;
+            window->last_error = IM_WINDOW_ERR_DRAW_FAILED;
+        }
+        return false;
+    }
+    if (actual.right != target_cw || actual.bottom != target_ch) {
+        bool rb = rollback_outer_size(window, handle, st, sid, &prev_outer);
+        if (window->state == st && st->instance_id == sid) {
+            if (!rb) st->pending_dpi_fit_on_restore = true;
+            window->last_error = rb ? IM_WINDOW_ERR_INVALID_SIZE : IM_WINDOW_ERR_DRAW_FAILED;
         }
         return false;
     }
@@ -1716,8 +1747,9 @@ bool im_window_set_client_size(im_window *window, int width_dip, int height_dip)
         return false;
     }
     if (st->invalidate_fail_seq != fail_seq_before) {
-        rollback_outer_size(window, handle, st, sid, &prev_outer);
+        bool rb = rollback_outer_size(window, handle, st, sid, &prev_outer);
         if (window->state == st && st->instance_id == sid) {
+            if (!rb) st->pending_dpi_fit_on_restore = true;
             window->last_error = IM_WINDOW_ERR_DRAW_FAILED;
         }
         return false;
@@ -1725,6 +1757,7 @@ bool im_window_set_client_size(im_window *window, int width_dip, int height_dip)
     st->logical_width = width_dip;
     st->logical_height = height_dip;
     st->pending_dpi_fit_on_restore = false;
+    st->dpi_commit_gen++;
     window->width = width_dip;
     window->height = height_dip;
     window->last_error = IM_WINDOW_OK;

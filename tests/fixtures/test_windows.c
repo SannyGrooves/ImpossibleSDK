@@ -3288,6 +3288,12 @@ static void resize_popup_nested_resize(im_popup_handle p, void *user) {
     if (owner) (void)im_window_set_client_size(owner, 360, 382);
 }
 
+static void resize_popup_failed_nested_resize(im_popup_handle p, void *user) {
+    (void)p;
+    im_window *owner = (im_window *)user;
+    if (owner) (void)im_window_set_client_size(owner, 1, 1);
+}
+
 static int test_live_client_resize(void) {
     /* 1. NULL and unopened window refusals. */
     CHECK(!im_window_set_client_size(NULL, 320, 481), "NULL window refused");
@@ -3331,13 +3337,24 @@ static int test_live_client_resize(void) {
     CHECK(r.paint_count > paints_before_same && r.last_full_redraw && r.last_w == 360 && r.last_h == 382,
           "same-size call triggered fresh full-client repaint");
 
-    /* 4. DPI-aware resizing at 144 DPI and 192 DPI, plus post-resize WM_DPICHANGED preservation. */
+    /* 4. DPI-aware resizing at 144 DPI (with top-left position, full-client paint, and public width/height assertions) and 192 DPI. */
     RECT sug_144 = {120, 120, 120 + 500, 120 + 500};
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(144, 144), (LPARAM)&sug_144);
-    CHECK(im_window_set_client_size(&w, 320, 481) && GetClientRect(h, &rc) && rc.right == 480 && rc.bottom == 722,
+    CHECK(im_window_set_client_size(&w, 320, 481) && GetClientRect(h, &rc) && rc.right == 480 && rc.bottom == 722 &&
+          w.width == 320 && w.height == 481,
           "144 DPI Standard 320x481 -> 480x722");
-    CHECK(im_window_set_client_size(&w, 474, 528) && GetClientRect(h, &rc) && rc.right == 711 && rc.bottom == 792,
+    pl_pump(h);
+    RECT outer0_144 = {0}, outer1_144 = {0};
+    CHECK(GetWindowRect(h, &outer0_144), "144 DPI outer rect before Scientific");
+    int paints_144 = r.paint_count;
+    r.last_full_redraw = false;
+    CHECK(im_window_set_client_size(&w, 474, 528) && GetClientRect(h, &rc) && rc.right == 711 && rc.bottom == 792 &&
+          w.width == 474 && w.height == 528,
           "144 DPI Scientific 474x528 -> 711x792");
+    pl_pump(h);
+    CHECK(GetWindowRect(h, &outer1_144) && outer1_144.left == outer0_144.left && outer1_144.top == outer0_144.top &&
+          r.paint_count > paints_144 && r.last_full_redraw && r.last_w == 711 && r.last_h == 792,
+          "144 DPI Scientific preserved top-left position and delivered full-client paint");
     CHECK(im_window_set_client_size(&w, 360, 352) && GetClientRect(h, &rc) && rc.right == 540 && rc.bottom == 528,
           "144 DPI Date 360x352 -> 540x528");
     CHECK(im_window_set_client_size(&w, 360, 382) && GetClientRect(h, &rc) && rc.right == 540 && rc.bottom == 573,
@@ -3392,18 +3409,34 @@ static int test_live_client_resize(void) {
     CHECK(im_window_set_state(&w, IM_WINDOW_NORMAL) && GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481,
           "restore LiveResize back to 320x481");
 
-    /* 6. Pass-1 native failure rolls back both native geometry and logical dimensions. */
+    /* 6. Pass-1 native failure, final GetClientRect failure, and rollback failure all report IM_WINDOW_ERR_DRAW_FAILED cleanly. */
     im_win_test_set_dpi_fit_faults(0, -1, 0, 8);
     CHECK(!im_window_set_client_size(&w, 474, 528) && im_window_last_error(&w) == IM_WINDOW_ERR_DRAW_FAILED &&
           GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481 &&
+          w.width == 320 && w.height == 481 &&
           w.state->logical_width == 320 && w.state->logical_height == 481 && w.state->dpi_change_depth == 0,
-          "pass-1 GetClientRect failure rolled back native and logical dimensions");
+          "pass-1 GetClientRect failure rolled back native, logical, and public dimensions");
     im_win_test_set_dpi_fit_faults(0, 0, -1, 8);
     CHECK(!im_window_set_client_size(&w, 474, 528) && im_window_last_error(&w) == IM_WINDOW_ERR_DRAW_FAILED &&
           GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481 &&
+          w.width == 320 && w.height == 481 &&
           w.state->logical_width == 320 && w.state->logical_height == 481 && w.state->dpi_change_depth == 0,
-          "pass-1 SetWindowPos failure rolled back native and logical dimensions");
+          "pass-1 SetWindowPos failure rolled back native, logical, and public dimensions");
+    im_win_test_set_dpi_fit_faults(0, -2, 0, 0);
+    CHECK(!im_window_set_client_size(&w, 474, 528) && im_window_last_error(&w) == IM_WINDOW_ERR_DRAW_FAILED &&
+          GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481 &&
+          w.width == 320 && w.height == 481 &&
+          w.state->logical_width == 320 && w.state->logical_height == 481,
+          "final GetClientRect failure rolled back and reported IM_WINDOW_ERR_DRAW_FAILED");
+    /* Rollback SetWindowPos failure on constrained 1x1 request reports IM_WINDOW_ERR_DRAW_FAILED (not IM_WINDOW_ERR_INVALID_SIZE). */
+    im_win_test_set_dpi_fit_faults(0, 0, -2, 0);
+    CHECK(!im_window_set_client_size(&w, 1, 1) && im_window_last_error(&w) == IM_WINDOW_ERR_DRAW_FAILED &&
+          w.width == 320 && w.height == 481 && w.state->pending_dpi_fit_on_restore,
+          "rollback SetWindowPos failure reported IM_WINDOW_ERR_DRAW_FAILED and set pending retry");
     im_win_test_set_dpi_fit_faults(0, 0, 0, 0);
+    CHECK(im_window_set_client_size(&w, 320, 481) && GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481 &&
+          !w.state->pending_dpi_fit_on_restore,
+          "recovered cleanly to 320x481 after rollback failure");
 
     /* 7. Redraw failure (InvalidateRect) rolls back on both dimension-changing and same-size calls. */
     im_win_test_fail_next_invalidate(1);
@@ -3416,6 +3449,19 @@ static int test_live_client_resize(void) {
           GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481,
           "InvalidateRect failure during same-size call reported IM_WINDOW_ERR_DRAW_FAILED");
     im_win_test_fail_next_invalidate(0);
+
+    /* 8a. Failed nested resize (1x1) during outer resize (474x528) rolls outer resize back to 320x481. */
+    im_popup_config fail_nest_cfg = {
+        .anchor = {10, 10, 40, 30}, .width_dip = 100, .height_dip = 60,
+        .placement = IM_POPUP_EDGE_BELOW, .anchor_is_client_dip = true,
+        .user = &w, .paint = dpi_popup_paint, .on_dismiss = resize_popup_failed_nested_resize
+    };
+    CHECK(im_popup_open(&w, &fail_nest_cfg) != 0, "open popup for failed nested resize");
+    CHECK(!im_window_set_client_size(&w, 474, 528) &&
+          GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481 &&
+          w.width == 320 && w.height == 481 &&
+          w.state->logical_width == 320 && w.state->logical_height == 481,
+          "failed nested resize (1x1) rolled outer resize back cleanly to 320x481");
 
     /* 8. Re-entrant superseding nested resize, superseding DPI, maximize, and close via popup on_dismiss. */
     im_popup_config nest_cfg = {

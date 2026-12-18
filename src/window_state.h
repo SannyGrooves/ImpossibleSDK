@@ -21,6 +21,7 @@ typedef struct im_window_state {
     int current_dpi;
     int dpi_change_depth;
     uint32_t dpi_fit_gen;
+    uint32_t dpi_commit_gen;
     bool pending_dpi_fit_on_restore;
     bool registered_open;
     bool opening;
