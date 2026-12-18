@@ -276,12 +276,15 @@ static void test_lock_and_fault_boundaries(const char *work) {
     char *p_dot = join2(dir_a, "save.");
     char *p_spc = join2(dir_a, "save ");
     char *p_83 = join2(dir_a, "SETTIN~1.BIN");
+    char *p_83_dot = join2(dir_a, "SETTIN~1.BIN\\.");
     char *p_lck = join2(dir_a, "save.lock");
     char *p_tx = join2(dir_a, "save.imtx-01234567-0123456789abcdef-01234567.part");
     char *p_par = join2(dir_a, "..\\escape.bin");
     check(im_file_lock_acquire(p_dot, 0u, &bad) == IM_INVALID && bad == NULL, "lock trailing dot");
     check(im_file_lock_acquire(p_spc, 0u, &bad) == IM_INVALID && bad == NULL, "lock trailing space");
     check(im_file_lock_acquire(p_83, 0u, &bad) == IM_INVALID && bad == NULL, "lock 8.3 short name");
+    check(im_file_lock_acquire(p_83_dot, 0u, &bad) == IM_INVALID && bad == NULL, "lock 8.3 short name with trailing dot component");
+    im_free(p_83_dot);
     check(im_file_lock_acquire(p_lck, 0u, &bad) == IM_INVALID && bad == NULL, "lock .lock target");
     check(im_file_lock_acquire(p_tx, 0u, &bad) == IM_INVALID && bad == NULL, "lock .imtx target");
     check(im_file_lock_acquire(p_par, 0u, &bad) == IM_INVALID && bad == NULL, "lock .. path");

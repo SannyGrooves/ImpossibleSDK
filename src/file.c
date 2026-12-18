@@ -840,7 +840,7 @@ static im_result resolve_and_validate_lock_path(const char *path, char **out_abs
     }
     size_t blen = 0;
     const char *base = path_basename(norm.data, &blen);
-    if (is_reserved_tx_basename(base, blen) || is_lock_basename(base, blen)) {
+    if (has_short_name_tilde(base, blen) || is_reserved_tx_basename(base, blen) || is_lock_basename(base, blen)) {
         im_text_free(&norm);
         return IM_INVALID;
     }
