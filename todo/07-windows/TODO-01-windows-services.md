@@ -56,7 +56,7 @@ title: "TODO-01 -- Windows Services"
 | 22 | §22 | Window activation state and redraw on changes | §1 | [x] |
 | 23 | §23 | Per-user storage, file guard and read OOM | -- | [x] |
 | 24 | §24 | Retain logical client size across monitor DPI moves | §1 | [x] |
-| 25 | §25 | Live logical client resize for open top-level windows | §1 | [ ] |
+| 25 | §25 | Live logical client resize for open top-level windows | §1 | [x] |
 | 26 | §26 | Window client pointer-leave event | §1 | [x] |
 | 27 | §27 | File test observers, disk-full and im_move OOM | §23 | [x] |
 | 28 | §28 | Cancellable user window close callback | §1 | [x] |
@@ -707,6 +707,9 @@ Add `im_window_set_client_size` (logical DIPs) to `include/impossible/window.h` 
 - [x] Commit: `win: add im_window_set_client_size for live logical client resize`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the resize test fails when client sizing ignores DPI, skips redraw, or mutates the window on refusal.
+
+> **Verified:** 2026-12-18 | §25 | ff69a1960fddf7fc1db9c6d37da83b81f1eb6651
+> **Review:** `docs/reviews/d07-t01-s25.json`
 
 ## 26. Window client pointer-leave event
 
