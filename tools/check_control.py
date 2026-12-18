@@ -288,12 +288,15 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     if not c_path.is_file() or not h_path.is_file():
         failures.append(("template", f"missing ui/controls/{name}.h or ui/controls/{name}.c"))
     else:
+        own_tpl_body = find_c_func_body(c_clean, rf"im_template_{re.escape(name)}")
         tpl_bodies = find_all_c_func_bodies(c_clean, r"im_template_[A-Za-z0-9_]+")
-        # Extract every quoted string literal returned or referenced across all im_template_* functions
-        # (handles preceding helpers, parenthesized returns, ternary branches, and nested blocks).
+        # Extract every quoted string literal across all im_template_* functions; when im_template_<name>()
+        # is present, it must itself return/bind at least one literal (preventing helper masking of indirection).
+        own_tpl_keys = re.findall(r'"([^"\\]*(?:\\.[^"\\]*)*)"', own_tpl_body) if own_tpl_body is not None else []
         tpl_keys = [k for body in tpl_bodies for k in re.findall(r'"([^"\\]*(?:\\.[^"\\]*)*)"', body)]
         direct_ids = re.findall(r"\bIM_(?:ENGINE_)?TEMPLATE_[A-Z0-9_]+\b", c_clean)
-        has_tpl = (any(_is_nonempty_body(b) for b in tpl_bodies) and bool(tpl_keys)) or bool(direct_ids)
+        own_unresolved = own_tpl_body is not None and not own_tpl_keys and not direct_ids
+        has_tpl = (not own_unresolved) and ((any(_is_nonempty_body(b) for b in tpl_bodies) and bool(tpl_keys)) or bool(direct_ids))
         raw_lits = has_raw_color_literal(c_text)
         if not has_tpl:
             failures.append(("template", f"ui/controls/{name}.c does not bind a compiled template"))

@@ -61,7 +61,7 @@ Sections: 13 | Checklist items: 68
 
 ### Phase 3: All controls
 
-Sections: 108 | Checklist items: 1101
+Sections: 109 | Checklist items: 1104
 
 | Status | Reference   | Deliverable                                         | Needs                         | Items |
 | ------ | ----------- | --------------------------------------------------- | ----------------------------- | ----- |
@@ -173,6 +173,7 @@ Sections: 108 | Checklist items: 1101
 | [x]    | D07 T01 §20 | Streaming file reader with sharing-violation status | windows-host                  | 5     |
 | [ ]    | D07 T01 §29 | Native capture cancellation for open windows        | windows-host, display-session | 3     |
 | [ ]    | D07 T01 §30 | Atomic multi-file and directory publication         | windows-host                  | 3     |
+| [ ]    | D07 T01 §31 | Dark-mode native title bar                          | windows-host, display-session | 3     |
 
 ### Phase 4: Formats and services
 
@@ -324,6 +325,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 78/262 verified sections, 37 ready to run now.
+Progress: 78/263 verified sections, 38 ready to run now.
 
-Checklist: 431/1918 items completed (includes Commit items).
+Checklist: 431/1921 items completed (includes Commit items).

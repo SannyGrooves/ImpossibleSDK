@@ -62,6 +62,7 @@ title: "TODO-01 -- Windows Services"
 | 28 | §28 | Cancellable user window close callback | §1 | [x] |
 | 29 | §29 | Native capture cancellation for open windows | §1, §26 | [ ] |
 | 30 | §30 | Atomic multi-file and directory publication | §23, §27 | [ ] |
+| 31 | §31 | Dark-mode native title bar | §1 | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -856,6 +857,26 @@ Add a guarded multi-file / atomic directory publication API in `include/impossib
 - [ ] Commit: `base: add atomic multi-file directory publication with per-output test faults`
 
 **Test checkpoint:** Targeted file storage tests pass, planted faults fail, and four-shard `build.yml` CI passes.
+
+## 31. Dark-mode native title bar
+
+Apply `DWMWA_USE_IMMERSIVE_DARK_MODE` (attribute 20) in `src/window.c` so every SDK window's native frame and title bar matches its dark or light appearance from the first frame shown without a white flash, updates live on `IM_THEME_CHANGED`, supports explicit light/dark override for apps with their own theme setting (Calculator, Minesweeper, Sudoku), leaves high-contrast frames to the system, and degrades gracefully when the attribute is unsupported.
+
+**Requested-by:** impossible/watcher 1797628361281498-7596f1
+**Phase:** 3
+**Needs:** windows-host, display-session
+**Surface:** no
+
+**Build order:**
+
+1. Add a window frame theme override API (e.g. `im_window_set_theme_mode` or `im_theme_mode` field/setter on `im_window` preserving existing ABI offsets) in `include/impossible/window.h` and apply `DWMWA_USE_IMMERSIVE_DARK_MODE` (20) in `src/window.c` before `ShowWindow` (first frame, zero white flash), on `IM_THEME_CHANGED` / appearance sync, and when the app changes its forced light/dark override, skipping the attribute in high contrast and ignoring unsupported `HRESULT` cleanly; update `docs/guide/first-window.md`. Done when: `tools/header_check.py`, `tools/check_parts.py`, `tools/check_imports.py`, and `tools/site/build.py --check` pass.
+2. Add native Windows regression tests in `tests/fixtures/test_windows.c` and planted-fault mutations in `tests/test_boundary.py` reading attribute 20 back with `DwmGetWindowAttribute` across system light, system dark, forced light, forced dark, high contrast, live runtime theme change, and unsupported-attribute graceful degradation. Done when: tests pass on Windows and fail on planted faults.
+
+- [ ] Apply `DWMWA_USE_IMMERSIVE_DARK_MODE` (attribute 20) in `src/window.c` on window creation (before show), on `IM_THEME_CHANGED`, and on explicit app light/dark override while leaving high contrast to the system and ignoring missing attribute support cleanly. Done when: `DwmGetWindowAttribute(hwnd, 20, ...)` matches system light, system dark, forced light, forced dark, contrast, and live change. Cheaper substitute: setting attribute 20 only after `ShowWindow` or omitting runtime updates.
+- [ ] Add regression tests in `tests/fixtures/test_windows.c` and `tests/test_boundary.py` and update `docs/guide/first-window.md`. Done when: targeted tests and four-shard CI pass and planted faults fail. Cheaper substitute: checking return value without reading back via `DwmGetWindowAttribute`.
+- [ ] Commit: `win: sync DWMWA_USE_IMMERSIVE_DARK_MODE with appearance and app theme override`
+
+**Test checkpoint:** Targeted Windows window/boundary tests pass, planted faults fail, and four-shard `build.yml` CI passes.
 
 ## Verification
 

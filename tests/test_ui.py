@@ -9894,6 +9894,22 @@ class ControlsContractTests(unittest.TestCase):
             )
             self.assertNotEqual(r_helper_bad.returncode, 0, "preceding im_template_default() helper must not mask invalid control template key")
             self.assertIn("[template]", r_helper_bad.stderr)
+            # File-scope constant indirection inside im_template_<name>() must NOT be masked by im_template_default().
+            tpl_c_path.write_text(
+                'static const char k_bad_tpl[] = "AppBar";\n'
+                'static const char *im_template_default(void) { return "Button"; }\n'
+                + tpl_c_orig.replace('return "Button";', "return k_bad_tpl;").replace(
+                    "(void)im_template_tpl_only_widget();",
+                    "(void)im_template_default(); (void)im_template_tpl_only_widget();",
+                ),
+                encoding="utf-8",
+            )
+            r_indir_bad = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "tpl_only_widget", "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(r_indir_bad.returncode, 0, "helper must not mask unresolved file-scope constant in im_template_<name>()")
+            self.assertIn("[template]", r_indir_bad.stderr)
             tpl_c_path.write_text(tpl_c_orig, encoding="utf-8")
 
             # Generated C-executing test lives on normal unittest discovery path (tests/test_control_*.py):
