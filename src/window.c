@@ -910,26 +910,34 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
             });
         }
         break;
-    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDOWN: {
+        bool was_captured = window_is_live(window) && window->state->mouse_captured;
         if (window_is_live(window)) {
             cancel_mouse_leave(window, handle);
-            window->state->mouse_captured = true;
-            g_capture_owner = window->state;
+            if (was_captured) window->state->releasing_capture = true;
         }
         SetCapture(handle);
+        if (window_is_live(window)) {
+            if (was_captured) window->state->releasing_capture = false;
+            window->state->mouse_captured = true;
+            window->state->capture_gen++;
+            g_capture_owner = window->state;
+        }
         event.kind = IM_POINTER_DOWN;
         event.mods = current_mods();
         event.timestamp_ms = win_event_now_ms();
         send(window, handle, event);
         break;
+    }
     case WM_LBUTTONUP: {
         bool had_capture = (window->state == st && st && st->instance_id == sid && st->mouse_captured);
+        uint32_t saved_cap_gen = had_capture ? st->capture_gen : 0u;
         event.kind = IM_POINTER_UP;
         event.mods = current_mods();
         event.timestamp_ms = win_event_now_ms();
         send(window, handle, event);
         if (had_capture && window->state == st && st && st->instance_id == sid &&
-            !st->closing && !st->close_pending && st->mouse_captured) {
+            !st->closing && !st->close_pending && st->mouse_captured && st->capture_gen == saved_cap_gen) {
             st->releasing_capture = true;
             st->mouse_captured = false;
             if (g_capture_owner == st) g_capture_owner = NULL;

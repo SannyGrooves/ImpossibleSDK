@@ -2755,6 +2755,17 @@ static int test_pointer_leave(void) {
           "capture transfer during IM_POINTER_UP preserved new capture owner and emitted zero IM_POINTER_LEAVE");
     SendMessageW(h2, WM_LBUTTONUP, 0, MAKELPARAM(15, 15));
 
+    /* Same-window nested WM_LBUTTONDOWN inside IM_POINTER_UP preserves the new drag's capture generation. */
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(40, 40));
+    r1.transfer_capture_on_up = h1;
+    int leaves_reacq = r1.leave_count;
+    SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(-10, -10));
+    r1.transfer_capture_on_up = NULL;
+    CHECK(w1.state->mouse_captured && r1.leave_count == leaves_reacq,
+          "same-window nested WM_LBUTTONDOWN during IM_POINTER_UP kept new drag capture with zero spurious leave");
+    SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(40, 40));
+    CHECK(!w1.state->mouse_captured, "second drag released capture cleanly on its own WM_LBUTTONUP");
+
     /* Secondary buttons (right/middle) move + leave preserve existing semantics. */
     int leaves_sec = r1.leave_count;
     SendMessageW(h1, WM_MOUSEMOVE, MK_RBUTTON | MK_MBUTTON, MAKELPARAM(40, 40));

@@ -12,6 +12,7 @@ typedef struct im_window_state {
     HICON icon;
     bool mouse_captured;
     bool releasing_capture;
+    uint32_t capture_gen;
     bool mouse_inside;
     bool mouse_leave_armed;
     int drain_mouse_leave_depth;
