@@ -953,7 +953,8 @@ static int run_dump_runs(const char *json_path, const char *primary_path,
         write_u32(&out, runs[i].byte_end);
         im_add_bytes(&out, " ", 1u);
         uint16_t rw = 0u; uint8_t rst = 0u; uint32_t rsl = 0u;
-        const char *fname = "MISSING";
+        char fname_buf[64] = "MISSING";
+        const char *fname = fname_buf;
         if (runs[i].font == &f_prim) {
             rw = prim_info.weight; rst = prim_info.stretch; rsl = (uint32_t)prim_info.slope;
             fname = prim_info.family;
@@ -961,13 +962,9 @@ static int run_dump_runs(const char *json_path, const char *primary_path,
             im_font_face_info fi_cur;
             if (im_fontset_inspect_face(runs[i].font->data, runs[i].font->size, 0u, &fi_cur)) {
                 rw = fi_cur.weight; rst = fi_cur.stretch; rsl = (uint32_t)fi_cur.slope;
-            }
-            fname = "UNKNOWN";
-            for (uint32_t k = 0; k < fb.count; ++k) {
-                if (fb.entries[k].font == runs[i].font) {
-                    fname = fb.entries[k].family;
-                    break;
-                }
+                for (size_t k = 0; k < sizeof(fname_buf); ++k) fname_buf[k] = fi_cur.family[k];
+            } else {
+                fname = "UNKNOWN";
             }
         }
         write_u32(&out, rw);
@@ -1060,11 +1057,13 @@ static int run_dump_system_runs(const char *json_path, const char *utf8_hex) {
         write_u32(&out, runs[i].byte_end);
         im_add_bytes(&out, " ", 1u);
         uint16_t rw = 0u; uint8_t rst = 0u; uint32_t rsl = 0u;
-        const char *fname = "MISSING";
+        char fname_buf[64] = "MISSING";
+        const char *fname = fname_buf;
         if (runs[i].font == &f_prim) {
             rw = prim_info.weight; rst = prim_info.stretch; rsl = (uint32_t)prim_info.slope;
             fname = prim_info.family;
         } else if (runs[i].font != NULL) {
+            bool matched_face = false;
             uint32_t nf = im_fontset_face_count(runs[i].font->data, runs[i].font->size);
             for (uint32_t fi = 0u; fi < nf; ++fi) {
                 im_font probe;
@@ -1073,17 +1072,13 @@ static int run_dump_system_runs(const char *json_path, const char *utf8_hex) {
                     im_font_face_info fi_cur;
                     if (im_fontset_inspect_face(runs[i].font->data, runs[i].font->size, fi, &fi_cur)) {
                         rw = fi_cur.weight; rst = fi_cur.stretch; rsl = (uint32_t)fi_cur.slope;
+                        for (size_t k = 0; k < sizeof(fname_buf); ++k) fname_buf[k] = fi_cur.family[k];
+                        matched_face = true;
                     }
                     break;
                 }
             }
-            fname = "UNKNOWN";
-            for (uint32_t k = 0; k < fb.count; ++k) {
-                if (fb.entries[k].font == runs[i].font) {
-                    fname = fb.entries[k].family;
-                    break;
-                }
-            }
+            if (!matched_face) fname = "UNKNOWN";
         }
         write_u32(&out, rw);
         im_add_bytes(&out, " ", 1u);

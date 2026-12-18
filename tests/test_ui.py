@@ -6356,16 +6356,11 @@ public static class DwFallbackProbe {
             dw_by_face = coalesce_by_face(dw_runs)
             self.assertEqual(sdk_by_face, dw_by_face, f"SDK fallback faces {sdk_by_face} != DirectWrite {dw_by_face}")
 
-            # Compare Windows host system fallback full face identity (byte_start, byte_end, weight, stretch, slope, family)
-            # directly against Windows system IDWriteFontFallback on the exact same mixed string!
-            sys_fams = ["MissingSystemFamily"]
-            for _, _, _, _, _, fam in dw_sys_runs:
-                if fam not in ("MISSING", "Segoe UI") and fam not in sys_fams:
-                    sys_fams.append(fam)
-            sys_cfg = ddir / "sys_order.json"
-            sys_cfg.write_text(json.dumps({"version": 1, "default": sys_fams}) + "\n", encoding="utf-8")
+            # Compare Windows host system fallback using the shipped fonts/fallback.json directly
+            # (never synthesized from DirectWrite output) and inspected face family/WWS metadata
+            # against Windows system IDWriteFontFallback on the exact same mixed string!
             sr = subprocess.run(
-                [str(exe), "--dump-system-runs", win_path(sys_cfg), utf8_bytes.hex()],
+                [str(exe), "--dump-system-runs", win_path(fonts_dir / "fallback.json"), utf8_bytes.hex()],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
             )
             self.assertEqual(sr.returncode, 0, sr.stdout + sr.stderr)
