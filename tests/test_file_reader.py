@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = Path(os.environ.get("IMPOSSIBLE_BUILD", ROOT / "build" / ("windows" if os.name == "nt" else "linux")))
 sys.path.insert(0, str(ROOT / "tools"))
 import bootstrap
+import private_desktop
 
 LLVM = bootstrap.home(next(p for p in bootstrap.components() if p["name"] == "llvm-mingw")) / "bin"
 EXE = ".exe" if os.name == "nt" else ""

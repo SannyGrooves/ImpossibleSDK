@@ -2076,12 +2076,15 @@ static int test_activation_and_redraw(void) {
         CHECK(!wr.state->redraw_retry_pending && im_win_test_full_invalidates(&wr) >= 1,
               "self-scheduled PostMessageW retry completed full invalidation");
 
-        /* (b) Exhaustion (5 failures -> 4 bounded attempts, pending retained) + subsequent message recovers. */
-        im_win_test_fail_next_invalidate(5);
+        /* (b) Exhaustion (bounded 4 attempts, pending retained) + subsequent message recovers.
+           Keep invalidation failing across any stray OS messages during drain_thread_messages(32),
+           then clear the fault right before the explicit recovery WM_MOUSEMOVE. */
+        im_win_test_fail_next_invalidate(64);
         SendMessageW(hr, WM_ACTIVATE, WA_ACTIVE, 0);
         drain_thread_messages(32);
         CHECK(wr.state->redraw_retry_pending && im_window_last_error(&wr) == IM_WINDOW_ERR_DRAW_FAILED,
               "retry exhaustion stopped after bounded attempts and kept redraw_retry_pending");
+        im_win_test_fail_next_invalidate(0);
         SendMessageW(hr, WM_MOUSEMOVE, 0, MAKELPARAM(1, 1));
         CHECK(!wr.state->redraw_retry_pending, "subsequent message recovered after exhaustion");
 
