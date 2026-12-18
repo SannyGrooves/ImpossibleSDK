@@ -104,6 +104,8 @@ void im_win_test_fail_next_invalidate(int fail_count);
 void im_win_test_fail_next_post(int fail_count);
 void im_win_test_set_after_show_hook(void (*hook)(im_window *window, HWND hwnd, void *user), void *user);
 void im_win_test_set_track_mouse_event_hook(BOOL (*hook)(LPTRACKMOUSEEVENT tme, void *user), void *user);
+void im_win_test_set_drain_hook(void (*hook)(HWND hwnd, int phase, void *user), void *user);
+void im_win_test_fail_next_client_rect(int fail_count);
 bool im_win_test_native_active_for_hwnd(const im_window *window, HWND active_hwnd);
 
 /* Test-only fault-injection hook for multi-format clipboard copy (1=prep, 2=first SetClipboardData, 3=second). */

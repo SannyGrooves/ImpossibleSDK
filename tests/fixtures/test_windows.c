@@ -2523,6 +2523,31 @@ static void pl_pump(HWND h) {
     }
 }
 
+typedef struct pl_drain_ctx {
+    int mode; /* 1=swap leave->quit between peeks, 2=transfer capture on phase 1, 3=close window on phase 1 */
+    int quit_code;
+    bool fired;
+    im_window *close_target;
+    HWND capture_target;
+} pl_drain_ctx;
+
+static void pl_drain_hook_fn(HWND hwnd, int phase, void *user) {
+    pl_drain_ctx *c = (pl_drain_ctx *)user;
+    if (!c || c->fired) return;
+    if (c->mode == 1 && phase == 0) {
+        c->fired = true;
+        MSG drop = {0};
+        (void)PeekMessageW(&drop, hwnd, WM_MOUSELEAVE, WM_MOUSELEAVE, PM_REMOVE);
+        PostQuitMessage(c->quit_code);
+    } else if (c->mode == 2 && phase == 1 && c->capture_target) {
+        c->fired = true;
+        SendMessageW(c->capture_target, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(10, 10));
+    } else if (c->mode == 3 && phase == 1 && c->close_target) {
+        c->fired = true;
+        im_window_close(c->close_target);
+    }
+}
+
 static bool pl_popup_event(im_popup_handle handle, void *user, const im_event *ev) {
     (void)handle;
     int *cancels = (int *)user;
@@ -2596,14 +2621,28 @@ static int test_pointer_leave(void) {
 
     int qcodes_pl[2] = {0, 7};
     for (int qi = 0; qi < 2; qi++) {
+        /* 1) WM_QUIT already queued before PM_NOREMOVE. */
         PostQuitMessage(qcodes_pl[qi]);
         SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(41, 41));
         MSG qm = {0};
         CHECK(PeekMessageW(&qm, NULL, WM_QUIT, WM_QUIT, PM_REMOVE) && qm.message == WM_QUIT &&
               qm.wParam == (WPARAM)qcodes_pl[qi],
-              "drain_stale_mouse_leave preserved external WM_QUIT (0 and 7) on re-entry");
+              "drain_stale_mouse_leave preserved external WM_QUIT (0 and 7) before PM_NOREMOVE");
         SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
         r1.leave_count--; /* keep baseline count 4 for subsequent assertions */
+
+        /* 2) WM_QUIT posted BETWEEN PM_NOREMOVE and PM_REMOVE (exercises the PostQuitMessage repost branch). */
+        pl_drain_ctx qctx = {.mode = 1, .quit_code = qcodes_pl[qi]};
+        im_win_test_set_drain_hook(pl_drain_hook_fn, &qctx);
+        PostMessageW(h1, WM_MOUSELEAVE, 0, 0);
+        SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(41, 41));
+        im_win_test_set_drain_hook(NULL, NULL);
+        MSG qm2 = {0};
+        CHECK(qctx.fired && PeekMessageW(&qm2, NULL, WM_QUIT, WM_QUIT, PM_REMOVE) && qm2.message == WM_QUIT &&
+              qm2.wParam == (WPARAM)qcodes_pl[qi],
+              "drain_stale_mouse_leave reposted WM_QUIT (0 and 7) retrieved by PM_REMOVE");
+        SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
+        r1.leave_count--;
     }
 
     /* Case E: held-pointer drag, outside move, synthetic WM_MOUSELEAVE while captured, re-entry, inside release. */
@@ -2638,22 +2677,40 @@ static int test_pointer_leave(void) {
         {50, 4} /* inside 32-DIP HTCAPTION strip */
     };
     for (int oi = 0; oi < 4; oi++) {
+        int prev_ups = r1.up_count;
         int prev_leaves = r1.leave_count;
+        int prev_seq = r1.event_seq;
         SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(60, 60));
         SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(60, 60));
         PostMessageW(h1, WM_MOUSELEAVE, 0, 0);
         SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM((short)out_pts[oi][0], (short)out_pts[oi][1]));
         pl_pump(h1);
-        CHECK(r1.leave_count == prev_leaves + 1 && r1.cancel_count == 0 &&
-              r1.last_up_seq < r1.last_leave_seq &&
+        CHECK(r1.up_count == prev_ups + 1 && r1.leave_count == prev_leaves + 1 && r1.cancel_count == 0 &&
+              r1.last_up_seq > prev_seq && r1.last_leave_seq > r1.last_up_seq &&
               r1.last_leave.x == out_pts[oi][0] && r1.last_leave.y == out_pts[oi][1] &&
               r1.last_leave.pointer_id == 0u && r1.last_leave.pointer_kind == IM_POINTER_KIND_MOUSE &&
               r1.last_leave.timestamp_ms != 0u,
-              "outside/boundary/HTCAPTION WM_LBUTTONUP emitted IM_POINTER_UP strictly before single IM_POINTER_LEAVE with release coords");
+              "outside/boundary/HTCAPTION WM_LBUTTONUP emitted fresh IM_POINTER_UP strictly before single IM_POINTER_LEAVE with release coords");
         SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
         CHECK(r1.leave_count == prev_leaves + 1, "trailing WM_MOUSELEAVE after outside release suppressed");
     }
     CHECK(im_window_set_title_bar_height(&w1, 0), "clear title_bar_height");
+
+    /* Client-rectangle lookup failure during captured release conservatively emits IM_POINTER_UP then IM_POINTER_LEAVE without re-arming. */
+    {
+        int prev_ups = r1.up_count;
+        int prev_leaves = r1.leave_count;
+        int prev_seq = r1.event_seq;
+        SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(50, 50));
+        SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(50, 50));
+        int arms_before_fail_rc = spy.arm_calls;
+        im_win_test_fail_next_client_rect(1);
+        SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(50, 50));
+        CHECK(r1.up_count == prev_ups + 1 && r1.leave_count == prev_leaves + 1 &&
+              r1.last_up_seq > prev_seq && r1.last_leave_seq > r1.last_up_seq &&
+              spy.arm_calls == arms_before_fail_rc && !w1.state->mouse_leave_armed,
+              "GetClientRect failure on captured release emitted IM_POINTER_UP then IM_POINTER_LEAVE without re-arming");
+    }
 
     /* Case G: unmatched WM_LBUTTONUP and callback-driven capture transfer / close. */
     pl_rec r2 = {0};
@@ -2801,6 +2858,37 @@ static int test_pointer_leave(void) {
     im_event leave_ev = {.kind = IM_POINTER_LEAVE, .pointer_kind = IM_POINTER_KIND_MOUSE};
     CHECK(!im_win_event_to_input(&leave_ev, &translated),
           "im_win_event_to_input returns false for IM_POINTER_LEAVE");
+
+    /* Drain-triggered capture transfer during WM_LBUTTONUP preserves new owner's capture and does not re-arm or emit leave. */
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(40, 40));
+    {
+        pl_drain_ctx dcap = {.mode = 2, .capture_target = h2};
+        int arms_dcap = spy.arm_calls;
+        int leaves_dcap = r1.leave_count;
+        im_win_test_set_drain_hook(pl_drain_hook_fn, &dcap);
+        SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(40, 40));
+        im_win_test_set_drain_hook(NULL, NULL);
+        CHECK(dcap.fired && w2.state->mouse_captured && r2.cancel_count == 0 &&
+              spy.arm_calls == arms_dcap && r1.leave_count == leaves_dcap,
+              "drain-triggered capture transfer preserved sibling capture with no stale re-arm or leave");
+        SendMessageW(h2, WM_LBUTTONUP, 0, MAKELPARAM(10, 10));
+    }
+
+    /* Drain-triggered window closure during WM_MOUSEMOVE produces zero post-close events and zero re-arming. */
+    {
+        pl_rec r3 = {0};
+        im_window w3 = {.title = L"PL3", .width = 140, .height = 100, .user = &r3, .paint = pl_paint, .event = pl_event};
+        CHECK(im_window_open(&w3, false), "open PL3 for drain-close test");
+        HWND h3 = w3.state->native;
+        pl_drain_ctx dclose = {.mode = 3, .close_target = &w3};
+        int arms_dclose = spy.arm_calls;
+        im_win_test_set_drain_hook(pl_drain_hook_fn, &dclose);
+        SendMessageW(h3, WM_MOUSEMOVE, 0, MAKELPARAM(20, 20));
+        im_win_test_set_drain_hook(NULL, NULL);
+        CHECK(dclose.fired && w3.state == NULL && r3.move_count == 0 && r3.leave_count == 0 &&
+              spy.arm_calls == arms_dclose,
+              "drain-triggered closure during WM_MOUSEMOVE produced zero post-close delivery or re-arming");
+    }
 
     /* Re-entrant im_window_close inside IM_POINTER_UP and IM_POINTER_LEAVE. */
     SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(40, 40));

@@ -17,6 +17,7 @@ static bool g_in_run_loop = false;
 static uint64_t g_next_instance_id = 1u;
 static im_window *g_run_window = NULL;
 static im_window_state *g_run_state = NULL;
+static im_window_state *g_capture_owner = NULL;
 static uint64_t g_run_id = 0u;
 static bool g_run_one_frame = false;
 static bool *g_run_orig_painted = NULL;
@@ -30,6 +31,9 @@ static void (*g_after_show_hook)(im_window *window, HWND hwnd, void *user) = NUL
 static void *g_after_show_user = NULL;
 static BOOL (*g_track_mouse_event_hook)(LPTRACKMOUSEEVENT tme, void *user) = NULL;
 static void *g_track_mouse_event_user = NULL;
+static void (*g_drain_hook)(HWND hwnd, int phase, void *user) = NULL;
+static void *g_drain_user = NULL;
+static int g_fail_next_client_rect = 0;
 
 void im_win_test_fail_next_create(int fail_flag) {
     g_fail_next_create = fail_flag;
@@ -73,6 +77,15 @@ void im_win_test_set_track_mouse_event_hook(BOOL (*hook)(LPTRACKMOUSEEVENT tme, 
     g_track_mouse_event_user = user;
 }
 
+void im_win_test_set_drain_hook(void (*hook)(HWND hwnd, int phase, void *user), void *user) {
+    g_drain_hook = hook;
+    g_drain_user = user;
+}
+
+void im_win_test_fail_next_client_rect(int fail_count) {
+    g_fail_next_client_rect = fail_count;
+}
+
 static bool window_is_live(const im_window *window) {
     return window && window->state && window->state->native &&
            !window->state->closing && !window->state->close_pending;
@@ -88,6 +101,7 @@ static bool drain_stale_mouse_leave(HWND handle) {
     bool drained = false;
     while (PeekMessageW(&stale, handle, WM_MOUSELEAVE, WM_MOUSELEAVE, PM_NOREMOVE)) {
         if (stale.message != WM_MOUSELEAVE) break;
+        if (g_drain_hook) g_drain_hook(handle, 0, g_drain_user);
         if (!PeekMessageW(&stale, handle, WM_MOUSELEAVE, WM_MOUSELEAVE, PM_REMOVE)) break;
         if (stale.message == WM_QUIT) {
             PostQuitMessage((int)stale.wParam);
@@ -95,6 +109,7 @@ static bool drain_stale_mouse_leave(HWND handle) {
         }
         drained = true;
     }
+    if (g_drain_hook) g_drain_hook(handle, 1, g_drain_user);
     return drained;
 }
 
@@ -126,6 +141,10 @@ static void cancel_mouse_leave(im_window *window, HWND handle) {
 }
 
 static bool point_in_interactive_client(const im_window *window, HWND handle, int x, int y) {
+    if (g_fail_next_client_rect > 0) {
+        g_fail_next_client_rect--;
+        return false;
+    }
     RECT rc = {0};
     if (!GetClientRect(handle, &rc) || rc.right <= 0 || rc.bottom <= 0) return false;
     int caption_h = 0;
@@ -852,10 +871,10 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         break;
     case WM_MOUSEMOVE:
         if (window->state == st && st && st->instance_id == sid &&
-            !st->closing && !st->close_pending && !st->mouse_captured) {
+            !st->closing && !st->close_pending && !st->mouse_captured && g_capture_owner == NULL) {
             bool drained = drain_stale_mouse_leave(handle);
             if (window->state == st && st->instance_id == sid &&
-                !st->closing && !st->close_pending && !st->mouse_captured) {
+                !st->closing && !st->close_pending && !st->mouse_captured && g_capture_owner == NULL) {
                 if (drained) st->mouse_leave_armed = false;
                 st->mouse_inside = true;
                 arm_mouse_leave(window, handle);
@@ -887,6 +906,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         if (window_is_live(window)) {
             cancel_mouse_leave(window, handle);
             window->state->mouse_captured = true;
+            g_capture_owner = window->state;
         }
         SetCapture(handle);
         event.kind = IM_POINTER_DOWN;
@@ -904,17 +924,18 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
             !st->closing && !st->close_pending && st->mouse_captured) {
             st->releasing_capture = true;
             st->mouse_captured = false;
+            if (g_capture_owner == st) g_capture_owner = NULL;
             ReleaseCapture();
             if (window->state == st && st->instance_id == sid) {
                 st->releasing_capture = false;
             }
             if (window->state == st && st->instance_id == sid &&
-                !st->closing && !st->close_pending && !st->mouse_captured) {
+                !st->closing && !st->close_pending && !st->mouse_captured && g_capture_owner == NULL) {
                 st->mouse_leave_armed = false;
                 bool inside = point_in_interactive_client(window, handle, event.x, event.y);
                 drain_stale_mouse_leave(handle);
                 if (window->state == st && st->instance_id == sid &&
-                    !st->closing && !st->close_pending && !st->mouse_captured) {
+                    !st->closing && !st->close_pending && !st->mouse_captured && g_capture_owner == NULL) {
                     if (inside) {
                         st->mouse_inside = true;
                         arm_mouse_leave(window, handle);
@@ -936,6 +957,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         break;
     }
     case WM_CAPTURECHANGED:
+        if (window->state && g_capture_owner == window->state) g_capture_owner = NULL;
         if (window->state && window->state->mouse_captured && !window->state->releasing_capture) {
             window->state->mouse_captured = false;
             window->state->mouse_leave_armed = false;
@@ -1043,6 +1065,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         break;
     case WM_DESTROY:
         if (window->state) {
+            if (g_capture_owner == window->state) g_capture_owner = NULL;
             window->state->closing = true;
             window->active = false;
             window->state->pending_high_surrogate = 0u;
