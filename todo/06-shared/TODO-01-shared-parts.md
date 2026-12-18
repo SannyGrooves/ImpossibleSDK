@@ -32,7 +32,7 @@ title: "TODO-01 -- Shared Parts"
 
 | Order | Section | Deliverable | Depends On | Status |
 | ----- | ------- | ----------- | ---------- | ------ |
-| 1 | §1 | A host's own engine | D01 T01 §7 | [ ] |
+| 1 | §1 | A host's own engine | D01 T01 §7 | [x] |
 | 2 | §2 | Deflate | D02 T01 §2 | [x] |
 | 3 | §3 | Hashes | D02 T01 §2 | [ ] |
 | 4 | §4 | Text buffer | D02 T01 §1 | [ ] |
@@ -69,6 +69,9 @@ Impossible OS keeps its own element tree, layout, states, input and automation e
 - [x] Commit: `ui: the engine interface`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0, both the kit engine and the independent second engine pass the four-control suite, and planted faults (missing engine symbol, extra undeclared symbol, or direct engine header include in `ui/controls/`) fail.
+
+> **Verified:** 2026-12-18 | §1 | 632309d15821faf65d118e0d2a1eff1770b12d17
+> **Review:** `docs/reviews/d06-t01-s1.json`
 
 ## 2. Deflate
 > **Started:** 2026-11-25T16:49Z
