@@ -3605,22 +3605,25 @@ static int test_on_close_callback(void) {
 
     /* WM_SYSCOMMAND(SC_CLOSE) (title-bar close / system menu) reaches on_close and respects veto. */
     SendMessageW(h, WM_SYSCOMMAND, SC_CLOSE, 0);
-    CHECK(r.on_close_calls == 2 && w.state != NULL && im_window_open_count() == 1,
-          "WM_SYSCOMMAND(SC_CLOSE) reached on_close and respected veto");
+    CHECK(r.on_close_calls == 2 && w.state != NULL && im_window_open_count() == 1 &&
+          im_popup_is_open(pop) && r.popup_dismiss_calls == 0,
+          "WM_SYSCOMMAND(SC_CLOSE) reached on_close and respected veto with popup intact");
 
     /* Handled Alt+F4 (WM_SYSKEYDOWN VK_F4 with Alt context bit) suppresses close without calling on_close. */
     r.handle_alt_f4 = true;
     SendMessageW(h, WM_SYSKEYDOWN, VK_F4, (LPARAM)((1u << 29) | (0x3Eu << 16) | 1u));
     pl_pump(h);
-    CHECK(r.on_close_calls == 2 && w.state != NULL && im_window_open_count() == 1,
-          "handled Alt+F4 did not invoke on_close");
+    CHECK(r.on_close_calls == 2 && w.state != NULL && im_window_open_count() == 1 &&
+          im_popup_is_open(pop) && r.popup_dismiss_calls == 0,
+          "handled Alt+F4 did not invoke on_close and kept popup intact");
 
     /* Unhandled Alt+F4 dispatches through DefWindowProcW -> posted WM_SYSCOMMAND(SC_CLOSE) -> WM_CLOSE -> on_close once. */
     r.handle_alt_f4 = false;
     SendMessageW(h, WM_SYSKEYDOWN, VK_F4, (LPARAM)((1u << 29) | (0x3Eu << 16) | 1u));
     pl_pump(h);
-    CHECK(r.on_close_calls == 3 && w.state != NULL && im_window_open_count() == 1,
-          "unhandled Alt+F4 reached on_close once and respected veto");
+    CHECK(r.on_close_calls == 3 && w.state != NULL && im_window_open_count() == 1 &&
+          im_popup_is_open(pop) && r.popup_dismiss_calls == 0,
+          "unhandled Alt+F4 reached on_close once and respected veto with popup intact");
 
     /* Same-window retry after clearing veto (allow_close = true) closes cleanly. */
     r.allow_close = true;
