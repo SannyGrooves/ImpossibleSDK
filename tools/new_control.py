@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import sys
@@ -18,11 +19,28 @@ def validate_name(name: str) -> str:
     return name
 
 
+def _write_exclusive(path: pathlib.Path, content: str, created: list[pathlib.Path]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # O_CREAT | O_EXCL | O_WRONLY fails atomically on existing files AND dangling symlinks.
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(str(path), flags, 0o644)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    created.append(path)
+
+
 def scaffold_control(
     root: pathlib.Path,
     name: str,
     inventory_id: str,
     reference_mode: str = "winui_package",
+    template_key: str | None = None,
 ) -> list[pathlib.Path]:
     validate_name(name)
     if reference_mode not in {"winui_package", "compiled_template"}:
@@ -30,20 +48,17 @@ def scaffold_control(
 
     upper = name.upper()
     camel = "".join(part.capitalize() for part in name.split("_"))
+    tpl_key = template_key or camel
 
     h_path = root / "ui" / "controls" / f"{name}.h"
     c_path = root / "ui" / "controls" / f"{name}.c"
     gallery_path = root / "samples" / "gallery" / f"{name}.c"
     case_dir = "cases" if reference_mode == "winui_package" else "template_cases"
     case_path = root / "reference" / case_dir / f"{name}.json"
-    test_path = root / "tests" / "fixtures" / f"test_control_{name}.py"
+    # Placed directly under tests/test_*.py so sharded CI and unittest discovery run it automatically.
+    test_path = root / "tests" / f"test_control_{name}.py"
 
-    for p in (h_path, c_path, gallery_path, case_path, test_path):
-        if p.exists():
-            raise FileExistsError(f"refusing to overwrite existing file: {p}")
-        p.parent.mkdir(parents=True, exist_ok=True)
-
-    h_path.write_text(
+    h_content = (
         f"#ifndef IMPOSSIBLE_UI_CONTROL_{upper}_H\n"
         f"#define IMPOSSIBLE_UI_CONTROL_{upper}_H\n\n"
         f"#include <stdbool.h>\n"
@@ -56,28 +71,30 @@ def scaffold_control(
         f"    int density;\n"
         f"    int flow_rtl;\n"
         f"    int text_scale;\n"
+        f"    int activated_count;\n"
         f"}} im_{name};\n\n"
-        f"void im_{name}_init(im_{name} *ctl);\n\n"
-        f"#endif\n",
-        encoding="utf-8",
+        f"void im_{name}_init(im_{name} *ctl);\n"
+        f"int im_{name}_activate(im_{name} *ctl);\n\n"
+        f"#endif\n"
     )
 
-    c_path.write_text(
+    c_content = (
         f"#include \"ui/controls/{name}.h\"\n\n"
         f"static const char *im_template_{name}(void) {{\n"
-        f"    return \"{camel}\";\n"
+        f"    return \"{tpl_key}\";\n"
         f"}}\n\n"
         f"static int im_state_{name}(const im_{name} *ctl) {{\n"
         f"    return ctl ? ctl->visual_state : 0;\n"
         f"}}\n\n"
         f"static int on_key(im_{name} *ctl, int key) {{\n"
-        f"    (void)ctl; (void)key;\n"
+        f"    if (!ctl) return 0;\n"
+        f"    if (key == 32 || key == 13) return im_{name}_activate(ctl);\n"
         f"    return 0;\n"
         f"}}\n\n"
         f"static int on_pointer(im_{name} *ctl, int kind) {{\n"
         f"    if (!ctl) return 0;\n"
         f"    if (kind == 1) return IM_TOUCH_MIN_DIP;\n"
-        f"    return 1;\n"
+        f"    return im_{name}_activate(ctl);\n"
         f"}}\n\n"
         f"static int on_touch(im_{name} *ctl) {{\n"
         f"    return ctl ? IM_TOUCH_MIN_DIP : 0;\n"
@@ -91,6 +108,11 @@ def scaffold_control(
         f"static int im_theme_{name}_token(int density, int flow_rtl, int text_scale) {{\n"
         f"    return density + flow_rtl + text_scale;\n"
         f"}}\n\n"
+        f"int im_{name}_activate(im_{name} *ctl) {{\n"
+        f"    if (!ctl) return 0;\n"
+        f"    /* TODO: implement real {name} activation behaviour */\n"
+        f"    return 0;\n"
+        f"}}\n\n"
         f"void im_{name}_init(im_{name} *ctl) {{\n"
         f"    if (!ctl) return;\n"
         f"    ctl->inventory_id = IM_CONTROL_INVENTORY_ID;\n"
@@ -98,24 +120,23 @@ def scaffold_control(
         f"    ctl->density = 0;\n"
         f"    ctl->flow_rtl = 0;\n"
         f"    ctl->text_scale = 100;\n"
+        f"    ctl->activated_count = 0;\n"
         f"    (void)im_template_{name}();\n"
         f"    (void)on_key(ctl, 0);\n"
         f"    (void)on_touch(ctl);\n"
         f"    (void)on_pen(ctl);\n"
         f"    (void)automation_peer(ctl);\n"
         f"    (void)im_theme_{name}_token(ctl->density, ctl->flow_rtl, ctl->text_scale);\n"
-        f"}}\n",
-        encoding="utf-8",
+        f"}}\n"
     )
 
-    gallery_path.write_text(
+    gallery_content = (
         f"/* Gallery page stub for {name}. */\n"
         f"#include \"ui/controls/{name}.h\"\n\n"
         f"void gallery_page_{name}(void) {{\n"
         f"    im_{name} ctl;\n"
         f"    im_{name}_init(&ctl);\n"
-        f"}}\n",
-        encoding="utf-8",
+        f"}}\n"
     )
 
     states = ["Normal", "PointerOver", "Pressed", "Disabled", "Focused"]
@@ -168,26 +189,45 @@ def scaffold_control(
             "properties": {"Width": 120, "Height": 32},
         },
     ])
-    case_obj = {"cases": cases_list}
-    case_path.write_text(json.dumps(case_obj, indent=2) + "\n", encoding="utf-8")
+    case_content = json.dumps({"cases": cases_list}, indent=2) + "\n"
 
-    test_path.write_text(
+    test_content = (
+        f"import pathlib\n"
+        f"import re\n"
         f"import unittest\n\n\n"
         f"class TestControl{camel}(unittest.TestCase):\n"
-        f"    def test_{name}_implemented(self):\n"
-        f"        self.fail(\"control '{name}' is a scaffold stub and has not been implemented yet\")\n\n\n"
+        f"    def test_{name}_activation_implemented(self):\n"
+        f"        src = (pathlib.Path(__file__).resolve().parent.parent / \"ui\" / \"controls\" / \"{name}.c\").read_text(encoding=\"utf-8\")\n"
+        f"        m = re.search(r\"int\\s+im_{name}_activate\\s*\\([^)]*\\)\\s*\\{{([^}}]+)\\}}\", src, re.S)\n"
+        f"        self.assertIsNotNone(m, \"im_{name}_activate definition missing\")\n"
+        f"        self.assertIn(\"activated_count\", m.group(1), \"control '{name}' activation is still a scaffold stub\")\n\n\n"
         f"if __name__ == \"__main__\":\n"
-        f"    unittest.main()\n",
-        encoding="utf-8",
+        f"    unittest.main()\n"
     )
 
-    return [h_path, c_path, gallery_path, case_path, test_path]
+    plan = [
+        (h_path, h_content),
+        (c_path, c_content),
+        (gallery_path, gallery_content),
+        (case_path, case_content),
+        (test_path, test_content),
+    ]
+    created: list[pathlib.Path] = []
+    try:
+        for p, text in plan:
+            _write_exclusive(p, text, created)
+    except Exception:
+        for p in reversed(created):
+            p.unlink(missing_ok=True)
+        raise
+    return created
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Create a new control skeleton matching docs/control-contract.md.")
     parser.add_argument("name", help="Control name in lowercase snake_case")
-    parser.add_argument("--inventory-id", help="Inventory id from inventory.json (defaults to PascalCase name)")
+    parser.add_argument("--inventory-id", help="Source-qualified inventory id from inventory.json (e.g. controls:Button)")
+    parser.add_argument("--template-key", help="Compiled template key (defaults to PascalCase name)")
     parser.add_argument(
         "--reference-mode",
         choices=["winui_package", "compiled_template"],
@@ -199,8 +239,8 @@ def main(argv: list[str] | None = None) -> int:
 
     inv_id = args.inventory_id or "controls:" + "".join(p.capitalize() for p in args.name.split("_"))
     try:
-        created = scaffold_control(args.root, args.name, inv_id, args.reference_mode)
-    except (FileExistsError, ValueError) as exc:
+        created = scaffold_control(args.root, args.name, inv_id, args.reference_mode, args.template_key)
+    except (FileExistsError, OSError, ValueError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
     for p in created:

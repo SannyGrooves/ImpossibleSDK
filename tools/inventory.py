@@ -586,15 +586,30 @@ def check_inventory(root: pathlib.Path) -> list[str]:
             errors.append(f"{qid}: unknown TODO section ref {sec!r}")
         if qid in expected_records:
             exp = expected_records[qid]
-            if entry.get("source") != exp["source"] or entry.get("bare_id") != exp["bare_id"]:
-                errors.append(f"{qid}: source/bare_id mismatch")
-            if entry.get("is_control") != exp["is_control"]:
-                errors.append(f"{qid}: is_control mismatch (got {entry.get('is_control')}, expected {exp['is_control']})")
+            if entry != exp:
+                errors.append(
+                    f"{qid}: record mismatch (got section={entry.get('section')!r}, is_control={entry.get('is_control')!r}; "
+                    f"expected section={exp['section']!r}, is_control={exp['is_control']!r})"
+                )
 
+    # Recount directly from actual_records so manifest counts cannot disagree with manifest records.
+    actual_counts = {
+        "controls_records": sum(1 for k in actual_records if k.startswith("controls:")),
+        "classic_controls_records": sum(1 for k in actual_records if k.startswith("classic-controls:")),
+        "dialogs_records": sum(1 for k in actual_records if k.startswith("dialogs:")),
+        "window_chrome_records": sum(1 for k in actual_records if k.startswith("window:")),
+        "total_records": len(actual_records),
+        "mapped_with_section": sum(1 for v in actual_records.values() if isinstance(v, dict) and v.get("section") is not None),
+        "without_section": sum(1 for v in actual_records.values() if isinstance(v, dict) and v.get("section") is None),
+        "control_records": sum(1 for v in actual_records.values() if isinstance(v, dict) and v.get("is_control") is True),
+        "non_control_records": sum(1 for v in actual_records.values() if isinstance(v, dict) and v.get("is_control") is False),
+    }
     counts = manifest.get("counts", {})
     for k, v in expected_counts.items():
-        if counts.get(k) != v:
-            errors.append(f"count mismatch for {k}: inventory.json has {counts.get(k)}, actual {v}")
+        if counts.get(k) != v or actual_counts.get(k) != v:
+            errors.append(
+                f"count mismatch for {k}: manifest counts={counts.get(k)}, actual_records={actual_counts.get(k)}, expected={v}"
+            )
 
     return errors
 

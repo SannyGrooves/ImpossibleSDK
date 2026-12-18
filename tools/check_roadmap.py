@@ -304,8 +304,13 @@ def check_roadmap(root: pathlib.Path) -> list[str]:
     path_re = re.compile(r"\b(?:tests|tools|ui|docs|src)/[A-Za-z0-9_./-]+\b")
     ref_re = re.compile(r"D\d{2} T\d{2} §\d+")
 
-    for k, (fn, sec, _idx) in sorted(expected_keys.items()):
+    required_keys: set[str] = set()
+    for k, (fn, sec, idx) in sorted(expected_keys.items()):
+        exp_section = ROADMAP_SECTION_MAP.get((fn, sec))
+        if exp_section is not None and k in mapped and mapped[k] != exp_section:
+            errors.append(f"mapping {k}: mapped to {mapped[k]!r}, expected {exp_section!r}")
         if (fn, sec) in ANSWER_REQUIRED_SECTIONS:
+            required_keys.add(k)
             if k not in answered:
                 errors.append(f"missing detailed answer for required item {k}")
             else:
@@ -314,6 +319,15 @@ def check_roadmap(root: pathlib.Path) -> list[str]:
                     errors.append(f"blank or trivial answer note for {k}")
                 if ref not in valid_refs:
                     errors.append(f"answer {k}: unknown TODO section ref {ref!r}")
+                if k in mapped and ref != mapped[k]:
+                    errors.append(f"answer {k}: section {ref!r} disagrees with mapping {mapped[k]!r}")
+                exp_ans = DETAILED_ANSWERS.get((fn, sec, idx))
+                if exp_ans is not None:
+                    exp_disp, exp_note = exp_ans
+                    if disp != exp_disp or note != exp_note:
+                        errors.append(
+                            f"answer {k}: drifted or swapped answer (got [{disp}] {note!r}; expected [{exp_disp}] {exp_note!r})"
+                        )
                 if disp == "test":
                     cited = path_re.findall(note)
                     if not cited or not any((root / cp).exists() for cp in cited):
@@ -322,6 +336,10 @@ def check_roadmap(root: pathlib.Path) -> list[str]:
                     cited_refs = ref_re.findall(note)
                     if not cited_refs or not all(cr in valid_refs for cr in cited_refs):
                         errors.append(f"answer {k} [need]: must reference a valid TODO section ref (got {note!r})")
+
+    surplus_answers = sorted(set(answered.keys()) - required_keys)
+    if surplus_answers:
+        errors.append(f"surplus detailed answers not in required sections: {surplus_answers[:10]}")
 
     return errors
 

@@ -32,7 +32,7 @@ Use `python3 tools/new_control.py <name>` to create a new control's skeleton ins
 - `ui/controls/<name>.c`: portable control implementation referencing the compiled template, visual states, input handlers (`keyboard`, `pointer`, `touch`, `pen`), automation peer, RTL mirroring, density, theme tokens, and text-size scaling, with zero raw hex colour literals.
 - `samples/gallery/<name>.c`: gallery page stub including `ui/controls/<name>.h` and defining `gallery_page_<name>`.
 - `reference/cases/<name>.json` (or `reference/template_cases/<name>.json` for controls absent from the reference package): strict `reference/run.py` `{"cases": [...]}` manifest covering states, Light/Dark/HighContrast themes, 1.0/1.5/2.0/3.0 scales, and RightToLeft mirroring.
-- `tests/fixtures/test_control_<name>.py`: red-first test stub that fails with `AssertionError` until the control's real behaviour is implemented.
+- `tests/test_control_<name>.py`: red-first test stub discovered automatically by `unittest` and CI that fails with `AssertionError` until the control's real behaviour is implemented.
 
 ## Mechanical Verification Rules
 

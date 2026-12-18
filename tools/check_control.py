@@ -31,6 +31,10 @@ CONTRACT_POINTS = (
     "matrix_row",
 )
 
+# Four Phase-1 controls shipped in D01 T01 §7 before D05 T01 §5 (peers) and §30 (gallery).
+# Audited by --all for zero raw hex literals, header presence, and compiled template usage.
+PHASE1_SHIPPED_CONTROLS = {"button", "listview", "textbox", "toggle"}
+
 # Exact (folder, exclusion_category) allowlist: prevents moving an approved reason onto another control.
 EXACT_ALLOWED_EXCLUSIONS: dict[str, str] = {
     "MapControl": "service-map-provider",
@@ -85,19 +89,38 @@ def strip_c_comments(text: str) -> str:
     return text
 
 
+NON_COLOR_HEX_SENTINELS = {
+    "0x00ffffff",
+    "0xff000000",
+    "0xffffffff",
+    "0x00000000",
+    "0x10ffff",
+}
+
+
 def has_raw_color_literal(c_source: str) -> list[str]:
+    """Detect raw 6-to-8 hex digit colour literals including C integer suffixes (u, U, l, L, ul, ull)."""
     clean = strip_c_comments(c_source)
-    return re.findall(r"\b0[xX][0-9A-Fa-f]{6,8}\b", clean)
+    found = re.findall(r"\b0[xX][0-9A-Fa-f]{6,8}(?:[uUlL]{0,3})\b", clean)
+    return [tok for tok in found if tok.rstrip("uUlL").lower() not in NON_COLOR_HEX_SENTINELS]
 
 
-def has_c_func(c_clean: str, pattern: str) -> bool:
-    return bool(re.search(rf"\b(?:{pattern})\s*\([^)]*\)\s*\{{", c_clean))
+def find_c_func_body(c_clean: str, pattern: str) -> str | None:
+    m = re.search(rf"\b(?:{pattern})\s*\([^)]*\)\s*\{{([^}}]*)\}}", c_clean, re.S)
+    return m.group(1) if m else None
 
 
-def load_control_cases(root: pathlib.Path, name: str) -> tuple[list[dict] | None, str | None]:
-    """Load reference/cases/<name>.json (WinUI package) or reference/template_cases/<name>.json (compiled template).
+def _is_nonempty_body(body: str | None) -> bool:
+    if body is None:
+        return False
+    stripped = re.sub(r"\s+", "", body)
+    return len(stripped) > 0 and stripped not in {";", "return0;"}
 
-    Enforces reference/run.py's strict top-level schema: ONLY the 'cases' key is permitted.
+
+def load_control_cases(root: pathlib.Path, name: str) -> tuple[list[dict] | None, str | None, str | None]:
+    """Load reference/cases/<name>.json or reference/template_cases/<name>.json using reference/run.py's loader.
+
+    Returns (cases_for_control, ref_mode, error_message).
     """
     pkg_path = root / "reference" / "cases" / f"{name}.json"
     tpl_path = root / "reference" / "template_cases" / f"{name}.json"
@@ -106,17 +129,41 @@ def load_control_cases(root: pathlib.Path, name: str) -> tuple[list[dict] | None
     elif tpl_path.is_file():
         case_path, mode = tpl_path, "compiled_template"
     else:
-        return None, None
+        return None, None, f"missing reference/cases/{name}.json or reference/template_cases/{name}.json"
+
+    ref_dir = str(ROOT / "reference")
+    added = False
+    if ref_dir not in sys.path:
+        sys.path.insert(0, ref_dir)
+        added = True
     try:
-        parsed = json.loads(case_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return None, None
-    if not isinstance(parsed, dict) or set(k.lower() for k in parsed.keys()) != {"cases"}:
-        return None, None
-    raw = parsed.get("cases")
-    if not isinstance(raw, list) or not all(isinstance(c, dict) for c in raw):
-        return None, None
-    return raw, mode
+        import run as ref_run
+
+        specs = ref_run.load_case_specs(case_path)
+    except Exception as exc:
+        return None, mode, f"{case_path.name}: rejected by reference/run.py: {exc}"
+    finally:
+        if added and ref_dir in sys.path:
+            sys.path.remove(ref_dir)
+
+    matching = [c for c in specs.values() if c.get("case_group") == name]
+    if not matching:
+        return None, mode, f"{case_path.name}: no cases with case_group={name!r}"
+    return matching, mode, None
+
+
+def _compiled_template_exists(root: pathlib.Path, template_key: str) -> bool:
+    """Verify template_key exists in ui/template_data.c or docs/winui-coverage.json generic_xaml_templates."""
+    tpl_data = root / "ui" / "template_data.c"
+    if tpl_data.is_file() and f'"{template_key}"' in tpl_data.read_text(encoding="utf-8", errors="replace"):
+        return True
+    cov_path = root / "docs" / "winui-coverage.json"
+    if cov_path.is_file():
+        cov = json.loads(cov_path.read_text(encoding="utf-8"))
+        for entry in cov.get("generic_xaml_templates", {}).values():
+            if entry.get("target_type") == template_key or entry.get("key") == template_key:
+                return True
+    return False
 
 
 def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
@@ -130,18 +177,19 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     c_text = c_path.read_text(encoding="utf-8") if c_path.is_file() else ""
     c_clean = strip_c_comments(c_text)
 
-    cases, ref_mode = load_control_cases(root, name)
+    cases, ref_mode, case_err = load_control_cases(root, name)
     case_states = sorted({c.get("state") for c in (cases or []) if isinstance(c.get("state"), str) and c.get("state")})
     case_themes = {c.get("theme") for c in (cases or []) if isinstance(c.get("theme"), str)}
     case_scales = {float(c.get("scale")) for c in (cases or []) if isinstance(c.get("scale"), (int, float))}
     case_flows = {c.get("flow_direction") for c in (cases or []) if isinstance(c.get("flow_direction"), str)}
-    case_groups = {c.get("case_group") for c in (cases or []) if isinstance(c.get("case_group"), str)}
 
-    # 1. template (+ no raw colour hex literals)
+    # 1. template (+ no raw hex colour literals + compiled template existence in compiled_template mode)
     if not c_path.is_file() or not h_path.is_file():
         failures.append(("template", f"missing ui/controls/{name}.h or ui/controls/{name}.c"))
     else:
-        has_tpl = has_c_func(c_clean, r"im_template_[A-Za-z0-9_]+") or bool(
+        tpl_body = find_c_func_body(c_clean, r"im_template_[A-Za-z0-9_]+")
+        tpl_key_m = re.search(r'return\s+"([^"]+)"', tpl_body) if tpl_body else None
+        has_tpl = (_is_nonempty_body(tpl_body) and tpl_key_m is not None) or bool(
             re.search(r"\bIM_TEMPLATE_[A-Za-z0-9_]+\b", c_clean)
         )
         raw_lits = has_raw_color_literal(c_text)
@@ -149,47 +197,48 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
             failures.append(("template", f"ui/controls/{name}.c does not bind a compiled template"))
         elif raw_lits:
             failures.append(("template", f"ui/controls/{name}.c contains hardcoded hex literals: {raw_lits[:5]}"))
+        elif ref_mode == "compiled_template" and tpl_key_m is not None:
+            if not _compiled_template_exists(root, tpl_key_m.group(1)):
+                failures.append(
+                    ("template", f"compiled_template mode references unknown template {tpl_key_m.group(1)!r}")
+                )
 
     # 2. states
-    has_c_states = has_c_func(c_clean, r"im_state_[A-Za-z0-9_]+") or bool(
-        re.search(r"\bIM_STATE_[A-Za-z0-9_]+\b", c_clean)
-    )
+    st_body = find_c_func_body(c_clean, r"im_state_[A-Za-z0-9_]+")
+    has_c_states = _is_nonempty_body(st_body) or bool(re.search(r"\bIM_STATE_[A-Za-z0-9_]+\b", c_clean))
     if not has_c_states or len(case_states) < 2:
-        failures.append(("states", "missing visual state handler in .c or >=2 states in reference cases[]"))
+        failures.append(("states", "missing non-empty visual state handler in .c or >=2 states in reference cases[]"))
 
     # 3. keyboard
-    if not has_c_func(c_clean, r"(?:im_key_[A-Za-z0-9_]+|on_key)") and not re.search(
-        r"\bIM_EVENT_KEY[A-Za-z0-9_]*\b", c_clean
-    ):
-        failures.append(("keyboard", f"ui/controls/{name}.c missing keyboard handler definition"))
+    kb_body = find_c_func_body(c_clean, r"(?:im_key_[A-Za-z0-9_]+|on_key)")
+    if not _is_nonempty_body(kb_body) and not re.search(r"\bIM_EVENT_KEY[A-Za-z0-9_]*\b", c_clean):
+        failures.append(("keyboard", f"ui/controls/{name}.c missing non-empty keyboard handler"))
 
     # 4. pointer
-    if not has_c_func(c_clean, r"(?:im_pointer_[A-Za-z0-9_]+|on_pointer)") and not re.search(
-        r"\bIM_EVENT_POINTER[A-Za-z0-9_]*\b", c_clean
-    ):
-        failures.append(("pointer", f"ui/controls/{name}.c missing pointer handler definition"))
+    ptr_body = find_c_func_body(c_clean, r"(?:im_pointer_[A-Za-z0-9_]+|on_pointer)")
+    if not _is_nonempty_body(ptr_body) and not re.search(r"\bIM_EVENT_POINTER[A-Za-z0-9_]*\b", c_clean):
+        failures.append(("pointer", f"ui/controls/{name}.c missing non-empty pointer handler"))
 
     # 5. touch (>= 40 DIP hit target)
     touch_min_m = re.search(r"#\s*define\s+IM_TOUCH_MIN_DIP\s+(\d+)", h_text)
     touch_ok = (touch_min_m is not None and int(touch_min_m.group(1)) >= 40) or bool(
         re.search(r"\bIM_POINTER_TOUCH\b", c_clean)
     )
-    if not touch_ok or not (
-        has_c_func(c_clean, r"on_touch") or re.search(r"\bIM_POINTER_TOUCH\b", c_clean)
-    ):
-        failures.append(("touch", f"ui/controls/{name}.c missing touch handler or >=40 DIP touch target"))
+    touch_body = find_c_func_body(c_clean, r"on_touch")
+    if not touch_ok or not (_is_nonempty_body(touch_body) or re.search(r"\bIM_POINTER_TOUCH\b", c_clean)):
+        failures.append(("touch", f"ui/controls/{name}.c missing non-empty touch handler or >=40 DIP touch target"))
 
     # 6. pen
-    if not has_c_func(c_clean, r"on_pen") and not re.search(r"\bIM_POINTER_PEN\b", c_clean):
-        failures.append(("pen", f"ui/controls/{name}.c missing pen handler definition"))
+    pen_body = find_c_func_body(c_clean, r"on_pen")
+    if not _is_nonempty_body(pen_body) and not re.search(r"\bIM_POINTER_PEN\b", c_clean):
+        failures.append(("pen", f"ui/controls/{name}.c missing non-empty pen handler"))
 
-    # 7. automation (source-qualified inventory id matching a control record + peer function)
+    # 7. automation (source-qualified inventory id matching a control record + non-empty peer function)
     inv_id_match = re.search(r'#\s*define\s+IM_CONTROL_INVENTORY_ID\s+"([^"]+)"', h_text)
-    has_peer = has_c_func(c_clean, r"(?:im_peer_[A-Za-z0-9_]+|automation_peer)") or bool(
-        re.search(r"\bIM_ROLE_[A-Za-z0-9_]+\b", c_clean)
-    )
+    peer_body = find_c_func_body(c_clean, r"(?:im_peer_[A-Za-z0-9_]+|automation_peer)")
+    has_peer = _is_nonempty_body(peer_body) or bool(re.search(r"\bIM_ROLE_[A-Za-z0-9_]+\b", c_clean))
     if not inv_id_match or not has_peer:
-        failures.append(("automation", "missing IM_CONTROL_INVENTORY_ID in .h or automation peer function in .c"))
+        failures.append(("automation", "missing IM_CONTROL_INVENTORY_ID in .h or non-empty automation peer in .c"))
     else:
         inv_id = inv_id_match.group(1)
         if (root / "inventory.json").is_file():
@@ -211,9 +260,8 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
         failures.append(("density", "missing compact density handling in .c"))
 
     # 10. themes
-    has_c_theme = has_c_func(c_clean, r"im_theme_[A-Za-z0-9_]+") or bool(
-        re.search(r"\b(theme->|IM_THEME_[A-Za-z0-9_]+)\b", c_clean)
-    )
+    theme_body = find_c_func_body(c_clean, r"im_theme_[A-Za-z0-9_]+")
+    has_c_theme = _is_nonempty_body(theme_body) or bool(re.search(r"\b(theme->|IM_THEME_[A-Za-z0-9_]+)\b", c_clean))
     if not has_c_theme or not {"Light", "Dark", "HighContrast"}.issubset(case_themes):
         failures.append(("themes", "missing theme token usage in .c or Light/Dark/HighContrast in reference cases[]"))
 
@@ -222,19 +270,56 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     if not has_c_text or not {1.0, 1.5, 2.0, 3.0}.issubset(case_scales):
         failures.append(("text_size", "missing text-size scaling in .c or 1.0/1.5/2.0/3.0 scales in reference cases[]"))
 
-    # 12. gallery_page
+    # 12. gallery_page (must include control header and call im_<name>_init in non-empty gallery_page_<name>)
     if not gallery_path.is_file():
         failures.append(("gallery_page", f"missing samples/gallery/{name}.c"))
     else:
         g_clean = strip_c_comments(gallery_path.read_text(encoding="utf-8"))
-        if f"ui/controls/{name}.h" not in g_clean or not has_c_func(g_clean, rf"gallery_page_{re.escape(name)}"):
-            failures.append(("gallery_page", f"samples/gallery/{name}.c must include ui/controls/{name}.h and define gallery_page_{name}"))
+        g_body = find_c_func_body(g_clean, rf"gallery_page_{re.escape(name)}")
+        if (
+            f"ui/controls/{name}.h" not in g_clean
+            or not _is_nonempty_body(g_body)
+            or f"im_{name}_" not in (g_body or "")
+        ):
+            failures.append(
+                ("gallery_page", f"samples/gallery/{name}.c must include ui/controls/{name}.h and exercise im_{name}_ in gallery_page_{name}")
+            )
 
-    # 13. matrix_row (cases[] schema with case_group == name and >= 2 states, in cases/ or template_cases/)
-    if cases is None or ref_mode not in {"winui_package", "compiled_template"} or name not in case_groups or len(case_states) < 2:
-        failures.append(("matrix_row", f"missing valid cases[] matrix entries for case_group={name!r} in reference/{{cases,template_cases}}/{name}.json"))
+    # 13. matrix_row (validated via reference/run.py:load_case_specs for this control's case_group)
+    if case_err is not None or cases is None or ref_mode not in {"winui_package", "compiled_template"} or len(case_states) < 2:
+        failures.append(("matrix_row", case_err or f"invalid matrix cases for {name}"))
 
     return failures
+
+
+def audit_all_controls(root: pathlib.Path) -> list[str]:
+    """Audit all controls under ui/controls/*.c.
+
+    Shipped Phase-1 controls (D01 T01 §7) are checked for header pairing, zero raw
+    hex colour literals, and compiled template/theme usage (their peer and gallery
+    items are owned by D05 T01 §5 and §30). All other controls must pass 13 of 13.
+    """
+    ctrl_dir = root / "ui" / "controls"
+    if not ctrl_dir.is_dir():
+        return [f"missing {ctrl_dir}"]
+    errors: list[str] = []
+    for c_file in sorted(ctrl_dir.glob("*.c")):
+        name = c_file.stem
+        if name in PHASE1_SHIPPED_CONTROLS:
+            h_file = ctrl_dir / f"{name}.h"
+            if not h_file.is_file():
+                errors.append(f"{name}: missing header ui/controls/{name}.h")
+            c_txt = c_file.read_text(encoding="utf-8")
+            lits = has_raw_color_literal(c_txt)
+            if lits:
+                errors.append(f"{name}: hardcoded hex literals in ui/controls/{name}.c: {lits[:5]}")
+            if "im_theme" not in c_txt and "theme" not in c_txt:
+                errors.append(f"{name}: missing theme token usage in ui/controls/{name}.c")
+        else:
+            fails = check_control(root, name)
+            for pt, reason in fails:
+                errors.append(f"{name} [{pt}]: {reason}")
+    return errors
 
 
 def resolve_winui_checkout(explicit: pathlib.Path | None = None) -> pathlib.Path:
@@ -262,9 +347,9 @@ def resolve_winui_checkout(explicit: pathlib.Path | None = None) -> pathlib.Path
     )
 
 
-def extract_generic_xaml_templates(generic_path: pathlib.Path) -> list[str]:
+def extract_generic_xaml_templates_from_text(xml_text: str) -> list[str]:
     """Extract every <ControlTemplate> element in generic.xaml with a stable occurrence identity."""
-    root = ET.fromstring(generic_path.read_text(encoding="utf-8-sig"))
+    root = ET.fromstring(xml_text.lstrip("\ufeff"))
 
     def local(tag: str) -> str:
         return tag.rsplit("}", 1)[-1]
@@ -290,68 +375,73 @@ def extract_generic_xaml_templates(generic_path: pathlib.Path) -> list[str]:
     return sorted(out)
 
 
-def discover_winui_inventory(winui_root: pathlib.Path, commit: str) -> tuple[list[str], list[str], set[str] | None]:
-    """Return (controls_dev_folders, generic_xaml_template_ids, charts_entries) from pinned WinUI checkout."""
+def extract_generic_xaml_templates(generic_path: pathlib.Path) -> list[str]:
+    return extract_generic_xaml_templates_from_text(generic_path.read_text(encoding="utf-8-sig"))
+
+
+def discover_winui_inventory(winui_root: pathlib.Path, commit: str) -> tuple[list[str], list[str], set[str]]:
+    """Return (controls_dev_folders, generic_xaml_template_ids, charts_entries) strictly from pinned Git commit."""
     if not winui_root.is_dir():
         raise FileNotFoundError(f"WinUI checkout directory does not exist: {winui_root}")
+    if not (winui_root / ".git").exists():
+        raise RuntimeError(f"WinUI source at {winui_root} is not a Git repository; pinned commit provenance required")
 
-    charts_entries: set[str] | None = None
-    folders: list[str] = []
-    if (winui_root / ".git").exists():
-        head_proc = subprocess.run(
-            ["git", "-C", str(winui_root), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if head_proc.returncode != 0:
-            raise RuntimeError(f"failed to read HEAD of WinUI checkout {winui_root}")
-        head = head_proc.stdout.strip()
-        if head != commit:
-            raise RuntimeError(f"WinUI checkout HEAD {head} != pinned commit {commit}")
+    head_proc = subprocess.run(
+        ["git", "-C", str(winui_root), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if head_proc.returncode != 0:
+        raise RuntimeError(f"failed to read HEAD of WinUI checkout {winui_root}")
+    head = head_proc.stdout.strip()
+    if head != commit:
+        raise RuntimeError(f"WinUI checkout HEAD {head} != pinned commit {commit}")
 
-        tree_proc = subprocess.run(
-            ["git", "-C", str(winui_root), "ls-tree", "-d", "--name-only", commit, "controls/dev/"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if tree_proc.returncode != 0:
-            raise RuntimeError(f"git ls-tree controls/dev/ failed in {winui_root}")
-        for ln in tree_proc.stdout.splitlines():
-            ln = ln.strip()
-            if ln.startswith("controls/dev/"):
-                folders.append(ln.split("/", 2)[2])
-
-        charts_proc = subprocess.run(
-            ["git", "-C", str(winui_root), "ls-tree", "--name-only", commit, "controls/dev/Charts/"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if charts_proc.returncode == 0:
-            charts_entries = {
-                ln.strip().split("/", 3)[3]
-                for ln in charts_proc.stdout.splitlines()
-                if ln.strip().startswith("controls/dev/Charts/")
-            }
-    else:
-        dev_dir = winui_root / "controls" / "dev"
-        if not dev_dir.is_dir():
-            raise FileNotFoundError(f"incomplete WinUI checkout (missing controls/dev): {winui_root}")
-        folders = sorted(p.name for p in dev_dir.iterdir() if p.is_dir())
-        charts_dir = dev_dir / "Charts"
-        if charts_dir.is_dir():
-            charts_entries = {p.name for p in charts_dir.iterdir()}
-
+    tree_proc = subprocess.run(
+        ["git", "-C", str(winui_root), "ls-tree", "-d", "--name-only", commit, "controls/dev/"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if tree_proc.returncode != 0:
+        raise RuntimeError(f"git ls-tree controls/dev/ failed in {winui_root}")
+    folders = sorted(
+        {
+            ln.strip().split("/", 2)[2]
+            for ln in tree_proc.stdout.splitlines()
+            if ln.strip().startswith("controls/dev/")
+        }
+    )
     if not folders:
-        raise RuntimeError(f"no controls/dev folders discovered in {winui_root}")
+        raise RuntimeError(f"no controls/dev folders discovered at {commit} in {winui_root}")
 
-    generic_path = winui_root / "dxaml" / "xcp" / "dxaml" / "themes" / "generic.xaml"
-    if not generic_path.is_file():
-        raise FileNotFoundError(f"incomplete WinUI checkout (missing generic.xaml): {generic_path}")
-    templates = extract_generic_xaml_templates(generic_path)
-    return sorted(set(folders)), templates, charts_entries
+    charts_proc = subprocess.run(
+        ["git", "-C", str(winui_root), "ls-tree", "--name-only", commit, "controls/dev/Charts/"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if charts_proc.returncode != 0:
+        raise RuntimeError(f"git ls-tree controls/dev/Charts/ failed at {commit} in {winui_root}")
+    charts_entries = {
+        ln.strip().split("/", 3)[3]
+        for ln in charts_proc.stdout.splitlines()
+        if ln.strip().startswith("controls/dev/Charts/")
+    }
+    if not charts_entries:
+        raise RuntimeError(f"controls/dev/Charts/ subtree missing or empty at {commit} in {winui_root}")
+
+    # Read generic.xaml directly from the verified pinned Git commit object (never an unverified dirty file).
+    gx_proc = subprocess.run(
+        ["git", "-C", str(winui_root), "show", f"{commit}:dxaml/xcp/dxaml/themes/generic.xaml"],
+        capture_output=True,
+        check=False,
+    )
+    if gx_proc.returncode != 0:
+        raise RuntimeError(f"incomplete WinUI Git repo (missing generic.xaml at {commit}): {winui_root}")
+    templates = extract_generic_xaml_templates_from_text(gx_proc.stdout.decode("utf-8-sig"))
+    return folders, templates, charts_entries
 
 
 def check_winui_coverage(root: pathlib.Path, winui_root: pathlib.Path | None = None) -> list[str]:
@@ -421,7 +511,7 @@ def check_winui_coverage(root: pathlib.Path, winui_root: pathlib.Path | None = N
         errors.append(f"generic.xaml templates missing from winui-coverage.json: {missing_tpls[:10]}")
     if extra_tpls:
         errors.append(f"generic.xaml extra templates not in pinned WinUI: {extra_tpls[:10]}")
-    if charts_entries is not None and charts_entries != CHARTS_EXPECTED_ENTRIES:
+    if charts_entries != CHARTS_EXPECTED_ENTRIES:
         errors.append(
             f"controls/dev/Charts changed contents ({sorted(charts_entries)} != {sorted(CHARTS_EXPECTED_ENTRIES)}); re-evaluate Charts exclusion"
         )
@@ -432,6 +522,7 @@ def check_winui_coverage(root: pathlib.Path, winui_root: pathlib.Path | None = N
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify control contract points and WinUI coverage.")
     parser.add_argument("control", nargs="?", help="Control name (e.g. sample_widget)")
+    parser.add_argument("--all", action="store_true", help="Audit all controls under ui/controls/*.c")
     parser.add_argument("--root", type=pathlib.Path, default=ROOT, help="Repository root")
     parser.add_argument("--winui-coverage", action="store_true", help="Check docs/winui-coverage.json")
     parser.add_argument("--winui-root", type=pathlib.Path, help="Override WinUI checkout directory")
@@ -450,8 +541,18 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
+    if args.all:
+        errs = audit_all_controls(args.root)
+        if errs:
+            for e in errs:
+                print(f"FAIL: {e}", file=sys.stderr)
+            return 1
+        n = len(list((args.root / "ui" / "controls").glob("*.c")))
+        print(f"controls audit ok: {n} controls checked")
+        return 0
+
     if not args.control:
-        parser.error("provide a control name or --winui-coverage")
+        parser.error("provide a control name, --all, or --winui-coverage")
 
     failures = check_control(args.root, args.control)
     total = len(CONTRACT_POINTS)
