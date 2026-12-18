@@ -1535,9 +1535,11 @@ im_result im_publish_dir(const char *dir_path, const im_publish_entry *entries, 
         }
     }
 
-    /* Create unique private sibling staging directory with collision retry. */
+    /* Acquire exclusive auto-deleting ownership lock BEFORE creating the staging directory so
+       concurrent im_publish_dir_clean_abandoned can never observe an unowned live staging directory. */
     im_text stage_dir = {0};
     wchar_t *w_stage = NULL;
+    HANDLE h_stage_lock = INVALID_HANDLE_VALUE;
     uint32_t tid = (uint32_t)GetCurrentThreadId();
     bool created_stage = false;
     for (int attempt = 0; attempt < 64; attempt++) {
@@ -1566,9 +1568,27 @@ im_result im_publish_dir(const char *dir_path, const im_publish_entry *entries, 
             im_free(abs_dir);
             return IM_NO_MEMORY;
         }
+        DWORD lk_err = 0u;
+        h_stage_lock = acquire_stage_dir_lock(stage_dir.data, &lk_err);
+        if (h_stage_lock == INVALID_HANDLE_VALUE) {
+            im_free(w_stage);
+            w_stage = NULL;
+            if (lk_err == ERROR_SHARING_VIOLATION) {
+#ifdef IM_FILE_TEST_HOOKS
+                g_ft_stats.collision_retries++;
+#endif
+                continue;
+            }
+            im_text_free(&stage_dir);
+            im_free(w_dest);
+            im_free(abs_dir);
+            return why_stream(lk_err);
+        }
 #ifdef IM_FILE_TEST_HOOKS
         if (ft_take_fault(IM_FILE_FAULT_STAGE_EXISTS)) {
             g_ft_stats.collision_retries++;
+            CloseHandle(h_stage_lock);
+            h_stage_lock = INVALID_HANDLE_VALUE;
             im_free(w_stage);
             w_stage = NULL;
             continue;
@@ -1579,6 +1599,8 @@ im_result im_publish_dir(const char *dir_path, const im_publish_entry *entries, 
             break;
         }
         DWORD cerr = GetLastError();
+        CloseHandle(h_stage_lock);
+        h_stage_lock = INVALID_HANDLE_VALUE;
         im_free(w_stage);
         w_stage = NULL;
         if (cerr == ERROR_ALREADY_EXISTS) {
@@ -1597,18 +1619,6 @@ im_result im_publish_dir(const char *dir_path, const im_publish_entry *entries, 
         im_free(w_dest);
         im_free(abs_dir);
         return IM_FAILED;
-    }
-
-    /* Hold exclusive auto-deleting ownership lock on stage_dir so concurrent clean_abandoned skips it. */
-    DWORD lk_err = 0u;
-    HANDLE h_stage_lock = acquire_stage_dir_lock(stage_dir.data, &lk_err);
-    if (h_stage_lock == INVALID_HANDLE_VALUE) {
-        (void)remove_staged_dir_safe(stage_dir.data, entries, 0u);
-        im_free(w_stage);
-        im_text_free(&stage_dir);
-        im_free(w_dest);
-        im_free(abs_dir);
-        return why_stream(lk_err);
     }
 
 #ifdef IM_FILE_TEST_HOOKS

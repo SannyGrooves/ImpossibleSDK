@@ -862,6 +862,8 @@ typedef struct pub_obs_ctx {
     bool run_clean_during_active;
     size_t active_cleaned;
     im_result active_clean_rc;
+    bool run_competing_publisher;
+    im_result competing_rc;
 } pub_obs_ctx;
 
 static void publish_test_observer(im_file_tx_stage stage, const char *target_path,
@@ -897,6 +899,14 @@ static void publish_test_observer(im_file_tx_stage stage, const char *target_pat
                                            NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
             im_free(ws);
         }
+    }
+    if (stage == IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE && ctx->run_competing_publisher) {
+        ctx->run_competing_publisher = false;
+        im_publish_entry winner[2] = {
+            {.name = "capture.png", .data = "WINNER-PNG", .length = 10u},
+            {.name = "layout.json", .data = "{\"winner\":1}", .length = 12u},
+        };
+        ctx->competing_rc = im_publish_dir(target_path, winner, 2u);
     }
     if (stage == IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE && ctx->toctou_create_dir && ctx->toctou_sentinel_file) {
         (void)im_make_folder(ctx->toctou_create_dir);
@@ -1041,6 +1051,28 @@ static void test_publish_dir_and_faults(const char *root) {
     check(im_read(race_sent, 4096u, &rd, &rl) == IM_OK && rl == 12u && memcmp(rd, "FOREIGN-RACE", 12u) == 0,
           "TOCTOU foreign replacement sentinel untouched");
     check(count_dir_entries(dir) == before_race + 1u, "TOCTOU failure cleaned staging dir");
+
+    /* 4b. Competing publisher racing to the same destination: inner wins (IM_OK), outer loses (IM_EXISTS), winner intact. */
+    char *comp_dest = join2(dir, "comp_dest");
+    pub_obs_ctx comp_obs = {
+        .dest_absent_precommit = true,
+        .hold_handle = INVALID_HANDLE_VALUE,
+        .run_competing_publisher = true,
+    };
+    im_file_test_reset();
+    im_file_test_set_observer(publish_test_observer, &comp_obs);
+    size_t before_comp = count_dir_entries(dir);
+    check(im_publish_dir(comp_dest, valid_pair, 2u) == IM_EXISTS, "losing competing publisher returns IM_EXISTS");
+    im_file_test_reset();
+    check(comp_obs.competing_rc == IM_OK, "winning competing publisher returned IM_OK");
+    char *comp_png = join2(comp_dest, "capture.png");
+    char *comp_json = join2(comp_dest, "layout.json");
+    check(im_read(comp_png, 4096u, &rd, &rl) == IM_OK && rl == 10u && memcmp(rd, "WINNER-PNG", 10u) == 0, "winner PNG intact");
+    im_free(rd); rd = NULL;
+    check(im_read(comp_json, 4096u, &rd, &rl) == IM_OK && rl == 12u && memcmp(rd, "{\"winner\":1}", 12u) == 0, "winner JSON intact");
+    im_free(rd); rd = NULL;
+    check(count_dir_entries(dir) == before_comp + 1u, "losing competing publisher cleaned its staging dir");
+    im_free(comp_png); im_free(comp_json); im_free(comp_dest);
 
     /* 5. Output-index-targeted faults across multi-chunk output 0 (>1 MiB) and output 1, plus WRITE/WRITE_ZERO/FLUSH/DISK_FULL/REPLACE/STAGE_EXISTS. */
     size_t big_len = 1200000u;
