@@ -197,7 +197,11 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
                 f'add_executable(ext-obs-only obs_only.c)\n'
                 f'target_compile_options(ext-obs-only PRIVATE -ffunction-sections -fdata-sections -nostdlib -fno-builtin)\n'
                 f'target_link_options(ext-obs-only PRIVATE -nostdlib -Wl,--gc-sections -Wl,-u,impossible_start -Wl,-e,impossible_start -Wl,--subsystem,console)\n'
-                f'target_link_libraries(ext-obs-only PRIVATE ImpossibleFileTest)\n',
+                f'target_link_libraries(ext-obs-only PRIVATE ImpossibleFileTest)\n'
+                f'add_executable(ext-obs-ship EXCLUDE_FROM_ALL obs_only.c)\n'
+                f'target_compile_options(ext-obs-ship PRIVATE -ffunction-sections -fdata-sections -nostdlib -fno-builtin)\n'
+                f'target_link_options(ext-obs-ship PRIVATE -nostdlib -Wl,--gc-sections -Wl,-u,impossible_start -Wl,-e,impossible_start -Wl,--subsystem,console)\n'
+                f'target_link_libraries(ext-obs-ship PRIVATE ImpossibleSDK)\n',
                 encoding="utf-8",
             )
             rc, out, err = run_with_watchdog([
@@ -292,6 +296,13 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
             ])
             self.assertNotEqual(rc_obs, 0, "shipping ImpossibleSDK must not export im_file_test_set_observer")
             self.assertIn("im_file_test_set_observer", out_obs + err_obs)
+
+            # Observer-only external CMake shipping target linked against ImpossibleSDK must also fail to link.
+            rc_obs_cm, out_obs_cm, err_obs_cm = run_with_watchdog([
+                cmake_exe, "--build", str(build_dir), "--target", "ext-obs-ship",
+            ])
+            self.assertNotEqual(rc_obs_cm, 0, "external CMake ImpossibleSDK target must not export im_file_test_set_observer")
+            self.assertIn("im_file_test_set_observer", out_obs_cm + err_obs_cm)
 
             # Observer-only target linked against ImpossibleFileTest with --gc-sections must retain .imtest and be refused.
             self.assertTrue(check_imports.is_test_build(obs_exe.read_bytes()),
