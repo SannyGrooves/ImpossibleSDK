@@ -55,7 +55,7 @@ Sections: 13 | Checklist items: 68
 | [x]    | D07 T01 §23 | Per-user storage, file guard and read OOM             | windows-host                  | 5     |
 | [ ]    | D07 T01 §24 | Retain logical client size across monitor DPI moves   | windows-host                  | 3     |
 | [ ]    | D07 T01 §25 | Live logical client resize for open top-level windows | windows-host                  | 3     |
-| [ ]    | D07 T01 §26 | Window client pointer-leave event                     | windows-host, display-session | 4     |
+| [x]    | D07 T01 §26 | Window client pointer-leave event                     | windows-host, display-session | 4     |
 | [ ]    | D07 T01 §27 | File test observers, disk-full and im_move OOM        | windows-host                  | 4     |
 | [ ]    | D07 T01 §28 | Cancellable user window close callback                | windows-host, display-session | 3     |
 
@@ -322,6 +322,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 73/260 verified sections, 40 ready to run now.
+Progress: 74/260 verified sections, 39 ready to run now.
 
 Checklist: 408/1912 items completed (includes Commit items).

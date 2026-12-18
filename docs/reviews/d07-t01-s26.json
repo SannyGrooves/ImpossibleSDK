@@ -1,0 +1,98 @@
+{
+  "ref": "D07 T01 \u00a726",
+  "title": "Window client pointer-leave event",
+  "implementation_sha": "9a79c7c01090f890624b5b848ad6d6030e1eb2f7",
+  "date": "2026-12-18",
+  "reviews": [
+    {
+      "round": 1,
+      "report": "docs/reviews/07-windows/D07-T01-s26.md",
+      "verdict": "fixed",
+      "writer_model": "gemini-4-neon-medium"
+    }
+  ],
+  "checks": [
+    "bosun run -- python3 tools/build.py (21badc6: 326 tests, 324 passed, 2 fixed in 3e16f72) + 9a79c7c targeted rerun (test_multi_window_popups, test_pointer_leave_planted_faults 8/8 mutations: 2 OK) -> passed",
+    "python3 tools/header_check.py && tools/check_parts.py && tools/site/build.py --check (71 headers, 12 parts, 87 pages) -> ok",
+    "GitHub Actions Build 50330855475 (9a79c7c: 7/7 green including live + 4 windows shards + 2 ubuntu shards) + Site 50330855511 (green) -> passed"
+  ],
+  "completion": {
+    "report": "docs/reviews/07-windows/D07-T01-s26.md",
+    "verdict": "complete",
+    "candidate": "9a79c7c01090f890624b5b848ad6d6030e1eb2f7",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "filed": [],
+    "writer_model": "gemini-4-neon-medium"
+  },
+  "rounds_spent": 1,
+  "round_cap": 33,
+  "plan": {
+    "report": "docs/reviews/07-windows/D07-T01-s26.md",
+    "candidate": "f2059d3955751c5beb569227b2457988796632de",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "effort": "medium",
+    "lenses": [
+      "plan"
+    ],
+    "writer_model": "gemini-4-neon-medium"
+  },
+  "schedule_sha": "f2059d3955751c5beb569227b2457988796632de",
+  "schedule": {
+    "policy": "three-pass",
+    "pass_cap": 33,
+    "blocking": [
+      "P1",
+      "P2"
+    ],
+    "finding_classes": true,
+    "recurrence_cap": 3,
+    "replan_cap": 2,
+    "threat_model": true,
+    "plan": {
+      "effort": "medium",
+      "lenses": [
+        "plan"
+      ]
+    },
+    "rounds": [
+      {
+        "effort": "medium",
+        "lenses": [
+          "adversarial",
+          "integration",
+          "source-defect",
+          "consistency",
+          "quality",
+          "optimization",
+          "design"
+        ]
+      }
+    ],
+    "completion": {
+      "effort": "low",
+      "lenses": [
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "reconciliation": {
+      "effort": "low",
+      "lenses": [
+        "adversarial",
+        "integration",
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "lenses": {
+      "thread-safety": "Which state is reached from two threads (UI, worker, callback, timer) without one lock or atomic owning it, and which lock order, wait, cancellation or teardown can deadlock or run after its owner is gone?",
+      "memory-safety": "Which pointer, reference, view, handle or iterator can outlive what it refers to, and which size, index or cast is trusted unchecked?"
+    }
+  },
+  "passes_spent": 3,
+  "pass_cap": 33,
+  "writer_model": "gemini-4-neon-medium",
+  "reconciliations": []
+}

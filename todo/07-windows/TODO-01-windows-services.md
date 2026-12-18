@@ -57,7 +57,7 @@ title: "TODO-01 -- Windows Services"
 | 23 | §23 | Per-user storage, file guard and read OOM | -- | [x] |
 | 24 | §24 | Retain logical client size across monitor DPI moves | §1 | [ ] |
 | 25 | §25 | Live logical client resize for open top-level windows | §1 | [ ] |
-| 26 | §26 | Window client pointer-leave event | §1 | [ ] |
+| 26 | §26 | Window client pointer-leave event | §1 | [x] |
 | 27 | §27 | File test observers, disk-full and im_move OOM | §23 | [ ] |
 | 28 | §28 | Cancellable user window close callback | §1 | [ ] |
 
@@ -738,6 +738,9 @@ Expose `IM_POINTER_LEAVE` in `include/impossible/window.h` and implement Windows
 - [x] Commit: `win: add IM_POINTER_LEAVE client exit tracking`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the pointer-leave test in `tests/fixtures/test_windows.c` fails when leave tracking or re-arming is suppressed.
+
+> **Verified:** 2026-12-18 | §26 | 9a79c7c01090f890624b5b848ad6d6030e1eb2f7
+> **Review:** `docs/reviews/d07-t01-s26.json`
 
 ## 27. File test observers, disk-full and im_move OOM
 
