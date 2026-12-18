@@ -2524,7 +2524,7 @@ static void pl_pump(HWND h) {
 }
 
 typedef struct pl_drain_ctx {
-    int mode; /* 1=swap leave->quit between peeks, 2=transfer capture on phase 1, 3=close window on phase 1 */
+    int mode; /* 1=swap leave->quit between peeks, 2=transfer capture on phase 1, 3=close window on phase 1, 4=sync WM_MOUSELEAVE on phase 1 */
     int quit_code;
     bool fired;
     im_window *close_target;
@@ -2545,6 +2545,9 @@ static void pl_drain_hook_fn(HWND hwnd, int phase, void *user) {
     } else if (c->mode == 3 && phase == 1 && c->close_target) {
         c->fired = true;
         im_window_close(c->close_target);
+    } else if (c->mode == 4 && phase == 1) {
+        c->fired = true;
+        SendMessageW(hwnd, WM_MOUSELEAVE, 0, 0);
     }
 }
 
@@ -2565,6 +2568,10 @@ static int test_pointer_leave(void) {
     CHECK(im_window_open(&w1, true), "open PL1");
     HWND h1 = w1.state->native;
     pl_pump(h1);
+    spy = (tme_spy){0};
+    w1.state->mouse_leave_armed = false;
+    w1.state->mouse_inside = false;
+    r1.leave_count = 0;
     int paints_before = r1.paint_count;
 
     SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(20, 20));
@@ -2774,7 +2781,45 @@ static int test_pointer_leave(void) {
     CHECK(r1.leave_count == leaves_pop + 1 && im_popup_is_open(ph) && pop_cancels == 0,
           "owner WM_MOUSELEAVE cleared owner hover without disturbing owned popup or its capture");
     SendMessageW(phwnd, WM_LBUTTONUP, 0, MAKELPARAM(5, 5));
+
+    /* Drain-triggered popup capture takeover during owner WM_LBUTTONUP preserves popup capture and suppresses owner re-arm/leave. */
+    SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(44, 44));
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(44, 44));
+    {
+        pl_drain_ctx dpop = {.mode = 2, .capture_target = phwnd};
+        int arms_dpop = spy.arm_calls;
+        int leaves_dpop = r1.leave_count;
+        im_win_test_set_drain_hook(pl_drain_hook_fn, &dpop);
+        SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(44, 44));
+        im_win_test_set_drain_hook(NULL, NULL);
+        CHECK(dpop.fired && im_popup_is_open(ph) && pop_cancels == 0 &&
+              spy.arm_calls == arms_dpop && r1.leave_count == leaves_dpop,
+              "drain-triggered popup capture takeover preserved popup capture with no owner re-arm or leave");
+        SendMessageW(phwnd, WM_LBUTTONUP, 0, MAKELPARAM(5, 5));
+    }
     CHECK(im_popup_close(ph), "close owned popup");
+
+    /* Synchronous WM_MOUSELEAVE injected during release drain: zero false leave on inside release, single leave on outside release. */
+    {
+        int leaves_si = r1.leave_count;
+        SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(44, 44));
+        SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(44, 44));
+        pl_drain_ctx dsync_in = {.mode = 4};
+        im_win_test_set_drain_hook(pl_drain_hook_fn, &dsync_in);
+        SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(44, 44));
+        im_win_test_set_drain_hook(NULL, NULL);
+        CHECK(dsync_in.fired && r1.leave_count == leaves_si && w1.state->mouse_leave_armed,
+              "synchronous WM_MOUSELEAVE during inside release drain produced zero false leave and re-armed");
+
+        int leaves_so = r1.leave_count;
+        SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(44, 44));
+        pl_drain_ctx dsync_out = {.mode = 4};
+        im_win_test_set_drain_hook(pl_drain_hook_fn, &dsync_out);
+        SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(-12, 44));
+        im_win_test_set_drain_hook(NULL, NULL);
+        CHECK(dsync_out.fired && r1.leave_count == leaves_so + 1 && !w1.state->mouse_leave_armed,
+              "synchronous WM_MOUSELEAVE during outside release drain produced exactly one IM_POINTER_LEAVE");
+    }
 
     /* Case H: WM_POINTERLEAVE (0x024A) pen proximity, in-contact, cancel precedence, touch/mouse/failed-query suppression. */
     pl_ptr_fake fake = {.ok = true, .offset_x = 100, .offset_y = 200};
@@ -2818,14 +2863,21 @@ static int test_pointer_leave(void) {
     CHECK(r1.leave_count == leaves_pen + 2 && r1.touch_cancel_count == 0,
           "in-contact WM_POINTERLEAVE from either sample or wParam suppressed");
 
-    /* Canceled + in-contact -> IM_TOUCH_CANCEL (cancellation beats contact and leave). */
+    /* Canceled + in-contact -> IM_TOUCH_CANCEL (both sample-based and wParam-based with unavailable details). */
     fake.sample.in_contact = true;
     fake.sample.canceled = true;
     SendMessageW(h1, 0x024Au, MAKEWPARAM(41, 0x0004u), MAKELPARAM(155, 266));
     CHECK(r1.touch_cancel_count == 1 && r1.leave_count == leaves_pen + 2,
-          "canceled+in-contact WM_POINTERLEAVE emitted IM_TOUCH_CANCEL");
+          "canceled+in-contact WM_POINTERLEAVE (sample) emitted IM_TOUCH_CANCEL");
     fake.sample.in_contact = false;
     fake.sample.canceled = false;
+
+    fake.ok = false;
+    fake.set_pen_kind_on_fail = false;
+    SendMessageW(h1, 0x024Au, MAKEWPARAM(44, 0x8000u | 0x0004u /* CANCELED | INCONTACT */), MAKELPARAM(155, 266));
+    CHECK(r1.touch_cancel_count == 2 && r1.leave_count == leaves_pen + 2,
+          "wParam-canceled+in-contact WM_POINTERLEAVE with unavailable details emitted IM_TOUCH_CANCEL");
+    fake.ok = true;
 
     /* Touch termination and mouse-originated WM_POINTERLEAVE suppressed. */
     fake.sample.kind = IM_POINTER_KIND_TOUCH;

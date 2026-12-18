@@ -37,8 +37,10 @@ void im_win_set_pointer_ops(const im_win_pointer_ops *ops);
    WM_MOUSEWHEEL, WM_MOUSEHWHEEL) into an im_event. Returns true when out_event is populated and should
    be dispatched (caller returns 0 from WndProc to suppress duplicate mouse synthesis for WM_POINTER*).
    For WM_POINTERLEAVE (0x024A): canceled emits IM_TOUCH_CANCEL; in-contact suppresses leave; hovering pen
-   emits IM_POINTER_LEAVE (IM_POINTER_KIND_PEN); touch termination, mouse-originated leave, and failed
-   queries return false so mouse leave remains owned exclusively by TrackMouseEvent / WM_MOUSELEAVE. */
+   emits IM_POINTER_LEAVE (IM_POINTER_KIND_PEN, falling back to lParam client coordinates and zero
+   pointer_valid_mask if GetPointerType identifies a pen whose detail queries fail); touch termination,
+   mouse-originated leave, and failed device identification return false so mouse leave remains owned
+   exclusively by TrackMouseEvent / WM_MOUSELEAVE. */
 bool im_win_pointer_decode_message(IM_CONTEXT void *hwnd, uint32_t message, uintptr_t wparam, intptr_t lparam,
                                    uint32_t mods, im_event *out_event);
 

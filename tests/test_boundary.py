@@ -990,16 +990,26 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 rc = _run_kill_tree([cc, *cflags, "-c", str(src_path), "-o", str(out_obj)], timeout=60)
                 self.assertEqual(rc.returncode, 0, rc.stderr + rc.stdout)
 
+            # Verify unmodified baseline exits 0 so a broken baseline can never pass mutation exit-8 checks.
+            base_exe = tmp / "baseline.exe"
+            rl0 = _run_kill_tree([
+                cc, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,windows",
+                str(ok_win_obj), str(ok_ptr_obj), *base_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(base_exe),
+            ], timeout=60)
+            self.assertEqual(rl0.returncode, 0, f"link baseline: {rl0.stderr}{rl0.stdout}")
+            rr0 = _run_kill_tree([str(base_exe)], timeout=30)
+            self.assertEqual(rr0.returncode, 0, f"unmodified baseline must exit 0, got {rr0.returncode}: {rr0.stdout}{rr0.stderr}")
+
             mutations = [
                 ("suppress_mouseleave", "win",
-                 "if (window_is_live(window) && !window->state->mouse_captured && window->state->mouse_inside)",
+                 "if (window_is_live(window) && !window->state->mouse_captured &&\n            !window->state->draining_mouse_leave && window->state->mouse_inside)",
                  "if (0 && window_is_live(window))"),
                 ("no_rearm_reset", "win",
                  "case WM_MOUSELEAVE:\n        if (window->state) window->state->mouse_leave_armed = false;",
                  "case WM_MOUSELEAVE:\n        /* mutant: omit mouse_leave_armed reset */"),
                 ("emit_while_captured", "win",
-                 "if (window_is_live(window) && !window->state->mouse_captured && window->state->mouse_inside)",
-                 "if (window_is_live(window) && window->state->mouse_inside)"),
+                 "if (window_is_live(window) && !window->state->mouse_captured &&\n            !window->state->draining_mouse_leave && window->state->mouse_inside)",
+                 "if (window_is_live(window) && !window->state->draining_mouse_leave && window->state->mouse_inside)"),
                 ("ignore_tme_fail", "win",
                  "if (call_track_mouse_event(&tme) && window_is_live(window)) {\n        window->state->mouse_leave_armed = true;",
                  "(void)call_track_mouse_event(&tme);\n    if (window_is_live(window)) {\n        window->state->mouse_leave_armed = true;"),

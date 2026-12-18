@@ -703,6 +703,15 @@ bool im_win_popup_is_owned_hwnd(const im_window *owner, HWND hwnd) {
     return false;
 }
 
+bool im_win_popup_any_captured(void) {
+    for (int i = 0; i < IM_MAX_POPUPS; i++) {
+        if (g_popups[i].in_use && !g_popups[i].close_pending && g_popups[i].mouse_captured) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool im_win_popup_owned_by(im_popup_handle handle, const im_window *owner) {
     if (!owner) return false;
     im_popup_slot *slot = resolve_handle(handle, NULL);

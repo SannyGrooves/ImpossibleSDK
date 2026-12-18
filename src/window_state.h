@@ -14,6 +14,7 @@ typedef struct im_window_state {
     bool releasing_capture;
     bool mouse_inside;
     bool mouse_leave_armed;
+    bool draining_mouse_leave;
     bool registered_open;
     bool opening;
     bool closing;
@@ -51,6 +52,9 @@ void im_win_popup_dismiss_for_owner(im_window *owner);
 
 /* True when hwnd is a live pop-up owned by owner (defined in src/popup.c). */
 bool im_win_popup_is_owned_hwnd(const im_window *owner, HWND hwnd);
+
+/* True when any open SDK pop-up currently holds mouse capture (defined in src/popup.c). */
+bool im_win_popup_any_captured(void);
 
 /* True when handle refers to an open pop-up owned by owner (defined in src/popup.c). */
 bool im_win_popup_owned_by(im_popup_handle handle, const im_window *owner);

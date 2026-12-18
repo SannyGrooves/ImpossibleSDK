@@ -313,6 +313,7 @@ static void finish_window_teardown(im_window *window) {
         if (g_run_orig_failed) *g_run_orig_failed = window->failed;
     }
     if (st) {
+        if (g_capture_owner == st) g_capture_owner = NULL;
         st->closing = true;
         window->active = false;
         st->dispatch_depth++;
@@ -871,10 +872,16 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         break;
     case WM_MOUSEMOVE:
         if (window->state == st && st && st->instance_id == sid &&
-            !st->closing && !st->close_pending && !st->mouse_captured && g_capture_owner == NULL) {
+            !st->closing && !st->close_pending && !st->mouse_captured &&
+            g_capture_owner == NULL && !im_win_popup_any_captured()) {
+            st->draining_mouse_leave = true;
             bool drained = drain_stale_mouse_leave(handle);
+            if (window->state == st && st->instance_id == sid) {
+                st->draining_mouse_leave = false;
+            }
             if (window->state == st && st->instance_id == sid &&
-                !st->closing && !st->close_pending && !st->mouse_captured && g_capture_owner == NULL) {
+                !st->closing && !st->close_pending && !st->mouse_captured &&
+                g_capture_owner == NULL && !im_win_popup_any_captured()) {
                 if (drained) st->mouse_leave_armed = false;
                 st->mouse_inside = true;
                 arm_mouse_leave(window, handle);
@@ -889,7 +896,8 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         break;
     case WM_MOUSELEAVE:
         if (window->state) window->state->mouse_leave_armed = false;
-        if (window_is_live(window) && !window->state->mouse_captured && window->state->mouse_inside) {
+        if (window_is_live(window) && !window->state->mouse_captured &&
+            !window->state->draining_mouse_leave && window->state->mouse_inside) {
             window->state->mouse_inside = false;
             send(window, handle, (im_event){
                 .kind = IM_POINTER_LEAVE,
@@ -930,12 +938,18 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
                 st->releasing_capture = false;
             }
             if (window->state == st && st->instance_id == sid &&
-                !st->closing && !st->close_pending && !st->mouse_captured && g_capture_owner == NULL) {
+                !st->closing && !st->close_pending && !st->mouse_captured &&
+                g_capture_owner == NULL && !im_win_popup_any_captured()) {
                 st->mouse_leave_armed = false;
                 bool inside = point_in_interactive_client(window, handle, event.x, event.y);
+                st->draining_mouse_leave = true;
                 drain_stale_mouse_leave(handle);
+                if (window->state == st && st->instance_id == sid) {
+                    st->draining_mouse_leave = false;
+                }
                 if (window->state == st && st->instance_id == sid &&
-                    !st->closing && !st->close_pending && !st->mouse_captured && g_capture_owner == NULL) {
+                    !st->closing && !st->close_pending && !st->mouse_captured &&
+                    g_capture_owner == NULL && !im_win_popup_any_captured()) {
                     if (inside) {
                         st->mouse_inside = true;
                         arm_mouse_leave(window, handle);
