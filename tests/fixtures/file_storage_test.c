@@ -360,16 +360,25 @@ static void test_lock_and_fault_boundaries(const char *work) {
     check(im_file_lock_acquire(slash_target.data, 0u, &lk2) == IM_BUSY && lk2 == NULL, "mixed-separator contention -> IM_BUSY");
     im_text_free(&slash_target);
 
-    /* Missing target + write/flush/replace faults -> stays absent on every boundary. */
+    /* Missing target + write/write-zero/flush/replace/abandon faults -> stays absent on every boundary. */
     im_file_test_reset();
     im_file_test_fail_next(IM_FILE_FAULT_WRITE, 0u);
     check(im_file_lock_write(lk, "abc", 3u, false) == IM_FAILED && !im_exists(target), "failed write keeps missing target absent");
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_WRITE_ZERO, 0u);
+    check(im_file_lock_write(lk, "abc", 3u, false) == IM_FAILED && !im_exists(target), "failed write-zero keeps missing target absent");
     im_file_test_reset();
     im_file_test_fail_next(IM_FILE_FAULT_FLUSH, 0u);
     check(im_file_lock_write(lk, "abc", 3u, false) == IM_FAILED && !im_exists(target), "failed flush keeps missing target absent");
     im_file_test_reset();
     im_file_test_fail_next(IM_FILE_FAULT_REPLACE, 0u);
     check(im_file_lock_write(lk, "abc", 3u, false) == IM_FAILED && !im_exists(target), "failed replace keeps missing target absent");
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_ABANDON_BEFORE_REPLACE, 0u);
+    check(im_file_lock_write(lk, "abc", 3u, false) == IM_FAILED && !im_exists(target), "abandoned write keeps missing target absent");
+    size_t missing_cleaned = 0;
+    check(im_file_lock_clean_abandoned(lk, &missing_cleaned) == IM_OK && missing_cleaned == 1u && !im_exists(target),
+          "cleanup removes abandoned stage of missing target without creating target");
 
     /* replace=false succeeds once, then refuses second write with IM_EXISTS. */
     im_file_test_reset();
