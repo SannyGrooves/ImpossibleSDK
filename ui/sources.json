@@ -12,6 +12,7 @@
     "dirty.c",
     "draw.c",
     "engine_kit.c",
+    "fallback.c",
     "focus.c",
     "font.c",
     "fontset.c",

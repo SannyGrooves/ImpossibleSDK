@@ -33,6 +33,7 @@
 #include "dirty.h"
 #include "draw.h"
 #include "engine.h"
+#include "fallback.h"
 #include "focus.h"
 #include "font.h"
 #include "fontset.h"

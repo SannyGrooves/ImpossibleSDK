@@ -126,6 +126,7 @@ bool im_text_layout_build(im_text_layout *layout, im_allocator alloc,
     run.feature_count = style->feature_count;
     run.script_tag = style->script_tag;
     run.lang_tag = style->lang_tag;
+    run.fallback = style->fallback;
 
     im_para_style ps;
     zero_bytes(&ps, sizeof(ps));
@@ -182,6 +183,8 @@ bool im_text_layout_build(im_text_layout *layout, im_allocator alloc,
         glyphs[i].y = clamp_fx(pg->y);
         glyphs[i].advance = pg->advance;
         glyphs[i].nominal_adv = pg->nominal_adv;
+        glyphs[i].font = pg->font;
+        glyphs[i].missing_cp = pg->missing_cp;
     }
 
     layout->alloc = alloc;
@@ -225,7 +228,18 @@ bool im_text_layout_draw(im_surface *surface, im_allocator alloc,
         const im_text_glyph *g = &layout->glyphs[i];
         im_fixed gx = sat_add_fx(x, g->x);
         im_fixed gy = sat_add_fx(y, g->y);
-        if (!im_font_draw_glyph(surface, alloc, style->font, g->glyph_id, gx, gy, style->font_size, style->color)) {
+        if (g->missing_cp != 0u) {
+            if (!im_fallback_draw_missing_glyph(surface, gx, gy, style->font_size, style->color, g->missing_cp)) {
+                return false;
+            }
+            continue;
+        }
+        if (!g->font && style->fallback != NULL) {
+            /* Trailing scalar of an already-boxed uncovered grapheme cluster. */
+            continue;
+        }
+        const im_font *gf = g->font ? g->font : style->font;
+        if (!im_font_draw_glyph(surface, alloc, gf, g->glyph_id, gx, gy, style->font_size, style->color)) {
             return false;
         }
     }

@@ -118,7 +118,7 @@ static uint32_t count_color(const uint32_t *px, uint32_t n, uint32_t rgb) {
 /* 1. Caret rects, soft-wrap affinity, mixed-size, collapsed/soft-hyphen/trimmed, and normalize after edit. */
 static bool test_caret_rects_and_normalize(im_allocator alloc, const im_font *selawk, const im_font *cascadia) {
     im_para_style st = { 0 };
-    im_para_run r_empty[1] = { { 0, 0, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run r_empty[1] = { { 0, 0, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL } };
     im_paragraph pe;
     if (!im_paragraph_build(&pe, alloc, "", 0, r_empty, 1, &st)) return fail("empty build");
     im_caret_rect cr;
@@ -134,7 +134,7 @@ static bool test_caret_rects_and_normalize(im_allocator alloc, const im_font *se
 
     /* Soft-wrap affinity: TRAILING stays at end of line 0; LEADING moves to start of line 1. */
     const char *wtxt = "alpha beta gamma";
-    im_para_run rw[1] = { { 0, (uint32_t)str_len(wtxt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run rw[1] = { { 0, (uint32_t)str_len(wtxt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL } };
     im_para_style sw = { 0 };
     sw.max_width = 75 * IM_ONE;
     sw.wrap = IM_PARA_WRAP;
@@ -156,8 +156,8 @@ static bool test_caret_rects_and_normalize(im_allocator alloc, const im_font *se
     /* Mixed-size runs: caret height matches unified line box across both runs. */
     const char *mtxt = "SmallBIG";
     im_para_run rm[2] = {
-        { 0, 5, selawk, 12 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 },
-        { 5, 8, cascadia, 28 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 },
+        { 0, 5, selawk, 12 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL },
+        { 5, 8, cascadia, 28 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL },
     };
     im_paragraph pm;
     if (!im_paragraph_build(&pm, alloc, mtxt, 8, rm, 2, &st)) return fail("mixed build");
@@ -174,7 +174,7 @@ static bool test_caret_rects_and_normalize(im_allocator alloc, const im_font *se
 
     /* Collapsed whitespace: Right from byte 0 on "  a b  " advances through visible chars without underflow/stall. */
     const char *ctxt = "  a b  ";
-    im_para_run rc[1] = { { 0, (uint32_t)str_len(ctxt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run rc[1] = { { 0, (uint32_t)str_len(ctxt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL } };
     im_para_style sc = { 0 };
     sc.whitespace = IM_PARA_WS_COLLAPSE;
     im_paragraph pc;
@@ -193,7 +193,7 @@ static bool test_caret_rects_and_normalize(im_allocator alloc, const im_font *se
     im_paragraph_destroy(&pc);
 
     const char *shtxt = "co\xC2\xADop";
-    im_para_run rsh[1] = { { 0, (uint32_t)str_len(shtxt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run rsh[1] = { { 0, (uint32_t)str_len(shtxt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL } };
     im_paragraph psh;
     if (!im_paragraph_build(&psh, alloc, shtxt, str_len(shtxt), rsh, 1, &st)) return fail("shy build");
     im_caret_pos psh_pos = { 4, IM_CARET_LEADING }; /* right after soft hyphen */
@@ -201,7 +201,7 @@ static bool test_caret_rects_and_normalize(im_allocator alloc, const im_font *se
     im_paragraph_destroy(&psh);
 
     const char *ttxt = "Hello wonderful world of typography";
-    im_para_run rt[1] = { { 0, (uint32_t)str_len(ttxt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run rt[1] = { { 0, (uint32_t)str_len(ttxt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL } };
     im_para_style strim = { 0 };
     strim.max_width = 80 * IM_ONE;
     strim.max_lines = 1;
@@ -222,7 +222,7 @@ static bool test_caret_rects_and_normalize(im_allocator alloc, const im_font *se
 
     /* Normalize after edit + combining mark + CRLF interior snap. */
     const char *ntxt = "e\xCC\x81\r\nxy";
-    im_para_run rn[1] = { { 0, (uint32_t)str_len(ntxt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run rn[1] = { { 0, (uint32_t)str_len(ntxt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL } };
     im_paragraph pn;
     if (!im_paragraph_build(&pn, alloc, ntxt, str_len(ntxt), rn, 1, &st)) return fail("norm build");
     im_caret_pos in_comb = { 1, IM_CARET_LEADING }; /* inside e + combining acute (bytes 0..3) */
@@ -241,7 +241,7 @@ static bool test_caret_rects_and_normalize(im_allocator alloc, const im_font *se
 static bool test_hit_testing(im_allocator alloc, const im_font *selawk, const im_font *cascadia) {
     im_para_style st = { 0 };
     const char *txt = "Hello world";
-    im_para_run r[1] = { { 0, (uint32_t)str_len(txt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run r[1] = { { 0, (uint32_t)str_len(txt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL } };
     im_paragraph p;
     if (!im_paragraph_build(&p, alloc, txt, str_len(txt), r, 1, &st)) return fail("hit build");
 
@@ -268,8 +268,8 @@ static bool test_hit_testing(im_allocator alloc, const im_font *selawk, const im
     /* Cross-run combining sequence ("e" in run 0, "\xCC\x81" in run 1) grouped as one cluster (bytes 0..3). */
     const char *cr_txt = "e\xCC\x81x";
     im_para_run rcr[2] = {
-        { 0, 1, selawk, 20 * IM_ONE, 0xFFFF0000u, 0, 0, true, 0, NULL, 0, 0, 0 },
-        { 1, 4, cascadia, 20 * IM_ONE, 0xFF00FF00u, 0, 0, true, 0, NULL, 0, 0, 0 },
+        { 0, 1, selawk, 20 * IM_ONE, 0xFFFF0000u, 0, 0, true, 0, NULL, 0, 0, 0, NULL },
+        { 1, 4, cascadia, 20 * IM_ONE, 0xFF00FF00u, 0, 0, true, 0, NULL, 0, 0, 0, NULL },
     };
     im_paragraph pcr;
     if (!im_paragraph_build(&pcr, alloc, cr_txt, 4, rcr, 2, &st)) return fail("cross-run comb build");
@@ -283,7 +283,7 @@ static bool test_hit_testing(im_allocator alloc, const im_font *selawk, const im
 
     /* Ellipsis / trimmed line hit test: click inside painted ellipsis reports inside_line=true and valid boundary. */
     const char *etxt = "Supercalifragilistic";
-    im_para_run re[1] = { { 0, (uint32_t)str_len(etxt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run re[1] = { { 0, (uint32_t)str_len(etxt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL } };
     im_para_style se = { 0 };
     se.max_width = 44 * IM_ONE;
     se.trim = IM_PARA_TRIM_CHAR_ELLIPSIS;
@@ -301,7 +301,7 @@ static bool test_hit_testing(im_allocator alloc, const im_font *selawk, const im
 
     /* Wrapped lines + inter-line gap + above/below clamping. */
     const char *ml = "alpha beta\ngamma delta";
-    im_para_run rml[1] = { { 0, (uint32_t)str_len(ml), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run rml[1] = { { 0, (uint32_t)str_len(ml), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL } };
     im_paragraph pml;
     if (!im_paragraph_build(&pml, alloc, ml, str_len(ml), rml, 1, &st)) return fail("ml hit build");
     im_caret_hit h_above, h_below;
@@ -321,7 +321,7 @@ static bool test_keyboard_navigation(im_allocator alloc, const im_font *selawk) 
 
     /* a\r\n\r\nb: forward and backward crossings treat each \r\n as ONE step, including Shift extension. */
     const char *crlf_txt = "a\r\n\r\nb"; /* bytes: 'a'=0, \r=1, \n=2, \r=3, \n=4, 'b'=5, len=6 */
-    im_para_run rc[1] = { { 0, 6, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run rc[1] = { { 0, 6, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL } };
     im_paragraph pc;
     if (!im_paragraph_build(&pc, alloc, crlf_txt, 6, rc, 1, &st)) return fail("crlf nav build");
     const uint32_t exp_fwd[5] = { 0, 1, 3, 5, 6 };
@@ -353,7 +353,7 @@ static bool test_keyboard_navigation(im_allocator alloc, const im_font *selawk) 
 
     /* Non-Shift collapse from both directions + Shift reversal through anchor. */
     const char *stxt = "hello world";
-    im_para_run rs[1] = { { 0, 11, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run rs[1] = { { 0, 11, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL } };
     im_paragraph ps;
     if (!im_paragraph_build(&ps, alloc, stxt, 11, rs, 1, &st)) return fail("sel nav build");
     im_caret_nav_init(&nav, (im_caret_pos){ 5, IM_CARET_LEADING });
@@ -374,7 +374,7 @@ static bool test_keyboard_navigation(im_allocator alloc, const im_font *selawk) 
 
     /* Sticky preferred_x across long -> short -> long lines + PageDown/PageUp. */
     const char *vtxt = "abcdefghij\nx\nabcdefghij\nl4\nl5\nl6\nl7\nl8";
-    im_para_run rv[1] = { { 0, (uint32_t)str_len(vtxt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run rv[1] = { { 0, (uint32_t)str_len(vtxt), selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL } };
     im_paragraph pv;
     if (!im_paragraph_build(&pv, alloc, vtxt, str_len(vtxt), rv, 1, &st)) return fail("vert nav build");
     im_caret_nav_init(&nav, (im_caret_pos){ 8, IM_CARET_LEADING }); /* near end of line 0 */
@@ -403,7 +403,7 @@ static bool test_keyboard_navigation(im_allocator alloc, const im_font *selawk) 
 static bool test_selection_and_draw(im_allocator alloc, const im_font *selawk) {
     im_para_style st = { 0 };
     const char *txt = "abc\n\ndef"; /* line 0: 0..3, line 1 (empty): 4..4, line 2: 5..8 */
-    im_para_run r[1] = { { 0, 8, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run r[1] = { { 0, 8, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL } };
     im_paragraph p;
     if (!im_paragraph_build(&p, alloc, txt, 8, r, 1, &st)) return fail("sel build");
 
@@ -457,7 +457,7 @@ static bool test_selection_and_draw(im_allocator alloc, const im_font *selawk) {
         tall[i * 5u + 0u] = 'L'; tall[i * 5u + 1u] = 'i'; tall[i * 5u + 2u] = 'n'; tall[i * 5u + 3u] = 'e';
         tall[i * 5u + 4u] = (i + 1u < nlines) ? '\n' : '!';
     }
-    im_para_run rtall[1] = { { 0, (uint32_t)tlen, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run rtall[1] = { { 0, (uint32_t)tlen, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL } };
     im_paragraph ptall;
     if (!im_paragraph_build(&ptall, alloc, tall, tlen, rtall, 1, &st)) return fail("tall build");
     raw_free(tall);
@@ -573,7 +573,7 @@ static bool test_blink_state_machine(im_allocator alloc, const im_font *selawk) 
     }
     /* Pixel verification of off vs on state. */
     im_para_style st = { 0 };
-    im_para_run r[1] = { { 0, 2, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 } };
+    im_para_run r[1] = { { 0, 2, selawk, 16 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL } };
     im_paragraph p;
     if (!im_paragraph_build(&p, alloc, "Hi", 2, r, 1, &st)) return fail("blink para");
     uint32_t fb[32 * 32];
@@ -774,7 +774,7 @@ static int run_probe(const wchar_t *spec_path, const im_font *f0, const im_font 
                 st.wrap = (mw > 0) ? IM_PARA_WRAP : IM_PARA_NO_WRAP;
                 im_para_run runs[3] = {0};
                 uint32_t run_count = 1u;
-                runs[0] = (im_para_run){ 0, (uint32_t)tlen, f0, fsz, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 };
+                runs[0] = (im_para_run){ 0, (uint32_t)tlen, f0, fsz, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL };
                 if (str_eq(toks[0], "MK")) {
                     /* Three-line mixed-height paragraph: line 0 at fsz, line 1 at 28 px, line 2 at fsz. */
                     size_t nl1 = 0, nl2 = 0;
@@ -782,9 +782,9 @@ static int run_probe(const wchar_t *spec_path, const im_font *f0, const im_font 
                     nl2 = (nl1 < tlen) ? (nl1 + 1u) : tlen;
                     while (nl2 < tlen && txt[nl2] != '\n') ++nl2;
                     if (nl1 < tlen && nl2 < tlen) {
-                        runs[0] = (im_para_run){ 0, (uint32_t)(nl1 + 1u), f0, fsz, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 };
-                        runs[1] = (im_para_run){ (uint32_t)(nl1 + 1u), (uint32_t)(nl2 + 1u), f0, 28 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 };
-                        runs[2] = (im_para_run){ (uint32_t)(nl2 + 1u), (uint32_t)tlen, f0, fsz, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0 };
+                        runs[0] = (im_para_run){ 0, (uint32_t)(nl1 + 1u), f0, fsz, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL };
+                        runs[1] = (im_para_run){ (uint32_t)(nl1 + 1u), (uint32_t)(nl2 + 1u), f0, 28 * IM_ONE, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL };
+                        runs[2] = (im_para_run){ (uint32_t)(nl2 + 1u), (uint32_t)tlen, f0, fsz, 0xFFFFFFFFu, 0, 0, true, 0, NULL, 0, 0, 0, NULL };
                         run_count = 3u;
                     }
                 }

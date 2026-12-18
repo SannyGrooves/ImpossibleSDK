@@ -33,6 +33,7 @@
         "ui/dirty.c",
         "ui/draw.c",
         "ui/engine_kit.c",
+        "ui/fallback.c",
         "ui/focus.c",
         "ui/font.c",
         "ui/fontset.c",

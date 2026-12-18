@@ -1,8 +1,10 @@
 /* Impossible UI: multi-run fixed-point paragraph layout, alignment, trimming, decorations, and incremental edits. Portable. */
 #include "paragraph.h"
 #include "breaks.h"
+#include "fallback.h"
 #include "theme.h"
 #include "text.h"
+#include "unicode.h"
 
 static void zero_bytes(void *p, size_t n) {
     uint8_t *b = (uint8_t *)p;
@@ -176,6 +178,8 @@ typedef struct span_item {
     uint16_t glyph_id;
     uint16_t ligature_components;
     im_fixed nominal_adv;
+    const im_font *font;
+    uint32_t missing_cp;
 } span_item;
 
 /* Growable vectors backed by caller allocator. */
@@ -274,15 +278,17 @@ static void free_vecs(block_vec *bv, line_vec *lv, glyph_vec *gv, decor_vec *dv)
     if (dv && dv->data) dv->alloc.free(dv->alloc.ctx, dv->data, (size_t)dv->cap * sizeof(im_para_decor_rect));
 }
 
-/* Compute pair kerning between adjacent items; splits shaping when font or font_size differs. */
+/* Compute pair kerning between adjacent items; splits shaping when resolved font or font_size differs. */
 static im_fixed pair_kern(const span_item *a, const span_item *b, const im_para_run *runs) {
     if (a->cp == 0x00ADu || b->cp == 0x00ADu || a->cp == 0x0009u || b->cp == 0x0009u) return 0;
     const im_para_run *ra = &runs[a->run_idx];
     const im_para_run *rb = &runs[b->run_idx];
     if (!ra->kerning || !rb->kerning) return 0;
-    if (ra->font != rb->font || ra->font_size != rb->font_size) return 0;
-    int32_t k = im_font_kerning(ra->font, a->glyph_id, b->glyph_id);
-    return (k != 0) ? im_font_scale_units(ra->font, k, ra->font_size) : 0;
+    const im_font *fa = a->font;
+    const im_font *fb = b->font;
+    if (!fa || !fb || fa != fb || ra->font_size != rb->font_size) return 0;
+    int32_t k = im_font_kerning(fa, a->glyph_id, b->glyph_id);
+    return (k != 0) ? im_font_scale_units(fa, k, ra->font_size) : 0;
 }
 
 /* Single authoritative step-advance helper combining nominal advance, pair kerning, and inter-glyph
@@ -316,16 +322,20 @@ static const span_item *next_non_shy(const span_item *items, uint32_t i, uint32_
     return NULL;
 }
 
-static void run_line_metrics(const im_para_run *r, im_fixed *out_asc, im_fixed *out_below) {
-    im_font_metrics fm = im_font_get_metrics(r->font);
-    im_fixed asc = im_font_scale_units(r->font, fm.ascent, r->font_size);
-    im_fixed below = im_font_scale_units(r->font, -(int32_t)fm.descent + (int32_t)fm.line_gap, r->font_size);
+static void font_line_metrics(const im_font *font, im_fixed font_size, im_fixed *out_asc, im_fixed *out_below) {
+    im_font_metrics fm = im_font_get_metrics(font);
+    im_fixed asc = im_font_scale_units(font, fm.ascent, font_size);
+    im_fixed below = im_font_scale_units(font, -(int32_t)fm.descent + (int32_t)fm.line_gap, font_size);
     if ((int64_t)asc + (int64_t)below <= 0) {
-        asc = r->font_size;
+        asc = font_size;
         below = 0;
     }
     *out_asc = asc;
     *out_below = below;
+}
+
+static void run_line_metrics(const im_para_run *r, im_fixed *out_asc, im_fixed *out_below) {
+    font_line_metrics(r->font, r->font_size, out_asc, out_below);
 }
 
 static void compute_line_box(const span_item *items, uint32_t start, uint32_t end,
@@ -338,7 +348,9 @@ static void compute_line_box(const span_item *items, uint32_t start, uint32_t en
     } else {
         for (uint32_t i = start; i < end; ++i) {
             im_fixed a = 0, b = 0;
-            run_line_metrics(&runs[items[i].run_idx], &a, &b);
+            const im_para_run *ri = &runs[items[i].run_idx];
+            const im_font *f = items[i].font ? items[i].font : ri->font;
+            font_line_metrics(f, ri->font_size, &a, &b);
             if (i == start || a > max_asc) max_asc = a;
             if (i == start || b > max_below) max_below = b;
         }
@@ -519,6 +531,8 @@ static bool emit_line(line_vec *lvec, glyph_vec *gvec,
         g.nominal_adv = (items[i].cp == 0x0009u) ? adv : items[i].nominal_adv;
         g.is_ellipsis = false;
         g.is_space = (items[i].cp == 0x0020u);
+        g.font = items[i].font;
+        g.missing_cp = items[i].missing_cp;
         if (!glyph_vec_push(gvec, g)) return false;
         pen += (int64_t)adv;
     }
@@ -541,6 +555,8 @@ static bool emit_line(line_vec *lvec, glyph_vec *gvec,
             g.nominal_adv = eadvs[e];
             g.is_ellipsis = true;
             g.is_space = false;
+            g.font = runs[ell_run_idx].font;
+            g.missing_cp = 0u;
             if (!glyph_vec_push(gvec, g)) return false;
             pen += (int64_t)eadvs[e];
         }
@@ -836,6 +852,8 @@ static bool decode_slice(im_allocator alloc, const char *text, size_t text_len,
         items[count].glyph_id = gid;
         items[count].ligature_components = 1u;
         items[count].nominal_adv = adv;
+        items[count].font = r->font;
+        items[count].missing_cp = 0u;
         ++count;
         off += (uint32_t)n;
     }
@@ -877,7 +895,8 @@ static bool runs_identical_style(const im_para_run *a, const im_para_run *b) {
         a->decorations != b->decorations || a->kerning != b->kerning ||
         a->letter_spacing != b->letter_spacing ||
         a->script_tag != b->script_tag || a->lang_tag != b->lang_tag ||
-        a->feature_count != b->feature_count) {
+        a->feature_count != b->feature_count ||
+        a->fallback != b->fallback) {
         return false;
     }
     for (uint32_t i = 0u; i < a->feature_count; ++i) {
@@ -999,6 +1018,90 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
 
     bool ok = im_breaks_line(cps, raw_count, raw_lbreaks, raw_count + 1u) &&
               im_breaks_grapheme(cps, raw_count, raw_gbreaks, raw_count + 1u);
+
+    /* Whole-slice grapheme-atomic font fallback pass when any run supplies a fallback chain. */
+    bool any_fallback = false;
+    if (ok) {
+        for (size_t i = 0; i < raw_count; ++i) {
+            if (runs[raw_items[i].run_idx].fallback != NULL) {
+                any_fallback = true;
+                break;
+            }
+        }
+    }
+    if (ok && any_fallback) {
+        uint16_t common_sc = im_fallback_script_from_name("Common");
+        uint16_t inherit_sc = im_fallback_script_from_name("Inherited");
+        /* Find first non-neutral script in the slice for leading Common/Inherited clusters. */
+        uint16_t cur_sc = common_sc;
+        for (size_t i = 0; i < raw_count; ++i) {
+            uint16_t s = im_unicode_script(cps[i]);
+            if (s != 0u && s != common_sc && s != inherit_sc) {
+                cur_sc = s;
+                break;
+            }
+        }
+        for (size_t i = 0; i < raw_count; ) {
+            size_t j = i + 1u;
+            while (j < raw_count && raw_gbreaks[j] == 0u) ++j;
+            uint16_t cl_sc = common_sc;
+            for (size_t k = i; k < j; ++k) {
+                uint16_t s = im_unicode_script(cps[k]);
+                if (s != 0u && s != common_sc && s != inherit_sc) {
+                    cl_sc = s;
+                    break;
+                }
+            }
+            if (cl_sc != 0u && cl_sc != common_sc && cl_sc != inherit_sc) {
+                cur_sc = cl_sc;
+            } else {
+                cl_sc = cur_sc;
+            }
+
+            const im_para_run *base_r = &runs[raw_items[i].run_idx];
+            if (base_r->fallback != NULL) {
+                uint32_t missing_cp = 0u;
+                const im_font *chosen = im_fallback_resolve_cluster(
+                    base_r->font, base_r->fallback, cps + i, j - i, cl_sc, &missing_cp);
+                if (chosen != NULL) {
+                    for (size_t k = i; k < j; ++k) {
+                        const im_para_run *rk = &runs[raw_items[k].run_idx];
+                        uint32_t cp_k = raw_items[k].cp;
+                        uint32_t lookup_cp = (cp_k == 0x0009u) ? 0x0020u : cp_k;
+                        uint16_t gid = im_font_glyph_index(chosen, lookup_cp);
+                        im_fixed adv = 0;
+                        if (cp_k != 0x00ADu && !(im_fallback_is_non_rendering(cp_k) && cp_k != 0x0009u && gid == 0u)) {
+                            im_glyph_metrics gm;
+                            if (!im_font_glyph_metrics(chosen, gid, &gm)) {
+                                ok = false;
+                                break;
+                            }
+                            adv = im_font_scale_units(chosen, (int32_t)gm.advance_width, rk->font_size);
+                        }
+                        raw_items[k].font = chosen;
+                        raw_items[k].missing_cp = 0u;
+                        raw_items[k].glyph_id = gid;
+                        raw_items[k].nominal_adv = adv;
+                    }
+                    if (!ok) break;
+                } else {
+                    /* No primary or fallback font covers the cluster base: draw one hex tofu box for the cluster. */
+                    raw_items[i].font = NULL;
+                    raw_items[i].missing_cp = missing_cp;
+                    raw_items[i].glyph_id = 0u;
+                    raw_items[i].nominal_adv = im_fallback_missing_glyph_advance(base_r->font_size, missing_cp);
+                    for (size_t k = i + 1u; k < j; ++k) {
+                        raw_items[k].font = NULL;
+                        raw_items[k].missing_cp = 0u;
+                        raw_items[k].glyph_id = 0u;
+                        raw_items[k].nominal_adv = 0;
+                    }
+                }
+            }
+            i = j;
+        }
+    }
+
     alloc.free(alloc.ctx, cps, raw_count * sizeof(uint32_t));
     if (!ok) {
         alloc.free(alloc.ctx, raw_lbreaks, (raw_count + 1u) * sizeof(uint8_t));
@@ -1007,10 +1110,10 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
         return false;
     }
 
-    /* Fast path: skip GSUB pass when no referenced run's font contains a GSUB table. */
+    /* Fast path: skip GSUB pass when no resolved font contains a GSUB table. */
     bool any_gsub = false;
     for (size_t i = 0; i < raw_count; ++i) {
-        if (runs[raw_items[i].run_idx].font->gsub_len > 0u) {
+        if (raw_items[i].font && raw_items[i].font->gsub_len > 0u) {
             any_gsub = true;
             break;
         }
@@ -1034,8 +1137,9 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
 
     size_t pos = 0;
     while (ok && pos < raw_count) {
+        const im_font *seg_font = raw_items[pos].font;
         if (is_gsub_boundary_item(raw_items, raw_lbreaks, raw_count, pos) ||
-            runs[raw_items[pos].run_idx].font->gsub_len == 0u) {
+            !seg_font || seg_font->gsub_len == 0u) {
             if (!shaped_vec_reserve(&sv, sv.count + 1u)) { ok = false; break; }
             sv.items[sv.count] = raw_items[pos];
             sv.lbreaks[sv.count] = raw_lbreaks[pos];
@@ -1050,7 +1154,8 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
         size_t seg_end = pos + 1u;
         while (seg_end < raw_count &&
                !is_gsub_boundary_item(raw_items, raw_lbreaks, raw_count, seg_end) &&
-               raw_items[seg_end].run_idx == ridx) {
+               raw_items[seg_end].run_idx == ridx &&
+               raw_items[seg_end].font == seg_font) {
             ++seg_end;
         }
 
@@ -1086,7 +1191,7 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
         }
         alloc.free(alloc.ctx, in_glyphs, seg_len * sizeof(im_gsub_glyph));
 
-        if (!im_gsub_shape(r->font, script_tag, r->lang_tag, r->features, r->feature_count, alloc, &gbuf)) {
+        if (!im_gsub_shape(seg_font, script_tag, r->lang_tag, r->features, r->feature_count, alloc, &gbuf)) {
             im_gsub_buffer_destroy(&gbuf, alloc);
             ok = false;
             break;
@@ -1103,8 +1208,8 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
             uint32_t raw_i = (gg->flags < raw_count) ? gg->flags : (uint32_t)pos;
             im_glyph_metrics gm;
             im_fixed adv = 0;
-            if (im_font_glyph_metrics(r->font, gg->glyph_id, &gm)) {
-                adv = im_font_scale_units(r->font, (int32_t)gm.advance_width, r->font_size);
+            if (im_font_glyph_metrics(seg_font, gg->glyph_id, &gm)) {
+                adv = im_font_scale_units(seg_font, (int32_t)gm.advance_width, r->font_size);
             }
             uint32_t cp_out = 0xFFFDu;
             if (gg->ligature_components <= 1u && gg->byte_len == raw_items[raw_i].byte_len) {
@@ -1123,6 +1228,8 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
             sv.items[sv.count].glyph_id = gg->glyph_id;
             sv.items[sv.count].ligature_components = (gg->ligature_components > 0u) ? gg->ligature_components : 1u;
             sv.items[sv.count].nominal_adv = adv;
+            sv.items[sv.count].font = seg_font;
+            sv.items[sv.count].missing_cp = 0u;
             sv.lbreaks[sv.count] = lb;
             sv.gbreaks[sv.count] = gb;
             ++sv.count;
@@ -2301,7 +2408,16 @@ bool im_paragraph_draw(im_surface *surface, im_allocator alloc,
             int64_t hmargin = (int64_t)r->font_size * 2;
             if (identity_xf && (gx + (int64_t)g->advance + hmargin <= 0 || gx - hmargin >= surf_w_fx)) continue;
             if (!rect_in_fx_range(gx, gy, (int64_t)g->advance, r->font_size)) continue;
-            if (!im_font_draw_glyph(surface, alloc, r->font, g->glyph_id,
+            if (g->missing_cp != 0u) {
+                if (!im_fallback_draw_missing_glyph(surface, (im_fixed)gx, (im_fixed)gy,
+                                                    r->font_size, r->color, g->missing_cp)) {
+                    return false;
+                }
+                continue;
+            }
+            if (!g->font && r->fallback != NULL) continue;
+            const im_font *gf = g->font ? g->font : r->font;
+            if (!im_font_draw_glyph(surface, alloc, gf, g->glyph_id,
                                     (im_fixed)gx, (im_fixed)gy, r->font_size, r->color)) {
                 return false;
             }

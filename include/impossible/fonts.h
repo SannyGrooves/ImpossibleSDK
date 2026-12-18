@@ -33,6 +33,34 @@ bool im_win_fonts_resolve_or_fallback(const wchar_t *override_dir, const char *f
                                       const uint8_t *fallback_data, size_t fallback_size,
                                       im_win_font_buffer *out_buf, bool *out_used_fallback);
 
+/* Forward declarations of portable UI types defined in ui/draw.h, ui/fontset.h, and ui/fallback.h. */
+struct im_allocator;
+struct im_fontset;
+struct im_font_fallback;
+
+/* Owned Windows host font byte buffers backing an im_font_fallback chain built by im_win_fonts_load_fallback.
+   Caller must keep store alive while out_chain and any layouts/paragraphs built from it are used. */
+typedef struct im_win_font_fallback_store {
+    im_win_font_buffer *buffers;
+    uint32_t count;
+    uint32_t capacity;
+} im_win_font_fallback_store;
+
+/* Release all host font buffers held by store and zero its fields. */
+void im_win_font_fallback_store_destroy(im_win_font_fallback_store *store);
+
+/* Parse fallback_json (fonts/fallback.json schema v1), resolve each unique configured family in a single
+   directory pass against host Windows Fonts (override_dir if non-NULL, else %WINDIR%\Fonts and
+   %LOCALAPPDATA%\Microsoft\Windows\Fonts, refusing reparse points and damaged files) with optional
+   bundled_fs fallback (host takes precedence; absent families are skipped without a gap), and populate
+   out_chain atomically. On failure, both *out_store and *out_chain are left untouched. */
+bool im_win_fonts_load_fallback(im_win_font_fallback_store *out_store,
+                                struct im_font_fallback *out_chain,
+                                const struct im_allocator *alloc,
+                                const char *fallback_json, size_t fallback_json_len,
+                                const wchar_t *override_dir,
+                                const struct im_fontset *bundled_fs);
+
 #ifdef __cplusplus
 }
 #endif

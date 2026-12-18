@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "font.h"
+#include "fallback.h"
 #include "gsub.h"
 
 #ifdef __cplusplus
@@ -39,6 +40,7 @@ typedef struct im_text_style {
     uint32_t feature_count;               /* number of entries in features */
     uint32_t script_tag;                  /* explicit OpenType script tag, or 0 for auto-detect */
     uint32_t lang_tag;                    /* explicit OpenType language tag, or 0 for default */
+    const im_font_fallback *fallback;     /* optional borrowed font fallback chain, or NULL */
 } im_text_style;
 
 /* One positioned glyph within a laid-out text block. */
@@ -51,6 +53,8 @@ typedef struct im_text_glyph {
     im_fixed y;           /* 16.16 baseline Y relative to layout origin (0, 0) */
     im_fixed advance;     /* 16.16 positioned advance (nominal + kerning within line) */
     im_fixed nominal_adv; /* 16.16 nominal unkerned advance */
+    const im_font *font;  /* resolved font for this glyph (NULL when missing_cp != 0) */
+    uint32_t missing_cp;  /* non-zero when no primary or fallback font covered the cluster */
 } im_text_glyph;
 
 /* One laid-out line of text with byte range, glyph range, and metrics. */

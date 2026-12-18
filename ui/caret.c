@@ -136,7 +136,8 @@ static int64_t ligature_caret_pos_x(const im_paragraph *para, const im_para_glyp
     if (comp_idx >= comp_total) return cl_x1;
     im_fixed rel_x = 0;
     const im_para_run *r = (g0->run_index < para->run_count) ? &para->runs[g0->run_index] : NULL;
-    if (r && im_gsub_ligature_caret_x(r->font, g0->glyph_id, r->font_size,
+    const im_font *f = g0->font ? g0->font : (r ? r->font : NULL);
+    if (r && f && g0->missing_cp == 0u && im_gsub_ligature_caret_x(f, g0->glyph_id, r->font_size,
                                       g0->advance, comp_idx, comp_total, &rel_x)) {
         return cl_x0 + (int64_t)rel_x;
     }

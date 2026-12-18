@@ -476,32 +476,45 @@ static bool score_better(wws_score a, wws_score b) {
     return a.dir_penalty < b.dir_penalty;
 }
 
-int32_t im_fontset_match(const im_fontset *fs, const char *family, uint16_t weight,
-                         uint8_t stretch, im_font_slope slope) {
-    if (!fs || fs->count == 0u) return -1;
+int32_t im_fontset_match_exact(const im_fontset *fs, const char *family, uint16_t weight,
+                               uint8_t stretch, im_font_slope slope) {
+    if (!fs || fs->count == 0u || !family || family[0] == '\0') return -1;
     if (weight < 1u) weight = 400u;
     if (weight > 999u) weight = 999u;
     if (stretch < 1u || stretch > 9u) stretch = IM_FONT_STRETCH_NORMAL;
 
     int32_t best_slot = -1;
     wws_score best = { 0, 0, 0, 0, 0, 0 };
-
-    if (family && family[0] != '\0') {
-        for (uint32_t i = 0u; i < fs->count; i++) {
-            const im_font_face_info *f = &fs->faces[i];
-            if (!f->valid) continue;
-            if (!fs_face_has_family_unchecked(f->data, f->size, f->face_index, family)) {
-                continue;
-            }
-            wws_score sc = score_face(f, weight, stretch, slope);
-            if (best_slot < 0 || score_better(sc, best)) {
-                best_slot = (int32_t)i;
-                best = sc;
-            }
+    for (uint32_t i = 0u; i < fs->count; i++) {
+        const im_font_face_info *f = &fs->faces[i];
+        if (!f->valid) continue;
+        if (!fs_face_has_family_unchecked(f->data, f->size, f->face_index, family)) continue;
+        wws_score sc = score_face(f, weight, stretch, slope);
+        if (best_slot < 0 || score_better(sc, best)) {
+            best_slot = (int32_t)i;
+            best = sc;
         }
     }
+    return best_slot;
+}
 
-    if (best_slot >= 0) return best_slot;
+bool im_fontset_open_exact(const im_fontset *fs, const char *family, uint16_t weight,
+                           uint8_t stretch, im_font_slope slope, im_font *out_font, int32_t *out_slot) {
+    if (out_slot) *out_slot = -1;
+    if (!fs || !out_font) return false;
+    int32_t slot = im_fontset_match_exact(fs, family, weight, stretch, slope);
+    if (slot < 0) return false;
+    const im_font_face_info *f = &fs->faces[slot];
+    if (!im_font_init_face(out_font, f->data, f->size, f->face_index)) return false;
+    if (out_slot) *out_slot = slot;
+    return true;
+}
+
+int32_t im_fontset_match(const im_fontset *fs, const char *family, uint16_t weight,
+                         uint8_t stretch, im_font_slope slope) {
+    if (!fs || fs->count == 0u) return -1;
+    int32_t exact = im_fontset_match_exact(fs, family, weight, stretch, slope);
+    if (exact >= 0) return exact;
     if (fs->fallback_index >= 0 && (uint32_t)fs->fallback_index < fs->count && fs->faces[fs->fallback_index].valid) {
         return fs->fallback_index;
     }

@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "font.h"
+#include "fallback.h"
 #include "gsub.h"
 
 #ifdef __cplusplus
@@ -69,6 +70,7 @@ typedef struct im_para_run {
     uint32_t feature_count;               /* number of entries in features */
     uint32_t script_tag;                  /* explicit OpenType script tag, or 0 for auto-detect */
     uint32_t lang_tag;                    /* explicit OpenType language tag, or 0 for default */
+    const im_font_fallback *fallback;     /* optional borrowed font fallback chain, or NULL */
 } im_para_run;
 
 /* Paragraph-wide layout parameters. */
@@ -99,6 +101,8 @@ typedef struct im_para_glyph {
     im_fixed nominal_adv; /* 16.16 nominal unkerned advance */
     bool is_ellipsis;     /* true for synthetic trimming ellipsis glyphs */
     bool is_space;        /* true for normalized ASCII space (0x20) eligible for justification */
+    const im_font *font;  /* resolved font for this glyph (NULL when missing_cp != 0) */
+    uint32_t missing_cp;  /* non-zero when no primary or fallback font covered the cluster */
 } im_para_glyph;
 
 /* One emitted decoration rectangle (highlight, underline, or strikethrough). */

@@ -5993,6 +5993,427 @@ class Drawing(unittest.TestCase):
             build_mod.build(cdir, cbuild, test=False, check_headers=False)
             self.assertTrue((cbuild / "font_consumer.exe").is_file(), "font_consumer.exe not produced")
 
+    def test_font_fallback_runs_graphemes_json_and_hex_boxes(self):
+        """D01 T02 s8: script+coverage fallback runs, grapheme atomicity, fonts/fallback.json,
+        Tier-0 Windows host fallback loader, DirectWrite parity, Calculator math symbols,
+        4/6-digit hex missing-glyph boxes, and independent planted-fault mutations."""
+        exe = BUILD / "test" / "test-fallback.exe"
+        self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
+
+        def win_path(p: Path) -> str:
+            if os.name == "nt":
+                return str(p)
+            return subprocess.run(["wslpath", "-w", str(p)], capture_output=True, text=True, check=True).stdout.strip()
+
+        fonts_dir = ROOT / "fonts"
+        w_fonts = win_path(fonts_dir)
+
+        # 1. Self-test with a real override_dir containing CascadiaCode-Regular.ttf and a corrupt font
+        #    (proving host precedence over bundled_fs, corrupt-file refusal, JSON validation, Calculator
+        #    math symbols √ π ˣ ʸ pixel-exact draw parity, grapheme atomicity, PUA 4/6-digit hex boxes,
+        #    incremental im_paragraph_edit parity, and OOM leak freedom).
+        with tempfile.TemporaryDirectory(prefix="fb_host_") as htd:
+            hdir = Path(htd)
+            (hdir / "CascadiaCode-Regular.ttf").write_bytes((fonts_dir / "CascadiaCode-Regular.ttf").read_bytes())
+            (hdir / "broken.ttf").write_bytes(b"NOT_A_VALID_TTF_HEADER_0000")
+            res = subprocess.run(
+                [str(exe), "--self-test", w_fonts, win_path(hdir)],
+                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("ok", res.stdout)
+
+        # 2. DirectWrite IDWriteFontFallback::MapCharacters parity over our pinned bundled fonts
+        #    (Selawik primary, Cascadia Code then Lato fallback) on a mixed-script + math + PUA line.
+        mixed_text = "Hello 2\u221a\u03c0+x\u02e3y\u02b8 \u0391\u0392\u0393 \u0410\u0411\u0412 e\u0301 \ue000\ue001"
+        utf8_bytes = mixed_text.encode("utf-8")
+        with tempfile.TemporaryDirectory(prefix="fb_dw_") as dtd:
+            ddir = Path(dtd)
+            cfg_json = ddir / "order.json"
+            cfg_json.write_text('{"version":1,"default":["Cascadia Code","Lato"]}\n', encoding="utf-8")
+            dr = subprocess.run(
+                [
+                    str(exe), "--dump-runs",
+                    win_path(cfg_json),
+                    win_path(fonts_dir / "selawk.ttf"),
+                    win_path(fonts_dir / "CascadiaCode-Regular.ttf"),
+                    win_path(fonts_dir / "Lato-Regular.ttf"),
+                    utf8_bytes.hex(),
+                ],
+                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
+            )
+            self.assertEqual(dr.returncode, 0, dr.stdout + dr.stderr)
+            sdk_runs = []
+            for ln in dr.stdout.splitlines():
+                parts = ln.strip().split()
+                if len(parts) >= 5:
+                    # Family may contain spaces (e.g. "Cascadia Code"): byte_start byte_end <family...> script hex
+                    b0 = int(parts[0])
+                    b1 = int(parts[1])
+                    fam = " ".join(parts[2:-2])
+                    script = parts[-2]
+                    miss_hex = parts[-1]
+                    sdk_runs.append((b0, b1, fam, script, miss_hex))
+            self.assertGreaterEqual(len(sdk_runs), 5, f"expected multiple fallback runs, got {sdk_runs}")
+            # Verify adjacent PUA scalars stay separate with distinct hex codes.
+            pua_runs = [r for r in sdk_runs if r[2] == "MISSING"]
+            self.assertEqual(len(pua_runs), 2, f"expected 2 distinct PUA missing runs, got {sdk_runs}")
+            self.assertEqual(pua_runs[0][4], "E000")
+            self.assertEqual(pua_runs[1][4], "E001")
+
+            # Query Windows DirectWrite IDWriteFontFallback::MapCharacters with identical custom font collection.
+            cs_src = r'''
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class DwFallbackProbe {
+    [StructLayout(LayoutKind.Sequential)]
+    struct DWRITE_UNICODE_RANGE { public uint first; public uint last; }
+
+    [ComImport, Guid("688e1a58-5094-47c8-adc8-fbcea60ae92b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDWriteTextAnalysisSource {
+        [PreserveSig] int GetTextAtPosition(uint textPosition, out IntPtr textString, out uint textLength);
+        [PreserveSig] int GetTextBeforePosition(uint textPosition, out IntPtr textString, out uint textLength);
+        [PreserveSig] int GetParagraphReadingDirection();
+        [PreserveSig] int GetLocaleName(uint textPosition, out uint textLength, out IntPtr localeName);
+        [PreserveSig] int GetNumberSubstitution(uint textPosition, out uint textLength, out IntPtr numberSubstitution);
+    }
+
+    private class Src : IDWriteTextAnalysisSource, IDisposable {
+        private readonly IntPtr _txt, _loc;
+        private readonly uint _len;
+        public Src(string s) {
+            _txt = Marshal.StringToHGlobalUni(s);
+            _loc = Marshal.StringToHGlobalUni("en-US");
+            _len = (uint)s.Length;
+        }
+        public int GetTextAtPosition(uint pos, out IntPtr s, out uint len) {
+            if (pos >= _len) { s = IntPtr.Zero; len = 0; return 0; }
+            s = IntPtr.Add(_txt, (int)(pos * 2)); len = _len - pos; return 0;
+        }
+        public int GetTextBeforePosition(uint pos, out IntPtr s, out uint len) {
+            if (pos == 0 || pos > _len) { s = IntPtr.Zero; len = 0; return 0; }
+            s = _txt; len = pos; return 0;
+        }
+        public int GetParagraphReadingDirection() { return 0; }
+        public int GetLocaleName(uint pos, out uint len, out IntPtr loc) { len = _len - pos; loc = _loc; return 0; }
+        public int GetNumberSubstitution(uint pos, out uint len, out IntPtr ns) { len = _len - pos; ns = IntPtr.Zero; return 0; }
+        public void Dispose() { Marshal.FreeHGlobal(_txt); Marshal.FreeHGlobal(_loc); }
+    }
+
+    [ComImport, Guid("08256209-099a-4b34-b86d-c22b110e7771"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDWriteLocalizedStrings {
+        [PreserveSig] uint GetCount();
+        [PreserveSig] int FindLocaleName([MarshalAs(UnmanagedType.LPWStr)] string localeName, out uint index, out int exists);
+        [PreserveSig] int GetLocaleNameLength(uint index, out uint length);
+        [PreserveSig] int GetLocaleName(uint index, [Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder localeName, uint size);
+        [PreserveSig] int GetStringLength(uint index, out uint length);
+        [PreserveSig] int GetString(uint index, [Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder sb, uint size);
+    }
+
+    [ComImport, Guid("acd16696-8c14-4f5d-877e-fe3fc1d32737"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDWriteFont {
+        [PreserveSig] int GetFontFamily(out IDWriteFontFamily fontFamily);
+    }
+
+    [ComImport, Guid("da20d8ef-812a-4c43-9802-62ec4abd7add"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDWriteFontFamily {
+        [PreserveSig] int GetFontCollection(out IntPtr coll);
+        [PreserveSig] uint GetFontCount();
+        [PreserveSig] int GetFont(uint index, out IntPtr font);
+        [PreserveSig] int GetFamilyNames(out IDWriteLocalizedStrings names);
+    }
+
+    [ComImport, Guid("efa008f9-f7a1-48bf-b05c-f224713cc0ff"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDWriteFontFallback {
+        [PreserveSig] int MapCharacters(
+            IDWriteTextAnalysisSource analysisSource, uint textPosition, uint textLength,
+            IntPtr baseFontCollection, [MarshalAs(UnmanagedType.LPWStr)] string baseFamilyName,
+            int baseWeight, int baseStyle, int baseStretch,
+            out uint mappedLength, out IDWriteFont mappedFont, out float scale);
+    }
+
+    [ComImport, Guid("fd882d06-8aba-4fb8-b849-8be8b73e14de"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDWriteFontFallbackBuilder {
+        [PreserveSig] int AddMapping(
+            [MarshalAs(UnmanagedType.LPArray)] DWRITE_UNICODE_RANGE[] ranges, uint rangesCount,
+            [MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPWStr)] string[] targetFamilyNames,
+            uint targetFamilyNamesCount, IntPtr fontCollection,
+            [MarshalAs(UnmanagedType.LPWStr)] string localeName,
+            [MarshalAs(UnmanagedType.LPWStr)] string baseFamilyName, float scale);
+        [PreserveSig] int AddMappings(IntPtr fontFallback);
+        [PreserveSig] int CreateFontFallback(out IDWriteFontFallback fontFallback);
+    }
+
+    [ComImport, Guid("2f642afe-9c68-4f40-b8be-457401afcb3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDWriteFontSetBuilder {
+        [PreserveSig] int AddFontFaceReference1(IntPtr ref1, IntPtr props, uint propCount);
+        [PreserveSig] int AddFontFaceReference(IntPtr ref1);
+        [PreserveSig] int AddFontSet(IntPtr fontSet);
+        [PreserveSig] int CreateFontSet(out IntPtr fontSet);
+    }
+
+    [ComImport, Guid("3ff7715f-3cdc-4dc6-9b72-ec5621dccafd"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDWriteFontSetBuilder1 {
+        [PreserveSig] int AddFontFaceReference1(IntPtr ref1, IntPtr props, uint propCount);
+        [PreserveSig] int AddFontFaceReference(IntPtr ref1);
+        [PreserveSig] int AddFontSet(IntPtr fontSet);
+        [PreserveSig] int CreateFontSet(out IntPtr fontSet);
+        [PreserveSig] int AddFontFile(IntPtr fontFile);
+    }
+
+    [DllImport("dwrite.dll")]
+    static extern int DWriteCreateFactory(int factoryType, ref Guid iid, out IntPtr factory);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int CreateFontFileRefFn(IntPtr self, [MarshalAs(UnmanagedType.LPWStr)] string path, IntPtr lastWrite, out IntPtr fontFile);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int CreateFallbackBuilderFn(IntPtr self, out IDWriteFontFallbackBuilder builder);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int CreateFontSetBuilder1Fn(IntPtr self, out IDWriteFontSetBuilder1 builder);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int CreateCollectionFromSetFn(IntPtr self, IntPtr fontSet, out IntPtr fontCollection);
+
+    static T Vtbl<T>(IntPtr obj, int slot) {
+        IntPtr vt = Marshal.ReadIntPtr(obj);
+        IntPtr fn = Marshal.ReadIntPtr(vt, slot * IntPtr.Size);
+        return Marshal.GetDelegateForFunctionPointer<T>(fn);
+    }
+
+    public static void Run(string selPath, string casPath, string latoPath, string utf8Hex) {
+        Guid iid5 = new Guid("958db99a-be2a-4f09-af7d-65189803d1d3"); // IDWriteFactory5
+        IntPtr fac;
+        Marshal.ThrowExceptionForHR(DWriteCreateFactory(0, ref iid5, out fac));
+        string tmp = Path.Combine(Path.GetTempPath(), "im_dwfb_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try {
+            string pSel = Path.Combine(tmp, "selawk.ttf"); File.Copy(selPath, pSel, true);
+            string pCas = Path.Combine(tmp, "cas.ttf"); File.Copy(casPath, pCas, true);
+            string pLato = Path.Combine(tmp, "lato.ttf"); File.Copy(latoPath, pLato, true);
+
+            var createFile = Vtbl<CreateFontFileRefFn>(fac, 7);
+            var createFbBuilder = Vtbl<CreateFallbackBuilderFn>(fac, 27);
+            var createSetBuilder1 = Vtbl<CreateFontSetBuilder1Fn>(fac, 43); // IDWriteFactory5::CreateFontSetBuilder
+            var createCollFromSet = Vtbl<CreateCollectionFromSetFn>(fac, 37); // IDWriteFactory3::CreateFontCollectionFromFontSet
+
+            IDWriteFontSetBuilder1 sb;
+            Marshal.ThrowExceptionForHR(createSetBuilder1(fac, out sb));
+            foreach (string p in new[] { pSel, pCas, pLato }) {
+                IntPtr ff;
+                Marshal.ThrowExceptionForHR(createFile(fac, p, IntPtr.Zero, out ff));
+                Marshal.ThrowExceptionForHR(sb.AddFontFile(ff));
+                Marshal.Release(ff);
+            }
+            IntPtr fset;
+            Marshal.ThrowExceptionForHR(sb.CreateFontSet(out fset));
+            IntPtr fcoll;
+            Marshal.ThrowExceptionForHR(createCollFromSet(fac, fset, out fcoll));
+
+            IDWriteFontFallbackBuilder fbb;
+            Marshal.ThrowExceptionForHR(createFbBuilder(fac, out fbb));
+            var ranges = new[] { new DWRITE_UNICODE_RANGE { first = 0, last = 0x10FFFF } };
+            Marshal.ThrowExceptionForHR(fbb.AddMapping(ranges, 1, new[] { "Cascadia Code", "Lato" }, 2, fcoll, "", null, 1.0f));
+            IDWriteFontFallback fb;
+            Marshal.ThrowExceptionForHR(fbb.CreateFontFallback(out fb));
+
+            byte[] raw = new byte[utf8Hex.Length / 2];
+            for (int i = 0; i < raw.Length; i++) raw[i] = Convert.ToByte(utf8Hex.Substring(i * 2, 2), 16);
+            string text = Encoding.UTF8.GetString(raw);
+
+            // Map UTF-16 index -> UTF-8 byte offset.
+            int[] u8off = new int[text.Length + 1];
+            int bo = 0;
+            for (int i = 0; i < text.Length; ) {
+                u8off[i] = bo;
+                int step = char.IsHighSurrogate(text[i]) && i + 1 < text.Length ? 2 : 1;
+                bo += Encoding.UTF8.GetByteCount(text.Substring(i, step));
+                if (step == 2) u8off[i + 1] = bo;
+                i += step;
+            }
+            u8off[text.Length] = bo;
+
+            using (var src = new Src(text)) {
+                uint pos = 0;
+                while (pos < (uint)text.Length) {
+                    uint mlen; IDWriteFont mf; float scale;
+                    Marshal.ThrowExceptionForHR(fb.MapCharacters(src, pos, (uint)text.Length - pos, fcoll, "Selawik", 400, 0, 5, out mlen, out mf, out scale));
+                    string fam = "MISSING";
+                    if (mf != null) {
+                        IDWriteFontFamily ffam;
+                        Marshal.ThrowExceptionForHR(mf.GetFontFamily(out ffam));
+                        IDWriteLocalizedStrings names;
+                        Marshal.ThrowExceptionForHR(ffam.GetFamilyNames(out names));
+                        uint slen;
+                        Marshal.ThrowExceptionForHR(names.GetStringLength(0, out slen));
+                        var sbuf = new StringBuilder((int)slen + 1);
+                        Marshal.ThrowExceptionForHR(names.GetString(0, sbuf, slen + 1));
+                        fam = sbuf.ToString();
+                    }
+                    Console.WriteLine(u8off[pos] + " " + u8off[pos + mlen] + " " + fam);
+                    pos += mlen;
+                }
+            }
+            Marshal.Release(fcoll);
+            Marshal.Release(fset);
+        } finally {
+            Marshal.Release(fac);
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+        }
+    }
+}
+'''
+            cs_file = ddir / "dw_probe.cs"
+            cs_file.write_text(cs_src, encoding="utf-8")
+            ps_cmd = (
+                f"Add-Type -Path '{win_path(cs_file)}'; "
+                f"[DwFallbackProbe]::Run('{win_path(fonts_dir / 'selawk.ttf')}', "
+                f"'{win_path(fonts_dir / 'CascadiaCode-Regular.ttf')}', "
+                f"'{win_path(fonts_dir / 'Lato-Regular.ttf')}', '{utf8_bytes.hex()}')"
+            )
+            ps_res = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-Command", ps_cmd],
+                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
+            )
+            self.assertEqual(ps_res.returncode, 0, ps_res.stdout + ps_res.stderr)
+            dw_runs = []
+            for ln in ps_res.stdout.splitlines():
+                parts = ln.strip().split()
+                if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit():
+                    dw_runs.append((int(parts[0]), int(parts[1]), " ".join(parts[2:])))
+            self.assertGreaterEqual(len(dw_runs), 4, f"unexpected DirectWrite runs: {dw_runs}")
+
+            # Coalesce adjacent same-family runs on both sides (SDK splits by script too and keeps
+            # distinct missing PUA clusters; DirectWrite coalesces adjacent missing clusters).
+            def coalesce_by_family(seq):
+                out = []
+                for b0, b1, fam in seq:
+                    if out and out[-1][2] == fam and out[-1][1] == b0:
+                        out[-1] = (out[-1][0], b1, fam)
+                    else:
+                        out.append((b0, b1, fam))
+                return out
+
+            sdk_by_fam = coalesce_by_family([(r[0], r[1], r[2]) for r in sdk_runs])
+            dw_by_fam = coalesce_by_family(dw_runs)
+            self.assertEqual(sdk_by_fam, dw_by_fam, f"SDK fallback runs {sdk_by_fam} != DirectWrite {dw_by_fam}")
+
+        # 3. Independent planted-fault mutation checks (compile & run probe against mutated ui/fallback.c).
+        cc = next(c for c in (LLVM / f"x86_64-w64-mingw32-clang{EXE}", LLVM / f"clang{EXE}") if c.is_file())
+        orig_fb = (ROOT / "ui" / "fallback.c").read_text(encoding="utf-8")
+        mutations = [
+            (
+                "selection_always_primary",
+                "if (fb_font_covers_all(primary, cps, cp_count)) return primary;",
+                "return primary;",
+            ),
+            (
+                "split_grapheme_per_char",
+                "while (j < cp_count && gbreaks[j] == 0u) ++j;",
+                "/* mutated: do not group grapheme */",
+            ),
+            (
+                "omit_hex_digits",
+                "for (int d = 0; d < ndigits; ++d) {\n        int row = d / cols;",
+                "for (int d = 0; d < 0; ++d) {\n        int row = d / cols;",
+            ),
+        ]
+        probe_c = r'''
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "fallback.h"
+#include "text.h"
+static void *m_alloc(void *c, size_t n) { (void)c; return malloc(n ? n : 1); }
+static void *m_realloc(void *c, void *p, size_t o, size_t n) { (void)c; (void)o; return realloc(p, n ? n : 1); }
+static void m_free(void *c, void *p, size_t n) { (void)c; (void)n; free(p); }
+static uint8_t *slurp(const char *p, size_t *sz) {
+    FILE *f = fopen(p, "rb"); if (!f) return NULL;
+    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    uint8_t *b = (uint8_t *)malloc((size_t)n); if (!b) { fclose(f); return NULL; }
+    fread(b, 1, (size_t)n, f); fclose(f); *sz = (size_t)n; return b;
+}
+int main(int argc, char **argv) {
+    if (argc < 3) return 2;
+    size_t s_sz = 0, l_sz = 0;
+    uint8_t *s_buf = slurp(argv[1], &s_sz), *l_buf = slurp(argv[2], &l_sz);
+    im_font f_sel, f_lato;
+    if (!im_font_init(&f_sel, s_buf, s_sz) || !im_font_init(&f_lato, l_buf, l_sz)) return 3;
+    im_allocator alloc = { .alloc = m_alloc, .realloc = m_realloc, .free = m_free, .ctx = NULL };
+    im_font_fallback fb; im_font_fallback_init(&fb, alloc);
+    im_font_fallback_add(&fb, 0, "Lato", &f_lato);
+    /* Check 1: selection resolves sqrt to Lato. */
+    uint32_t cp = 0x221Au, miss = 0;
+    const im_font *chosen = im_fallback_resolve_cluster(&f_sel, &fb, &cp, 1, 0, &miss);
+    if (chosen != &f_lato) return 10;
+    /* Check 2: grapheme atomicity keeps e+U+0305 (base in Selawik, mark only in Lato) in 1 Lato run. */
+    im_fallback_run *runs = NULL; uint32_t rc = 0;
+    if (!im_fallback_split_runs(&f_sel, &fb, "e\xCC\x85", 3, alloc, &runs, &rc)) return 11;
+    if (rc != 1u || runs[0].byte_end != 3u || runs[0].font != &f_lato) return 12;
+    free(runs);
+    /* Check 3: hex digits distinguish U+E000 and U+E001 boxes. */
+    uint32_t p0[48 * 48] = {0}, p1[48 * 48] = {0};
+    im_surface s0 = { .pixels = p0, .width = 48, .height = 48, .stride = 48, .scale = IM_ONE };
+    im_surface s1 = { .pixels = p1, .width = 48, .height = 48, .stride = 48, .scale = IM_ONE };
+    im_fallback_draw_missing_glyph(&s0, 4 * IM_ONE, 32 * IM_ONE, 24 * IM_ONE, 0xFFFFFFFFu, 0xE000u);
+    im_fallback_draw_missing_glyph(&s1, 4 * IM_ONE, 32 * IM_ONE, 24 * IM_ONE, 0xFFFFFFFFu, 0xE001u);
+    if (memcmp(p0, p1, sizeof(p0)) == 0) return 13;
+    im_font_fallback_destroy(&fb);
+    free(s_buf); free(l_buf);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="fb_mut_") as mtd:
+            mp = Path(mtd)
+            (mp / "probe.c").write_text(probe_c, encoding="utf-8")
+            base_srcs = [
+                ROOT / "ui" / "breaks.c", ROOT / "ui" / "clip.c", ROOT / "ui" / "draw.c",
+                ROOT / "ui" / "font.c", ROOT / "ui" / "fontset.c", ROOT / "ui" / "glyphs.c",
+                ROOT / "ui" / "gsub.c", ROOT / "ui" / "layer.c", ROOT / "ui" / "paragraph.c",
+                ROOT / "ui" / "path.c", ROOT / "ui" / "text.c", ROOT / "ui" / "theme.c",
+                ROOT / "ui" / "theme_data.c", ROOT / "ui" / "transform.c",
+                ROOT / "parts" / "unicode" / "unicode.c", ROOT / "parts" / "unicode" / "unicode_data.c",
+            ]
+            c_flags = ["-std=gnu23", "-O2", "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"), "-I", str(ROOT / "parts" / "unicode")]
+            base_objs = []
+            for s in base_srcs:
+                o = mp / (s.stem + ".o")
+                cr = subprocess.run([str(cc), *c_flags, "-c", str(s), "-o", str(o)], capture_output=True, text=True, timeout=60)
+                self.assertEqual(cr.returncode, 0, cr.stdout + cr.stderr)
+                base_objs.append(str(o))
+            probe_o = mp / "probe.o"
+            cr = subprocess.run([str(cc), *c_flags, "-c", str(mp / "probe.c"), "-o", str(probe_o)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(cr.returncode, 0, cr.stdout + cr.stderr)
+
+            # Control: unmutated ui/fallback.c must pass (rc == 0).
+            w_sel = win_path(fonts_dir / "selawk.ttf")
+            w_lato = win_path(fonts_dir / "Lato-Regular.ttf")
+            ctrl_exe = mp / "ctrl.exe"
+            cr = subprocess.run(
+                [str(cc), *c_flags, str(ROOT / "ui" / "fallback.c"), str(probe_o), *base_objs, "-o", str(ctrl_exe)],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(cr.returncode, 0, cr.stdout + cr.stderr)
+            rr = subprocess.run([str(ctrl_exe), w_sel, w_lato],
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            self.assertEqual(rr.returncode, 0, f"control probe failed: rc={rr.returncode}")
+
+            for name, target, repl in mutations:
+                self.assertIn(target, orig_fb, f"mutation anchor missing for {name}")
+                m_src = mp / f"fallback_{name}.c"
+                m_src.write_text(orig_fb.replace(target, repl), encoding="utf-8")
+                m_exe = mp / f"mut_{name}.exe"
+                cr = subprocess.run(
+                    [str(cc), *c_flags, str(m_src), str(probe_o), *base_objs, "-o", str(m_exe)],
+                    capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(cr.returncode, 0, f"mutated {name} failed to compile: {cr.stdout + cr.stderr}")
+                rr = subprocess.run([str(m_exe), w_sel, w_lato],
+                                    capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+                self.assertNotEqual(rr.returncode, 0, f"planted fault {name} was NOT caught!")
+
     def test_fixed_point_text_and_fonts(self):
         exe = BUILD / "test" / "test-text.exe"
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
@@ -8964,7 +9385,7 @@ class HostEngineInterface(unittest.TestCase):
         ]
         # Non-engine portable UI translation units (ZERO kit engine files: no tree/layout/states/resources/focus/input/host/frame/dirty/animate/transition/engine_kit).
         non_engine_ui = [
-            "accent.c", "breaks.c", "caret.c", "clip.c", "draw.c", "font.c", "fontset.c",
+            "accent.c", "breaks.c", "caret.c", "clip.c", "draw.c", "fallback.c", "font.c", "fontset.c",
             "glyphs.c", "gradient.c", "gsub.c", "icon.c", "icon_data.c", "layer.c",
             "paragraph.c", "path.c", "text.c", "theme.c", "theme_data.c", "transform.c",
         ]

@@ -1,5 +1,6 @@
 /* Impossible SDK: Windows host font discovery using pure Tier-0 kernel32 APIs. */
 #include <impossible/fonts.h>
+#include "fallback.h"
 #include "fontset.h"
 #include <windows.h>
 
@@ -47,9 +48,25 @@ static bool wf_join_path(wchar_t *dst, size_t cap, const wchar_t *dir, const wch
     return true;
 }
 
+static bool wf_is_reparse_or_dir(const wchar_t *path) {
+    DWORD attr = GetFileAttributesW(path);
+    if (attr == INVALID_FILE_ATTRIBUTES) return true;
+    return (attr & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0;
+}
+
+static bool wf_dir_is_reparse(const wchar_t *dir_path) {
+    DWORD attr = GetFileAttributesW(dir_path);
+    if (attr == INVALID_FILE_ATTRIBUTES) return true;
+    if ((attr & FILE_ATTRIBUTE_DIRECTORY) == 0) return true;
+    return (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+}
+
 static bool wf_read_file(const wchar_t *path, im_win_font_buffer *out) {
+    if (wf_is_reparse_or_dir(path)) return false;
+    /* Open with FILE_FLAG_OPEN_REPARSE_POINT so a TOCTOU swap to a symlink/junction never
+       follows the reparse target (opens the 0-byte reparse object itself and fails size < 12). */
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (f == INVALID_HANDLE_VALUE) return false;
     LARGE_INTEGER sz;
     if (!GetFileSizeEx(f, &sz) || sz.QuadPart < 12 || sz.QuadPart > (64LL * 1024LL * 1024LL)) {
@@ -107,6 +124,7 @@ bool im_win_fonts_find_family_in_dir(const wchar_t *dir_path, const char *family
     out_buf->data = NULL;
     out_buf->size = 0u;
     out_buf->face_index = 0u;
+    if (wf_dir_is_reparse(dir_path)) return false;
 
     /* Fast path for well-known Windows system font filenames before scanning the directory. */
     static const struct { const char *family; const wchar_t *file; } k_fast[] = {
@@ -131,7 +149,7 @@ bool im_win_fonts_find_family_in_dir(const wchar_t *dir_path, const char *family
     if (h == INVALID_HANDLE_VALUE) return false;
     bool found = false;
     do {
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
         if (!wf_has_font_ext(fd.cFileName)) continue;
         if (wf_join_path(full, sizeof(full) / sizeof(full[0]), dir_path, fd.cFileName)) {
             if (wf_try_file_match(full, family_utf8, out_buf)) {
@@ -190,5 +208,232 @@ bool im_win_fonts_resolve_or_fallback(const wchar_t *override_dir, const char *f
     out_buf->data = copy;
     out_buf->size = fallback_size;
     if (out_used_fallback) *out_used_fallback = true;
+    return true;
+}
+
+void im_win_font_fallback_store_destroy(im_win_font_fallback_store *store) {
+    if (!store) return;
+    if (store->buffers) {
+        for (uint32_t i = 0; i < store->count; ++i) {
+            im_win_font_buffer_free(&store->buffers[i]);
+        }
+        im_free(store->buffers);
+    }
+    store->buffers = NULL;
+    store->count = 0u;
+    store->capacity = 0u;
+}
+
+typedef struct wf_family_slot {
+    char family[64];
+    bool resolved;
+    im_font font;
+} wf_family_slot;
+
+static bool wf_store_push(im_win_font_fallback_store *store, im_win_font_buffer buf, uint32_t *out_idx) {
+    if (store->count >= store->capacity) {
+        uint32_t ncap = store->capacity ? store->capacity * 2u : 8u;
+        size_t nbytes = (size_t)ncap * sizeof(im_win_font_buffer);
+        im_win_font_buffer *nb = (im_win_font_buffer *)im_alloc(nbytes);
+        if (!nb) return false;
+        for (uint32_t i = 0; i < store->count; ++i) nb[i] = store->buffers[i];
+        if (store->buffers) im_free(store->buffers);
+        store->buffers = nb;
+        store->capacity = ncap;
+    }
+    if (out_idx) *out_idx = store->count;
+    store->buffers[store->count++] = buf;
+    return true;
+}
+
+static bool wf_match_file_into_slots(const wchar_t *full_path, wf_family_slot *slots, uint32_t slot_count,
+                                     im_win_font_fallback_store *store, uint32_t *remaining, bool *oom) {
+    im_win_font_buffer cand = { NULL, 0u, 0u };
+    if (!wf_read_file(full_path, &cand)) return false;
+    uint32_t nfaces = im_fontset_face_count(cand.data, cand.size);
+    bool kept = false;
+    for (uint32_t s = 0; s < slot_count && *remaining > 0u; ++s) {
+        if (slots[s].resolved) continue;
+        for (uint32_t fi = 0u; fi < nfaces; ++fi) {
+            if (im_fontset_face_has_family(cand.data, cand.size, fi, slots[s].family)) {
+                im_font opened;
+                if (im_font_init_face(&opened, cand.data, cand.size, fi)) {
+                    if (!kept) {
+                        if (!wf_store_push(store, cand, NULL)) {
+                            im_win_font_buffer_free(&cand);
+                            *oom = true;
+                            return false;
+                        }
+                        kept = true;
+                    }
+                    slots[s].font = opened;
+                    slots[s].resolved = true;
+                    --(*remaining);
+                    break;
+                }
+            }
+        }
+    }
+    if (!kept) im_win_font_buffer_free(&cand);
+    return kept;
+}
+
+static void wf_scan_dir_for_slots(const wchar_t *dir_path, wf_family_slot *slots, uint32_t slot_count,
+                                  im_win_font_fallback_store *store, uint32_t *remaining, bool *oom) {
+    if (!dir_path || !dir_path[0] || *remaining == 0u || *oom) return;
+    if (wf_dir_is_reparse(dir_path)) return;
+
+    static const struct { const char *family; const wchar_t *file; } k_fast[] = {
+        { "Segoe UI Variable", L"SegUIVar.ttf" },
+        { "Segoe UI",          L"segoeui.ttf" },
+        { "Segoe UI Symbol",   L"seguisym.ttf" },
+        { "Cambria Math",      L"cambria.ttc" },
+        { "Arial",             L"arial.ttf" },
+        { "Tahoma",            L"tahoma.ttf" },
+        { "Nirmala UI",        L"Nirmala.ttc" },
+        { "Microsoft YaHei UI",L"msyh.ttc" },
+        { "Yu Gothic UI",      L"YuGothR.ttc" },
+        { "Malgun Gothic",     L"malgun.ttf" },
+        { "Leelawadee UI",     L"LeelawUI.ttf" },
+        { "Cascadia Code",     L"CascadiaCode.ttf" },
+        { "Selawik",           L"selawk.ttf" },
+    };
+    wchar_t full[MAX_PATH * 2];
+    for (size_t i = 0; i < sizeof(k_fast) / sizeof(k_fast[0]) && *remaining > 0u && !*oom; ++i) {
+        bool want = false;
+        for (uint32_t s = 0; s < slot_count; ++s) {
+            if (!slots[s].resolved && wf_ieq(slots[s].family, k_fast[i].family)) {
+                want = true;
+                break;
+            }
+        }
+        if (!want) continue;
+        if (wf_join_path(full, sizeof(full) / sizeof(full[0]), dir_path, k_fast[i].file)) {
+            wf_match_file_into_slots(full, slots, slot_count, store, remaining, oom);
+        }
+    }
+    if (*remaining == 0u || *oom) return;
+
+    /* Single directory scan for any still-unresolved families. */
+    wchar_t pattern[MAX_PATH * 2];
+    if (!wf_join_path(pattern, sizeof(pattern) / sizeof(pattern[0]), dir_path, L"*")) return;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (*remaining == 0u || *oom) break;
+        if (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        if (!wf_has_font_ext(fd.cFileName)) continue;
+        if (wf_join_path(full, sizeof(full) / sizeof(full[0]), dir_path, fd.cFileName)) {
+            wf_match_file_into_slots(full, slots, slot_count, store, remaining, oom);
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+bool im_win_fonts_load_fallback(im_win_font_fallback_store *out_store,
+                                struct im_font_fallback *out_chain,
+                                const struct im_allocator *alloc,
+                                const char *fallback_json, size_t fallback_json_len,
+                                const wchar_t *override_dir,
+                                const struct im_fontset *bundled_fs) {
+    if (!out_store || !out_chain || !alloc || !alloc->alloc || !alloc->realloc || !alloc->free) return false;
+    if (!fallback_json || fallback_json_len == 0u) return false;
+
+    im_fallback_list list;
+    im_fallback_list_init(&list, *alloc);
+    if (!im_fallback_list_parse_json(&list, *alloc, fallback_json, fallback_json_len)) {
+        return false;
+    }
+
+    wf_family_slot *slots = NULL;
+    uint32_t slot_count = 0u;
+    if (list.count > 0u) {
+        slots = (wf_family_slot *)im_alloc((size_t)list.count * sizeof(wf_family_slot));
+        if (!slots) {
+            im_fallback_list_destroy(&list);
+            return false;
+        }
+        for (uint32_t i = 0; i < list.count; ++i) {
+            bool dup = false;
+            for (uint32_t j = 0; j < slot_count; ++j) {
+                if (wf_ieq(slots[j].family, list.rules[i].family)) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                wf_family_slot *sl = &slots[slot_count++];
+                for (size_t k = 0; k < 64u; ++k) sl->family[k] = list.rules[i].family[k];
+                sl->resolved = false;
+            }
+        }
+    }
+
+    im_win_font_fallback_store tmp_store = { NULL, 0u, 0u };
+    im_font_fallback tmp_chain;
+    im_font_fallback_init(&tmp_chain, *alloc);
+    uint32_t remaining = slot_count;
+    bool oom = false;
+
+    if (remaining > 0u) {
+        if (override_dir) {
+            wf_scan_dir_for_slots(override_dir, slots, slot_count, &tmp_store, &remaining, &oom);
+        } else {
+            wchar_t env[MAX_PATH];
+            wchar_t dir[MAX_PATH * 2];
+            DWORD n = GetEnvironmentVariableW(L"WINDIR", env, MAX_PATH);
+            if (n > 0 && n < MAX_PATH && wf_join_path(dir, sizeof(dir) / sizeof(dir[0]), env, L"Fonts")) {
+                wf_scan_dir_for_slots(dir, slots, slot_count, &tmp_store, &remaining, &oom);
+            }
+            if (remaining > 0u && !oom) {
+                n = GetEnvironmentVariableW(L"LOCALAPPDATA", env, MAX_PATH);
+                if (n > 0 && n < MAX_PATH && wf_join_path(dir, sizeof(dir) / sizeof(dir[0]), env, L"Microsoft\\Windows\\Fonts")) {
+                    wf_scan_dir_for_slots(dir, slots, slot_count, &tmp_store, &remaining, &oom);
+                }
+            }
+        }
+    }
+
+    /* Fall back to optional bundled_fs only for families not found on the host (host takes precedence). */
+    if (!oom && remaining > 0u && bundled_fs) {
+        for (uint32_t s = 0; s < slot_count; ++s) {
+            if (slots[s].resolved) continue;
+            if (im_fontset_open_exact(bundled_fs, slots[s].family, 400u, IM_FONT_STRETCH_NORMAL,
+                                      IM_FONT_SLOPE_NORMAL, &slots[s].font, NULL)) {
+                slots[s].resolved = true;
+                --remaining;
+            }
+        }
+    }
+
+    bool ok = !oom;
+    for (uint32_t i = 0; ok && i < list.count; ++i) {
+        for (uint32_t s = 0; s < slot_count; ++s) {
+            if (wf_ieq(slots[s].family, list.rules[i].family)) {
+                if (slots[s].resolved) {
+                    if (!im_font_fallback_add_owned(&tmp_chain, list.rules[i].script_id,
+                                                    list.rules[i].family, &slots[s].font)) {
+                        ok = false;
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    if (slots) im_free(slots);
+    im_fallback_list_destroy(&list);
+
+    if (!ok) {
+        im_font_fallback_destroy(&tmp_chain);
+        im_win_font_fallback_store_destroy(&tmp_store);
+        return false;
+    }
+
+    im_font_fallback_destroy(out_chain);
+    im_win_font_fallback_store_destroy(out_store);
+    *out_store = tmp_store;
+    *out_chain = tmp_chain;
     return true;
 }

@@ -90,6 +90,16 @@ bool im_fontset_open(const im_fontset *fs, int32_t slot, im_font *out_font);
 bool im_fontset_open_match(const im_fontset *fs, const char *family, uint16_t weight,
                            uint8_t stretch, im_font_slope slope, im_font *out_font, int32_t *out_slot);
 
+/* Match (family, weight, stretch, slope) strictly within faces matching family (no fallback substitution).
+   Returns a face slot index in [0, fs->count), or -1 if family is absent or invalid. */
+int32_t im_fontset_match_exact(const im_fontset *fs, const char *family, uint16_t weight,
+                               uint8_t stretch, im_font_slope slope);
+
+/* Strictly match family using WWS scoring and open only that matched face (never substituting another family).
+   Returns false if family is absent or the matched face cannot be initialized. */
+bool im_fontset_open_exact(const im_fontset *fs, const char *family, uint16_t weight,
+                           uint8_t stretch, im_font_slope slope, im_font *out_font, int32_t *out_slot);
+
 #ifdef __cplusplus
 }
 #endif
