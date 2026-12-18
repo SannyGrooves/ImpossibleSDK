@@ -3060,19 +3060,26 @@ typedef struct real_mon_list {
     HMONITOR mons[16];
     RECT works[16];
     int count;
+    bool failed;
 } real_mon_list;
 
 static BOOL CALLBACK real_mon_enum_cb(HMONITOR mon, HDC hdc, LPRECT lprc, LPARAM data) {
     (void)hdc;
     (void)lprc;
     real_mon_list *ml = (real_mon_list *)data;
-    if (!ml || ml->count >= 16) return TRUE;
-    MONITORINFO mi = {.cbSize = sizeof(mi)};
-    if (GetMonitorInfoW(mon, &mi)) {
-        ml->mons[ml->count] = mon;
-        ml->works[ml->count] = mi.rcWork;
-        ml->count++;
+    if (!ml) return FALSE;
+    if (ml->count >= 16) {
+        ml->failed = true;
+        return FALSE;
     }
+    MONITORINFO mi = {.cbSize = sizeof(mi)};
+    if (!GetMonitorInfoW(mon, &mi)) {
+        ml->failed = true;
+        return FALSE;
+    }
+    ml->mons[ml->count] = mon;
+    ml->works[ml->count] = mi.rcWork;
+    ml->count++;
     return TRUE;
 }
 
@@ -3283,8 +3290,8 @@ static int test_dpi_logical_client_size(void) {
     /* 7. Real multi-monitor cross-DPI move (exercised on mixed-DPI hosts, skipped only when enumeration proves single-DPI). */
     {
         real_mon_list ml = {0};
-        CHECK(EnumDisplayMonitors(NULL, NULL, real_mon_enum_cb, (LPARAM)&ml) && ml.count >= 1,
-              "EnumDisplayMonitors succeeded for real multi-monitor DPI check");
+        CHECK(EnumDisplayMonitors(NULL, NULL, real_mon_enum_cb, (LPARAM)&ml) && !ml.failed && ml.count >= 1,
+              "EnumDisplayMonitors succeeded completely for real multi-monitor DPI check");
         int mon_dpis[16] = {0};
         int idx_a = -1, idx_b = -1;
         if (ml.count >= 2) {
@@ -3292,10 +3299,14 @@ static int test_dpi_logical_client_size(void) {
             CHECK(im_window_open(&wprobe, true), "open DpiProbe for monitor DPI discovery");
             HWND hp = wprobe.state->native;
             for (int i = 0; i < ml.count; i++) {
-                SetWindowPos(hp, NULL, ml.works[i].left + 24, ml.works[i].top + 24, 0, 0,
-                             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                CHECK(SetWindowPos(hp, NULL, ml.works[i].left + 24, ml.works[i].top + 24, 0, 0,
+                                   SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE),
+                      "DpiProbe SetWindowPos onto monitor");
                 pl_pump(hp);
+                CHECK(MonitorFromWindow(hp, MONITOR_DEFAULTTONEAREST) == ml.mons[i],
+                      "DpiProbe confirmed on target monitor");
                 mon_dpis[i] = (int)GetDpiForWindow(hp);
+                CHECK(mon_dpis[i] > 0, "DpiProbe returned nonzero monitor DPI");
             }
             CHECK(im_window_close(&wprobe), "close DpiProbe");
             for (int i = 0; i < ml.count && idx_b < 0; i++) {

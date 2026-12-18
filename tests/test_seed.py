@@ -165,8 +165,9 @@ class HeldFiles(unittest.TestCase):
         self.file.write_bytes(b"old bytes")
 
     def held(self, op, hold_ms, payload=None, path=None):
-        r = subprocess.run([str(BUILD / "test" / "held-file.exe"), op, str(path or self.file), str(hold_ms), *([payload] if payload is not None else [])],
-                           capture_output=True, timeout=60)
+        import private_desktop
+        r = private_desktop.run([str(BUILD / "test" / "held-file.exe"), op, str(path or self.file), str(hold_ms), *([payload] if payload is not None else [])],
+                                capture_output=True, timeout=60)
         self.assertEqual(r.returncode, 0, r)
         result, ms, released, digest = map(int, r.stdout.split())
         return result, ms, released, digest

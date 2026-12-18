@@ -306,6 +306,9 @@ def main():
         if nuget_dir.is_dir():
             env["NUGET_PACKAGES"] = there(nuget_dir)
             wslenv += ":NUGET_PACKAGES"
+        if os.environ.get("IMPOSSIBLE_REQUIRE_MIXED_DPI"):
+            env["IMPOSSIBLE_REQUIRE_MIXED_DPI"] = os.environ["IMPOSSIBLE_REQUIRE_MIXED_DPI"]
+            wslenv += ":IMPOSSIBLE_REQUIRE_MIXED_DPI"
         env["WSLENV"] = wslenv
         if folder == SDK:
             # Ensure Windows-side pinned tools (including winflexbison and vkd3d) are installed and verified

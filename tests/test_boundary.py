@@ -24,7 +24,7 @@ import tiers as tiers_mod
 
 def _run_kill_tree(cmd, *, cwd=None, env=None, timeout=180, startupinfo=None):
     """Run cmd and kill its entire process tree on timeout or error."""
-    if cmd and private_desktop._is_windows_exe(cmd[0]) and private_desktop.should_use_private_desktop(env):
+    if cmd and private_desktop.is_windows_exe(cmd[0]) and private_desktop.should_use_private_desktop(env):
         return private_desktop.run(
             cmd, cwd=cwd, env=env, timeout=timeout, capture_output=True, text=True, startupinfo=startupinfo,
         )
@@ -122,7 +122,13 @@ def _windows_host_available():
     if os.name == "nt":
         return True
     try:
-        res = _run_kill_tree(["cmd.exe", "/c", "exit", "0"], timeout=10)
+        res = subprocess.run(
+            ["cmd.exe", "/c", "exit", "0"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
         return res.returncode == 0
     except OSError:
         return False

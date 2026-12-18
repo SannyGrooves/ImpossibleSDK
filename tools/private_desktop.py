@@ -9,10 +9,12 @@ Usage (CLI, from Windows or WSL):
 
 Importable API:
     run(cmd, *, cwd=None, env=None, timeout=180, stdin=subprocess.DEVNULL,
-        capture_output=False, text=False, check=False, startupinfo=None,
-        force_private=False) -> subprocess.CompletedProcess
+        input=None, capture_output=False, text=False, check=False,
+        startupinfo=None, force_private=False) -> subprocess.CompletedProcess
     should_use_private_desktop(env=None, *, force_private=False) -> bool
+    is_windows_exe(cmd0) -> bool
     current_desktop_name() -> str | None
+    input_desktop_name() -> str | None
     current_window_station_name() -> str | None
 """
 from __future__ import annotations
@@ -25,6 +27,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -40,8 +43,6 @@ _DESKTOP_READOBJECTS = 0x0001
 _DESKTOP_CREATEWINDOW = 0x0002
 _DESKTOP_CREATEMENU = 0x0004
 _DESKTOP_HOOKCONTROL = 0x0008
-_DESKTOP_JOURNALRECORD = 0x0010
-_DESKTOP_JOURNALPLAYBACK = 0x0020
 _DESKTOP_ENUMERATE = 0x0040
 _DESKTOP_WRITEOBJECTS = 0x0080
 _DESKTOP_SWITCHDESKTOP = 0x0100
@@ -73,7 +74,6 @@ _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 
 _WAIT_OBJECT_0 = 0x00000000
 _WAIT_TIMEOUT = 0x00000102
-_INFINITE = 0xFFFFFFFF
 _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 _GENERIC_READ = 0x80000000
 _FILE_SHARE_READ = 0x00000001
@@ -81,11 +81,11 @@ _FILE_SHARE_WRITE = 0x00000002
 _OPEN_EXISTING = 3
 _FILE_ATTRIBUTE_NORMAL = 0x00000080
 
-_TRUTHY = {"1", "true", "yes", "on"}
+_TRUTHY_CI = {"1", "true", "yes", "on"}
 
 
-def _is_truthy(val: str | None) -> bool:
-    return bool(val and val.strip().lower() in _TRUTHY)
+def _is_ci_truthy(val: str | None) -> bool:
+    return bool(val and val.strip().lower() in _TRUTHY_CI)
 
 
 def _is_windows_path(raw: str) -> bool:
@@ -108,9 +108,13 @@ def _wsl_to_win(path: str | Path) -> str:
     return done.stdout.strip()
 
 
-def _is_windows_exe(cmd0: str | Path) -> bool:
+def is_windows_exe(cmd0: str | Path) -> bool:
+    """Return True when cmd0 names a Windows executable (.exe/.cmd/.bat)."""
     s = str(cmd0).strip().lower()
     return s.endswith(".exe") or s.endswith(".cmd") or s.endswith(".bat")
+
+
+_is_windows_exe = is_windows_exe
 
 
 def _merge_wslenv(existing: str | None, keys: list[str]) -> str:
@@ -227,8 +231,8 @@ if os.name == "nt":
     _kernel32.CreateJobObjectW.restype = wintypes.HANDLE
     _kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
     _kernel32.SetInformationJobObject.restype = wintypes.BOOL
-    _kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-    _kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    _kernel32.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
+    _kernel32.IsProcessInJob.restype = wintypes.BOOL
     _kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
     _kernel32.TerminateJobObject.restype = wintypes.BOOL
     _kernel32.CreatePipe.argtypes = [
@@ -245,6 +249,8 @@ if os.name == "nt":
         wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p,
     ]
     _kernel32.ReadFile.restype = wintypes.BOOL
+    _kernel32.CancelIoEx.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    _kernel32.CancelIoEx.restype = wintypes.BOOL
     _kernel32.InitializeProcThreadAttributeList.argtypes = [
         ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_size_t),
     ]
@@ -317,37 +323,31 @@ def input_desktop_name() -> str | None:
 def should_use_private_desktop(env: dict[str, str] | None = None, *, force_private: bool = False) -> bool:
     """Decide whether a Windows launch should create a fresh private desktop.
 
-    Precedence:
-      1. force_private=True -> True (fails closed if CreateDesktopW fails)
-      2. IMPOSSIBLE_DISPLAY strictly in ("desktop", "vm") -> False (authorized live display)
-      3. IMPOSSIBLE_VISIBLE_DESKTOP=1 -> False (explicit visible opt-out)
+    Precedence (exact authorized values):
+      1. force_private=True -> True (fails closed if CreateDesktopW or station discovery fails)
+      2. IMPOSSIBLE_DISPLAY in ("desktop", "vm") -> False (authorized live display)
+      3. IMPOSSIBLE_VISIBLE_DESKTOP == "1" -> False (explicit visible opt-out)
       4. CI / GITHUB_ACTIONS truthy -> False (native CI session)
-      5. IMPOSSIBLE_PRIVATE_DESKTOP_ACTIVE=1 -> on Windows, trust only when current_desktop_name()
-         is validated non-empty and differs from input_desktop_name() (or != "Default" if input
-         desktop cannot be queried); on WSL, trust inherited private outer runner.
+      5. IMPOSSIBLE_PRIVATE_DESKTOP_ACTIVE == "1" -> ONLY on Windows AND ONLY when both
+         current_desktop_name() and input_desktop_name() succeed and differ. On WSL or when
+         validation fails, never trust the marker (return True so Windows validates/isolates).
       6. Default local Windows / WSL launch -> True.
     """
     if force_private:
         return True
     src = os.environ if env is None else env
-    if (src.get("IMPOSSIBLE_DISPLAY") or "").strip().lower() in ("desktop", "vm"):
+    if src.get("IMPOSSIBLE_DISPLAY") in ("desktop", "vm"):
         return False
-    if _is_truthy(src.get("IMPOSSIBLE_VISIBLE_DESKTOP")):
+    if src.get("IMPOSSIBLE_VISIBLE_DESKTOP") == "1":
         return False
-    if _is_truthy(src.get("CI")) or _is_truthy(src.get("GITHUB_ACTIONS")):
+    if _is_ci_truthy(src.get("CI")) or _is_ci_truthy(src.get("GITHUB_ACTIONS")):
         return False
-    if _is_truthy(src.get("IMPOSSIBLE_PRIVATE_DESKTOP_ACTIVE")):
+    if src.get("IMPOSSIBLE_PRIVATE_DESKTOP_ACTIVE") == "1":
         if os.name == "nt":
             desk = current_desktop_name()
             inp = input_desktop_name()
-            if desk:
-                if inp is not None:
-                    if desk.lower() != inp.lower():
-                        return False
-                elif desk.lower() != "default":
-                    return False
-        else:
-            return False
+            if desk and inp and desk.lower() != inp.lower():
+                return False
     return True
 
 
@@ -368,7 +368,8 @@ def _resolve_application_windows(exe: str) -> str:
     return exe
 
 
-def _read_pipe_all(handle, chunks: list[bytes], live_stream=None) -> None:
+def _read_pipe_all(handle, chunks: list[bytes], live_stream=None, *, capture_output: bool = True) -> None:
+    """Drain handle until EOF. In streaming mode, a broken consumer discards silently with zero retention."""
     buf = ctypes.create_string_buffer(8192)
     got = wintypes.DWORD(0)
     while True:
@@ -376,42 +377,52 @@ def _read_pipe_all(handle, chunks: list[bytes], live_stream=None) -> None:
         if not ok or got.value == 0:
             break
         data = buf.raw[: got.value]
-        if live_stream is not None:
+        if capture_output:
+            chunks.append(data)
+        elif live_stream is not None:
             try:
                 live_stream.write(data)
                 live_stream.flush()
             except BrokenPipeError:
                 live_stream = None
-        else:
-            chunks.append(data)
 
 
-def _run_windows_private(
+def _run_windows_job(
     cmd: list[str],
     *,
+    use_private_desktop: bool,
     cwd: str | Path | None = None,
     env: dict[str, str] | None = None,
     timeout: float | None = 180,
+    input_bytes: bytes | None = None,
+    stdin_file: str | None = None,
     capture_output: bool = False,
     text: bool = False,
     check: bool = False,
     startupinfo=None,
     watch_stdin_eof: bool = False,
 ) -> subprocess.CompletedProcess:
-    """Execute cmd on a brand-new private Windows desktop inside a kill-on-close Job Object."""
+    """Execute cmd on Windows inside an atomic creation-time kill-on-close Job Object,
+    optionally on a brand-new private desktop."""
     if os.name != "nt":
-        raise RuntimeError("_run_windows_private requires Windows")
+        raise RuntimeError("_run_windows_job requires Windows")
     if not cmd:
         raise ValueError("cmd must not be empty")
 
-    winsta = current_window_station_name() or "WinSta0"
-    desk_short = f"im-test-{os.getpid()}-{threading.get_ident()}-{uuid.uuid4().hex[:12]}"
-    lp_desktop = f"{winsta}\\{desk_short}"
-
-    hdesk = _user32.CreateDesktopW(desk_short, None, None, 0, _DESKTOP_ACCESS, None)
-    if not hdesk:
-        err = ctypes.get_last_error()
-        raise OSError(err, f"CreateDesktopW({desk_short!r}) failed (winerror={err})")
+    hdesk = None
+    desk_short = None
+    lp_desktop = None
+    if use_private_desktop:
+        winsta = current_window_station_name()
+        if not winsta:
+            err = ctypes.get_last_error()
+            raise OSError(err, f"current_window_station_name() failed (winerror={err})")
+        desk_short = f"im-test-{os.getpid()}-{threading.get_ident()}-{uuid.uuid4().hex[:12]}"
+        lp_desktop = f"{winsta}\\{desk_short}"
+        hdesk = _user32.CreateDesktopW(desk_short, None, None, 0, _DESKTOP_ACCESS, None)
+        if not hdesk:
+            err = ctypes.get_last_error()
+            raise OSError(err, f"CreateDesktopW({desk_short!r}) failed (winerror={err})")
 
     hjob = None
     h_in = None
@@ -419,9 +430,11 @@ def _run_windows_private(
     h_err_r = h_err_w = None
     attr_buf = None
     attr_init = False
+    temp_stdin_path: str | None = None
     pi = _PROCESS_INFORMATION()
     child_created = False
-    child_assigned = False
+    t_out: threading.Thread | None = None
+    t_err: threading.Thread | None = None
     owner_lost = threading.Event()
     stop_watcher = threading.Event()
 
@@ -442,14 +455,25 @@ def _run_windows_private(
         sa_inherit.nLength = ctypes.sizeof(_SECURITY_ATTRIBUTES)
         sa_inherit.bInheritHandle = True
 
+        in_path = "NUL"
+        if stdin_file is not None:
+            in_path = stdin_file
+        elif input_bytes is not None:
+            fd, temp_stdin_path = tempfile.mkstemp(prefix="im_pd_in_")
+            try:
+                os.write(fd, input_bytes)
+            finally:
+                os.close(fd)
+            in_path = temp_stdin_path
+
         h_in = _kernel32.CreateFileW(
-            "NUL", _GENERIC_READ, _FILE_SHARE_READ | _FILE_SHARE_WRITE,
+            in_path, _GENERIC_READ, _FILE_SHARE_READ | _FILE_SHARE_WRITE,
             ctypes.byref(sa_inherit), _OPEN_EXISTING, _FILE_ATTRIBUTE_NORMAL, None,
         )
         if not h_in or h_in == _INVALID_HANDLE_VALUE:
             err = ctypes.get_last_error()
             h_in = None
-            raise OSError(err, f"CreateFileW(NUL) failed (winerror={err})")
+            raise OSError(err, f"CreateFileW({in_path!r}) failed (winerror={err})")
 
         r_out, w_out = wintypes.HANDLE(), wintypes.HANDLE()
         if not _kernel32.CreatePipe(ctypes.byref(r_out), ctypes.byref(w_out), ctypes.byref(sa_inherit), 0):
@@ -465,9 +489,6 @@ def _run_windows_private(
         h_err_r, h_err_w = r_err.value, w_err.value
         _kernel32.SetHandleInformation(h_err_r, _HANDLE_FLAG_INHERIT, 0)
 
-        # Restrict handle inheritance strictly to the three std handles AND assign the child to
-        # hjob atomically at CreateProcessW creation time (PROC_THREAD_ATTRIBUTE_JOB_LIST) so
-        # abrupt launcher death between CreateProcessW and ResumeThread cannot orphan the child.
         handle_list = (wintypes.HANDLE * 3)(h_in, h_out_w, h_err_w)
         job_list = (wintypes.HANDLE * 1)(hjob)
         attr_size = ctypes.c_size_t(0)
@@ -492,7 +513,8 @@ def _run_windows_private(
 
         siex = _STARTUPINFOEXW()
         siex.StartupInfo.cb = ctypes.sizeof(_STARTUPINFOEXW)
-        siex.StartupInfo.lpDesktop = lp_desktop
+        if lp_desktop is not None:
+            siex.StartupInfo.lpDesktop = lp_desktop
         siex.StartupInfo.dwFlags = _STARTF_USESTDHANDLES
         siex.StartupInfo.hStdInput = h_in
         siex.StartupInfo.hStdOutput = h_out_w
@@ -504,8 +526,9 @@ def _run_windows_private(
         siex.lpAttributeList = ctypes.cast(attr_buf, ctypes.c_void_p)
 
         child_env = dict(os.environ if env is None else env)
-        child_env["IMPOSSIBLE_PRIVATE_DESKTOP_ACTIVE"] = "1"
-        child_env["IMPOSSIBLE_PRIVATE_DESKTOP_NAME"] = desk_short
+        if use_private_desktop and desk_short is not None:
+            child_env["IMPOSSIBLE_PRIVATE_DESKTOP_ACTIVE"] = "1"
+            child_env["IMPOSSIBLE_PRIVATE_DESKTOP_NAME"] = desk_short
         env_block = _build_env_block(child_env)
 
         app_name = _resolve_application_windows(str(cmd[0]))
@@ -536,7 +559,6 @@ def _run_windows_private(
             err = ctypes.get_last_error()
             raise OSError(err, f"CreateProcessW({app_name!r}) failed (winerror={err})")
         child_created = True
-        child_assigned = True  # Assigned atomically at creation via PROC_THREAD_ATTRIBUTE_JOB_LIST.
 
         # Close parent copies of child std endpoints immediately so EOF is observed cleanly.
         _kernel32.CloseHandle(h_in); h_in = None
@@ -553,8 +575,18 @@ def _run_windows_private(
         err_chunks: list[bytes] = []
         live_out = None if capture_output else sys.stdout.buffer
         live_err = None if capture_output else sys.stderr.buffer
-        t_out = threading.Thread(target=_read_pipe_all, args=(h_out_r, out_chunks, live_out), daemon=True)
-        t_err = threading.Thread(target=_read_pipe_all, args=(h_err_r, err_chunks, live_err), daemon=True)
+        t_out = threading.Thread(
+            target=_read_pipe_all,
+            args=(h_out_r, out_chunks, live_out),
+            kwargs={"capture_output": capture_output},
+            daemon=True,
+        )
+        t_err = threading.Thread(
+            target=_read_pipe_all,
+            args=(h_err_r, err_chunks, live_err),
+            kwargs={"capture_output": capture_output},
+            daemon=True,
+        )
         t_out.start()
         t_err.start()
 
@@ -611,8 +643,8 @@ def _run_windows_private(
         _kernel32.GetExitCodeProcess(pi.hProcess, ctypes.byref(exit_code))
         rc = int(ctypes.c_int32(exit_code.value).value)
 
-        # Terminate any surviving grandchildren in the job BEFORE waiting for pipe EOF so
-        # inherited stdout/stderr writers can never hang the launcher.
+        # Terminate any surviving descendants in the job BEFORE waiting for pipe EOF so
+        # inherited stdout/stderr writers can never hang the launcher or leak processes.
         _kernel32.TerminateJobObject(hjob, exit_code.value)
         t_out.join(timeout=10)
         t_err.join(timeout=10)
@@ -635,250 +667,112 @@ def _run_windows_private(
 
     except BaseException:
         stop_watcher.set()
-        if hjob and child_assigned:
+        if hjob and child_created:
             _kernel32.TerminateJobObject(hjob, 1)
-        elif child_created and pi.hProcess:
-            _kernel32.TerminateProcess(pi.hProcess, 1)
-        if child_created and pi.hProcess:
             _kernel32.WaitForSingleObject(pi.hProcess, 5000)
+        if h_out_r and t_out is not None and t_out.is_alive():
+            _kernel32.CancelIoEx(h_out_r, None)
+            t_out.join(timeout=5)
+        if h_err_r and t_err is not None and t_err.is_alive():
+            _kernel32.CancelIoEx(h_err_r, None)
+            t_err.join(timeout=5)
         raise
     finally:
         stop_watcher.set()
         if attr_init and attr_buf is not None:
             _kernel32.DeleteProcThreadAttributeList(attr_buf)
-        for h in (h_in, h_out_w, h_err_w, h_out_r, h_err_r, pi.hThread, pi.hProcess, hjob):
+        # Never close pipe read handles while a reader thread is still executing ReadFile on them.
+        if h_out_r and (t_out is None or not t_out.is_alive()):
+            _kernel32.CloseHandle(h_out_r)
+        if h_err_r and (t_err is None or not t_err.is_alive()):
+            _kernel32.CloseHandle(h_err_r)
+        for h in (h_in, h_out_w, h_err_w, pi.hThread, pi.hProcess, hjob):
             if h:
                 _kernel32.CloseHandle(h)
         if hdesk:
             _user32.CloseDesktop(hdesk)
+        if temp_stdin_path is not None:
+            try:
+                os.unlink(temp_stdin_path)
+            except FileNotFoundError:
+                pass
 
 
-def _run_direct_kill_tree(
+def _run_windows_private(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
+    return _run_windows_job(cmd, use_private_desktop=True, **kwargs)
+
+
+def _make_linux_pgid_preexec(pgid_fd: int | None):
+    if pgid_fd is None:
+        return None
+    parent_pid = os.getpid()
+
+    def _preexec():
+        os.setsid()
+        try:
+            os.write(pgid_fd, f"{os.getpid()}\n".encode("ascii"))
+        except OSError as exc:
+            if exc.errno not in (errno.EBADF, errno.EPIPE):
+                raise
+        try:
+            os.close(pgid_fd)
+        except OSError as exc:
+            if exc.errno != errno.EBADF:
+                raise
+        libc = ctypes.CDLL("libc.so.6")
+        libc.prctl(1, signal.SIGKILL, 0, 0, 0)
+        if os.getppid() != parent_pid:
+            os._exit(128 + signal.SIGKILL)
+
+    return _preexec
+
+
+def _read_pgid_fd() -> int | None:
+    pgid_fd_str = os.environ.get("IMPOSSIBLE_TREE_PGID_FD")
+    if not pgid_fd_str:
+        return None
+    try:
+        cand = int(pgid_fd_str)
+        return cand if cand > 2 else None
+    except ValueError:
+        return None
+
+
+def _run_direct_kill_tree_linux(
     cmd: list[str],
     *,
     cwd: str | Path | None = None,
     env: dict[str, str] | None = None,
     timeout: float | None = 180,
     stdin=subprocess.DEVNULL,
+    input_val=None,
     capture_output: bool = False,
     text: bool = False,
     check: bool = False,
-    startupinfo=None,
 ) -> subprocess.CompletedProcess:
-    """Run cmd directly without creating a new desktop, killing its entire tree on timeout/cancel."""
     kw: dict = {
         "cwd": cwd,
         "env": env,
-        "stdin": stdin,
+        "stdin": subprocess.PIPE if input_val is not None else stdin,
         "text": text,
     }
     if capture_output:
         kw["stdout"] = subprocess.PIPE
         kw["stderr"] = subprocess.PIPE
-    if os.name == "nt":
-        kw["creationflags"] = _CREATE_NO_WINDOW | _CREATE_NEW_PROCESS_GROUP
-        if startupinfo is not None:
-            kw["startupinfo"] = startupinfo
+    pgid_fd = _read_pgid_fd()
+    if pgid_fd is not None:
+        kw["pass_fds"] = (pgid_fd,)
+        kw["preexec_fn"] = _make_linux_pgid_preexec(pgid_fd)
     else:
         kw["start_new_session"] = True
-        pgid_fd_str = os.environ.get("IMPOSSIBLE_TREE_PGID_FD")
-        pgid_fd = None
-        if pgid_fd_str:
-            try:
-                cand = int(pgid_fd_str)
-                if cand > 2:
-                    pgid_fd = cand
-            except ValueError:
-                pgid_fd = None
-        if pgid_fd is not None:
-            kw["pass_fds"] = (pgid_fd,)
-            parent_pid = os.getpid()
-
-            def _preexec():
-                os.setsid()
-                try:
-                    os.write(pgid_fd, f"{os.getpid()}\n".encode("ascii"))
-                except OSError:
-                    pass
-                try:
-                    os.close(pgid_fd)
-                except OSError:
-                    pass
-                try:
-                    libc = ctypes.CDLL("libc.so.6")
-                    libc.prctl(1, signal.SIGKILL, 0, 0, 0)
-                    if os.getppid() != parent_pid:
-                        os._exit(128 + signal.SIGKILL)
-                except OSError:
-                    pass
-
-            kw.pop("start_new_session", None)
-            kw["preexec_fn"] = _preexec
 
     proc = subprocess.Popen(cmd, **kw)
     try:
-        out, err = proc.communicate(timeout=timeout)
+        out, err = proc.communicate(input=input_val, timeout=timeout)
         if check and proc.returncode != 0:
             raise subprocess.CalledProcessError(proc.returncode, cmd, output=out, stderr=err)
         return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
     except BaseException:
-        try:
-            if os.name == "nt":
-                subprocess.run(
-                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=_CREATE_NO_WINDOW,
-                    timeout=15,
-                )
-            else:
-                os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
-        try:
-            proc.wait(timeout=10)
-        except Exception:
-            pass
-        raise
-
-
-def _run_wsl_private(
-    cmd: list[str],
-    *,
-    cwd: str | Path | None = None,
-    env: dict[str, str] | None = None,
-    timeout: float | None = 180,
-    capture_output: bool = False,
-    text: bool = False,
-    check: bool = False,
-    startupinfo=None,
-    force_private: bool = False,
-) -> subprocess.CompletedProcess:
-    """From WSL, launch a Windows executable on a private Windows desktop via Windows python.exe."""
-    win_script = _wsl_to_win(SCRIPT_PATH)
-    exe_str = str(cmd[0])
-    win_exe = _wsl_to_win(exe_str) if ("/" in exe_str and not _is_windows_path(exe_str)) else exe_str
-    win_args = [win_exe, *[str(a) for a in cmd[1:]]]
-
-    wrapper_cmd = ["python.exe", "-B", win_script, "--watch-stdin-eof"]
-    if force_private:
-        wrapper_cmd.append("--force-private")
-    if timeout is not None:
-        wrapper_cmd.extend(["--timeout", str(float(timeout))])
-    if cwd is not None:
-        wrapper_cmd.extend(["--cwd", _wsl_to_win(cwd)])
-    if startupinfo is not None and (getattr(startupinfo, "dwFlags", 0) & _STARTF_USESHOWWINDOW):
-        wrapper_cmd.extend(["--show-window", str(int(getattr(startupinfo, "wShowWindow", 0)))])
-    wrapper_cmd.append("--")
-    wrapper_cmd.extend(win_args)
-
-    child_env = dict(os.environ if env is None else env)
-    bridge_keys = [
-        k for k in (
-            "IMPOSSIBLE_BUILD",
-            "IMPOSSIBLE_SDK_DIR",
-            "IMPOSSIBLE_DISPLAY",
-            "IMPOSSIBLE_VISIBLE_DESKTOP",
-            "IMPOSSIBLE_PRIVATE_DESKTOP_ACTIVE",
-            "IMPOSSIBLE_VISUAL_DUMP",
-            "IMPOSSIBLE_VISUAL_DUMP_RUN_ID",
-            "PYTHONDONTWRITEBYTECODE",
-        )
-        if k in child_env
-    ]
-    if bridge_keys:
-        child_env["WSLENV"] = _merge_wslenv(child_env.get("WSLENV"), bridge_keys)
-
-    # Keep a dedicated stdin pipe open so closing it (or abrupt WSL death) signals EOF to Windows immediately.
-    kw: dict = {
-        "cwd": "/mnt/c/Windows/Temp" if Path("/mnt/c/Windows/Temp").is_dir() else None,
-        "env": child_env,
-        "stdin": subprocess.PIPE,
-        "text": text,
-    }
-    if capture_output:
-        kw["stdout"] = subprocess.PIPE
-        kw["stderr"] = subprocess.PIPE
-    pgid_fd_str = os.environ.get("IMPOSSIBLE_TREE_PGID_FD")
-    pgid_fd = None
-    if pgid_fd_str:
-        try:
-            cand = int(pgid_fd_str)
-            if cand > 2:
-                pgid_fd = cand
-        except ValueError:
-            pgid_fd = None
-    if pgid_fd is not None:
-        kw["pass_fds"] = (pgid_fd,)
-        parent_pid = os.getpid()
-
-        def _preexec():
-            os.setsid()
-            try:
-                os.write(pgid_fd, f"{os.getpid()}\n".encode("ascii"))
-            except OSError:
-                pass
-            try:
-                os.close(pgid_fd)
-            except OSError:
-                pass
-            try:
-                libc = ctypes.CDLL("libc.so.6")
-                libc.prctl(1, signal.SIGKILL, 0, 0, 0)
-                if os.getppid() != parent_pid:
-                    os._exit(128 + signal.SIGKILL)
-            except OSError:
-                pass
-
-        kw["preexec_fn"] = _preexec
-    else:
-        kw["start_new_session"] = True
-
-    proc = subprocess.Popen(wrapper_cmd, **kw)
-    try:
-        # Do NOT close proc.stdin before the child exits; closing it signals owner-loss to Windows.
-        out_chunks: list[bytes] = []
-        err_chunks: list[bytes] = []
-        threads = []
-        if capture_output:
-            def _drain(stream, dest):
-                try:
-                    data = stream.read()
-                    if data:
-                        dest.append(data)
-                finally:
-                    stream.close()
-
-            t1 = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
-            t2 = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
-            t1.start(); t2.start()
-            threads = [t1, t2]
-
-        proc.wait(timeout=None if timeout is None else float(timeout) + 10.0)
-        if proc.stdin is not None:
-            try:
-                proc.stdin.close()
-            except OSError:
-                pass
-        for t in threads:
-            t.join(timeout=10)
-        out_val = ("".join(out_chunks) if text else b"".join(out_chunks)) if capture_output else None
-        err_val = ("".join(err_chunks) if text else b"".join(err_chunks)) if capture_output else None
-        if check and proc.returncode != 0:
-            raise subprocess.CalledProcessError(proc.returncode, cmd, output=out_val, stderr=err_val)
-        return subprocess.CompletedProcess(cmd, proc.returncode, out_val, err_val)
-    except BaseException:
-        # Close stdin first so Windows' owner-loss watcher calls TerminateJobObject immediately.
-        if proc.stdin is not None:
-            try:
-                proc.stdin.close()
-            except OSError:
-                pass
-        try:
-            proc.wait(timeout=3)
-        except Exception:
-            pass
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except OSError as exc:
@@ -886,9 +780,159 @@ def _run_wsl_private(
                 raise
         try:
             proc.wait(timeout=10)
-        except Exception:
+        except subprocess.TimeoutExpired:
             pass
         raise
+
+
+def _run_wsl_windows(
+    cmd: list[str],
+    *,
+    cwd: str | Path | None = None,
+    env: dict[str, str] | None = None,
+    timeout: float | None = 180,
+    input_bytes: bytes | None = None,
+    capture_output: bool = False,
+    text: bool = False,
+    check: bool = False,
+    startupinfo=None,
+    force_private: bool = False,
+) -> subprocess.CompletedProcess:
+    """From WSL, launch a Windows executable via Windows python.exe inside a Job Object
+    (and private desktop unless opted out), with dedicated owner-liveness pipe and timeout marker."""
+    win_script = _wsl_to_win(SCRIPT_PATH)
+    exe_str = str(cmd[0])
+    win_exe = _wsl_to_win(exe_str) if ("/" in exe_str and not _is_windows_path(exe_str)) else exe_str
+    win_args = [win_exe, *[str(a) for a in cmd[1:]]]
+
+    temp_stdin_wsl: str | None = None
+    timeout_marker_wsl: str | None = None
+    try:
+        fd_m, timeout_marker_wsl = tempfile.mkstemp(prefix="im_pd_to_")
+        os.close(fd_m)
+        os.unlink(timeout_marker_wsl)
+        win_timeout_marker = _wsl_to_win(timeout_marker_wsl)
+
+        wrapper_cmd = [
+            "python.exe", "-B", win_script,
+            "--watch-stdin-eof",
+            "--timeout-marker", win_timeout_marker,
+        ]
+        if force_private:
+            wrapper_cmd.append("--force-private")
+        if timeout is not None:
+            wrapper_cmd.extend(["--timeout", str(float(timeout))])
+        if cwd is not None:
+            wrapper_cmd.extend(["--cwd", _wsl_to_win(cwd)])
+        if input_bytes is not None:
+            fd_in, temp_stdin_wsl = tempfile.mkstemp(prefix="im_pd_in_")
+            try:
+                os.write(fd_in, input_bytes)
+            finally:
+                os.close(fd_in)
+            wrapper_cmd.extend(["--stdin-file", _wsl_to_win(temp_stdin_wsl)])
+        if startupinfo is not None and (getattr(startupinfo, "dwFlags", 0) & _STARTF_USESHOWWINDOW):
+            wrapper_cmd.extend(["--show-window", str(int(getattr(startupinfo, "wShowWindow", 0)))])
+        wrapper_cmd.append("--")
+        wrapper_cmd.extend(win_args)
+
+        child_env = dict(os.environ if env is None else env)
+        bridge_keys = [
+            k for k in (
+                "IMPOSSIBLE_BUILD",
+                "IMPOSSIBLE_SDK_DIR",
+                "IMPOSSIBLE_DISPLAY",
+                "IMPOSSIBLE_VISIBLE_DESKTOP",
+                "IMPOSSIBLE_PRIVATE_DESKTOP_ACTIVE",
+                "IMPOSSIBLE_REQUIRE_MIXED_DPI",
+                "IMPOSSIBLE_VISUAL_DUMP",
+                "IMPOSSIBLE_VISUAL_DUMP_RUN_ID",
+                "PYTHONDONTWRITEBYTECODE",
+            )
+            if k in child_env
+        ]
+        if bridge_keys:
+            child_env["WSLENV"] = _merge_wslenv(child_env.get("WSLENV"), bridge_keys)
+
+        kw: dict = {
+            "cwd": "/mnt/c/Windows/Temp" if Path("/mnt/c/Windows/Temp").is_dir() else None,
+            "env": child_env,
+            "stdin": subprocess.PIPE,
+            "text": text,
+        }
+        if capture_output:
+            kw["stdout"] = subprocess.PIPE
+            kw["stderr"] = subprocess.PIPE
+        pgid_fd = _read_pgid_fd()
+        if pgid_fd is not None:
+            kw["pass_fds"] = (pgid_fd,)
+            kw["preexec_fn"] = _make_linux_pgid_preexec(pgid_fd)
+        else:
+            kw["start_new_session"] = True
+
+        proc = subprocess.Popen(wrapper_cmd, **kw)
+        try:
+            out_chunks: list = []
+            err_chunks: list = []
+            threads = []
+            if capture_output:
+                def _drain(stream, dest):
+                    try:
+                        data = stream.read()
+                        if data:
+                            dest.append(data)
+                    finally:
+                        stream.close()
+
+                t1 = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
+                t2 = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
+                t1.start(); t2.start()
+                threads = [t1, t2]
+
+            proc.wait(timeout=None if timeout is None else float(timeout) + 10.0)
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.close()
+                except OSError as exc:
+                    if exc.errno not in (errno.EBADF, errno.EPIPE):
+                        raise
+            for t in threads:
+                t.join(timeout=10)
+            out_val = ("".join(out_chunks) if text else b"".join(out_chunks)) if capture_output else None
+            err_val = ("".join(err_chunks) if text else b"".join(err_chunks)) if capture_output else None
+            if timeout_marker_wsl and os.path.isfile(timeout_marker_wsl):
+                raise subprocess.TimeoutExpired(cmd, timeout, output=out_val, stderr=err_val)
+            if check and proc.returncode != 0:
+                raise subprocess.CalledProcessError(proc.returncode, cmd, output=out_val, stderr=err_val)
+            return subprocess.CompletedProcess(cmd, proc.returncode, out_val, err_val)
+        except BaseException:
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.close()
+                except OSError as exc:
+                    if exc.errno not in (errno.EBADF, errno.EPIPE):
+                        raise
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                pass
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError as exc:
+                if exc.errno != errno.ESRCH:
+                    raise
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+            raise
+    finally:
+        for p in (temp_stdin_wsl, timeout_marker_wsl):
+            if p is not None:
+                try:
+                    os.unlink(p)
+                except FileNotFoundError:
+                    pass
 
 
 def run(
@@ -898,63 +942,58 @@ def run(
     env: dict[str, str] | None = None,
     timeout: float | None = 180,
     stdin=subprocess.DEVNULL,
+    input: bytes | str | None = None,
     capture_output: bool = False,
     text: bool = False,
     check: bool = False,
     startupinfo=None,
     force_private: bool = False,
 ) -> subprocess.CompletedProcess:
-    """Run cmd, isolating Windows executables on a private desktop when appropriate."""
+    """Run cmd, isolating Windows executables on a private desktop inside a Job Object."""
     str_cmd = [str(a) for a in cmd]
     if not str_cmd:
         raise ValueError("cmd must not be empty")
-    use_private = should_use_private_desktop(env, force_private=force_private)
+    in_bytes: bytes | None = None
+    if input is not None:
+        in_bytes = input.encode("utf-8") if isinstance(input, str) else bytes(input)
+
     if os.name == "nt":
-        if use_private:
-            return _run_windows_private(
-                str_cmd,
-                cwd=cwd,
-                env=env,
-                timeout=timeout,
-                capture_output=capture_output,
-                text=text,
-                check=check,
-                startupinfo=startupinfo,
-            )
-        return _run_direct_kill_tree(
+        use_private = should_use_private_desktop(env, force_private=force_private)
+        return _run_windows_job(
             str_cmd,
+            use_private_desktop=use_private,
             cwd=cwd,
             env=env,
             timeout=timeout,
-            stdin=stdin,
+            input_bytes=in_bytes,
             capture_output=capture_output,
             text=text,
             check=check,
             startupinfo=startupinfo,
         )
-    # WSL / Linux host: wrap Windows executables only; run native Linux binaries directly.
-    if use_private and _is_windows_exe(str_cmd[0]):
-        return _run_wsl_private(
+    if is_windows_exe(str_cmd[0]) and should_use_private_desktop(env, force_private=force_private):
+        return _run_wsl_windows(
             str_cmd,
             cwd=cwd,
             env=env,
             timeout=timeout,
+            input_bytes=in_bytes,
             capture_output=capture_output,
             text=text,
             check=check,
             startupinfo=startupinfo,
             force_private=force_private,
         )
-    return _run_direct_kill_tree(
+    return _run_direct_kill_tree_linux(
         str_cmd,
         cwd=cwd,
         env=env,
         timeout=timeout,
         stdin=stdin,
+        input_val=input,
         capture_output=capture_output,
         text=text,
         check=check,
-        startupinfo=startupinfo,
     )
 
 
@@ -964,6 +1003,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cwd", type=str, default=None, help="working directory")
     parser.add_argument("--force-private", action="store_true", help="always create a private desktop (even in CI)")
     parser.add_argument("--watch-stdin-eof", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--stdin-file", type=str, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--timeout-marker", type=str, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--show-window", type=int, default=None, help=argparse.SUPPRESS)
     parser.add_argument("cmd", nargs=argparse.REMAINDER, help="command after --")
     args = parser.parse_args(argv)
@@ -982,11 +1023,14 @@ def main(argv: list[str] | None = None) -> int:
         si = _SI()
 
     try:
-        if os.name == "nt" and should_use_private_desktop(force_private=args.force_private):
-            res = _run_windows_private(
+        if os.name == "nt":
+            use_private = should_use_private_desktop(force_private=args.force_private)
+            res = _run_windows_job(
                 cmd,
+                use_private_desktop=use_private,
                 cwd=args.cwd,
                 timeout=args.timeout,
+                stdin_file=args.stdin_file,
                 capture_output=False,
                 startupinfo=si,
                 watch_stdin_eof=args.watch_stdin_eof,
@@ -1002,6 +1046,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         return res.returncode
     except subprocess.TimeoutExpired:
+        if args.timeout_marker:
+            try:
+                Path(args.timeout_marker).write_text("TIMEOUT\n", encoding="utf-8")
+            except OSError:
+                pass
         return 124
     except KeyboardInterrupt:
         return 130
