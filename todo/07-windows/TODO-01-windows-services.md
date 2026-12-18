@@ -63,6 +63,7 @@ title: "TODO-01 -- Windows Services"
 | 29 | §29 | Native capture cancellation for open windows | §1, §26 | [ ] |
 | 30 | §30 | Atomic multi-file and directory publication | §23, §27 | [ ] |
 | 31 | §31 | Dark-mode native title bar | §1 | [ ] |
+| 32 | §32 | Private desktop test launcher | §1, §24 | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -877,6 +878,29 @@ Apply `DWMWA_USE_IMMERSIVE_DARK_MODE` (attribute 20) in `src/window.c` so every 
 - [ ] Commit: `win: sync DWMWA_USE_IMMERSIVE_DARK_MODE with appearance and app theme override`
 
 **Test checkpoint:** Targeted Windows window/boundary tests pass, planted faults fail, and four-shard `build.yml` CI passes.
+
+## 32. Private desktop test launcher
+
+> **Started:** 2026-12-18T21:30Z
+
+Add `tools/private_desktop.py` so every local Windows test run (via `tools/prove.py`, `tools/build.py`, `tools/app_build.py`, WSL-launched `.exe` tests, and app template scripts) runs on a private invisible Windows desktop (`CreateDesktopW` + `STARTUPINFOW.lpDesktop = "WinSta0\\<name>"`) inside a `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object, passing stdout, stderr, and exit code through while never opening windows on the operator's screen or stealing keyboard focus.
+
+**Requested-by:** impossible/watcher 1797628871322972-1dc9ac
+**Phase:** 3
+**Needs:** windows-host
+**Surface:** no
+**Threat model:** Windows 10/11 x64 host and WSL2 interop running local SDK and app test suites (`tools/prove.py`, `tools/build.py`, `tools/app_build.py`, `tests/test_boundary.py`, `tests/test_apps.py`, and app template tests); private desktop created via `CreateDesktopW` with a unique per-run name (`WinSta0\im-test-<pid>-<hex>`), child launched suspended with `CREATE_NO_WINDOW | CREATE_SUSPENDED` and assigned to a `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object before `ResumeThread` so timeout, KeyboardInterrupt/cancel, or normal exit terminates the entire descendant process tree before `CloseDesktop`; stdout/stderr piped via inheritable anonymous pipes drained concurrently by reader threads so large output cannot deadlock; `IMPOSSIBLE_PRIVATE_DESKTOP_ACTIVE=1` prevents redundant nested desktop creation when an outer runner already owns one; `IMPOSSIBLE_VISIBLE_DESKTOP=1` provides an explicit opt-out while CI (`CI`/`GITHUB_ACTIONS`) runs natively without failing on headless runners; tests needing the visible desktop (`reference/run.py`, `tests/test_live.py`) remain gated behind `IMPOSSIBLE_DISPLAY`; and `test_dpi_logical_client_size` in `tests/fixtures/test_windows.c` exercises real multi-monitor cross-DPI moves on the private desktop when monitors with distinct DPIs exist (skipping cleanly on single-DPI hosts like CI).
+
+**Build order:**
+
+1. Implement `tools/private_desktop.py` (CLI + importable module) using Win32 `ctypes` (`CreateDesktopW`, `CloseDesktop`, `CreateJobObjectW`, `SetInformationJobObject`, `CreateProcessW` with `STARTUPINFOW.lpDesktop`, `AssignProcessToJobObject`, `ResumeThread`, `TerminateJobObject`) on Windows and `python.exe -B <win_private_desktop.py>` with process-group cleanup on WSL, passing stdout, stderr, and exit code through, respecting `IMPOSSIBLE_PRIVATE_DESKTOP_ACTIVE=1` and `IMPOSSIBLE_VISIBLE_DESKTOP=1`. Done when: `python3 tools/private_desktop.py -- ./build/linux/test/test-windows.exe` exits 0 with `test-windows OK`, shows nothing on the visible desktop, and kills an entire child tree on timeout.
+2. Wire `tools/prove.py`, `tools/build.py` (covering `tools/app_build.py`), `tools/new_app.py` (app test template), `tests/test_boundary.py`, and `tests/test_apps.py` to launch local Windows `.exe` / `python.exe` test runs through `tools/private_desktop.py`; add real multi-monitor cross-DPI move test (when >=2 distinct monitor DPIs are present, skipping on single-DPI hosts) to `test_dpi_logical_client_size` in `tests/fixtures/test_windows.c`; and add `tests/test_private_desktop.py` proving private desktop execution, stdout/stderr/exit-code pass-through, full process-tree kill on timeout, nested-desktop guard, and capture pixel parity between private desktop and offscreen/visible capture. Done when: `tests/test_private_desktop.py` passes, `tools/site/build.py --check` passes, and four-shard `build.yml` CI passes.
+
+- [ ] Implement `tools/private_desktop.py` with Win32 `CreateDesktopW` + `STARTUPINFOW.lpDesktop` + `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` tree teardown and WSL wrapper. Done when: local `.exe` and `python.exe` runs execute invisibly with stdout/stderr/exit-code pass-through and zero leaked descendants on timeout or exit. Cheaper substitute: `SW_HIDE` or moving windows off-screen (still steals focus).
+- [ ] Wire `tools/prove.py`, `tools/build.py`, `tools/new_app.py`, `tests/test_boundary.py`, and `tests/test_apps.py` to `tools/private_desktop.py`, add multi-monitor DPI move coverage in `tests/fixtures/test_windows.c`, and add `tests/test_private_desktop.py`. Done when: `tests/test_private_desktop.py` and targeted window/boundary tests pass invisibly and four-shard CI passes. Cheaper substitute: wiring only one script or omitting timeout tree-kill test.
+- [ ] Commit: `tools: run local Windows tests on a private invisible desktop`
+
+**Test checkpoint:** `tests/test_private_desktop.py` passes, private-desktop capture matches reference pixels, and four-shard `build.yml` CI passes.
 
 ## Verification
 
