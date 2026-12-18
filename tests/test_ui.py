@@ -3187,7 +3187,8 @@ class Drawing(unittest.TestCase):
         self.assertEqual(subprocess.run([str(BUILD / "ui-tests.exe")], stdin=subprocess.DEVNULL, capture_output=True, timeout=60).returncode, 0)
 
     def test_host_callback_table(self):
-        self.assertEqual(subprocess.run([str(BUILD / "test" / "test-host.exe")], stdin=subprocess.DEVNULL, capture_output=True, timeout=60).returncode, 0)
+        import private_desktop
+        self.assertEqual(private_desktop.run([str(BUILD / "test" / "test-host.exe")], capture_output=True, timeout=60).returncode, 0)
 
     def test_five_scale_panel_layout_matches_winui_oracle(self):
         sys.path.insert(0, str(ROOT / "tests"))
@@ -3690,18 +3691,20 @@ class Drawing(unittest.TestCase):
         self.assertEqual(pvl_count, 12)
 
     def test_dirty_rectangles_and_frame_timing(self):
-        res = subprocess.run(
+        import private_desktop
+        res = private_desktop.run(
             [str(BUILD / "test" / "test-dirty.exe")],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, timeout=60,
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("ALL PASSED", res.stdout)
 
     def test_transforms_pictures_and_input_match_exact_oracle(self):
         import math
-        res = subprocess.run(
+        import private_desktop
+        res = private_desktop.run(
             [str(BUILD / "test" / "test-transform.exe")],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, timeout=60,
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("ALL PASSED", res.stdout)
@@ -9268,21 +9271,22 @@ class FirstFourControls(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows execution of test-controls.exe and gallery.exe")
     def test_first_four_controls_and_gallery_walk_on_windows(self):
-        tc = subprocess.run(
+        import private_desktop
+        tc = private_desktop.run(
             [str(BUILD / "test" / "test-controls.exe")],
             capture_output=True, text=True, timeout=60,
         )
         self.assertEqual(tc.returncode, 0, tc.stdout + tc.stderr)
         self.assertIn("test-controls: ok", tc.stdout)
 
-        gw = subprocess.run(
+        gw = private_desktop.run(
             [str(BUILD / "gallery.exe"), "--walk"],
             capture_output=True, text=True, timeout=60,
         )
         self.assertEqual(gw.returncode, 0, gw.stdout + gw.stderr)
         self.assertIn("gallery --walk: ok", gw.stdout)
 
-        gof = subprocess.run(
+        gof = private_desktop.run(
             [str(BUILD / "gallery.exe"), "--one-frame"],
             capture_output=True, text=True, timeout=60,
         )

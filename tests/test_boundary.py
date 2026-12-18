@@ -18,11 +18,16 @@ if str(ROOT / "tools") not in sys.path:
 import bootstrap
 import check_parts
 import gen_imports
+import private_desktop
 import tiers as tiers_mod
 
 
 def _run_kill_tree(cmd, *, cwd=None, env=None, timeout=180, startupinfo=None):
     """Run cmd and kill its entire process tree on timeout or error."""
+    if cmd and private_desktop._is_windows_exe(cmd[0]) and private_desktop.should_use_private_desktop(env):
+        return private_desktop.run(
+            cmd, cwd=cwd, env=env, timeout=timeout, capture_output=True, text=True, startupinfo=startupinfo,
+        )
     popen_kw = {
         "cwd": cwd,
         "env": env,

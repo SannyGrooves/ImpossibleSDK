@@ -96,7 +96,8 @@ class TextBreaksTest(unittest.TestCase):
     def test_breaks_streaming_edge_contracts_and_bounded_drain(self):
         exe = BUILD / "test" / "test-breaks.exe"
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
-        res = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        import private_desktop
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, timeout=60)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("test_breaks: ALL PASSED", res.stdout)
 

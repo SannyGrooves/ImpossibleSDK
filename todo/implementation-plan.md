@@ -61,7 +61,7 @@ Sections: 13 | Checklist items: 68
 
 ### Phase 3: All controls
 
-Sections: 110 | Checklist items: 1107
+Sections: 111 | Checklist items: 1109
 
 | Status | Reference   | Deliverable                                         | Needs                         | Items |
 | ------ | ----------- | --------------------------------------------------- | ----------------------------- | ----- |
@@ -175,6 +175,7 @@ Sections: 110 | Checklist items: 1107
 | [ ]    | D07 T01 §30 | Atomic multi-file and directory publication         | windows-host                  | 3     |
 | [ ]    | D07 T01 §31 | Dark-mode native title bar                          | windows-host, display-session | 3     |
 | [ ]    | D07 T01 §32 | Private desktop test launcher                       | windows-host                  | 3     |
+| [ ]    | D07 T01 §33 | Local private visual test page                      | windows-host                  | 2     |
 
 ### Phase 4: Formats and services
 
@@ -326,6 +327,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 78/264 verified sections, 39 ready to run now.
+Progress: 78/265 verified sections, 39 ready to run now.
 
-Checklist: 431/1924 items completed (includes Commit items).
+Checklist: 434/1926 items completed (includes Commit items).

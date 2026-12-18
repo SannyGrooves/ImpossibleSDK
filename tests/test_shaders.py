@@ -65,6 +65,9 @@ GOLDEN_PS_SHA256 = "b65552d4a67feb086a7e719593bf014657e60ecd8770ae4d32143616675a
 
 
 def _run_kill_tree(cmd, *, cwd=None, env=None, timeout=180):
+    import private_desktop
+    if cmd and private_desktop._is_windows_exe(cmd[0]) and private_desktop.should_use_private_desktop(env):
+        return private_desktop.run(cmd, cwd=cwd, env=env, timeout=timeout, capture_output=True, text=True)
     """Run cmd and kill its entire process tree on timeout or error."""
     popen_kw = {
         "cwd": cwd,

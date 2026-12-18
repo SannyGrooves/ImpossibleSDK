@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 import bootstrap
+import private_desktop
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -132,11 +133,17 @@ def build(source, out, test=True, definitions=None, check_headers=None, shard=No
             mods = _shard_modules(source / "tests", shard)
             print(f"shard {shard}: {', '.join(mods)}", flush=True)
             if mods:
-                subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", *mods],
-                               check=True, cwd=str(source / "tests"), env=test_env)
+                ut_cmd = [sys.executable, "-B", "-m", "unittest", "-v", *mods]
+                if os.name == "nt" and private_desktop.should_use_private_desktop(test_env):
+                    private_desktop.run(ut_cmd, check=True, cwd=str(source / "tests"), env=test_env, timeout=None)
+                else:
+                    subprocess.run(ut_cmd, check=True, cwd=str(source / "tests"), env=test_env)
         else:
-            subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", str(source / "tests"), "-v"],
-                           check=True, env=test_env)
+            ut_cmd = [sys.executable, "-B", "-m", "unittest", "discover", "-s", str(source / "tests"), "-v"]
+            if os.name == "nt" and private_desktop.should_use_private_desktop(test_env):
+                private_desktop.run(ut_cmd, check=True, env=test_env, timeout=None)
+            else:
+                subprocess.run(ut_cmd, check=True, env=test_env)
         if visual_dump or str(test_env.get("IMPOSSIBLE_VISUAL_DUMP", "")).strip().lower() in ("1", "true", "yes", "on"):
             index_path = Path(out) / "visual" / "index.html"
             if index_path.is_file():

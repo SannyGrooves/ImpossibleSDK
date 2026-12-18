@@ -21,6 +21,7 @@ from pathlib import Path
 SDK = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SDK / "tools"))
 import app_build
+import private_desktop
 
 
 def git(folder, *arguments):
@@ -313,8 +314,14 @@ def main():
                       cwd="/mnt/c/Windows/Temp", env=env, check=True, timeout=1800, stdin=subprocess.DEVNULL)
             _run_tree(["python.exe", "-B", there(local_sdk / "tools/bootstrap.py"), "--check", "--no-checkout"],
                       cwd="/mnt/c/Windows/Temp", env=env, check=True, timeout=600, stdin=subprocess.DEVNULL)
-        rc = _run_tree(["python.exe", "-B", "-m", "unittest", "discover", "-s", there(local_folder / "tests"), "-v"],
-                       cwd="/mnt/c/Windows/Temp", env=env, timeout=7200, stdin=subprocess.DEVNULL)
+        if private_desktop.should_use_private_desktop(env):
+            rc = private_desktop.run(
+                ["python.exe", "-B", "-m", "unittest", "discover", "-s", there(local_folder / "tests"), "-v"],
+                cwd="/mnt/c/Windows/Temp", env=env, timeout=7200,
+            ).returncode
+        else:
+            rc = _run_tree(["python.exe", "-B", "-m", "unittest", "discover", "-s", there(local_folder / "tests"), "-v"],
+                           cwd="/mnt/c/Windows/Temp", env=env, timeout=7200, stdin=subprocess.DEVNULL)
     finally:
         cleanup_stage(stage)
     if committed(folder) != commit:

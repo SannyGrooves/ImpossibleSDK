@@ -34,6 +34,13 @@ WATCHDOG_SECONDS = 90
 
 def run_with_watchdog(cmd, timeout=WATCHDOG_SECONDS, cwd=None, env=None, input_text=None):
     """Runs `cmd` in its own process group and kills the whole tree on timeout."""
+    import private_desktop
+    if input_text is None and cmd and private_desktop._is_windows_exe(cmd[0]) and private_desktop.should_use_private_desktop(env):
+        try:
+            res = private_desktop.run(cmd, cwd=cwd, env=env, timeout=timeout, capture_output=True, text=True)
+            return res.returncode, res.stdout or "", res.stderr or ""
+        except subprocess.TimeoutExpired as exc:
+            return None, exc.output or "", exc.stderr or ""
     kwargs = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=env)
     if input_text is not None:
         kwargs["stdin"] = subprocess.PIPE

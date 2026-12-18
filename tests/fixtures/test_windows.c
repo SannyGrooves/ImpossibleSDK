@@ -3056,6 +3056,26 @@ static void dpi_popup_maximize_owner(im_popup_handle p, void *user) {
     if (owner) (void)im_window_set_state(owner, IM_WINDOW_MAXIMIZED);
 }
 
+typedef struct real_mon_list {
+    HMONITOR mons[16];
+    RECT works[16];
+    int count;
+} real_mon_list;
+
+static BOOL CALLBACK real_mon_enum_cb(HMONITOR mon, HDC hdc, LPRECT lprc, LPARAM data) {
+    (void)hdc;
+    (void)lprc;
+    real_mon_list *ml = (real_mon_list *)data;
+    if (!ml || ml->count >= 16) return TRUE;
+    MONITORINFO mi = {.cbSize = sizeof(mi)};
+    if (GetMonitorInfoW(mon, &mi)) {
+        ml->mons[ml->count] = mon;
+        ml->works[ml->count] = mi.rcWork;
+        ml->count++;
+    }
+    return TRUE;
+}
+
 static int test_dpi_logical_client_size(void) {
     /* 0. Opening fails cleanly when initial GetWindowRect, GetClientRect, or SetWindowPos fails. */
     for (int fmode = 0; fmode < 3; fmode++) {
@@ -3259,6 +3279,84 @@ static int test_dpi_logical_client_size(void) {
           "superseded outer WM_DPICHANGED(144) did not publish obsolete DPI over nested WM_DPICHANGED(192)");
     CHECK(im_window_close(&w4) && im_window_open_count() == 0, "close DpiSupersede");
     im_win_test_set_dpi_fit_faults(0, 0, 0, 0);
+
+    /* 7. Real multi-monitor cross-DPI move (exercised on mixed-DPI hosts, skipped only when enumeration proves single-DPI). */
+    {
+        real_mon_list ml = {0};
+        CHECK(EnumDisplayMonitors(NULL, NULL, real_mon_enum_cb, (LPARAM)&ml) && ml.count >= 1,
+              "EnumDisplayMonitors succeeded for real multi-monitor DPI check");
+        int mon_dpis[16] = {0};
+        int idx_a = -1, idx_b = -1;
+        if (ml.count >= 2) {
+            im_window wprobe = {.title = L"DpiProbe", .width = 160, .height = 120, .paint = dpi_paint};
+            CHECK(im_window_open(&wprobe, true), "open DpiProbe for monitor DPI discovery");
+            HWND hp = wprobe.state->native;
+            for (int i = 0; i < ml.count; i++) {
+                SetWindowPos(hp, NULL, ml.works[i].left + 24, ml.works[i].top + 24, 0, 0,
+                             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                pl_pump(hp);
+                mon_dpis[i] = (int)GetDpiForWindow(hp);
+            }
+            CHECK(im_window_close(&wprobe), "close DpiProbe");
+            for (int i = 0; i < ml.count && idx_b < 0; i++) {
+                for (int j = i + 1; j < ml.count; j++) {
+                    if (mon_dpis[i] > 0 && mon_dpis[j] > 0 && mon_dpis[i] != mon_dpis[j]) {
+                        idx_a = i;
+                        idx_b = j;
+                        break;
+                    }
+                }
+            }
+        }
+        if (idx_a >= 0 && idx_b >= 0) {
+            const int log_w = 320, log_h = 240;
+            const int dpi_a = mon_dpis[idx_a], dpi_b = mon_dpis[idx_b];
+            const int want_wa = (log_w * dpi_a + 48) / 96;
+            const int want_ha = (log_h * dpi_a + 48) / 96;
+            const int want_wb = (log_w * dpi_b + 48) / 96;
+            const int want_hb = (log_h * dpi_b + 48) / 96;
+            dpi_rec rreal = {0};
+            im_window wreal = {.title = L"RealDpiMove", .width = log_w, .height = log_h, .user = &rreal,
+                               .paint = dpi_paint, .event = dpi_event_cb};
+            CHECK(im_window_open(&wreal, true), "open RealDpiMove");
+            HWND hr = wreal.state->native;
+            /* Position on monitor A and settle. */
+            SetWindowPos(hr, NULL, ml.works[idx_a].left + 40, ml.works[idx_a].top + 40, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            pl_pump(hr);
+            CHECK(MonitorFromWindow(hr, MONITOR_DEFAULTTONEAREST) == ml.mons[idx_a] &&
+                  (int)GetDpiForWindow(hr) == dpi_a &&
+                  GetClientRect(hr, &rc) && rc.right == want_wa && rc.bottom == want_ha,
+                  "RealDpiMove settled on monitor A with exact rounded client dimensions");
+
+            /* Move A -> B. */
+            int ev_before = rreal.dpi_events;
+            SetWindowPos(hr, NULL, ml.works[idx_b].left + 40, ml.works[idx_b].top + 40, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            pl_pump(hr);
+            CHECK(MonitorFromWindow(hr, MONITOR_DEFAULTTONEAREST) == ml.mons[idx_b] &&
+                  (int)GetDpiForWindow(hr) == dpi_b &&
+                  rreal.dpi_events > ev_before &&
+                  GetClientRect(hr, &rc) && rc.right == want_wb && rc.bottom == want_hb,
+                  "RealDpiMove A->B landed on monitor B with WM_DPICHANGED and exact rounded client size");
+
+            /* Move B -> A and verify zero logical-size drift on return. */
+            ev_before = rreal.dpi_events;
+            SetWindowPos(hr, NULL, ml.works[idx_a].left + 40, ml.works[idx_a].top + 40, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            pl_pump(hr);
+            CHECK(MonitorFromWindow(hr, MONITOR_DEFAULTTONEAREST) == ml.mons[idx_a] &&
+                  (int)GetDpiForWindow(hr) == dpi_a &&
+                  rreal.dpi_events > ev_before &&
+                  GetClientRect(hr, &rc) && rc.right == want_wa && rc.bottom == want_ha &&
+                  wreal.state->logical_width == log_w && wreal.state->logical_height == log_h,
+                  "RealDpiMove B->A returned with zero logical-size drift");
+            CHECK(im_window_close(&wreal) && im_window_open_count() == 0, "close RealDpiMove");
+            write_str("real-dpi-move: ran\n");
+        } else {
+            write_str("real-dpi-move: skipped (single-dpi host)\n");
+        }
+    }
     return 0;
 }
 

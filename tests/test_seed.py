@@ -108,7 +108,8 @@ class FileWait(unittest.TestCase):
     def case(self, name):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "f.txt"
-            r = subprocess.run([str(BUILD / "test" / "file-wait.exe"), name, str(path)], capture_output=True, timeout=60)
+            import private_desktop
+            r = private_desktop.run([str(BUILD / "test" / "file-wait.exe"), name, str(path)], capture_output=True, timeout=60)
             self.assertEqual(r.returncode, 0, r)
             result, opens, sleeps, refused_reads, odd_sleeps = map(int, r.stdout.split())
             self.assertEqual(odd_sleeps, 0, "every sleep of a wait is 4 ms")
@@ -274,8 +275,9 @@ class HeldFiles(unittest.TestCase):
 @unittest.skipUnless(ON_WINDOWS, "needs Windows, directly or through WSL")
 class Samples(unittest.TestCase):
     def run_sample(self, name, *arguments):
+        import private_desktop
         with tempfile.TemporaryDirectory() as folder:
-            return subprocess.run([str(BUILD / f"{name}.exe"), *arguments], capture_output=True, timeout=60, cwd=folder)
+            return private_desktop.run([str(BUILD / f"{name}.exe"), *arguments], capture_output=True, timeout=60, cwd=folder)
 
     def test_console(self):
         result = self.run_sample("hello-console")

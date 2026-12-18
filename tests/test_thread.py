@@ -32,6 +32,13 @@ WATCHDOG_SECONDS = 60
 def run_with_watchdog(cmd, timeout=WATCHDOG_SECONDS):
     """Runs `cmd` in its own process group and returns (returncode or None on timeout, stdout, stderr). On timeout
     the whole group is killed, so no thread or child outlives the test."""
+    import private_desktop
+    if cmd and private_desktop._is_windows_exe(cmd[0]) and private_desktop.should_use_private_desktop():
+        try:
+            res = private_desktop.run(cmd, timeout=timeout, capture_output=True, text=True)
+            return res.returncode, res.stdout or "", res.stderr or ""
+        except subprocess.TimeoutExpired as exc:
+            return None, exc.output or "", exc.stderr or ""
     if os.name == "nt":
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW)

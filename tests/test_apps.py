@@ -107,6 +107,11 @@ class Pin(unittest.TestCase):
         def run_kill_tree(cmd, timeout):
             import errno as _errno
             import signal
+            sys.path.insert(0, str(self.sdk / "tools"))
+            import private_desktop as _pd
+            if cmd and _pd._is_windows_exe(cmd[0]) and _pd.should_use_private_desktop():
+                res = _pd.run(cmd, timeout=timeout, capture_output=True, text=True)
+                return res.returncode, res.stdout or "", res.stderr or ""
             kw = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True}
             if os.name == "nt":
                 kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -167,6 +172,13 @@ class CxxProgramBuild(unittest.TestCase):
     def _run_kill_tree(cmd, timeout=180, env=None, cwd=None):
         import errno as _errno
         import signal
+        tools_dir = str(Path(__file__).resolve().parents[1] / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import private_desktop as _pd
+        if cmd and _pd._is_windows_exe(cmd[0]) and _pd.should_use_private_desktop(env):
+            res = _pd.run(cmd, cwd=cwd, env=env, timeout=timeout, capture_output=True, text=True)
+            return res.returncode, res.stdout or "", res.stderr or ""
         kw = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True, "env": env, "cwd": cwd}
         if os.name == "nt":
             kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)

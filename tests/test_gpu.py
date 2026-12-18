@@ -97,7 +97,8 @@ class GpuLoaderAndShippingConsumer(unittest.TestCase):
 
         if not _can_run_windows_exe():
             self.skipTest("cannot execute Windows PE on this host")
-        run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+        import private_desktop
+        run = private_desktop.run([str(exe)], capture_output=True, text=True, timeout=60)
         self.assertEqual(run.returncode, 0, f"gpu-loader-test failed ({run.returncode}):\n{run.stdout}\n{run.stderr}")
         self.assertIn("gpu-loader-test ok", run.stdout)
 
@@ -166,7 +167,8 @@ class GpuLoaderAndShippingConsumer(unittest.TestCase):
                 (out_dir / "d3d11.dll").write_bytes(b"NOT_A_VALID_DLL")
                 (out_dir / "dxgi.dll").write_bytes(b"NOT_A_VALID_DLL")
                 try:
-                    run = subprocess.run([str(ship_exe)], capture_output=True, text=True, timeout=60)
+                    import private_desktop
+                    run = private_desktop.run([str(ship_exe)], capture_output=True, text=True, timeout=60)
                     self.assertEqual(run.returncode, 0, f"gpu-cpp-ship failed with app-local decoy DLLs:\n{run.stdout}\n{run.stderr}")
                     self.assertIn("ok direct", run.stdout)
                 finally:

@@ -738,7 +738,8 @@ class PortableParts(unittest.TestCase):
 @unittest.skipUnless(os.name == "nt" or "microsoft" in platform.release().lower(), "needs Windows, directly or through WSL")
 class ImageFixture(unittest.TestCase):
     def test_image_fixture_decoder(self):
-        res = subprocess.run([str(BUILD / "image-tests.exe")], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        import private_desktop
+        res = private_desktop.run([str(BUILD / "image-tests.exe")], capture_output=True, text=True, timeout=60)
         self.assertEqual(res.returncode, 0, res.stderr)
 
 
