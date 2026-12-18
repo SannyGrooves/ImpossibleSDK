@@ -727,7 +727,7 @@ static void tb_move(im_textbox *tb, im_caret_move_kind kind, bool extend, im_rec
     im_fixed pad_r = tb->delete_btn_visible ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[2], scale);
     im_fixed inner_w = tb_scaled(bounds.right - bounds.left, scale) - pad_l - pad_r;
     if (inner_w < 16 * IM_ONE) inner_w = 16 * IM_ONE;
-    tb_rebuild_paragraph(tb, inner_w, scale, 0xFFFFFFFFu);
+    tb_rebuild_paragraph(tb, inner_w, scale, im_brush_over(&safe_pal, IM_BRUSH_TextControlForeground, 0, IM_ONE, scale));
     if (tb->para_valid) {
         int64_t vp_h = (int64_t)(bounds.bottom - bounds.top);
         if (!im_caret_move(&tb->para, &tb->nav, kind, extend, vp_h)) {
@@ -946,7 +946,7 @@ static uint32_t tb_hit_pos(im_textbox *tb, im_rect bounds, im_fixed scale, im_fi
     im_fixed pad_r = tb->delete_btn_visible ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[2], scale);
     im_fixed inner_w = tb_scaled(bounds.right - bounds.left, scale) - pad_l - pad_r;
     if (inner_w < 16 * IM_ONE) inner_w = 16 * IM_ONE;
-    tb_rebuild_paragraph(tb, inner_w, scale, 0xFFFFFFFFu);
+    tb_rebuild_paragraph(tb, inner_w, scale, im_brush_over(&safe_pal, IM_BRUSH_TextControlForeground, 0, IM_ONE, scale));
     if (tb->para_valid) {
         im_caret_hit hit;
         int64_t px = (int64_t)(tb_scaled(lx - bounds.left, scale) - pad_l) + tb->scroll_x;

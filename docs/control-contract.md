@@ -23,6 +23,11 @@ Every control must satisfy all thirteen points below. Mechanical points are chec
 - **`text size`**: Scales cleanly at 100%, 150%, 200%, and 300% text and DPI scaling without truncation; checked by `tools/check_control.py` (`text_size`) and `tests/test_ui.py` scale cases.
 - **`gallery page`**: Dedicated page in `samples/gallery/<name>.c` registered in the gallery; checked by `tools/check_control.py` (`gallery_page`) and the gallery build.
 - **`matrix row`**: State-matrix entry in `reference/cases/<name>.json` covering every visual state; checked by `tools/check_control.py` (`matrix_row`) and `reference/run.py` or compiled-template check.
+- **`test file`**: Discovered unit test in `tests/test_control_<name>.py` executing the control's behaviour; checked by `tools/check_control.py` (`test_file`).
+
+## Shipped Phase-1 Controls
+
+`python3 tools/check_control.py --all` runs `check_control()` on every control in `ui/controls/*.c`. The four Phase-1 controls (`button`, `listview`, `textbox`, `toggle`, shipped in `D01 T01 §7` before Phase-3 authoring sections existed) must pass `template` (including zero raw hex colour literals) immediately; their remaining Phase-3 points are explicitly assigned in `PHASE1_DEFERRED_OBLIGATIONS` to `D05 T01 §5` (`automation`), `D05 T01 §6` (`keyboard`, `pointer`, `touch`, `pen`), `D05 T01 §30` (`gallery_page`), and `D05 T01 §55` (`states`, `mirroring`, `density`, `themes`, `text_size`, `matrix_row`, `test_file`). Every control added after `D05 T01 §1` must pass all 14 of 14 points with no deferrals.
 
 ## Control Layout and Scaffolding
 

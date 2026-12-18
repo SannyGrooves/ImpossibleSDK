@@ -9753,6 +9753,9 @@ class ControlsContractTests(unittest.TestCase):
             shutil.copy2(ROOT / "inventory.json", tr / "inventory.json")
             (tr / "docs").mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / "docs" / "winui-coverage.json", tr / "docs" / "winui-coverage.json")
+            (tr / "ui").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / "ui" / "template_data.h", tr / "ui" / "template_data.h")
+            shutil.copy2(ROOT / "ui" / "template_data.c", tr / "ui" / "template_data.c")
 
             r_new = subprocess.run(
                 [sys.executable, str(ROOT / "tools" / "new_control.py"), "sample_widget",
@@ -9784,18 +9787,19 @@ class ControlsContractTests(unittest.TestCase):
                 self.assertNotEqual(r_sym.returncode, 0, "dangling symlink destination must be refused")
                 self.assertFalse((tr / "ui" / "controls" / "sym_widget.c").exists())
 
-            # Scaffold passes check_control.py 13/13 (which internally runs reference/run.py:load_case_specs).
+            # Scaffold passes check_control.py 14/14 (which internally runs reference/run.py:load_case_specs).
             r_chk = subprocess.run(
                 [sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)],
                 capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(r_chk.returncode, 0, r_chk.stdout + r_chk.stderr)
-            self.assertIn("13 of 13 points", r_chk.stdout)
+            self.assertIn("14 of 14 points", r_chk.stdout)
 
-            # Compiled-template fallback mode passes with a real compiled template key (Slider) and fails with an unknown one.
+            # Compiled-template fallback mode passes ONLY when template exists in ui/template_data.h/.c (Button),
+            # and refuses AppBar even though AppBar is listed in docs/winui-coverage.json.
             r_tpl = subprocess.run(
                 [sys.executable, str(ROOT / "tools" / "new_control.py"), "tpl_only_widget",
-                 "--inventory-id", "controls:Slider", "--template-key", "Slider",
+                 "--inventory-id", "controls:Button", "--template-key", "Button",
                  "--reference-mode", "compiled_template", "--root", str(tr)],
                 capture_output=True, text=True, timeout=30,
             )
@@ -9807,45 +9811,66 @@ class ControlsContractTests(unittest.TestCase):
             self.assertEqual(r_tchk.returncode, 0, r_tchk.stdout + r_tchk.stderr)
 
             r_bad_tpl = subprocess.run(
-                [sys.executable, str(ROOT / "tools" / "new_control.py"), "ghost_widget",
-                 "--inventory-id", "controls:Slider", "--template-key", "NonExistentTemplateKey",
+                [sys.executable, str(ROOT / "tools" / "new_control.py"), "uncompiled_widget",
+                 "--inventory-id", "controls:AppBarButton", "--template-key", "AppBar",
                  "--reference-mode", "compiled_template", "--root", str(tr)],
                 capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(r_bad_tpl.returncode, 0, r_bad_tpl.stdout + r_bad_tpl.stderr)
             r_btchk = subprocess.run(
-                [sys.executable, str(ROOT / "tools" / "check_control.py"), "ghost_widget", "--root", str(tr)],
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "uncompiled_widget", "--root", str(tr)],
                 capture_output=True, text=True, timeout=30,
             )
-            self.assertNotEqual(r_btchk.returncode, 0, "compiled_template mode with nonexistent template must fail")
+            self.assertNotEqual(r_btchk.returncode, 0, "compiled_template mode must refuse template absent from ui/template_data")
             self.assertIn("[template]", r_btchk.stderr)
 
-            # Generated test lives on normal unittest discovery path (tests/test_control_*.py), fails red-first with AssertionError,
-            # and turns green ONLY when the C implementation implements im_sample_widget_activate.
+            # Generated C-executing test lives on normal unittest discovery path (tests/test_control_*.py):
+            # 1) untouched stub fails with AssertionError;
+            # 2) fake non-mutating stub ('return ctl->activated_count;') STILL fails;
+            # 3) real state transition ('ctl->activated_count += 1; return ctl->activated_count;') passes.
+            test_env = os.environ.copy()
+            if not (shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")):
+                clang_cand = LLVM / ("clang.exe" if os.name == "nt" else "clang")
+                if clang_cand.is_file():
+                    test_env["CC"] = str(clang_cand)
             r_disc_red = subprocess.run(
                 [sys.executable, "-m", "unittest", "discover", "-s", str(tr / "tests"), "-p", "test_control_sample_widget.py"],
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=30, env=test_env,
             )
             self.assertNotEqual(r_disc_red.returncode, 0, "newly scaffolded control test must fail red-first via discovery")
             self.assertIn("AssertionError:", r_disc_red.stderr)
+
+            c_path.write_text(
+                orig_c.replace("/* TODO: implement real sample_widget activation behaviour */\n    return 0;", "return ctl->activated_count;"),
+                encoding="utf-8",
+            )
+            r_disc_fake = subprocess.run(
+                [sys.executable, "-m", "unittest", "discover", "-s", str(tr / "tests"), "-p", "test_control_sample_widget.py"],
+                capture_output=True, text=True, timeout=30, env=test_env,
+            )
+            self.assertNotEqual(r_disc_fake.returncode, 0, "non-mutating stub must still fail behavioural execution test")
+            self.assertIn("AssertionError:", r_disc_fake.stderr)
+
             c_path.write_text(
                 orig_c.replace("/* TODO: implement real sample_widget activation behaviour */\n    return 0;", "ctl->activated_count += 1;\n    return ctl->activated_count;"),
                 encoding="utf-8",
             )
             r_disc_green = subprocess.run(
                 [sys.executable, "-m", "unittest", "discover", "-s", str(tr / "tests"), "-p", "test_control_sample_widget.py"],
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=30, env=test_env,
             )
             self.assertEqual(r_disc_green.returncode, 0, r_disc_green.stdout + r_disc_green.stderr)
             c_path.write_text(orig_c, encoding="utf-8")
 
-            # Removing each of the 13 mechanical points (or keeping declaration with empty body) must fail naming [point].
+            # Removing each of the 14 mechanical points (including test_file) must fail naming [point].
             h_path = tr / "ui" / "controls" / "sample_widget.h"
             g_path = tr / "samples" / "gallery" / "sample_widget.c"
             j_path = tr / "reference" / "cases" / "sample_widget.json"
+            t_path = tr / "tests" / "test_control_sample_widget.py"
             orig_h = h_path.read_text(encoding="utf-8")
             orig_g = g_path.read_text(encoding="utf-8")
             orig_j = j_path.read_text(encoding="utf-8")
+            orig_t = t_path.read_text(encoding="utf-8")
 
             mutations = [
                 ("template", lambda: c_path.write_text(orig_c.replace("im_template_sample_widget", "get_name"), encoding="utf-8")),
@@ -9861,12 +9886,14 @@ class ControlsContractTests(unittest.TestCase):
                 ("text_size", lambda: j_path.write_text(orig_j.replace("3.0", "1.0"), encoding="utf-8")),
                 ("gallery_page", lambda: g_path.write_text('#include "ui/controls/sample_widget.h"\nvoid gallery_page_sample_widget(void) {}\n', encoding="utf-8")),
                 ("matrix_row", lambda: j_path.write_text(orig_j.replace('"id": "sample_widget-Normal-Dark",', ""), encoding="utf-8")),
+                ("test_file", lambda: t_path.unlink()),
             ]
             for pt, mutate in mutations:
                 c_path.write_text(orig_c, encoding="utf-8")
                 h_path.write_text(orig_h, encoding="utf-8")
                 g_path.write_text(orig_g, encoding="utf-8")
                 j_path.write_text(orig_j, encoding="utf-8")
+                t_path.write_text(orig_t, encoding="utf-8")
                 mutate()
                 rm = subprocess.run(
                     [sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)],
@@ -9875,8 +9902,10 @@ class ControlsContractTests(unittest.TestCase):
                 self.assertNotEqual(rm.returncode, 0, f"removing {pt} must fail check_control.py")
                 self.assertIn(f"[{pt}]", rm.stderr, f"failure for {pt} must name [{pt}]: {rm.stderr}")
 
-            # Both unsuffixed and suffixed (0xFF112233u, 0x112233UL) hex colour literals must fail [template].
-            for lit in ("0x112233", "0xFF112233u", "0x112233UL"):
+            # Both unsuffixed and suffixed hex colour literals (including opaque black/white ARGB) must fail [template],
+            # while bitwise channel masking (bg & 0x00FFFFFFu) must pass.
+            t_path.write_text(orig_t, encoding="utf-8")
+            for lit in ("0x112233", "0xFF112233u", "0x112233UL", "0xFF000000u", "0xFFFFFFFFu"):
                 c_path.write_text(orig_c + f"\nstatic unsigned bad_rgb = {lit};\n", encoding="utf-8")
                 h_path.write_text(orig_h, encoding="utf-8")
                 g_path.write_text(orig_g, encoding="utf-8")
@@ -9887,6 +9916,12 @@ class ControlsContractTests(unittest.TestCase):
                 )
                 self.assertNotEqual(rlit.returncode, 0, f"hardcoded hex literal {lit} must fail check_control.py")
                 self.assertIn("[template]", rlit.stderr)
+            c_path.write_text(orig_c + "\nstatic unsigned mask_rgb(unsigned c) { return c & 0x00FFFFFFu; }\n", encoding="utf-8")
+            rmask = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(rmask.returncode, 0, rmask.stdout + rmask.stderr)
 
     def test_winui_coverage_and_pin_move_fault(self):
         rc = subprocess.run(

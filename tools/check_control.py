@@ -29,11 +29,29 @@ CONTRACT_POINTS = (
     "text_size",
     "gallery_page",
     "matrix_row",
+    "test_file",
 )
 
-# Four Phase-1 controls shipped in D01 T01 §7 before D05 T01 §5 (peers) and §30 (gallery).
-# Audited by --all for zero raw hex literals, header presence, and compiled template usage.
-PHASE1_SHIPPED_CONTROLS = {"button", "listview", "textbox", "toggle"}
+# Four Phase-1 controls shipped in D01 T01 §7 before Phase-3 authoring sections existed.
+# Every deferred point is explicitly assigned to its owning Phase-3 section; any other failure fails --all.
+PHASE1_DEFERRED_OBLIGATIONS: dict[str, dict[str, str]] = {
+    ctrl: {
+        "states": "D05 T01 §55",
+        "keyboard": "D05 T01 §6",
+        "pointer": "D05 T01 §6",
+        "touch": "D05 T01 §6",
+        "pen": "D05 T01 §6",
+        "automation": "D05 T01 §5",
+        "mirroring": "D05 T01 §55",
+        "density": "D05 T01 §55",
+        "themes": "D05 T01 §55",
+        "text_size": "D05 T01 §55",
+        "gallery_page": "D05 T01 §30",
+        "matrix_row": "D05 T01 §55",
+        "test_file": "D05 T01 §55",
+    }
+    for ctrl in ("button", "listview", "textbox", "toggle")
+}
 
 # Exact (folder, exclusion_category) allowlist: prevents moving an approved reason onto another control.
 EXACT_ALLOWED_EXCLUSIONS: dict[str, str] = {
@@ -89,20 +107,26 @@ def strip_c_comments(text: str) -> str:
     return text
 
 
-NON_COLOR_HEX_SENTINELS = {
-    "0x00ffffff",
-    "0xff000000",
-    "0xffffffff",
-    "0x00000000",
-    "0x10ffff",
-}
-
-
 def has_raw_color_literal(c_source: str) -> list[str]:
-    """Detect raw 6-to-8 hex digit colour literals including C integer suffixes (u, U, l, L, ul, ull)."""
+    """Detect raw 6-to-8 hex digit colour literals including C integer suffixes (u, U, l, L, ul, ull).
+
+    Exempts ONLY context-verified non-colour operations:
+    - Unicode upper bound 0x10FFFF in relational comparisons (<, >, <=, >=, ==, !=).
+    - Bitwise channel masks (0x00FFFFFF, 0xFF000000, 0xFFFFFFFF) immediately preceded by a bitwise operator (&, |, ^, ~).
+    Colour assignments such as 'unsigned fill = 0xFF000000u;' are ALWAYS rejected.
+    """
     clean = strip_c_comments(c_source)
-    found = re.findall(r"\b0[xX][0-9A-Fa-f]{6,8}(?:[uUlL]{0,3})\b", clean)
-    return [tok for tok in found if tok.rstrip("uUlL").lower() not in NON_COLOR_HEX_SENTINELS]
+    bad: list[str] = []
+    for m in re.finditer(r"\b0[xX][0-9A-Fa-f]{6,8}(?:[uUlL]{0,3})\b", clean):
+        tok = m.group(0)
+        val = tok.rstrip("uUlL").lower()
+        prefix = clean[max(0, m.start() - 8) : m.start()].rstrip()
+        if val == "0x10ffff" and re.search(r"(?:<=|>=|==|!=|<|>)$", prefix):
+            continue
+        if val in {"0x00ffffff", "0xff000000", "0xffffffff"} and re.search(r"(?:&|\||\^|~)$", prefix):
+            continue
+        bad.append(tok)
+    return bad
 
 
 def find_c_func_body(c_clean: str, pattern: str) -> str | None:
@@ -153,16 +177,17 @@ def load_control_cases(root: pathlib.Path, name: str) -> tuple[list[dict] | None
 
 
 def _compiled_template_exists(root: pathlib.Path, template_key: str) -> bool:
-    """Verify template_key exists in ui/template_data.c or docs/winui-coverage.json generic_xaml_templates."""
-    tpl_data = root / "ui" / "template_data.c"
-    if tpl_data.is_file() and f'"{template_key}"' in tpl_data.read_text(encoding="utf-8", errors="replace"):
+    """Verify template_key exists in the compiled template registry (ui/template_data.h or ui/template_data.c)."""
+    tpl_h = root / "ui" / "template_data.h"
+    tpl_c = root / "ui" / "template_data.c"
+    snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", template_key).upper()
+    enum_sym = template_key if template_key.startswith("IM_TEMPLATE_") else f"IM_TEMPLATE_{snake}"
+    if tpl_h.is_file() and re.search(rf"\b{re.escape(enum_sym)}\b", tpl_h.read_text(encoding="utf-8", errors="replace")):
         return True
-    cov_path = root / "docs" / "winui-coverage.json"
-    if cov_path.is_file():
-        cov = json.loads(cov_path.read_text(encoding="utf-8"))
-        for entry in cov.get("generic_xaml_templates", {}).values():
-            if entry.get("target_type") == template_key or entry.get("key") == template_key:
-                return True
+    if tpl_c.is_file():
+        c_txt = tpl_c.read_text(encoding="utf-8", errors="replace")
+        if f'"{template_key}"' in c_txt or re.search(rf"\b{re.escape(enum_sym)}\b", c_txt):
+            return True
     return False
 
 
@@ -190,7 +215,7 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
         tpl_body = find_c_func_body(c_clean, r"im_template_[A-Za-z0-9_]+")
         tpl_key_m = re.search(r'return\s+"([^"]+)"', tpl_body) if tpl_body else None
         has_tpl = (_is_nonempty_body(tpl_body) and tpl_key_m is not None) or bool(
-            re.search(r"\bIM_TEMPLATE_[A-Za-z0-9_]+\b", c_clean)
+            re.search(r"\bIM_(?:ENGINE_)?TEMPLATE_[A-Za-z0-9_]+\b", c_clean)
         )
         raw_lits = has_raw_color_literal(c_text)
         if not has_tpl:
@@ -289,36 +314,41 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     if case_err is not None or cases is None or ref_mode not in {"winui_package", "compiled_template"} or len(case_states) < 2:
         failures.append(("matrix_row", case_err or f"invalid matrix cases for {name}"))
 
+    # 14. test_file (5th generated file promised by docs/control-contract.md)
+    test_path = root / "tests" / f"test_control_{name}.py"
+    if not test_path.is_file() or not test_path.read_text(encoding="utf-8").strip():
+        failures.append(("test_file", f"missing non-empty tests/test_control_{name}.py"))
+
     return failures
 
 
-def audit_all_controls(root: pathlib.Path) -> list[str]:
-    """Audit all controls under ui/controls/*.c.
+def audit_all_controls(root: pathlib.Path, strict: bool = False) -> list[str]:
+    """Audit all controls under ui/controls/*.c by running check_control() on every control.
 
-    Shipped Phase-1 controls (D01 T01 §7) are checked for header pairing, zero raw
-    hex colour literals, and compiled template/theme usage (their peer and gallery
-    items are owned by D05 T01 §5 and §30). All other controls must pass 13 of 13.
+    For the four Phase-1 controls shipped in D01 T01 §7, only points explicitly assigned
+    in PHASE1_DEFERRED_OBLIGATIONS (validated against actual TODO sections) are deferred
+    unless --strict is passed. Any non-deferred failure (including template/raw-colour
+    violations) fails immediately.
     """
     ctrl_dir = root / "ui" / "controls"
     if not ctrl_dir.is_dir():
         return [f"missing {ctrl_dir}"]
+    valid_refs = load_valid_todo_refs(root)
+    if not valid_refs:
+        return ["no valid TODO section refs discovered under todo/"]
     errors: list[str] = []
+    for ctrl, defer_map in sorted(PHASE1_DEFERRED_OBLIGATIONS.items()):
+        for pt, sec in sorted(defer_map.items()):
+            if sec not in valid_refs:
+                errors.append(f"PHASE1_DEFERRED_OBLIGATIONS[{ctrl}][{pt}]: unknown TODO section ref {sec!r}")
     for c_file in sorted(ctrl_dir.glob("*.c")):
         name = c_file.stem
-        if name in PHASE1_SHIPPED_CONTROLS:
-            h_file = ctrl_dir / f"{name}.h"
-            if not h_file.is_file():
-                errors.append(f"{name}: missing header ui/controls/{name}.h")
-            c_txt = c_file.read_text(encoding="utf-8")
-            lits = has_raw_color_literal(c_txt)
-            if lits:
-                errors.append(f"{name}: hardcoded hex literals in ui/controls/{name}.c: {lits[:5]}")
-            if "im_theme" not in c_txt and "theme" not in c_txt:
-                errors.append(f"{name}: missing theme token usage in ui/controls/{name}.c")
-        else:
-            fails = check_control(root, name)
-            for pt, reason in fails:
-                errors.append(f"{name} [{pt}]: {reason}")
+        fails = check_control(root, name)
+        defer_map = {} if strict else PHASE1_DEFERRED_OBLIGATIONS.get(name, {})
+        for pt, reason in fails:
+            if pt in defer_map:
+                continue
+            errors.append(f"{name} [{pt}]: {reason}")
     return errors
 
 
@@ -523,6 +553,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify control contract points and WinUI coverage.")
     parser.add_argument("control", nargs="?", help="Control name (e.g. sample_widget)")
     parser.add_argument("--all", action="store_true", help="Audit all controls under ui/controls/*.c")
+    parser.add_argument("--strict", action="store_true", help="Fail on deferred Phase-1 obligations too (with --all)")
     parser.add_argument("--root", type=pathlib.Path, default=ROOT, help="Repository root")
     parser.add_argument("--winui-coverage", action="store_true", help="Check docs/winui-coverage.json")
     parser.add_argument("--winui-root", type=pathlib.Path, help="Override WinUI checkout directory")
@@ -542,7 +573,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.all:
-        errs = audit_all_controls(args.root)
+        errs = audit_all_controls(args.root, strict=args.strict)
         if errs:
             for e in errs:
                 print(f"FAIL: {e}", file=sys.stderr)
