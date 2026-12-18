@@ -775,17 +775,20 @@ Extend `D07 T01 §23` (`include/impossible/file.h`, `include/impossible/file_tes
 
 ## 28. Cancellable user window close callback
 
+> **Started:** 2026-12-18T18:15Z
+
 Add an optional `on_close` callback to `im_window` (`include/impossible/window.h`, `src/window.c`) that runs on user close requests (title-bar close button, system menu Close, Alt+F4 / `WM_CLOSE`) and vetoes teardown when it returns `false` so applications can keep the live window and unsaved session open for retry on failed saves, while explicit programmatic `im_window_close` still closes unconditionally.
 
 **Requested-by:** impossible/sudoku 1797587050631349-a99068
 **Phase:** 2
 **Needs:** windows-host, display-session
 **Surface:** no
+**Threat model:** Windows 10/11 x64 (`user32.dll` Tier 1, zero new `abi/tiers.json` imports) with C23/C++23 callers; user close requests delivered via `WM_CLOSE` or `WM_SYSCOMMAND(SC_CLOSE)` (title-bar X, system menu Close, Alt+F4) when `on_close` is `NULL` (default close), returns `false` (veto keeping window live, paintable, responsive, and owned pop-ups intact), or returns `true` (teardown); re-entrant `WM_CLOSE` delivered while `on_close` is in flight guarded by `st->in_on_close` so `on_close` never recurses; `on_close` calling `im_window_close(window)` directly without double-teardown; `WM_CLOSE` arriving on a window that is already closing/close_pending suppressed; explicit programmatic `im_window_close` always bypassing `on_close`; and appending `on_close` at the end of `im_window` preserving zero-default initialization and every existing field offset.
 
 **Build order:**
 
-1. Append optional `bool (*on_close)(im_window *window);` to `im_window` in `include/impossible/window.h` (zero-default compatible; when `NULL`, `WM_CLOSE` closes as before) and wire it in `src/window.c`'s `WM_CLOSE` handler while keeping programmatic `im_window_close` unconditional and updating `docs/guide/first-window.md`. Done when: `tools/header_check.py`, `tools/check_parts.py`, and `tools/site/build.py --check` pass.
-2. Add native Windows regression tests in `tests/fixtures/test_windows.c` and `tests/test_boundary.py` verifying `WM_CLOSE` veto (`on_close` returning `false` keeps window alive and paintable), allow (`on_close` returning `true` tears down cleanly), `NULL` default behavior, and explicit `im_window_close` bypass. Done when: tests pass on Windows and fail on planted faults.
+1. Append optional `bool (*on_close)(struct im_window *window);` at the end of `im_window` in `include/impossible/window.h` (zero-default compatible; zero new `abi/tiers.json` imports), add `bool in_on_close;` to `src/window_state.h`, wire `WM_CLOSE` in `src/window.c` to invoke `on_close` with liveness and re-entrancy (`in_on_close`) guards and veto teardown when it returns `false` while keeping programmatic `im_window_close` unconditional, and update `docs/guide/first-window.md` (`reviewed=2026-12-18`). Done when: `tools/header_check.py`, `tools/check_parts.py`, `tools/check_imports.py`, and `tools/site/build.py --check` pass.
+2. Add native Windows regression tests in `tests/fixtures/test_windows.c` (distinct exit code 11) and planted-fault mutations in `tests/test_boundary.py` verifying `WM_CLOSE` and `WM_SYSCOMMAND(SC_CLOSE)` veto (`on_close` returning `false` keeps window alive, paintable, and responsive with owned pop-up intact), re-entrant `WM_CLOSE` suppression, re-entrant `im_window_close` inside `on_close`, allow (`on_close` returning `true`), `NULL` default behavior, explicit `im_window_close` bypass, and planted-fault mutations (`close_ignore_veto`, `close_allow_reentrant_on_close`) failing exit 11. Done when: tests pass on Windows and fail on planted faults.
 
 - [ ] Append `on_close` to `im_window` in `include/impossible/window.h` and intercept `WM_CLOSE` in `src/window.c` so returning `false` vetoes user close (title bar, system menu, Alt+F4) without tearing down the window while returning `true` or `NULL` closes normally and `im_window_close` always closes. Done when: vetoed user close keeps the window open and responsive and `im_window_close` tears it down cleanly. Cheaper substitute: destroying the window before notifying the app.
 - [ ] Add regression tests in `tests/fixtures/test_windows.c` and `tests/test_boundary.py` and update `docs/guide/first-window.md`. Done when: `python3 tools/build.py` and `tools/site/build.py --check` exit 0 and reverting `WM_CLOSE` veto fails the test. Cheaper substitute: compile-only check.
