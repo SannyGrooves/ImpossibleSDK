@@ -75,15 +75,13 @@ uint16_t im_fallback_script_from_name(const char *name) {
 }
 
 static uint16_t fb_script_common_id(void) {
-    static uint16_t cached = 0u;
-    if (cached == 0u) cached = im_fallback_script_from_name("Common");
-    return cached;
+    /* Pure O(1) immutable table lookup: U+0020 SPACE always has script Common. */
+    return im_unicode_script(0x0020u);
 }
 
 static uint16_t fb_script_inherited_id(void) {
-    static uint16_t cached = 0u;
-    if (cached == 0u) cached = im_fallback_script_from_name("Inherited");
-    return cached;
+    /* Pure O(1) immutable table lookup: U+0301 COMBINING ACUTE ACCENT always has script Inherited. */
+    return im_unicode_script(0x0301u);
 }
 
 static bool fb_is_neutral_script(uint16_t sc) {
@@ -476,6 +474,7 @@ bool im_font_fallback_add(im_font_fallback *fb, uint16_t script_id, const char *
         size_t n = fb_str_len_bounded(family, 63u);
         fb_copy(e->family, family, n);
     }
+    ++fb->generation;
     return true;
 }
 
@@ -534,7 +533,9 @@ bool im_font_fallback_build_from_fontset(im_font_fallback *fb, im_allocator allo
         }
     }
 
+    uint64_t next_gen = fb->generation + 1u;
     im_font_fallback_destroy(fb);
+    tmp.generation = next_gen;
     *fb = tmp;
     return true;
 }
@@ -809,14 +810,31 @@ static const uint8_t k_hex_3x5[16][5] = {
     { 0x7, 0x4, 0x6, 0x4, 0x4 }, /* F */
 };
 
+static void fb_missing_box_geom(im_fixed font_size, uint32_t cp,
+                                im_fixed *out_adv_fx, int32_t *out_box_w_px, int32_t *out_box_h_px) {
+    bool six = (cp > 0xFFFFu);
+    int cols = six ? 3 : 2;
+    /* Frame width must hold 1px left+right border + 1px inner pad each side + 3px/col + 1px gap. */
+    int32_t min_box_w = cols * 3 + (cols - 1) + 4; /* 11 px for 4-digit, 15 px for 6-digit */
+    int32_t min_box_h = 5 * 2 + 1 + 4;             /* 15 px */
+    int64_t raw_adv_fx = six ? (int64_t)font_size : (((int64_t)font_size * 3 + 2) / 4);
+    int32_t adv_px = (int32_t)((raw_adv_fx + (IM_ONE / 2)) >> 16);
+    if (adv_px < min_box_w + 2) adv_px = min_box_w + 2; /* 1 px left + 1 px right margin around frame */
+    int32_t box_w = adv_px - 2;
+    int32_t box_h = (int32_t)((((int64_t)font_size * 9 + 5) / 10 + (IM_ONE / 2)) >> 16);
+    if (box_h < min_box_h) box_h = min_box_h;
+    int64_t adv_fx = (int64_t)adv_px * (int64_t)IM_ONE;
+    if (adv_fx > INT32_MAX) adv_fx = INT32_MAX;
+    if (out_adv_fx) *out_adv_fx = (im_fixed)adv_fx;
+    if (out_box_w_px) *out_box_w_px = box_w;
+    if (out_box_h_px) *out_box_h_px = box_h;
+}
+
 im_fixed im_fallback_missing_glyph_advance(im_fixed font_size, uint32_t cp) {
     if (font_size <= 0) return 0;
-    bool six = (cp > 0xFFFFu);
-    int64_t adv = six ? (int64_t)font_size : (((int64_t)font_size * 3 + 2) / 4);
-    int64_t min_adv = (int64_t)(six ? 13 : 10) * (int64_t)IM_ONE;
-    if (adv < min_adv) adv = min_adv;
-    if (adv > INT32_MAX) adv = INT32_MAX;
-    return (im_fixed)adv;
+    im_fixed adv = 0;
+    fb_missing_box_geom(font_size, cp, &adv, NULL, NULL);
+    return adv;
 }
 
 bool im_fallback_draw_missing_glyph(im_surface *surface, im_fixed x, im_fixed y,
@@ -826,16 +844,9 @@ bool im_fallback_draw_missing_glyph(im_surface *surface, im_fixed x, im_fixed y,
 
     bool six = (cp > 0xFFFFu);
     int cols = six ? 3 : 2;
-    im_fixed adv = im_fallback_missing_glyph_advance(font_size, cp);
     im_fixed px = IM_ONE;
-
-    /* Box metrics relative to baseline y: spans roughly [y - 0.85*em, y + 0.15*em]. */
-    int32_t box_w_px = (int32_t)((adv + (IM_ONE / 2)) >> 16) - 2;
-    int32_t box_h_px = (int32_t)((((int64_t)font_size * 9 + 5) / 10 + (IM_ONE / 2)) >> 16);
-    int32_t min_w_px = cols * 3 + (cols - 1) + 4;
-    int32_t min_h_px = 5 * 2 + 1 + 4;
-    if (box_w_px < min_w_px) box_w_px = min_w_px;
-    if (box_h_px < min_h_px) box_h_px = min_h_px;
+    int32_t box_w_px = 0, box_h_px = 0;
+    fb_missing_box_geom(font_size, cp, NULL, &box_w_px, &box_h_px);
 
     im_fixed bx = fb_sat_add(x, px);
     im_fixed ascent_fx = (im_fixed)(((int64_t)box_h_px * 85 / 100) * (int64_t)IM_ONE);

@@ -180,6 +180,7 @@ typedef struct span_item {
     im_fixed nominal_adv;
     const im_font *font;
     uint32_t missing_cp;
+    bool is_suppressed;
 } span_item;
 
 /* Growable vectors backed by caller allocator. */
@@ -296,10 +297,11 @@ static im_fixed pair_kern(const span_item *a, const span_item *b, const im_para_
    or inverted line widths / caret rects. */
 static int64_t glyph_step_advance(const span_item *a, const span_item *next_or_null,
                                   const im_para_run *runs) {
+    if (a->is_suppressed) return 0;
     int64_t adv = (int64_t)a->nominal_adv;
     if (next_or_null) {
         adv += (int64_t)pair_kern(a, next_or_null, runs);
-        if (next_or_null->cp != 0x0009u && next_or_null->cp != 0x00ADu) {
+        if (next_or_null->cp != 0x0009u && next_or_null->cp != 0x00ADu && !next_or_null->is_suppressed) {
             adv += (int64_t)runs[a->run_idx].letter_spacing;
         }
     }
@@ -346,13 +348,19 @@ static void compute_line_box(const span_item *items, uint32_t start, uint32_t en
     if (start == end) {
         run_line_metrics(&runs[fallback_run], &max_asc, &max_below);
     } else {
+        bool any_active = false;
         for (uint32_t i = start; i < end; ++i) {
+            if (items[i].is_suppressed) continue;
             im_fixed a = 0, b = 0;
             const im_para_run *ri = &runs[items[i].run_idx];
             const im_font *f = items[i].font ? items[i].font : ri->font;
             font_line_metrics(f, ri->font_size, &a, &b);
-            if (i == start || a > max_asc) max_asc = a;
-            if (i == start || b > max_below) max_below = b;
+            if (!any_active || a > max_asc) max_asc = a;
+            if (!any_active || b > max_below) max_below = b;
+            any_active = true;
+        }
+        if (!any_active) {
+            run_line_metrics(&runs[fallback_run], &max_asc, &max_below);
         }
     }
     im_fixed nat_h = sat_add_fx(max_asc, max_below);
@@ -854,6 +862,7 @@ static bool decode_slice(im_allocator alloc, const char *text, size_t text_len,
         items[count].nominal_adv = adv;
         items[count].font = r->font;
         items[count].missing_cp = 0u;
+        items[count].is_suppressed = false;
         ++count;
         off += (uint32_t)n;
     }
@@ -1059,43 +1068,56 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
             }
 
             const im_para_run *base_r = &runs[raw_items[i].run_idx];
-            if (base_r->fallback != NULL) {
-                uint32_t missing_cp = 0u;
-                const im_font *chosen = im_fallback_resolve_cluster(
-                    base_r->font, base_r->fallback, cps + i, j - i, cl_sc, &missing_cp);
-                if (chosen != NULL) {
-                    for (size_t k = i; k < j; ++k) {
-                        const im_para_run *rk = &runs[raw_items[k].run_idx];
-                        uint32_t cp_k = raw_items[k].cp;
-                        uint32_t lookup_cp = (cp_k == 0x0009u) ? 0x0020u : cp_k;
-                        uint16_t gid = im_font_glyph_index(chosen, lookup_cp);
-                        im_fixed adv = 0;
-                        if (cp_k != 0x00ADu && !(im_fallback_is_non_rendering(cp_k) && cp_k != 0x0009u && gid == 0u)) {
-                            im_glyph_metrics gm;
-                            if (!im_font_glyph_metrics(chosen, gid, &gm)) {
-                                ok = false;
-                                break;
-                            }
-                            adv = im_font_scale_units(chosen, (int32_t)gm.advance_width, rk->font_size);
-                        }
-                        raw_items[k].font = chosen;
-                        raw_items[k].missing_cp = 0u;
-                        raw_items[k].glyph_id = gid;
-                        raw_items[k].nominal_adv = adv;
-                    }
-                    if (!ok) break;
-                } else {
-                    /* No primary or fallback font covers the cluster base: draw one hex tofu box for the cluster. */
-                    raw_items[i].font = NULL;
-                    raw_items[i].missing_cp = missing_cp;
-                    raw_items[i].glyph_id = 0u;
-                    raw_items[i].nominal_adv = im_fallback_missing_glyph_advance(base_r->font_size, missing_cp);
-                    for (size_t k = i + 1u; k < j; ++k) {
+            /* Apply base run's font policy atomically to the whole grapheme cluster in both cross-run arrangements. */
+            uint32_t missing_cp = 0u;
+            const im_font *chosen = base_r->fallback
+                ? im_fallback_resolve_cluster(base_r->font, base_r->fallback, cps + i, j - i, cl_sc, &missing_cp)
+                : base_r->font;
+            if (chosen != NULL) {
+                for (size_t k = i; k < j; ++k) {
+                    const im_para_run *rk = &runs[raw_items[k].run_idx];
+                    uint32_t cp_k = raw_items[k].cp;
+                    uint32_t lookup_cp = (cp_k == 0x0009u) ? 0x0020u : cp_k;
+                    uint16_t gid = im_font_glyph_index(chosen, lookup_cp);
+                    if (cp_k != 0x0009u && cp_k != 0x00ADu &&
+                        im_fallback_is_non_rendering(cp_k) && gid == 0u) {
+                        /* Suppress unmapped non-rendering scalar (e.g. U+FE0F, ZWJ) so GSUB/draw never emit .notdef. */
                         raw_items[k].font = NULL;
                         raw_items[k].missing_cp = 0u;
                         raw_items[k].glyph_id = 0u;
                         raw_items[k].nominal_adv = 0;
+                        raw_items[k].is_suppressed = true;
+                        continue;
                     }
+                    im_fixed adv = 0;
+                    if (cp_k != 0x00ADu) {
+                        im_glyph_metrics gm;
+                        if (!im_font_glyph_metrics(chosen, gid, &gm)) {
+                            ok = false;
+                            break;
+                        }
+                        adv = im_font_scale_units(chosen, (int32_t)gm.advance_width, rk->font_size);
+                    }
+                    raw_items[k].font = chosen;
+                    raw_items[k].missing_cp = 0u;
+                    raw_items[k].glyph_id = gid;
+                    raw_items[k].nominal_adv = adv;
+                    raw_items[k].is_suppressed = false;
+                }
+                if (!ok) break;
+            } else {
+                /* No primary or fallback font covers the cluster base: draw one hex tofu box for the cluster. */
+                raw_items[i].font = NULL;
+                raw_items[i].missing_cp = missing_cp;
+                raw_items[i].glyph_id = 0u;
+                raw_items[i].nominal_adv = im_fallback_missing_glyph_advance(base_r->font_size, missing_cp);
+                raw_items[i].is_suppressed = false;
+                for (size_t k = i + 1u; k < j; ++k) {
+                    raw_items[k].font = NULL;
+                    raw_items[k].missing_cp = 0u;
+                    raw_items[k].glyph_id = 0u;
+                    raw_items[k].nominal_adv = 0;
+                    raw_items[k].is_suppressed = true;
                 }
             }
             i = j;
@@ -1230,6 +1252,7 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
             sv.items[sv.count].nominal_adv = adv;
             sv.items[sv.count].font = seg_font;
             sv.items[sv.count].missing_cp = 0u;
+            sv.items[sv.count].is_suppressed = false;
             sv.lbreaks[sv.count] = lb;
             sv.gbreaks[sv.count] = gb;
             ++sv.count;
@@ -1506,7 +1529,7 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
                     bool line_has_gsub = false;
                     if (p > line_start || cut < seg_end) {
                         for (uint32_t qi = p; qi < cut; ++qi) {
-                            if (runs[items[qi].run_idx].font->gsub_len > 0u) { line_has_gsub = true; break; }
+                            if (items[qi].font && items[qi].font->gsub_len > 0u) { line_has_gsub = true; break; }
                         }
                     }
                     if (line_has_gsub && tbe > bs) {
@@ -1534,7 +1557,7 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
                 bool line_has_gsub = false;
                 if (p > line_start || chosen < seg_end) {
                     for (uint32_t qi = p; qi < chosen; ++qi) {
-                        if (runs[items[qi].run_idx].font->gsub_len > 0u) { line_has_gsub = true; break; }
+                        if (items[qi].font && items[qi].font->gsub_len > 0u) { line_has_gsub = true; break; }
                     }
                 }
                 if (line_has_gsub && be > bs) {
@@ -1961,7 +1984,15 @@ bool im_paragraph_edit(im_paragraph *para, uint32_t byte_start, uint32_t byte_en
             if (c == ' ' || c == '\t' || c == '\n' || c == '\r') collapse_safe = false;
         }
     }
+    bool any_fb = false;
+    for (uint32_t i = 0; i < para->run_count && !any_fb; ++i) {
+        if (para->runs[i].fallback != NULL) any_fb = true;
+    }
+    for (uint32_t i = 0; i < nrun_count && !any_fb; ++i) {
+        if (nruns[i].fallback != NULL) any_fb = true;
+    }
     bool can_incremental =
+        !any_fb &&
         collapse_safe &&
         max_lines_nonbinding &&
         (old_def_tab == new_def_tab) &&
@@ -2415,9 +2446,8 @@ bool im_paragraph_draw(im_surface *surface, im_allocator alloc,
                 }
                 continue;
             }
-            if (!g->font && r->fallback != NULL) continue;
-            const im_font *gf = g->font ? g->font : r->font;
-            if (!im_font_draw_glyph(surface, alloc, gf, g->glyph_id,
+            if (!g->font) continue;
+            if (!im_font_draw_glyph(surface, alloc, g->font, g->glyph_id,
                                     (im_fixed)gx, (im_fixed)gy, r->font_size, r->color)) {
                 return false;
             }

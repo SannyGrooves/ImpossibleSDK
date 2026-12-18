@@ -234,12 +234,11 @@ bool im_text_layout_draw(im_surface *surface, im_allocator alloc,
             }
             continue;
         }
-        if (!g->font && style->fallback != NULL) {
-            /* Trailing scalar of an already-boxed uncovered grapheme cluster. */
+        if (!g->font) {
+            /* Suppressed non-rendering scalar or trailing scalar of an already-boxed uncovered cluster. */
             continue;
         }
-        const im_font *gf = g->font ? g->font : style->font;
-        if (!im_font_draw_glyph(surface, alloc, gf, g->glyph_id, gx, gy, style->font_size, style->color)) {
+        if (!im_font_draw_glyph(surface, alloc, g->font, g->glyph_id, gx, gy, style->font_size, style->color)) {
             return false;
         }
     }

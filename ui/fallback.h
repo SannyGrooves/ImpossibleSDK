@@ -45,13 +45,17 @@ typedef struct im_fallback_owned_font {
 } im_fallback_owned_font;
 
 /* Runtime font fallback chain. Caller must keep the chain and all backing font buffers alive
-   while any im_text_layout or im_paragraph built with it is drawn or edited. */
+   while any im_text_layout or im_paragraph built with it is drawn or edited, and must destroy
+   or rebuild any retained layouts/paragraphs before replacing (im_font_fallback_build_from_fontset
+   or im_win_fonts_load_fallback) or destroying the chain. Growing an existing chain via
+   im_font_fallback_add / im_font_fallback_add_owned preserves existing font pointers. */
 typedef struct im_font_fallback {
     im_allocator alloc;
     im_fallback_entry *entries;
     uint32_t count;
     uint32_t capacity;
     im_fallback_owned_font *owned_fonts;
+    uint64_t generation;
 } im_font_fallback;
 
 /* One resolved fallback run over UTF-8 byte range [byte_start, byte_end).

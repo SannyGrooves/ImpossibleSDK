@@ -240,6 +240,8 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
         "{\"version\":1,\"scripts\":{\"Latin\":[\"Lato\"],\"Latin\":[\"Selawik\"]}}",
         "{\"version\":1,\"default\":[\"Lato\"]} trailing",
         "{\"version\":1,\"default\":[\"0123456789012345678901234567890123456789012345678901234567890123456789\"]}",
+        "{\"version\":1,\"default\":[\"Bad\xFFUtf8\"]}",
+        "{\"version\":1,\"default\":[[[[[[[[[[\"Deep\"]]]]]]]]]]}",
     };
     for (size_t i = 0; i < sizeof(k_bad_json) / sizeof(k_bad_json[0]); ++i) {
         if (im_fallback_list_parse_json(&list, alloc, k_bad_json[i], cstr_len(k_bad_json[i]))) {
@@ -249,6 +251,14 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
             return fail_msg("failed JSON reload corrupted existing list") ? 0 : 1;
         }
     }
+    /* Valid UTF-16 surrogate pair escape in JSON string must succeed. */
+    static const char k_surr_json[] = "{\"version\":1,\"default\":[\"Font\\uD83D\\uDE00\"]}";
+    im_fallback_list l_surr;
+    im_fallback_list_init(&l_surr, alloc);
+    if (!im_fallback_list_parse_json(&l_surr, alloc, k_surr_json, sizeof(k_surr_json) - 1u) || l_surr.count != 1u) {
+        return fail_msg("valid JSON surrogate pair rejected") ? 0 : 1;
+    }
+    im_fallback_list_destroy(&l_surr);
 
     /* 2. Exact-family resolution without silent fontset fallback substitution + order sensitivity. */
     im_fontset fs;
@@ -371,6 +381,60 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
     }
     im_text_layout_destroy(&lay);
 
+    /* 3b. Calculator math symbols via Liberation Sans Bold AND im_paragraph_draw pixel-exact parity! */
+    im_font_fallback fb_lib;
+    im_font_fallback_init(&fb_lib, alloc);
+    if (!im_font_fallback_add(&fb_lib, 0u, "Liberation Sans", &f_lib)) {
+        return fail_msg("add Liberation Sans to fb_lib") ? 0 : 1;
+    }
+    im_para_run pr_lib = {0};
+    pr_lib.byte_start = 0u; pr_lib.byte_end = (uint32_t)calc_len;
+    pr_lib.font = &f_sel; pr_lib.font_size = 24 * IM_ONE; pr_lib.color = 0xFFFFFFFFu; pr_lib.fallback = &fb_lib;
+    im_para_style ps_lib = {0};
+    im_paragraph p_lib_calc;
+    if (!im_paragraph_build(&p_lib_calc, alloc, calc_str, calc_len, &pr_lib, 1u, &ps_lib)) {
+        return fail_msg("paragraph build with Liberation Sans Bold failed") ? 0 : 1;
+    }
+    for (int i = 0; i < sw * sh; ++i) { pix_lay[i] = 0xFF000000u; pix_ref[i] = 0xFF000000u; }
+    if (!im_paragraph_draw(&s_lay, alloc, &p_lib_calc, 4 * IM_ONE, 4 * IM_ONE)) {
+        return fail_msg("im_paragraph_draw with Liberation Sans Bold failed") ? 0 : 1;
+    }
+    for (uint32_t i = 0; i < p_lib_calc.glyph_count; ++i) {
+        const im_font *ef = expect_lato[i] ? &f_lib : &f_sel;
+        if (p_lib_calc.glyphs[i].font != ef ||
+            !im_font_draw_glyph(&s_ref, alloc, ef, p_lib_calc.glyphs[i].glyph_id,
+                                (im_fixed)(4 * IM_ONE + p_lib_calc.glyphs[i].x),
+                                (im_fixed)(4 * IM_ONE + p_lib_calc.glyphs[i].y),
+                                pr_lib.font_size, pr_lib.color)) {
+            return fail_msg("Liberation Sans Bold paragraph reference mismatch") ? 0 : 1;
+        }
+    }
+    if (!pixels_equal(pix_lay, pix_ref, sw * sh)) {
+        return fail_msg("Liberation Sans Bold paragraph pixels not byte-equal to direct face draw") ? 0 : 1;
+    }
+    im_paragraph_destroy(&p_lib_calc);
+    im_font_fallback_destroy(&fb_lib);
+
+    /* 3c. Variation selector U+FE0F after Lato-resolved √ must have 0 advance and draw ZERO .notdef ink! */
+    const char *sqrt_only = "\xE2\x88\x9A";
+    const char *sqrt_vs16 = "\xE2\x88\x9A\xEF\xB8\x8F";
+    im_text_layout l_sq, l_vs;
+    if (!im_text_layout_build(&l_sq, alloc, sqrt_only, 3u, &st) ||
+        !im_text_layout_build(&l_vs, alloc, sqrt_vs16, 6u, &st)) {
+        return fail_msg("sqrt+FE0F layout build failed") ? 0 : 1;
+    }
+    if (l_vs.width != l_sq.width) {
+        return fail_msg("unmapped U+FE0F acquired non-zero .notdef advance") ? 0 : 1;
+    }
+    for (int i = 0; i < sw * sh; ++i) { pix_lay[i] = 0xFF000000u; pix_ref[i] = 0xFF000000u; }
+    if (!im_text_layout_draw(&s_lay, alloc, &l_sq, &st, 4 * IM_ONE, 4 * IM_ONE) ||
+        !im_text_layout_draw(&s_ref, alloc, &l_vs, &st, 4 * IM_ONE, 4 * IM_ONE) ||
+        !pixels_equal(pix_lay, pix_ref, sw * sh)) {
+        return fail_msg("unmapped U+FE0F drew visible .notdef ink") ? 0 : 1;
+    }
+    im_text_layout_destroy(&l_sq);
+    im_text_layout_destroy(&l_vs);
+
     /* NULL fallback leaves behavior unchanged (all glyphs use primary font, missing_cp == 0). */
     st.fallback = NULL;
     if (!im_text_layout_build(&lay, alloc, calc_str, calc_len, &st)) {
@@ -414,6 +478,50 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
         }
     }
     im_paragraph_destroy(&cpara);
+
+    /* Reverse cross-run arrangement: base run has fallback=NULL, mark run has fallback=&fb_calc -> stays in base font! */
+    cruns[0].fallback = NULL;
+    cruns[1].fallback = &fb_calc;
+    if (!im_paragraph_build(&cpara, alloc, comb_str, 3u, cruns, 2u, &pstyle)) {
+        return fail_msg("reverse cross-run combining paragraph build failed") ? 0 : 1;
+    }
+    for (uint32_t i = 0u; i < cpara.glyph_count; ++i) {
+        if (cpara.glyphs[i].font != &f_sel) {
+            return fail_msg("reverse cross-run combining grapheme split across fonts") ? 0 : 1;
+        }
+    }
+    im_paragraph_destroy(&cpara);
+
+    /* Uncovered PUA base (fallback=&fb_calc) + combining mark (fallback=NULL): trailing mark suppressed, 0 advance! */
+    const char *pua_comb = "\xEE\x80\x80\xCC\x85"; /* U+E000 + U+0305 */
+    cruns[0].byte_start = 0u; cruns[0].byte_end = 3u; cruns[0].fallback = &fb_calc;
+    cruns[1].byte_start = 3u; cruns[1].byte_end = 5u; cruns[1].fallback = NULL;
+    if (!im_paragraph_build(&cpara, alloc, pua_comb, 5u, cruns, 2u, &pstyle)) {
+        return fail_msg("PUA+combining cross-run build failed") ? 0 : 1;
+    }
+    if (cpara.glyph_count != 2u || cpara.glyphs[0].missing_cp != 0xE000u ||
+        cpara.glyphs[1].font != NULL || cpara.glyphs[1].missing_cp != 0u || cpara.glyphs[1].advance != 0) {
+        return fail_msg("trailing scalar of uncovered cross-run cluster was not suppressed") ? 0 : 1;
+    }
+    im_paragraph_destroy(&cpara);
+
+    /* Long 20-mark combining chain + malformed raw UTF-8 text input stay safe and atomic. */
+    char long_comb[1 + 20 * 2];
+    long_comb[0] = 'e';
+    for (int m = 0; m < 20; ++m) { long_comb[1 + m * 2] = (char)0xCC; long_comb[2 + m * 2] = (char)0x85; }
+    if (!im_fallback_split_runs(&f_sel, &fb_calc, long_comb, sizeof(long_comb), alloc, &runs, &rcount)) {
+        return fail_msg("20-mark combining chain split failed") ? 0 : 1;
+    }
+    if (rcount != 1u || runs[0].font != &f_lato || runs[0].byte_end != (uint32_t)sizeof(long_comb)) {
+        return fail_msg("20-mark combining chain split across fonts") ? 0 : 1;
+    }
+    alloc.free(alloc.ctx, runs, (size_t)rcount * sizeof(im_fallback_run));
+
+    const char bad_utf8[5] = { 'A', (char)0xFF, (char)0xFE, 'B', 0 };
+    if (!im_text_layout_build(&lay, alloc, bad_utf8, 4u, &st)) {
+        return fail_msg("malformed UTF-8 layout build failed") ? 0 : 1;
+    }
+    im_text_layout_destroy(&lay);
 
     /* Non-rendering / control / variation selector characters never produce missing_cp boxes. */
     const char *nonrend = "A\tB\r\nC\xC2\xAD""D\xE2\x80\x8C\xE2\x80\x8D\xEF\xB8\x8F";
@@ -470,6 +578,12 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
     if (pixels_equal(box0, box1, bw * bh) || pixels_equal(box0, box6, bw * bh)) {
         return fail_msg("distinct PUA codepoints drew identical boxes (hex digits missing)") ? 0 : 1;
     }
+    /* Verify 12px UI size: adjacent missing boxes fit strictly within their measured advances (no overlap). */
+    im_fixed adv12_4 = im_fallback_missing_glyph_advance(12 * IM_ONE, 0xE000u);
+    im_fixed adv12_6 = im_fallback_missing_glyph_advance(12 * IM_ONE, 0x10FFFDu);
+    if (adv12_4 < 13 * IM_ONE || adv12_6 < 17 * IM_ONE) {
+        return fail_msg("12px missing-glyph advance smaller than minimum frame + margins") ? 0 : 1;
+    }
     im_text_layout_destroy(&l0);
     im_text_layout_destroy(&l1);
     im_text_layout_destroy(&l6);
@@ -512,16 +626,85 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
     im_paragraph_destroy(&p_inc);
     im_paragraph_destroy(&p_fresh);
 
-    /* 7. OOM safety: failing at every allocation step leaks 0 bytes and leaves target intact. */
+    /* 6b. Growing a fallback chain + editing an earlier block re-resolves previously missing suffix chars! */
+    im_font_fallback fb_grow;
+    im_font_fallback_init(&fb_grow, alloc);
+    const char *grow_txt = "hi\n\xE2\x88\x9A";
+    im_para_run grun = {0};
+    grun.byte_start = 0u; grun.byte_end = (uint32_t)cstr_len(grow_txt);
+    grun.font = &f_sel; grun.font_size = 20 * IM_ONE; grun.color = 0xFFFFFFFFu; grun.fallback = &fb_grow;
+    im_paragraph pgrow;
+    if (!im_paragraph_build(&pgrow, alloc, grow_txt, cstr_len(grow_txt), &grun, 1u, &pstyle)) {
+        return fail_msg("grow base build failed") ? 0 : 1;
+    }
+    if (pgrow.glyphs[pgrow.glyph_count - 1u].missing_cp != 0x221Au) {
+        return fail_msg("expected missing sqrt before chain growth") ? 0 : 1;
+    }
+    if (!im_font_fallback_add(&fb_grow, 0u, "Lato", &f_lato)) {
+        return fail_msg("grow chain add failed") ? 0 : 1;
+    }
+    if (!im_paragraph_edit(&pgrow, 0u, 0u, "!", 1u, NULL, 0u)) {
+        return fail_msg("edit after chain growth failed") ? 0 : 1;
+    }
+    if (pgrow.glyphs[pgrow.glyph_count - 1u].font != &f_lato ||
+        pgrow.glyphs[pgrow.glyph_count - 1u].missing_cp != 0u) {
+        return fail_msg("suffix glyph remained stale after chain growth + edit") ? 0 : 1;
+    }
+    im_paragraph_destroy(&pgrow);
+    im_font_fallback_destroy(&fb_grow);
+
+    /* 7. OOM safety & atomic rollback across JSON reload, build_from_fontset, split_runs, and paragraph edit. */
     for (int step = 0; step < 8; ++step) {
-        test_alloc_ctx octx = { 0u, 0u, step };
+        test_alloc_ctx octx = { 0u, 0u, -1 };
         im_allocator oalloc = make_alloc(&octx);
         im_fallback_list olist;
         im_fallback_list_init(&olist, oalloc);
+        if (!im_fallback_list_parse_json(&olist, oalloc, k_order_lato_first, sizeof(k_order_lato_first) - 1u)) {
+            return fail_msg("OOM seed parse failed") ? 0 : 1;
+        }
+        uint32_t prev_cnt = olist.count;
+        octx.fail_after = step;
         bool ok = im_fallback_list_parse_json(&olist, oalloc, (const char *)b_json.data, b_json.size);
-        if (ok) im_fallback_list_destroy(&olist);
+        octx.fail_after = -1;
+        if (!ok && olist.count != prev_cnt) {
+            return fail_msg("OOM in JSON reload corrupted prior list") ? 0 : 1;
+        }
+        im_fallback_list_destroy(&olist);
         if (octx.live_blocks != 0u || octx.live_bytes != 0u) {
             return fail_msg("OOM in im_fallback_list_parse_json leaked memory") ? 0 : 1;
+        }
+    }
+    for (int step = 0; step < 6; ++step) {
+        test_alloc_ctx octx = { 0u, 0u, step };
+        im_allocator oalloc = make_alloc(&octx);
+        im_font_fallback ofb;
+        im_font_fallback_init(&ofb, oalloc);
+        bool ok = im_font_fallback_build_from_fontset(&ofb, oalloc, &l_cas, &fs, 400u, IM_FONT_STRETCH_NORMAL, IM_FONT_SLOPE_NORMAL);
+        if (ok) im_font_fallback_destroy(&ofb);
+        if (octx.live_blocks != 0u || octx.live_bytes != 0u) {
+            return fail_msg("OOM in im_font_fallback_build_from_fontset leaked memory") ? 0 : 1;
+        }
+    }
+    {
+        test_alloc_ctx ectx = { 0u, 0u, -1 };
+        im_allocator ealloc = make_alloc(&ectx);
+        im_paragraph pe;
+        erun.byte_end = (uint32_t)calc_len;
+        if (!im_paragraph_build(&pe, ealloc, calc_str, calc_len, &erun, 1u, &pstyle)) {
+            return fail_msg("OOM edit seed build failed") ? 0 : 1;
+        }
+        uint32_t orig_gc = pe.glyph_count;
+        ectx.fail_after = 0;
+        if (im_paragraph_edit(&pe, 1u, 1u, "xyz", 3u, NULL, 0u)) {
+            return fail_msg("expected OOM edit failure") ? 0 : 1;
+        }
+        ectx.fail_after = -1;
+        if (pe.glyph_count != orig_gc || !im_paragraph_draw(&s_lay, ealloc, &pe, 0, 0)) {
+            return fail_msg("OOM edit corrupted original paragraph") ? 0 : 1;
+        }
+        im_paragraph_destroy(&pe);
+        if (ectx.live_blocks != 0u || ectx.live_bytes != 0u) {
+            return fail_msg("OOM in im_paragraph_edit leaked memory") ? 0 : 1;
         }
     }
 
@@ -540,12 +723,14 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
         if (!hok) {
             return fail_msg("im_win_fonts_load_fallback failed") ? 0 : 1;
         }
-        /* Cascadia Code is in override_dir (host); Lato is only in bundled_fs (symlink in override_dir must be refused!). */
+        /* Cascadia Code is in override_dir (Regular must beat 00_Bold via WWS); Lato is only in bundled_fs. */
         if (hchain.count != 2u ||
             !cstr_eq(hchain.entries[0].family, "Cascadia Code") ||
+            hchain.entries[0].font->face_id != f_cas.face_id ||
             !cstr_eq(hchain.entries[1].family, "Lato") ||
-            store.count != 1u) {
-            return fail_msg("host loader did not refuse reparse/corrupt or apply host->bundled precedence") ? 0 : 1;
+            hchain.entries[1].font->face_id != f_lato.face_id ||
+            store.count < 1u) {
+            return fail_msg("host loader did not pick Regular over Bold or apply host->bundled precedence") ? 0 : 1;
         }
         im_font_fallback_destroy(&hchain);
         im_win_font_fallback_store_destroy(&store);
@@ -664,6 +849,28 @@ static int run_dump_runs(const char *json_path, const char *primary_path,
     return 0;
 }
 
+static int run_check_reparse_dir(const char *junction_dir_utf8) {
+    test_alloc_ctx actx = { 0u, 0u, -1 };
+    im_allocator alloc = make_alloc(&actx);
+    wchar_t *wdir = im_wide(junction_dir_utf8);
+    if (!wdir) return 2;
+    static const char k_j[] = "{\"version\":1,\"default\":[\"Lato\",\"Cascadia Code\"]}";
+    im_win_font_fallback_store store = { NULL, 0u, 0u };
+    im_font_fallback chain;
+    im_font_fallback_init(&chain, alloc);
+    bool ok = im_win_fonts_load_fallback(&store, &chain, &alloc, k_j, sizeof(k_j) - 1u, wdir, NULL);
+    im_free(wdir);
+    if (!ok || store.count != 0u || chain.count != 0u) {
+        im_font_fallback_destroy(&chain);
+        im_win_font_fallback_store_destroy(&store);
+        return fail_msg("junction override_dir was NOT refused") ? 0 : 1;
+    }
+    im_font_fallback_destroy(&chain);
+    im_win_font_fallback_store_destroy(&store);
+    im_print("reparse_refused_ok\n");
+    return 0;
+}
+
 int im_main(void) {
     int argc = 0;
     char **argv = im_args(&argc);
@@ -671,6 +878,11 @@ int im_main(void) {
     if (argc >= 3 && cstr_eq(argv[1], "--self-test")) {
         const char *ov = (argc >= 4) ? argv[3] : NULL;
         int rc = run_self_test(argv[2], ov);
+        im_args_free(argv);
+        return rc;
+    }
+    if (argc >= 3 && cstr_eq(argv[1], "--check-reparse-dir")) {
+        int rc = run_check_reparse_dir(argv[2]);
         im_args_free(argv);
         return rc;
     }

@@ -61,13 +61,19 @@ static bool wf_dir_is_reparse(const wchar_t *dir_path) {
     return (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
 }
 
-static bool wf_read_file(const wchar_t *path, im_win_font_buffer *out) {
+static bool wf_read_file_ex(const wchar_t *path, const wchar_t *dir_path, im_win_font_buffer *out, bool *out_oom) {
+    if (out_oom) *out_oom = false;
+    if (dir_path && wf_dir_is_reparse(dir_path)) return false;
     if (wf_is_reparse_or_dir(path)) return false;
     /* Open with FILE_FLAG_OPEN_REPARSE_POINT so a TOCTOU swap to a symlink/junction never
-       follows the reparse target (opens the 0-byte reparse object itself and fails size < 12). */
+       follows the reparse target, and re-verify directory and file attributes after open. */
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (f == INVALID_HANDLE_VALUE) return false;
+    if ((dir_path && wf_dir_is_reparse(dir_path)) || wf_is_reparse_or_dir(path)) {
+        CloseHandle(f);
+        return false;
+    }
     LARGE_INTEGER sz;
     if (!GetFileSizeEx(f, &sz) || sz.QuadPart < 12 || sz.QuadPart > (64LL * 1024LL * 1024LL)) {
         CloseHandle(f);
@@ -77,6 +83,7 @@ static bool wf_read_file(const wchar_t *path, im_win_font_buffer *out) {
     uint8_t *mem = (uint8_t *)im_alloc(total);
     if (!mem) {
         CloseHandle(f);
+        if (out_oom) *out_oom = true;
         return false;
     }
     size_t got = 0;
@@ -94,6 +101,10 @@ static bool wf_read_file(const wchar_t *path, im_win_font_buffer *out) {
     out->data = mem;
     out->size = total;
     return true;
+}
+
+static bool wf_read_file(const wchar_t *path, im_win_font_buffer *out) {
+    return wf_read_file_ex(path, NULL, out, NULL);
 }
 
 static bool wf_try_file_match(const wchar_t *full_path, const char *family_utf8, im_win_font_buffer *out_buf) {
@@ -227,8 +238,20 @@ void im_win_font_fallback_store_destroy(im_win_font_fallback_store *store) {
 typedef struct wf_family_slot {
     char family[64];
     bool resolved;
+    bool exact_normal;
+    uint32_t wws_dist;
     im_font font;
 } wf_family_slot;
+
+/* Deterministic WWS distance to Regular (weight=400, stretch=5, slope=NORMAL). */
+static uint32_t wf_wws_distance(const im_font_face_info *info) {
+    uint32_t dw = (info->weight >= 400u) ? (uint32_t)(info->weight - 400u) : (uint32_t)(400u - info->weight);
+    uint32_t ds = (info->stretch >= IM_FONT_STRETCH_NORMAL)
+        ? (uint32_t)(info->stretch - IM_FONT_STRETCH_NORMAL)
+        : (uint32_t)(IM_FONT_STRETCH_NORMAL - info->stretch);
+    uint32_t dp = (uint32_t)info->slope;
+    return dp * 100000u + ds * 2000u + dw;
+}
 
 static bool wf_store_push(im_win_font_fallback_store *store, im_win_font_buffer buf, uint32_t *out_idx) {
     if (store->count >= store->capacity) {
@@ -246,31 +269,38 @@ static bool wf_store_push(im_win_font_fallback_store *store, im_win_font_buffer 
     return true;
 }
 
-static bool wf_match_file_into_slots(const wchar_t *full_path, wf_family_slot *slots, uint32_t slot_count,
-                                     im_win_font_fallback_store *store, uint32_t *remaining, bool *oom) {
+static bool wf_match_file_into_slots(const wchar_t *full_path, const wchar_t *dir_path,
+                                     wf_family_slot *slots, uint32_t slot_count,
+                                     im_win_font_fallback_store *store, uint32_t *exact_remaining, bool *oom) {
     im_win_font_buffer cand = { NULL, 0u, 0u };
-    if (!wf_read_file(full_path, &cand)) return false;
+    if (!wf_read_file_ex(full_path, dir_path, &cand, oom)) return false;
     uint32_t nfaces = im_fontset_face_count(cand.data, cand.size);
     bool kept = false;
-    for (uint32_t s = 0; s < slot_count && *remaining > 0u; ++s) {
-        if (slots[s].resolved) continue;
-        for (uint32_t fi = 0u; fi < nfaces; ++fi) {
-            if (im_fontset_face_has_family(cand.data, cand.size, fi, slots[s].family)) {
-                im_font opened;
-                if (im_font_init_face(&opened, cand.data, cand.size, fi)) {
-                    if (!kept) {
-                        if (!wf_store_push(store, cand, NULL)) {
-                            im_win_font_buffer_free(&cand);
-                            *oom = true;
-                            return false;
-                        }
-                        kept = true;
-                    }
-                    slots[s].font = opened;
-                    slots[s].resolved = true;
-                    --(*remaining);
-                    break;
+    /* Validate each face ONCE and reuse its metadata across all configured family slots. */
+    for (uint32_t fi = 0u; fi < nfaces && *exact_remaining > 0u; ++fi) {
+        im_font_face_info info;
+        if (!im_fontset_inspect_face(cand.data, cand.size, fi, &info)) continue;
+        uint32_t dist = wf_wws_distance(&info);
+        for (uint32_t s = 0; s < slot_count; ++s) {
+            if (slots[s].exact_normal) continue;
+            if (!wf_ieq(info.family, slots[s].family) && !wf_ieq(info.legacy_family, slots[s].family)) continue;
+            if (slots[s].resolved && dist >= slots[s].wws_dist) continue;
+            im_font opened;
+            if (!im_font_init_face(&opened, cand.data, cand.size, fi)) continue;
+            if (!kept) {
+                if (!wf_store_push(store, cand, NULL)) {
+                    im_win_font_buffer_free(&cand);
+                    *oom = true;
+                    return false;
                 }
+                kept = true;
+            }
+            slots[s].font = opened;
+            slots[s].resolved = true;
+            slots[s].wws_dist = dist;
+            if (dist == 0u) {
+                slots[s].exact_normal = true;
+                --(*exact_remaining);
             }
         }
     }
@@ -279,8 +309,8 @@ static bool wf_match_file_into_slots(const wchar_t *full_path, wf_family_slot *s
 }
 
 static void wf_scan_dir_for_slots(const wchar_t *dir_path, wf_family_slot *slots, uint32_t slot_count,
-                                  im_win_font_fallback_store *store, uint32_t *remaining, bool *oom) {
-    if (!dir_path || !dir_path[0] || *remaining == 0u || *oom) return;
+                                  im_win_font_fallback_store *store, uint32_t *exact_remaining, bool *oom) {
+    if (!dir_path || !dir_path[0] || *exact_remaining == 0u || *oom) return;
     if (wf_dir_is_reparse(dir_path)) return;
 
     static const struct { const char *family; const wchar_t *file; } k_fast[] = {
@@ -299,33 +329,33 @@ static void wf_scan_dir_for_slots(const wchar_t *dir_path, wf_family_slot *slots
         { "Selawik",           L"selawk.ttf" },
     };
     wchar_t full[MAX_PATH * 2];
-    for (size_t i = 0; i < sizeof(k_fast) / sizeof(k_fast[0]) && *remaining > 0u && !*oom; ++i) {
+    for (size_t i = 0; i < sizeof(k_fast) / sizeof(k_fast[0]) && *exact_remaining > 0u && !*oom; ++i) {
         bool want = false;
         for (uint32_t s = 0; s < slot_count; ++s) {
-            if (!slots[s].resolved && wf_ieq(slots[s].family, k_fast[i].family)) {
+            if (!slots[s].exact_normal && wf_ieq(slots[s].family, k_fast[i].family)) {
                 want = true;
                 break;
             }
         }
         if (!want) continue;
         if (wf_join_path(full, sizeof(full) / sizeof(full[0]), dir_path, k_fast[i].file)) {
-            wf_match_file_into_slots(full, slots, slot_count, store, remaining, oom);
+            wf_match_file_into_slots(full, dir_path, slots, slot_count, store, exact_remaining, oom);
         }
     }
-    if (*remaining == 0u || *oom) return;
+    if (*exact_remaining == 0u || *oom) return;
 
-    /* Single directory scan for any still-unresolved families. */
+    /* Single directory scan for any still-unresolved or non-exact-Regular families. */
     wchar_t pattern[MAX_PATH * 2];
     if (!wf_join_path(pattern, sizeof(pattern) / sizeof(pattern[0]), dir_path, L"*")) return;
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(pattern, &fd);
     if (h == INVALID_HANDLE_VALUE) return;
     do {
-        if (*remaining == 0u || *oom) break;
+        if (*exact_remaining == 0u || *oom) break;
         if (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
         if (!wf_has_font_ext(fd.cFileName)) continue;
         if (wf_join_path(full, sizeof(full) / sizeof(full[0]), dir_path, fd.cFileName)) {
-            wf_match_file_into_slots(full, slots, slot_count, store, remaining, oom);
+            wf_match_file_into_slots(full, dir_path, slots, slot_count, store, exact_remaining, oom);
         }
     } while (FindNextFileW(h, &fd));
     FindClose(h);
@@ -366,6 +396,8 @@ bool im_win_fonts_load_fallback(im_win_font_fallback_store *out_store,
                 wf_family_slot *sl = &slots[slot_count++];
                 for (size_t k = 0; k < 64u; ++k) sl->family[k] = list.rules[i].family[k];
                 sl->resolved = false;
+                sl->exact_normal = false;
+                sl->wws_dist = UINT32_MAX;
             }
         }
     }

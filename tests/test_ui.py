@@ -6014,6 +6014,8 @@ class Drawing(unittest.TestCase):
         #    incremental im_paragraph_edit parity, and OOM leak freedom).
         with tempfile.TemporaryDirectory(prefix="fb_host_") as htd:
             hdir = Path(htd)
+            # Put Bold alongside Regular to prove deterministic WWS Regular selection regardless of directory order.
+            (hdir / "00_CascadiaCode-Bold.ttf").write_bytes((fonts_dir / "CascadiaCode-Bold.ttf").read_bytes())
             (hdir / "CascadiaCode-Regular.ttf").write_bytes((fonts_dir / "CascadiaCode-Regular.ttf").read_bytes())
             (hdir / "broken.ttf").write_bytes(b"NOT_A_VALID_TTF_HEADER_0000")
             res = subprocess.run(
@@ -6022,6 +6024,23 @@ class Drawing(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn("ok", res.stdout)
+
+        # 1b. Real Windows NTFS directory junction must be refused by im_win_fonts_load_fallback (Tier 0).
+        ps_junc = (
+            "$b = Join-Path ([System.IO.Path]::GetTempPath()) ('im_fbj_' + [Guid]::NewGuid().ToString('N')); "
+            "$t = Join-Path $b 'target'; $j = Join-Path $b 'junc'; "
+            "New-Item -ItemType Directory -Path $t | Out-Null; "
+            f"Copy-Item '{win_path(fonts_dir / 'Lato-Regular.ttf')}' (Join-Path $t 'Lato-Regular.ttf'); "
+            "cmd /c mklink /J $j $t | Out-Null; "
+            f"& '{win_path(exe)}' --check-reparse-dir $j; $ec = $LASTEXITCODE; "
+            "cmd /c rmdir $j | Out-Null; Remove-Item -Recurse -Force $b; exit $ec"
+        )
+        jr = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command", ps_junc],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
+        )
+        self.assertEqual(jr.returncode, 0, jr.stdout + jr.stderr)
+        self.assertIn("reparse_refused_ok", jr.stdout)
 
         # 2. DirectWrite IDWriteFontFallback::MapCharacters parity over our pinned bundled fonts
         #    (Selawik primary, Cascadia Code then Lato fallback) on a mixed-script + math + PUA line.
@@ -6183,7 +6202,7 @@ public static class DwFallbackProbe {
         return Marshal.GetDelegateForFunctionPointer<T>(fn);
     }
 
-    public static void Run(string selPath, string casPath, string latoPath, string utf8Hex) {
+    public static void Run(string selPath, string casPath, string latoPath, string libPath, string utf8Hex) {
         Guid iid5 = new Guid("958db99a-be2a-4f09-af7d-65189803d1d3"); // IDWriteFactory5
         IntPtr fac;
         Marshal.ThrowExceptionForHR(DWriteCreateFactory(0, ref iid5, out fac));
@@ -6193,6 +6212,7 @@ public static class DwFallbackProbe {
             string pSel = Path.Combine(tmp, "selawk.ttf"); File.Copy(selPath, pSel, true);
             string pCas = Path.Combine(tmp, "cas.ttf"); File.Copy(casPath, pCas, true);
             string pLato = Path.Combine(tmp, "lato.ttf"); File.Copy(latoPath, pLato, true);
+            string pLib = Path.Combine(tmp, "lib.ttf"); File.Copy(libPath, pLib, true);
 
             var createFile = Vtbl<CreateFontFileRefFn>(fac, 7);
             var createFbBuilder = Vtbl<CreateFallbackBuilderFn>(fac, 27);
@@ -6201,7 +6221,7 @@ public static class DwFallbackProbe {
 
             IDWriteFontSetBuilder1 sb;
             Marshal.ThrowExceptionForHR(createSetBuilder1(fac, out sb));
-            foreach (string p in new[] { pSel, pCas, pLato }) {
+            foreach (string p in new[] { pSel, pCas, pLato, pLib }) {
                 IntPtr ff;
                 Marshal.ThrowExceptionForHR(createFile(fac, p, IntPtr.Zero, out ff));
                 Marshal.ThrowExceptionForHR(sb.AddFontFile(ff));
@@ -6271,7 +6291,8 @@ public static class DwFallbackProbe {
                 f"Add-Type -Path '{win_path(cs_file)}'; "
                 f"[DwFallbackProbe]::Run('{win_path(fonts_dir / 'selawk.ttf')}', "
                 f"'{win_path(fonts_dir / 'CascadiaCode-Regular.ttf')}', "
-                f"'{win_path(fonts_dir / 'Lato-Regular.ttf')}', '{utf8_bytes.hex()}')"
+                f"'{win_path(fonts_dir / 'Lato-Regular.ttf')}', "
+                f"'{win_path(fonts_dir / 'LiberationSans-Bold.ttf')}', '{utf8_bytes.hex()}')"
             )
             ps_res = subprocess.run(
                 ["powershell.exe", "-NoProfile", "-Command", ps_cmd],
@@ -6300,24 +6321,39 @@ public static class DwFallbackProbe {
             dw_by_fam = coalesce_by_family(dw_runs)
             self.assertEqual(sdk_by_fam, dw_by_fam, f"SDK fallback runs {sdk_by_fam} != DirectWrite {dw_by_fam}")
 
-        # 3. Independent planted-fault mutation checks (compile & run probe against mutated ui/fallback.c).
+        # 3. Independent planted-fault mutation checks (exact expected exit code per mutation).
         cc = next(c for c in (LLVM / f"x86_64-w64-mingw32-clang{EXE}", LLVM / f"clang{EXE}") if c.is_file())
         orig_fb = (ROOT / "ui" / "fallback.c").read_text(encoding="utf-8")
         mutations = [
             (
                 "selection_always_primary",
+                10,
                 "if (fb_font_covers_all(primary, cps, cp_count)) return primary;",
                 "return primary;",
             ),
             (
                 "split_grapheme_per_char",
+                12,
                 "while (j < cp_count && gbreaks[j] == 0u) ++j;",
                 "/* mutated: do not group grapheme */",
             ),
             (
                 "omit_hex_digits",
+                13,
                 "for (int d = 0; d < ndigits; ++d) {\n        int row = d / cols;",
                 "for (int d = 0; d < 0; ++d) {\n        int row = d / cols;",
+            ),
+            (
+                "coalesce_missing_clusters",
+                14,
+                "if (chosen != NULL && rcount > 0u &&",
+                "if (rcount > 0u &&",
+            ),
+            (
+                "wrong_missing_advance",
+                15,
+                "if (adv_px < min_box_w + 2) adv_px = min_box_w + 2;",
+                "adv_px = 4;",
             ),
         ]
         probe_c = r'''
@@ -6344,22 +6380,28 @@ int main(int argc, char **argv) {
     im_allocator alloc = { .alloc = m_alloc, .realloc = m_realloc, .free = m_free, .ctx = NULL };
     im_font_fallback fb; im_font_fallback_init(&fb, alloc);
     im_font_fallback_add(&fb, 0, "Lato", &f_lato);
-    /* Check 1: selection resolves sqrt to Lato. */
+    /* Check 1 (rc=10): selection resolves sqrt to Lato. */
     uint32_t cp = 0x221Au, miss = 0;
     const im_font *chosen = im_fallback_resolve_cluster(&f_sel, &fb, &cp, 1, 0, &miss);
     if (chosen != &f_lato) return 10;
-    /* Check 2: grapheme atomicity keeps e+U+0305 (base in Selawik, mark only in Lato) in 1 Lato run. */
+    /* Check 2 (rc=12): grapheme atomicity keeps e+U+0305 (base in Selawik, mark only in Lato) in 1 Lato run. */
     im_fallback_run *runs = NULL; uint32_t rc = 0;
     if (!im_fallback_split_runs(&f_sel, &fb, "e\xCC\x85", 3, alloc, &runs, &rc)) return 11;
     if (rc != 1u || runs[0].byte_end != 3u || runs[0].font != &f_lato) return 12;
     free(runs);
-    /* Check 3: hex digits distinguish U+E000 and U+E001 boxes. */
+    /* Check 3 (rc=13): hex digits distinguish U+E000 and U+E001 boxes. */
     uint32_t p0[48 * 48] = {0}, p1[48 * 48] = {0};
     im_surface s0 = { .pixels = p0, .width = 48, .height = 48, .stride = 48, .scale = IM_ONE };
     im_surface s1 = { .pixels = p1, .width = 48, .height = 48, .stride = 48, .scale = IM_ONE };
     im_fallback_draw_missing_glyph(&s0, 4 * IM_ONE, 32 * IM_ONE, 24 * IM_ONE, 0xFFFFFFFFu, 0xE000u);
     im_fallback_draw_missing_glyph(&s1, 4 * IM_ONE, 32 * IM_ONE, 24 * IM_ONE, 0xFFFFFFFFu, 0xE001u);
     if (memcmp(p0, p1, sizeof(p0)) == 0) return 13;
+    /* Check 4 (rc=14): adjacent PUA clusters are never coalesced. */
+    if (!im_fallback_split_runs(&f_sel, &fb, "\xEE\x80\x80\xEE\x80\x81", 6, alloc, &runs, &rc)) return 14;
+    if (rc != 2u || runs[0].first_missing_cp != 0xE000u || runs[1].first_missing_cp != 0xE001u) return 14;
+    free(runs);
+    /* Check 5 (rc=15): 12px missing-glyph advance strictly encloses minimum frame + margins. */
+    if (im_fallback_missing_glyph_advance(12 * IM_ONE, 0xE000u) < 13 * IM_ONE) return 15;
     im_font_fallback_destroy(&fb);
     free(s_buf); free(l_buf);
     return 0;
@@ -6400,7 +6442,7 @@ int main(int argc, char **argv) {
                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
             self.assertEqual(rr.returncode, 0, f"control probe failed: rc={rr.returncode}")
 
-            for name, target, repl in mutations:
+            for name, expected_rc, target, repl in mutations:
                 self.assertIn(target, orig_fb, f"mutation anchor missing for {name}")
                 m_src = mp / f"fallback_{name}.c"
                 m_src.write_text(orig_fb.replace(target, repl), encoding="utf-8")
@@ -6412,7 +6454,7 @@ int main(int argc, char **argv) {
                 self.assertEqual(cr.returncode, 0, f"mutated {name} failed to compile: {cr.stdout + cr.stderr}")
                 rr = subprocess.run([str(m_exe), w_sel, w_lato],
                                     capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
-                self.assertNotEqual(rr.returncode, 0, f"planted fault {name} was NOT caught!")
+                self.assertEqual(rr.returncode, expected_rc, f"planted fault {name}: got rc={rr.returncode}, expected {expected_rc}")
 
     def test_fixed_point_text_and_fonts(self):
         exe = BUILD / "test" / "test-text.exe"
