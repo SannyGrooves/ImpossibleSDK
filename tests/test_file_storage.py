@@ -180,6 +180,11 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
                 '}\n',
                 encoding="utf-8",
             )
+            (src_dir / "obs_only.c").write_text(
+                '#include <impossible/file_test.h>\n'
+                'int im_main(void) { im_file_test_set_observer(NULL, NULL); return 0; }\n',
+                encoding="utf-8",
+            )
             (src_dir / "CMakeLists.txt").write_text(
                 f'cmake_minimum_required(VERSION 4.0)\n'
                 f'project(ExtFileConsumer LANGUAGES C)\n'
@@ -188,7 +193,11 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
                 f'add_executable(ext-harness harness.c)\n'
                 f'target_compile_options(ext-harness PRIVATE -ffunction-sections -fdata-sections -nostdlib -fno-builtin)\n'
                 f'target_link_options(ext-harness PRIVATE -nostdlib -Wl,--gc-sections -Wl,-u,impossible_start -Wl,-e,impossible_start -Wl,--subsystem,console)\n'
-                f'target_link_libraries(ext-harness PRIVATE ImpossibleFileTest)\n',
+                f'target_link_libraries(ext-harness PRIVATE ImpossibleFileTest)\n'
+                f'add_executable(ext-obs-only obs_only.c)\n'
+                f'target_compile_options(ext-obs-only PRIVATE -ffunction-sections -fdata-sections -nostdlib -fno-builtin)\n'
+                f'target_link_options(ext-obs-only PRIVATE -nostdlib -Wl,--gc-sections -Wl,-u,impossible_start -Wl,-e,impossible_start -Wl,--subsystem,console)\n'
+                f'target_link_libraries(ext-obs-only PRIVATE ImpossibleFileTest)\n',
                 encoding="utf-8",
             )
             rc, out, err = run_with_watchdog([
@@ -199,13 +208,15 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
                 "-DCMAKE_BUILD_TYPE=Release",
             ])
             self.assertEqual(rc, 0, f"cmake configure failed:\n{out}\n{err}")
-            rc, out, err = run_with_watchdog([cmake_exe, "--build", str(build_dir), "--target", "ext-ship", "ext-harness"])
+            rc, out, err = run_with_watchdog([cmake_exe, "--build", str(build_dir), "--target", "ext-ship", "ext-harness", "ext-obs-only"])
             self.assertEqual(rc, 0, f"cmake build failed:\n{out}\n{err}")
 
             ship_exe = build_dir / "ext-ship.exe"
             harness_exe = build_dir / "ext-harness.exe"
+            obs_exe = build_dir / "ext-obs-only.exe"
             self.assertTrue(ship_exe.is_file(), "ext-ship.exe built")
             self.assertTrue(harness_exe.is_file(), "ext-harness.exe built")
+            self.assertTrue(obs_exe.is_file(), "ext-obs-only.exe built")
 
             # Shipping binary must NOT carry .imtest and must pass Tier 0 check_imports.
             ship_bytes = ship_exe.read_bytes()
@@ -281,6 +292,22 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
             ])
             self.assertNotEqual(rc_obs, 0, "shipping ImpossibleSDK must not export im_file_test_set_observer")
             self.assertIn("im_file_test_set_observer", out_obs + err_obs)
+
+            # Observer-only target linked against ImpossibleFileTest with --gc-sections must retain .imtest and be refused.
+            self.assertTrue(check_imports.is_test_build(obs_exe.read_bytes()),
+                            "observer-only ImpossibleFileTest binary must retain .imtest under --gc-sections")
+            rc_oci, out_oci, err_oci = run_with_watchdog([
+                sys.executable, "-B", str(ROOT / "tools" / "check_imports.py"),
+                str(obs_exe), "--tier", "0",
+            ])
+            self.assertNotEqual(rc_oci, 0, "check_imports.py must refuse observer-only ImpossibleFileTest binary")
+            self.assertIn(".imtest", out_oci + err_oci)
+            obs_only_dir = root / "obs_only_refuse"
+            obs_only_dir.mkdir()
+            (obs_only_dir / obs_exe.name).write_bytes(obs_exe.read_bytes())
+            with self.assertRaises(SystemExit) as obs_ctx:
+                app_build.refuse_test_builds(obs_only_dir)
+            self.assertIn(".imtest", str(obs_ctx.exception))
 
 
 @unittest.skipUnless(os.name == "nt", "native Windows storage and multi-process tests require Windows")
@@ -450,11 +477,11 @@ class FileStorageWindows(unittest.TestCase):
     def test_observer_crash_kill_at_all_four_boundaries(self):
         """Kill a child writer at each of the four observer boundaries and verify bytes, crash lock release, and cleanup."""
         flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-        for stage, expected_bytes, expected_cleaned in (
-            (1, "v0-initial", 1),
-            (2, "v0-initial", 1),
-            (3, "v0-initial", 1),
-            (4, "v1-published", 0),
+        for stage, expected_bytes, expected_stage_bytes, expected_cleaned in (
+            (1, "v0-initial", b"", 1),
+            (2, "v0-initial", b"v1-published", 1),
+            (3, "v0-initial", b"v1-published", 1),
+            (4, "v1-published", None, 0),
         ):
             with self.subTest(stage=stage), tempfile.TemporaryDirectory(prefix=f"fst_obs{stage}_") as td:
                 target = Path(td) / "state.dat"
@@ -471,6 +498,10 @@ class FileStorageWindows(unittest.TestCase):
                         self.assertIsNone(child.poll(), f"child exited early at stage {stage}")
                         time.sleep(0.02)
                     self.assertTrue(ready.is_file(), f"child never reached observer stage {stage}")
+                    # Prove child still holds the exclusive sidecar lock at this boundary before kill.
+                    rc_busy, out_busy, err_busy = run_with_watchdog([str(self.exe), "acquire-once", str(target), "0"])
+                    self.assertEqual(rc_busy, 10, f"stage {stage} acquire-once expected rc=10 (BUSY), got {rc_busy}:\n{out_busy}\n{err_busy}")
+                    self.assertIn("BUSY", out_busy, f"stage {stage} expected BUSY while child paused, got: {out_busy}")
                     subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)],
                                    capture_output=True, timeout=30, check=False)
                     child.wait(timeout=10)
@@ -480,6 +511,13 @@ class FileStorageWindows(unittest.TestCase):
                                        capture_output=True, timeout=30, check=False)
                         child.wait(timeout=10)
                 self.assertEqual(target.read_text(encoding="utf-8"), expected_bytes)
+                stages = list(Path(td).glob("state.dat.imtx-*.part"))
+                if expected_stage_bytes is None:
+                    self.assertEqual(stages, [], f"stage {stage} should leave no abandoned stage files")
+                else:
+                    self.assertEqual(len(stages), 1, f"stage {stage} expected 1 abandoned stage file, got {stages}")
+                    self.assertEqual(stages[0].read_bytes(), expected_stage_bytes,
+                                     f"stage {stage} abandoned stage bytes mismatch")
                 rc_cl, out_cl, err_cl = run_with_watchdog([str(self.exe), "clean-abandoned", str(target)])
                 self.assertEqual(rc_cl, 0, f"stage {stage} clean-abandoned failed:\n{out_cl}\n{err_cl}")
                 self.assertIn(f"CLEAN_OK {expected_cleaned}", out_cl)
@@ -518,8 +556,26 @@ class FileStorageWindows(unittest.TestCase):
              "    if (false && good) {\n        ft_notify(IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE, path, stage_path);\n    }",
              "FAIL: observer fired [1,2,3,4] in order"),
             ("observer_relocate_write_after_flush",
-             "        ft_notify(IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH, path, stage_path);\n        if (!g_ft_in_observer) g_ft_stats.flush_calls++;",
-             "        if (!g_ft_in_observer) g_ft_stats.flush_calls++;\n        ft_notify(IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH, path, stage_path);",
+             "        ft_notify(IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH, path, stage_path);\n"
+             "        if (!g_ft_in_observer) g_ft_stats.flush_calls++;\n"
+             "        if (ft_take_fault(IM_FILE_FAULT_FLUSH)) {\n"
+             "            good = false;\n"
+             "        } else\n"
+             "#endif\n"
+             "        {\n"
+             "            good = FlushFileBuffers(file) != 0;\n"
+             "        }",
+             "        if (!g_ft_in_observer) g_ft_stats.flush_calls++;\n"
+             "        if (ft_take_fault(IM_FILE_FAULT_FLUSH)) {\n"
+             "            good = false;\n"
+             "        } else\n"
+             "#endif\n"
+             "        {\n"
+             "            good = FlushFileBuffers(file) != 0;\n"
+             "        }\n"
+             "#ifdef IM_FILE_TEST_HOOKS\n"
+             "        if (good) ft_notify(IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH, path, stage_path);\n"
+             "#endif",
              "FAIL: observer fired [1,2,3,4] in order"),
         ]
         with tempfile.TemporaryDirectory(prefix="fst_mut_") as td:

@@ -683,6 +683,9 @@ static void test_move_oom_disk_full_and_observers(const char *root) {
     /* im_move OOM on first path (from) leaves source intact and destination absent, then retry succeeds. */
     check(im_move(src, dst) == IM_NO_MEMORY && im_exists(src) && !im_exists(dst) && bytes_eq(src, "move-body", 9u),
           "im_move OOM on from returns IM_NO_MEMORY without moving");
+    check(im_move(src, dst) == IM_OK && !im_exists(src) && bytes_eq(dst, "move-body", 9u),
+          "im_move retry succeeds after from OOM");
+    check(im_move(dst, src) == IM_OK && im_exists(src) && !im_exists(dst), "restore src after from-OOM retry");
 
     /* im_move OOM on second path (to) leaves source intact and destination absent, then retry succeeds. */
     im_file_test_reset();
@@ -694,9 +697,9 @@ static void test_move_oom_disk_full_and_observers(const char *root) {
     check(im_move(src, occ) == IM_EXISTS && bytes_eq(src, "move-body", 9u) && bytes_eq(occ, "keep-occ", 8u),
           "im_move occupied dst returns IM_EXISTS without replacing");
 
-    /* Retry after one-shot OOM succeeds cleanly. */
+    /* Retry after second one-shot OOM succeeds cleanly. */
     check(im_move(src, dst) == IM_OK && !im_exists(src) && bytes_eq(dst, "move-body", 9u),
-          "im_move retry succeeds after one-shot OOM");
+          "im_move retry succeeds after to OOM");
 
     /* IM_FILE_FAULT_DISK_FULL after partial staging write (normal, 1-byte, and delayed multi-chunk). */
     char *target = join2(dir, "save.dat");
@@ -777,6 +780,18 @@ static void test_move_oom_disk_full_and_observers(const char *root) {
     check(im_file_lock_write(lk, "fail-repl", 9u, true) == IM_FAILED && obs.count == 3 &&
           obs.stages[2] == IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE,
           "REPLACE fault fired stages 1..3 with no publish stage 4");
+
+    /* ABANDON_BEFORE_REPLACE fires stages [1,2,3] after flush completes, with no publish stage 4, and leaves stage for cleanup. */
+    obs = (obs_rec){0};
+    im_file_test_fail_next(IM_FILE_FAULT_ABANDON_BEFORE_REPLACE, 0u);
+    check(im_file_lock_write(lk, "aband-obs", 9u, true) == IM_FAILED && obs.count == 3 &&
+          obs.stages[0] == IM_FILE_TX_AFTER_STAGE_CREATE &&
+          obs.stages[1] == IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH &&
+          obs.stages[2] == IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE,
+          "ABANDON_BEFORE_REPLACE fired stages [1,2,3] with no publish stage 4");
+    cleaned = 0u;
+    check(im_file_lock_clean_abandoned(lk, &cleaned) == IM_OK && cleaned == 1u,
+          "cleaned abandoned stage from observer test");
 
     /* Unregistering with NULL and im_file_test_reset prevent stale callbacks. */
     obs = (obs_rec){0};

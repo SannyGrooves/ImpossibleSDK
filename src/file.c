@@ -24,7 +24,6 @@ void im_file_test_reset(void) {
     memset(g_ft_after, 0, sizeof g_ft_after);
     g_ft_observer = NULL;
     g_ft_observer_user = NULL;
-    g_ft_in_observer = false;
 }
 
 void im_file_test_fail_next(im_file_fault_kind kind, uint32_t after_calls) {
@@ -547,13 +546,13 @@ static im_result write_staged_file(const char *path, const char *stage_path, con
     CloseHandle(file);
 
 #ifdef IM_FILE_TEST_HOOKS
+    if (good) {
+        ft_notify(IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE, path, stage_path);
+    }
     if (good && ft_take_fault(IM_FILE_FAULT_ABANDON_BEFORE_REPLACE)) {
         abandoned = true;
         good = false;
         result = IM_FAILED;
-    }
-    if (good) {
-        ft_notify(IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE, path, stage_path);
     }
 #endif
 
