@@ -31,6 +31,7 @@
 #include "controls/toggle.h"
 #include "dirty.h"
 #include "draw.h"
+#include "engine.h"
 #include "focus.h"
 #include "font.h"
 #include "fontset.h"
