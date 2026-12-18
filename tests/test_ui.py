@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = Path(os.environ.get("IMPOSSIBLE_BUILD", ROOT / "build" / ("windows" if os.name == "nt" else "linux")))
 sys.path.insert(0, str(ROOT / "tools"))
 import bootstrap
+import private_desktop
 import ui_sources
 
 sys.path.insert(0, str(ROOT / "tests"))
@@ -3184,10 +3185,9 @@ class BenchmarkStability(unittest.TestCase):
 @unittest.skipUnless(os.name == "nt" or "microsoft" in platform.release().lower(), "needs Windows, directly or through WSL")
 class Drawing(unittest.TestCase):
     def test_drawing(self):
-        self.assertEqual(subprocess.run([str(BUILD / "ui-tests.exe")], stdin=subprocess.DEVNULL, capture_output=True, timeout=60).returncode, 0)
+        self.assertEqual(private_desktop.run([str(BUILD / "ui-tests.exe")], capture_output=True, timeout=60).returncode, 0)
 
     def test_host_callback_table(self):
-        import private_desktop
         self.assertEqual(private_desktop.run([str(BUILD / "test" / "test-host.exe")], capture_output=True, timeout=60).returncode, 0)
 
     def test_five_scale_panel_layout_matches_winui_oracle(self):
@@ -3195,7 +3195,7 @@ class Drawing(unittest.TestCase):
         import layout_cases
         oracle_path = ROOT / "tests/fixtures/layout_reference.json"
         oracle = json.loads(oracle_path.read_text(encoding="utf-8"))
-        proc = subprocess.run([str(BUILD / "layout-dump.exe")], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        proc = private_desktop.run([str(BUILD / "layout-dump.exe")], capture_output=True, text=True, timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         actual = json.loads(proc.stdout)
 
@@ -3330,13 +3330,13 @@ class Drawing(unittest.TestCase):
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(comp_res.returncode, 0, f"compile failed: {comp_res.stderr}")
-            res = subprocess.run([str(exe)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+            res = private_desktop.run([str(exe)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
             self.assertEqual(res.returncode, 0, f"compiled StackPanel template failed rc={res.returncode}")
 
     def test_rounded_clips_and_group_opacity_100_to_300(self):
         sys.path.insert(0, str(ROOT / "reference"))
         import run as ref_run
-        raw = subprocess.run([str(BUILD / "test" / "control-shots.exe"), "--clip-shots"], stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=60).stdout
+        raw = private_desktop.run([str(BUILD / "test" / "control-shots.exe"), "--clip-shots"], stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=60).stdout
         scales = [(1.0, 64), (1.5, 96), (2.0, 128), (3.0, 192)]
         off = 0
         clipped_probes = {}
@@ -3447,7 +3447,7 @@ class Drawing(unittest.TestCase):
 
     def test_control_shots_honours_accent_palette_and_rejects_malformed(self):
         custom = ["FF11AA22", "FF22BB33", "FF33CC44", "FF44DD55", "FF556677", "FF667788", "FF778899"]
-        ours = subprocess.run([str(BUILD / "test" / "control-shots.exe"), *custom], capture_output=True, timeout=60, check=True).stdout
+        ours = private_desktop.run([str(BUILD / "test" / "control-shots.exe"), *custom], capture_output=True, timeout=60, check=True).stdout
         # Case 4 is accent Normal Dark (uses AccentLight2 = 0xFF33CC44); center pixel (80, 32).
         dark_offset = 4 * 160 * 64 * 4 + (32 * 160 + 80) * 4
         self.assertEqual((ours[dark_offset + 2], ours[dark_offset + 1], ours[dark_offset]), (0x33, 0xCC, 0x44))
@@ -3455,7 +3455,7 @@ class Drawing(unittest.TestCase):
         light_offset = 12 * 160 * 64 * 4 + (32 * 160 + 80) * 4
         self.assertEqual((ours[light_offset + 2], ours[light_offset + 1], ours[light_offset]), (0x55, 0x66, 0x77))
         # Malformed accent argument must be refused with non-zero exit code.
-        bad = subprocess.run([str(BUILD / "test" / "control-shots.exe"), "NOTHEX"], capture_output=True, timeout=60)
+        bad = private_desktop.run([str(BUILD / "test" / "control-shots.exe"), "NOTHEX"], capture_output=True, timeout=60)
         self.assertNotEqual(bad.returncode, 0)
 
     def test_buttons_match_real_winui(self):
@@ -3659,7 +3659,7 @@ class Drawing(unittest.TestCase):
         return 3.0 * om * om * u * y1 + 3.0 * om * u * u * y2 + u * u * u
 
     def test_spline_and_track_match_exact_double_precision_bezier(self):
-        out = subprocess.run(
+        out = private_desktop.run(
             [str(BUILD / "anim-dump.exe")],
             check=True, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
         ).stdout
@@ -3850,7 +3850,7 @@ class Drawing(unittest.TestCase):
         import math
         exe = BUILD / "test" / "test-path.exe"
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
-        res = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("test_path: ALL PASSED", res.stdout)
 
@@ -4627,13 +4627,13 @@ class Drawing(unittest.TestCase):
                 capture_output=True, text=True,
             )
             self.assertEqual(c_res.returncode, 0, c_res.stdout + c_res.stderr)
-            r_res = subprocess.run([str(exe_p)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            r_res = private_desktop.run([str(exe_p)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(r_res.returncode, 0, f"e2e compiled Path driver exited {r_res.returncode}")
 
     def test_remaining_panels_oracles_and_rtl(self):
         exe = BUILD / "test" / "test-panels.exe"
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
-        res = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("test_panels: ALL PASSED", res.stdout)
 
@@ -4938,13 +4938,13 @@ class Drawing(unittest.TestCase):
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(comp_res.returncode, 0, f"compile failed: {comp_res.stderr}")
-            r_res = subprocess.run([str(exe_p)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+            r_res = private_desktop.run([str(exe_p)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
             self.assertEqual(r_res.returncode, 0, f"compiled panel template failed rc={r_res.returncode}")
 
     def test_theme_resources_accent_and_contrast(self):
         exe = BUILD / "test" / "test-resources.exe"
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
-        res = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("test_resources: ALL PASSED", res.stdout)
 
@@ -5174,13 +5174,13 @@ class Drawing(unittest.TestCase):
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(comp_ws.returncode, 0, f"win_sync_test compile failed: {comp_ws.stderr}")
-            r_ws = subprocess.run([str(exe_ws)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+            r_ws = private_desktop.run([str(exe_ws)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
             self.assertEqual(r_ws.returncode, 0, f"win_sync_test failed rc={r_ws.returncode}")
 
     def test_theme_transitions_pvl_interruptions_and_compiler(self):
         exe = BUILD / "test" / "test-transition.exe"
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
-        res = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("test_transition: ALL PASSED", res.stdout)
 
@@ -5379,7 +5379,7 @@ class Drawing(unittest.TestCase):
         p = subprocess.run([str(exe), "--verify-parity"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("PARITY: OK", p.stdout)
-        sc = subprocess.run([str(exe), "--verify-scroll"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        sc = private_desktop.run([str(exe), "--verify-scroll"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(sc.returncode, 0, sc.stdout + sc.stderr)
         self.assertIn("SCROLL: OK", sc.stdout)
 
@@ -5468,7 +5468,7 @@ class Drawing(unittest.TestCase):
     def test_shadows_and_materials_cache_and_fallbacks(self):
         exe = BUILD / "test" / "test-shadow-material.exe"
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
-        res = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("test_shadow_material: ALL PASSED", res.stdout)
 
@@ -5638,7 +5638,7 @@ class Drawing(unittest.TestCase):
             "CascadiaCode-Regular.ttf", "CascadiaCode-Italic.ttf", "CascadiaCode-SemiBold.ttf",
             "CascadiaCode-Bold.ttf", "CascadiaCode-BoldItalic.ttf",
         ]
-        m_res = subprocess.run(
+        m_res = private_desktop.run(
             [str(exe), "--dump-matches", w_fonts],
             capture_output=True, text=True, stdin=subprocess.DEVNULL,
         )
@@ -5702,7 +5702,7 @@ class Drawing(unittest.TestCase):
             mixed_p = Path(mixed_td)
             shutil.copy2(ROOT / "fonts" / "CascadiaCode-Regular.ttf", mixed_p / "00_aaa_other.ttf")
             shutil.copy2(ROOT / "fonts" / "selawk.ttf", mixed_p / "zz_renamed_target.ttf")
-            h_res = subprocess.run(
+            h_res = private_desktop.run(
                 [str(exe), "--check-host", w_fonts, win_path(Path(empty_td)), win_path(mixed_p)],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL,
             )
@@ -5733,7 +5733,7 @@ class Drawing(unittest.TestCase):
             (w_p / "selawk_exp.ttf").write_bytes(patch_width(base_ttf, 7))
             (w_p / "selawk_cond.ttf").write_bytes(patch_width(base_ttf, 3))
             w_dir_win = win_path(w_p)
-            wm_res = subprocess.run(
+            wm_res = private_desktop.run(
                 [str(exe), "--check-width-dir", w_dir_win],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL,
             )
@@ -5812,7 +5812,7 @@ class Drawing(unittest.TestCase):
                 prev_wslenv = child_env.get("WSLENV", "")
                 extra_wsl = "WINDIR:LOCALAPPDATA"
                 child_env["WSLENV"] = f"{prev_wslenv}:{extra_wsl}" if prev_wslenv else extra_wsl
-            eh_res = subprocess.run(
+            eh_res = private_desktop.run(
                 [str(exe), "--check-env-host", "Selawik", "1"],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL, env=child_env,
             )
@@ -5858,7 +5858,7 @@ class Drawing(unittest.TestCase):
             (loc_p / "long_alpha.ttf").write_bytes(build_ttf_with_name(base_sel, [(3, 1, 0x0409, 1, long_a)]))
             (loc_p / "long_beta.ttf").write_bytes(build_ttf_with_name(base_sel, [(3, 1, 0x0409, 1, long_b)]))
             (loc_p / "fallback_selawk.ttf").write_bytes(base_sel)
-            loc_res = subprocess.run(
+            loc_res = private_desktop.run(
                 [str(exe), "--check-localized-names", win_path(loc_p)],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL,
             )
@@ -5866,7 +5866,7 @@ class Drawing(unittest.TestCase):
             self.assertIn("LOCALIZED_NAMES=OK", loc_res.stdout)
 
         # 4. Every prefix (0..size-1) of every bundled font is refused and falls back cleanly.
-        p_res = subprocess.run(
+        p_res = private_desktop.run(
             [str(exe), "--check-prefixes", w_fonts],
             capture_output=True, text=True, stdin=subprocess.DEVNULL,
         )
@@ -5879,7 +5879,7 @@ class Drawing(unittest.TestCase):
         # 5. WinUI 3 Fluent type ramp (Caption through Display): verify independently against pinned
         #    TextBlock_themeresources.xaml (resolved BasedOn inheritance for FontSize, FontWeight,
         #    OpticalMarginAlignment) and real Windows WPF TextBlock / GlyphTypeface single-line height.
-        r_res = subprocess.run([str(exe), "--check-type-ramp"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        r_res = private_desktop.run([str(exe), "--check-type-ramp"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(r_res.returncode, 0, r_res.stdout + r_res.stderr)
         got_ramp = {}
         for line in r_res.stdout.splitlines():
@@ -6022,7 +6022,7 @@ class Drawing(unittest.TestCase):
             (hdir / "00_CascadiaCode-Bold.ttf").write_bytes((fonts_dir / "CascadiaCode-Bold.ttf").read_bytes())
             (hdir / "CascadiaCode-Regular.ttf").write_bytes((fonts_dir / "CascadiaCode-Regular.ttf").read_bytes())
             (hdir / "broken.ttf").write_bytes(b"NOT_A_VALID_TTF_HEADER_0000")
-            res = subprocess.run(
+            res = private_desktop.run(
                 [str(exe), "--self-test", w_fonts, win_path(hdir)],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
             )
@@ -6363,7 +6363,7 @@ public static class DwFallbackProbe {
             # Compare Windows host system fallback using the shipped fonts/fallback.json directly
             # (never synthesized from DirectWrite output) and inspected face family/WWS metadata
             # against Windows system IDWriteFontFallback on the exact same mixed string!
-            sr = subprocess.run(
+            sr = private_desktop.run(
                 [str(exe), "--dump-system-runs", win_path(fonts_dir / "fallback.json"), utf8_bytes.hex()],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
             )
@@ -6519,7 +6519,7 @@ int main(int argc, char **argv) {
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(cr.returncode, 0, cr.stdout + cr.stderr)
-            rr = subprocess.run([str(ctrl_exe), w_sel, w_lato],
+            rr = private_desktop.run([str(ctrl_exe), w_sel, w_lato],
                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
             self.assertEqual(rr.returncode, 0, f"control probe failed: rc={rr.returncode}")
 
@@ -6533,7 +6533,7 @@ int main(int argc, char **argv) {
                     capture_output=True, text=True, timeout=60,
                 )
                 self.assertEqual(cr.returncode, 0, f"mutated {name} failed to compile: {cr.stdout + cr.stderr}")
-                rr = subprocess.run([str(m_exe), w_sel, w_lato],
+                rr = private_desktop.run([str(m_exe), w_sel, w_lato],
                                     capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
                 self.assertEqual(rr.returncode, expected_rc, f"planted fault {name}: got rc={rr.returncode}, expected {expected_rc}")
 
@@ -6550,7 +6550,7 @@ int main(int argc, char **argv) {
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(cr.returncode, 0, f"mutated corrupt_calc_raster failed to compile: {cr.stdout + cr.stderr}")
-            rr = subprocess.run([str(m_exe7), w_sel, w_lato],
+            rr = private_desktop.run([str(m_exe7), w_sel, w_lato],
                                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
             self.assertEqual(rr.returncode, 17, f"planted fault corrupt_calc_raster: got rc={rr.returncode}, expected 17")
 
@@ -6560,7 +6560,7 @@ int main(int argc, char **argv) {
 
         # 1. Synthetic CFF v1 (gsubr+lsubr+hintmask+cubic), CFF2 refusal, 2-face TTC,
         #    TTF off-curve start & point-attached composite, OOM+retry, UTF-8, UAX #14/#29 breaks.
-        res = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("test_text: ALL PASSED", res.stdout)
 
@@ -6613,7 +6613,7 @@ int main(int argc, char **argv) {
             (r"C:\Windows\Fonts\segoeui.ttf", None, None),
         ]
         for fpath, expected_total, expected_empty in font_checks:
-            r = subprocess.run([str(exe), "--all-glyphs", fpath], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            r = private_desktop.run([str(exe), "--all-glyphs", fpath], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(r.returncode, 0, f"{fpath}: {r.stdout}{r.stderr}")
             if expected_total is not None:
                 expected_inked = expected_total - expected_empty
@@ -6668,7 +6668,7 @@ int main(int argc, char **argv) {
         ]
         for fpath, size_px in metric_runs:
             size_fx = int(round(size_px * 65536.0))
-            mr = subprocess.run([str(exe), "--metrics", fpath, str(size_fx)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            mr = private_desktop.run([str(exe), "--metrics", fpath, str(size_fx)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(mr.returncode, 0, mr.stdout + mr.stderr)
             upem = None
             checked = 0
@@ -6767,7 +6767,7 @@ int main(int argc, char **argv) {
             max_w_fx = 220 * 65536
             lines_by_align = {}
             for align in (0, 1, 2):
-                lr = subprocess.run(
+                lr = private_desktop.run(
                     [str(exe), "--layout", r"C:\Windows\Fonts\segoeui.ttf", str(size_fx), str(max_w_fx), str(align), "1", win_tf],
                     capture_output=True, text=True, stdin=subprocess.DEVNULL,
                 )
@@ -7027,16 +7027,15 @@ class PngAndBmpWriters(unittest.TestCase):
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
 
         # 1. Self-contained C unit tests (boundary refusals, 32-bit wrap, non-packed stride, exact-size OOM sweep).
-        res = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, timeout=60)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("write_tests: ALL PASSED", res.stdout)
 
-        proc = subprocess.Popen(
+        proc = private_desktop.popen(
             [str(exe), "--batch"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            start_new_session=(os.name != "nt"),
         )
         killed = False
         timed_out = False
@@ -7455,7 +7454,7 @@ class IcoAndCur(unittest.TestCase):
         self.assertTrue(exe.exists(), f"{exe} missing")
 
         # 1. C self-test (40 malformed files, im_ico_list short-buffer + guard, 256/257 cap, CUR hotspot bounds, OOM sweeps).
-        res = subprocess.run(
+        res = private_desktop.run(
             [str(exe)],
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -7466,12 +7465,12 @@ class IcoAndCur(unittest.TestCase):
         self.assertIn("ico_tests: ALL PASSED", res.stdout)
 
         # Start persistent batch worker with watchdog.
-        popen_kw = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
-        if os.name == "nt":
-            popen_kw["creationflags"] = subprocess.CREATE_NO_WINDOW
-        else:
-            popen_kw["start_new_session"] = True
-        proc = subprocess.Popen([str(exe), "--batch"], **popen_kw)
+        proc = private_desktop.popen(
+            [str(exe), "--batch"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
         killed = False
         timed_out = False
 
@@ -8086,7 +8085,7 @@ class InputFocus(unittest.TestCase):
         """D01 T01 s6: portable input/focus/focus-visual suite, rendered BGRA sanity, and Tier 1 window-input imports."""
         exe = BUILD / "test" / "test-input-focus.exe"
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
-        res = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("test_input_focus: ALL PASSED", res.stdout)
 
@@ -8104,7 +8103,7 @@ class InputFocus(unittest.TestCase):
                 ("light", (0xF3, 0xF3, 0xF3), (26, 26, 26), (251, 251, 251)),
             ):
                 out_bgra = Path(td) / f"focus_{theme}.bgra"
-                rr = subprocess.run(
+                rr = private_desktop.run(
                     [str(exe), "--render-focus", theme, win_path(out_bgra)],
                     capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
                 )
@@ -8231,7 +8230,7 @@ class IconSet(unittest.TestCase):
 
         exe = BUILD / "test" / "test-icons.exe"
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
-        res = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("test-icons OK", res.stdout)
 
@@ -8262,7 +8261,7 @@ class IconSet(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             dump_path = Path(td) / "icons_dump.bin"
-            dr = subprocess.run(
+            dr = private_desktop.run(
                 [str(exe), "--dump-all", win_path(dump_path)],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
             )
@@ -8271,7 +8270,7 @@ class IconSet(unittest.TestCase):
 
             # Independently verify all 204 manifest + 13 legacy alias codepoints via im_icon_from_codepoint.
             cp_path = Path(td) / "icons_cp.bin"
-            cr = subprocess.run(
+            cr = private_desktop.run(
                 [str(exe), "--dump-codepoints", win_path(cp_path)],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
             )
@@ -8319,7 +8318,7 @@ class IconSet(unittest.TestCase):
                     capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
                 )
                 self.assertEqual(b_res.returncode, 0, b_res.stdout + b_res.stderr)
-                r_dbg = subprocess.run([str(dbg_exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+                r_dbg = private_desktop.run([str(dbg_exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
                 self.assertEqual(r_dbg.returncode, 0, f"debug (!NDEBUG) im_icon_draw missing box probe failed: rc={r_dbg.returncode}")
 
         off = 0
@@ -8473,7 +8472,7 @@ class IconSet(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             tdp = Path(td)
             dump_path = tdp / "grid_dump.bin"
-            dr = subprocess.run(
+            dr = private_desktop.run(
                 [str(exe), "--dump-grid", win_path(dump_path)],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
             )
@@ -8628,7 +8627,7 @@ class IconSet(unittest.TestCase):
                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
             )
             self.assertEqual(sr.returncode, 0, sr.stdout + sr.stderr)
-            rs = subprocess.run([str(syn_exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            rs = private_desktop.run([str(syn_exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
             self.assertEqual(rs.returncode, 0, f"synthetic single-grid fallback probe failed: rc={rs.returncode}")
 
 
@@ -8710,7 +8709,7 @@ class ClipboardTests(unittest.TestCase):
         if self._can_run_win_exe():
             # Default mode is strictly pure: zero desktop clipboard access.
             clean_env = {k: v for k, v in os.environ.items() if k != "IMPOSSIBLE_LIVE_CLIPBOARD"}
-            r = subprocess.run([str(exe)], env=clean_env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+            r = private_desktop.run([str(exe)], env=clean_env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
             self.assertEqual(r.returncode, 0, f"test-clipboard pure failed rc={r.returncode}: {r.stdout}{r.stderr}")
             self.assertIn("test-clipboard pure OK", r.stdout)
             # Direct mutating invocations MUST be refused by the executable when IMPOSSIBLE_LIVE_CLIPBOARD != 1.
@@ -8780,7 +8779,7 @@ class ClipboardTests(unittest.TestCase):
             # 1c. Independent process reopens clipboard WHILE the malformed-CF_HDROP reader is still alive.
             mal_ready = tdp / "mal_ready.txt"
             mal_done = tdp / "mal_done.txt"
-            mal_proc = subprocess.Popen(
+            mal_proc = private_desktop.popen(
                 [str(exe), "--reject-malformed-and-wait", str(mal_ready), str(mal_done)],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
@@ -8791,7 +8790,7 @@ class ClipboardTests(unittest.TestCase):
                     self.assertIsNone(mal_proc.poll(), "malformed reader exited early")
                     time.sleep(0.01)
                 self.assertIsNone(mal_proc.poll(), "malformed reader must still be alive during reopen check")
-                r_reopen = subprocess.run([str(exe), "--try-set-text", "reopened-while-alive"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+                r_reopen = private_desktop.run([str(exe), "--try-set-text", "reopened-while-alive"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
                 self.assertEqual(r_reopen.returncode, 0, f"independent reopen while malformed reader alive failed: {r_reopen.stdout}{r_reopen.stderr}")
                 mal_done.write_text("done", encoding="utf-8")
                 m_out, m_err = mal_proc.communicate(timeout=15)
@@ -8805,9 +8804,9 @@ class ClipboardTests(unittest.TestCase):
             src_f = tdp / "big_in.txt"
             dst_f = tdp / "big_out.txt"
             src_f.write_text(big_text, encoding="utf-8")
-            rw = subprocess.run([str(exe), "--write-text-file", str(src_f)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+            rw = private_desktop.run([str(exe), "--write-text-file", str(src_f)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
             self.assertEqual(rw.returncode, 0, f"write 10M failed: {rw.stdout}{rw.stderr}")
-            rr = subprocess.run([str(exe), "--read-text-file", str(dst_f)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+            rr = private_desktop.run([str(exe), "--read-text-file", str(dst_f)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
             self.assertEqual(rr.returncode, 0, f"read 10M failed: {rr.stdout}{rr.stderr}")
             self.assertEqual(dst_f.read_text(encoding="utf-8"), big_text)
 
@@ -8826,13 +8825,13 @@ class ClipboardTests(unittest.TestCase):
             )
             self.assertEqual(rp1.returncode, 0, rp1.stdout + rp1.stderr)
             got_list = tdp / "got_files.txt"
-            rgf = subprocess.run([str(exe), "--read-files-to", str(got_list)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+            rgf = private_desktop.run([str(exe), "--read-files-to", str(got_list)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
             self.assertEqual(rgf.returncode, 0, rgf.stdout + rgf.stderr)
             self.assertEqual(got_list.read_text(encoding="utf-8").splitlines(), want_paths)
 
             in_list = tdp / "in_files.txt"
             in_list.write_text("\n".join(want_paths) + "\n", encoding="utf-8")
-            wsf = subprocess.run([str(exe), "--write-files-from", str(in_list)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+            wsf = private_desktop.run([str(exe), "--write-files-from", str(in_list)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
             self.assertEqual(wsf.returncode, 0, wsf.stdout + wsf.stderr)
             ps_out = tdp / "ps_files.txt"
             ps_get = tdp / "get_files.ps1"
@@ -8852,11 +8851,11 @@ class ClipboardTests(unittest.TestCase):
             # 4. Synchronized cross-process busy-clipboard waits with already-running contender.
             def run_with_holder(hold_ms, ready_name):
                 ready_file = tdp / ready_name
-                contender = subprocess.Popen(
+                contender = private_desktop.popen(
                     [str(exe), "--wait-then-try-set-text", str(ready_file), "contended"],
                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 )
-                holder = subprocess.Popen(
+                holder = private_desktop.popen(
                     [str(exe), "--hold-ms", str(hold_ms), str(ready_file)],
                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 )
@@ -8883,7 +8882,7 @@ class ClipboardTests(unittest.TestCase):
             self.assertGreaterEqual(elapsed_ms, 300, f"returned busy too early ({elapsed_ms} ms)")
             self.assertLess(elapsed_ms, 1000, f"busy wait exceeded 1 second ({elapsed_ms} ms)")
 
-            after_res = subprocess.run([str(exe), "--try-set-text", "after-release"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            after_res = private_desktop.run([str(exe), "--try-set-text", "after-release"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
             self.assertEqual(after_res.returncode, 0, after_res.stdout + after_res.stderr)
 
 
@@ -9071,7 +9070,7 @@ class AppearanceSampleTests(unittest.TestCase):
             )
             self.assertEqual(rc.returncode, 0, rc.stdout + rc.stderr)
             if os.name == "nt" or ("microsoft" in Path("/proc/version").read_text(encoding="utf-8", errors="ignore").lower() if Path("/proc/version").is_file() else False):
-                rr = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+                rr = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
                 self.assertEqual(rr.returncode, 0, f"sample restyle failed rc={rr.returncode}: {rr.stdout}{rr.stderr}")
 
 
@@ -9093,10 +9092,10 @@ class PointerAndGestureTests(unittest.TestCase):
             self.assertIn(sym, out, f"Tier 0 refusal must name {sym}: {out}")
         # Run full Windows pointer, pop-up WndProc, pen, high-res wheel, gesture, cancel, and inertia suite.
         if os.name == "nt" or ("microsoft" in Path("/proc/version").read_text(encoding="utf-8", errors="ignore").lower() if Path("/proc/version").is_file() else False):
-            rr = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            rr = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
             self.assertEqual(rr.returncode, 0, f"test-pointer.exe failed rc={rr.returncode}: {rr.stdout}{rr.stderr}")
             self.assertIn("test_pointer: ALL PASSED", rr.stdout)
-            tf = subprocess.run([str(exe), "--probe-two-finger"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            tf = private_desktop.run([str(exe), "--probe-two-finger"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
             self.assertEqual(tf.returncode, 0, f"test-pointer.exe --probe-two-finger failed: {tf.stdout}{tf.stderr}")
             self.assertIn("WIN_SEQ DOWN:0 DOWN:1 MOVE:0 MOVE:1 UP:0 UP:1", tf.stdout, tf.stdout)
             self.assertIn("WIN_MOUSE 0", tf.stdout, tf.stdout)
@@ -9122,7 +9121,7 @@ class PointerAndGestureTests(unittest.TestCase):
                 ),
             )
             for bvel, dts, wvals in winui_bounce_captures:
-                pr = subprocess.run(
+                pr = private_desktop.run(
                     [
                         str(exe), "--probe-inertia",
                         str(2000 * 65536),
@@ -9256,7 +9255,7 @@ class PointerAndGestureTests(unittest.TestCase):
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(rc.returncode, 0, rc.stdout + rc.stderr)
-            rr = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=15)
+            rr = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=15)
             self.assertEqual(rr.returncode, 0, f"portable gesture failed rc={rr.returncode}")
 
 
@@ -9561,7 +9560,7 @@ class HostEngineInterface(unittest.TestCase):
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(rk.returncode, 0, rk.stdout + rk.stderr)
-            run_kit = subprocess.run([str(kit_exe)], cwd=str(ROOT), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            run_kit = private_desktop.run([str(kit_exe)], cwd=str(ROOT), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
             self.assertEqual(run_kit.returncode, 0, run_kit.stdout + run_kit.stderr)
             self.assertIn("test-engine-controls: ok", run_kit.stdout)
 
@@ -9582,7 +9581,7 @@ class HostEngineInterface(unittest.TestCase):
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(ra.returncode, 0, ra.stdout + ra.stderr)
-            run_alt = subprocess.run([str(alt_exe)], cwd=str(ROOT), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            run_alt = private_desktop.run([str(alt_exe)], cwd=str(ROOT), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
             self.assertEqual(run_alt.returncode, 0, run_alt.stdout + run_alt.stderr)
             self.assertIn("test-engine-controls: ok", run_alt.stdout)
 
@@ -9601,7 +9600,7 @@ class HostEngineInterface(unittest.TestCase):
                     capture_output=True, text=True, timeout=60,
                 )
                 self.assertEqual(rb.returncode, 0, rb.stdout + rb.stderr)
-                run_bad = subprocess.run([str(bad_alt_exe)], cwd=str(ROOT), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+                run_bad = private_desktop.run([str(bad_alt_exe)], cwd=str(ROOT), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
                 self.assertNotEqual(run_bad.returncode, 0, f"behavioural mutation ({label}) in second engine must fail four-control suite")
 
             # 4. Standalone C++23 consumer linked against BOTH kit engine and alternate engine.

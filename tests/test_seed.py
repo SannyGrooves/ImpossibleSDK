@@ -17,6 +17,7 @@ BUILD = Path(os.environ.get("IMPOSSIBLE_BUILD", ROOT / "build" / ("windows" if o
 sys.path.insert(0, str(ROOT / "tools"))
 import bootstrap
 import check_imports
+import private_desktop
 
 ON_WINDOWS = os.name == "nt" or "microsoft" in platform.release().lower()
 
@@ -226,8 +227,8 @@ class HeldFiles(unittest.TestCase):
                     msvcrt.locking(fd, msvcrt.LK_NBLCK, 4096)
                     # FileWait proves the refused reads; here a real lock of another process is waited out end to end.
                     # The reader is started first and the unlock timed from then, so it starts while the lock is there.
-                    reader = subprocess.Popen([str(BUILD / "test" / "held-file.exe"), "read", str(self.file), "0"], stdout=subprocess.PIPE,
-                                              stderr=subprocess.PIPE)
+                    reader = private_desktop.popen([str(BUILD / "test" / "held-file.exe"), "read", str(self.file), "0"], stdout=subprocess.PIPE,
+                                                   stderr=subprocess.PIPE)
                     timer = None
                     try:
                         timer = threading.Timer(hold, unlock) if hold else None

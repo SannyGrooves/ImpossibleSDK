@@ -28,7 +28,7 @@ WATCHDOG_SECONDS = 60
 def run_with_watchdog(cmd, timeout=WATCHDOG_SECONDS, cwd=None):
     """Runs `cmd` in its own process group and kills the tree on timeout."""
     import private_desktop
-    if cmd and private_desktop._is_windows_exe(cmd[0]) and private_desktop.should_use_private_desktop():
+    if cmd and private_desktop._is_windows_exe(cmd[0]):
         try:
             res = private_desktop.run(cmd, cwd=cwd, timeout=timeout, capture_output=True, text=True)
             return res.returncode, res.stdout or "", res.stderr or ""
@@ -157,10 +157,9 @@ class FileReaderWindows(unittest.TestCase):
                 ok = k32.LockFileEx(h, 0x3, 0, 4096, 0, ctypes.byref(ov))
                 self.assertTrue(ok, ctypes.get_last_error())
                 locked = True
-                proc = subprocess.Popen(
+                proc = private_desktop.popen(
                     [str(exe), "locked-second-chunk", str(path)],
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
                 )
                 timed_out = threading.Event()
 

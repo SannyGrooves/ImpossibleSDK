@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import app_build
 import bootstrap
 import check_imports
+import private_desktop
 
 LLVM = bootstrap.home(next(p for p in bootstrap.components() if p["name"] == "llvm-mingw")) / "bin"
 CMAKE = bootstrap.home(next(p for p in bootstrap.components() if p["name"] == "cmake")) / "bin"
@@ -34,8 +35,7 @@ WATCHDOG_SECONDS = 90
 
 def run_with_watchdog(cmd, timeout=WATCHDOG_SECONDS, cwd=None, env=None, input_text=None):
     """Runs `cmd` in its own process group and kills the whole tree on timeout."""
-    import private_desktop
-    if cmd and private_desktop.is_windows_exe(cmd[0]) and private_desktop.should_use_private_desktop(env):
+    if cmd and private_desktop.is_windows_exe(cmd[0]):
         try:
             res = private_desktop.run(cmd, cwd=cwd, env=env, timeout=timeout, input=input_text, capture_output=True, text=True)
             return res.returncode, res.stdout or "", res.stderr or ""
@@ -349,14 +349,13 @@ class FileStorageWindows(unittest.TestCase):
     def test_two_process_rmw_contention(self):
         with tempfile.TemporaryDirectory(prefix="fst_rmw_") as td:
             target = str(Path(td) / "counter.txt")
-            flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
             procs = []
             try:
                 for _ in range(2):
-                    procs.append(subprocess.Popen(
+                    procs.append(private_desktop.popen(
                         [str(self.exe), "rmw-worker", target, "25", "10000"],
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                        text=True, creationflags=flags,
+                        text=True,
                     ))
                 for idx, p in enumerate(procs, 1):
                     out, err = p.communicate(timeout=60)
@@ -372,10 +371,9 @@ class FileStorageWindows(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="fst_crash_") as td:
             target = str(Path(td) / "state.bin")
             ready = Path(td) / "ready.flag"
-            flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-            holder = subprocess.Popen([str(self.exe), "hold-lock", target, str(ready), "0"],
-                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                                      text=True, creationflags=flags)
+            holder = private_desktop.popen([str(self.exe), "hold-lock", target, str(ready), "0"],
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                           text=True)
             try:
                 deadline = time.monotonic() + 10.0
                 while not ready.is_file() and time.monotonic() < deadline:
@@ -470,15 +468,14 @@ class FileStorageWindows(unittest.TestCase):
             self.assertTrue(junc_stage.exists(), "reparse point matching staging pattern must be preserved")
 
             # 3. Concurrent app-data folder creation (4 processes) with whole-tree teardown.
-            flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
             procs = []
             outs = []
             try:
                 for _ in range(4):
-                    procs.append(subprocess.Popen(
+                    procs.append(private_desktop.popen(
                         [str(self.exe), "app-data", "ConcurrentApp"],
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                        text=True, env=env, creationflags=flags,
+                        text=True, env=env,
                     ))
                 for p in procs:
                     o, e = p.communicate(timeout=30)
@@ -494,7 +491,6 @@ class FileStorageWindows(unittest.TestCase):
 
     def test_observer_crash_kill_at_all_four_boundaries(self):
         """Kill a child writer at each of the four observer boundaries and verify bytes, crash lock release, and cleanup."""
-        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
         for stage, expected_bytes, expected_stage_bytes, expected_cleaned in (
             (1, "v0-initial", b"", 1),
             (2, "v0-initial", b"v1-published", 1),
@@ -505,10 +501,10 @@ class FileStorageWindows(unittest.TestCase):
                 target = Path(td) / "state.dat"
                 target.write_text("v0-initial", encoding="utf-8")
                 ready = Path(td) / "ready.flag"
-                child = subprocess.Popen(
+                child = private_desktop.popen(
                     [str(self.exe), "write-pause", str(target), str(ready), str(stage), "v1-published"],
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                    text=True, creationflags=flags,
+                    text=True,
                 )
                 try:
                     deadline = time.monotonic() + 10.0

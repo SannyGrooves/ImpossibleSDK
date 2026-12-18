@@ -80,8 +80,17 @@ _FILE_SHARE_READ = 0x00000001
 _FILE_SHARE_WRITE = 0x00000002
 _OPEN_EXISTING = 3
 _FILE_ATTRIBUTE_NORMAL = 0x00000080
+_STD_INPUT_HANDLE = 0xFFFFFFF6
+_DUPLICATE_SAME_ACCESS = 0x00000002
 
 _TRUTHY_CI = {"1", "true", "yes", "on"}
+
+
+def _is_wsl() -> bool:
+    if os.name == "nt":
+        return False
+    import platform
+    return "microsoft" in platform.release().lower()
 
 
 def _is_ci_truthy(val: str | None) -> bool:
@@ -274,6 +283,15 @@ if os.name == "nt":
     _kernel32.WaitForSingleObject.restype = wintypes.DWORD
     _kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
     _kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    _kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
+    _kernel32.GetStdHandle.restype = wintypes.HANDLE
+    _kernel32.GetCurrentProcess.argtypes = []
+    _kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    _kernel32.DuplicateHandle.argtypes = [
+        wintypes.HANDLE, wintypes.HANDLE, wintypes.HANDLE,
+        ctypes.POINTER(wintypes.HANDLE), wintypes.DWORD, wintypes.BOOL, wintypes.DWORD,
+    ]
+    _kernel32.DuplicateHandle.restype = wintypes.BOOL
     _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     _kernel32.CloseHandle.restype = wintypes.BOOL
 
@@ -396,6 +414,7 @@ def _run_windows_job(
     timeout: float | None = 180,
     input_bytes: bytes | None = None,
     stdin_file: str | None = None,
+    passthrough_stdin: bool = False,
     capture_output: bool = False,
     text: bool = False,
     check: bool = False,
@@ -455,25 +474,39 @@ def _run_windows_job(
         sa_inherit.nLength = ctypes.sizeof(_SECURITY_ATTRIBUTES)
         sa_inherit.bInheritHandle = True
 
-        in_path = "NUL"
-        if stdin_file is not None:
-            in_path = stdin_file
-        elif input_bytes is not None:
-            fd, temp_stdin_path = tempfile.mkstemp(prefix="im_pd_in_")
-            try:
-                os.write(fd, input_bytes)
-            finally:
-                os.close(fd)
-            in_path = temp_stdin_path
+        if passthrough_stdin and stdin_file is None and input_bytes is None:
+            raw_in = _kernel32.GetStdHandle(_STD_INPUT_HANDLE)
+            if not raw_in or raw_in == _INVALID_HANDLE_VALUE:
+                err = ctypes.get_last_error()
+                raise OSError(err, f"GetStdHandle(STD_INPUT_HANDLE) failed (winerror={err})")
+            dup_in = wintypes.HANDLE()
+            cur_proc = _kernel32.GetCurrentProcess()
+            if not _kernel32.DuplicateHandle(
+                cur_proc, raw_in, cur_proc, ctypes.byref(dup_in), 0, True, _DUPLICATE_SAME_ACCESS
+            ):
+                err = ctypes.get_last_error()
+                raise OSError(err, f"DuplicateHandle(STD_INPUT_HANDLE) failed (winerror={err})")
+            h_in = dup_in.value
+        else:
+            in_path = "NUL"
+            if stdin_file is not None:
+                in_path = stdin_file
+            elif input_bytes is not None:
+                fd, temp_stdin_path = tempfile.mkstemp(prefix="im_pd_in_")
+                try:
+                    os.write(fd, input_bytes)
+                finally:
+                    os.close(fd)
+                in_path = temp_stdin_path
 
-        h_in = _kernel32.CreateFileW(
-            in_path, _GENERIC_READ, _FILE_SHARE_READ | _FILE_SHARE_WRITE,
-            ctypes.byref(sa_inherit), _OPEN_EXISTING, _FILE_ATTRIBUTE_NORMAL, None,
-        )
-        if not h_in or h_in == _INVALID_HANDLE_VALUE:
-            err = ctypes.get_last_error()
-            h_in = None
-            raise OSError(err, f"CreateFileW({in_path!r}) failed (winerror={err})")
+            h_in = _kernel32.CreateFileW(
+                in_path, _GENERIC_READ, _FILE_SHARE_READ | _FILE_SHARE_WRITE,
+                ctypes.byref(sa_inherit), _OPEN_EXISTING, _FILE_ATTRIBUTE_NORMAL, None,
+            )
+            if not h_in or h_in == _INVALID_HANDLE_VALUE:
+                err = ctypes.get_last_error()
+                h_in = None
+                raise OSError(err, f"CreateFileW({in_path!r}) failed (winerror={err})")
 
         r_out, w_out = wintypes.HANDLE(), wintypes.HANDLE()
         if not _kernel32.CreatePipe(ctypes.byref(r_out), ctypes.byref(w_out), ctypes.byref(sa_inherit), 0):
@@ -635,8 +668,8 @@ def _run_windows_job(
             err_b = b"".join(err_chunks)
             raise subprocess.TimeoutExpired(
                 cmd, timeout,
-                output=out_b.decode("utf-8", errors="replace") if text else out_b,
-                stderr=err_b.decode("utf-8", errors="replace") if text else err_b,
+                output=out_b.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n") if text else out_b,
+                stderr=err_b.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n") if text else err_b,
             )
 
         exit_code = wintypes.DWORD(1)
@@ -655,8 +688,8 @@ def _run_windows_job(
             out_val = None
             err_val = None
         elif text:
-            out_val = out_b.decode("utf-8", errors="replace")
-            err_val = err_b.decode("utf-8", errors="replace")
+            out_val = out_b.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+            err_val = err_b.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
         else:
             out_val = out_b
             err_val = err_b
@@ -797,6 +830,7 @@ def _run_wsl_windows(
     check: bool = False,
     startupinfo=None,
     force_private: bool = False,
+    use_private: bool = True,
 ) -> subprocess.CompletedProcess:
     """From WSL, launch a Windows executable via Windows python.exe inside a Job Object
     (and private desktop unless opted out), with dedicated owner-liveness pipe and timeout marker."""
@@ -820,6 +854,8 @@ def _run_wsl_windows(
         ]
         if force_private:
             wrapper_cmd.append("--force-private")
+        elif not use_private:
+            wrapper_cmd.append("--visible")
         if timeout is not None:
             wrapper_cmd.extend(["--timeout", str(float(timeout))])
         if cwd is not None:
@@ -971,7 +1007,8 @@ def run(
             check=check,
             startupinfo=startupinfo,
         )
-    if is_windows_exe(str_cmd[0]) and should_use_private_desktop(env, force_private=force_private):
+    if is_windows_exe(str_cmd[0]) and _is_wsl():
+        use_private = should_use_private_desktop(env, force_private=force_private)
         return _run_wsl_windows(
             str_cmd,
             cwd=cwd,
@@ -983,6 +1020,7 @@ def run(
             check=check,
             startupinfo=startupinfo,
             force_private=force_private,
+            use_private=use_private,
         )
     return _run_direct_kill_tree_linux(
         str_cmd,
@@ -997,12 +1035,121 @@ def run(
     )
 
 
+def popen(
+    cmd: list[str | Path],
+    *,
+    cwd: str | Path | None = None,
+    env: dict[str, str] | None = None,
+    stdin=subprocess.DEVNULL,
+    stdout=None,
+    stderr=None,
+    text: bool = False,
+    force_private: bool = False,
+) -> subprocess.Popen:
+    """Start an asynchronous process isolated on a private desktop inside a Windows Job Object.
+
+    Preserves standard subprocess.Popen communication and termination semantics: closing/killing the
+    returned Popen object terminates the Windows launcher and its Job Object kills the entire child tree.
+    """
+    str_cmd = [str(a) for a in cmd]
+    if not str_cmd:
+        raise ValueError("cmd must not be empty")
+
+    if os.name == "nt":
+        use_private = should_use_private_desktop(env, force_private=force_private)
+        wrapper_cmd = [sys.executable, "-B", str(SCRIPT_PATH)]
+        if force_private:
+            wrapper_cmd.append("--force-private")
+        elif not use_private:
+            wrapper_cmd.append("--visible")
+        if stdin == subprocess.PIPE:
+            wrapper_cmd.append("--passthrough-stdin")
+        if cwd is not None:
+            wrapper_cmd.extend(["--cwd", str(cwd)])
+        wrapper_cmd.append("--")
+        wrapper_cmd.extend(str_cmd)
+        flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+        return subprocess.Popen(
+            wrapper_cmd,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            env=env,
+            text=text,
+            creationflags=flags,
+        )
+
+    if is_windows_exe(str_cmd[0]) and _is_wsl():
+        use_private = should_use_private_desktop(env, force_private=force_private)
+        win_script = _wsl_to_win(SCRIPT_PATH)
+        exe_str = str_cmd[0]
+        win_exe = _wsl_to_win(exe_str) if ("/" in exe_str and not _is_windows_path(exe_str)) else exe_str
+        win_args = [win_exe, *str_cmd[1:]]
+        wrapper_cmd = ["python.exe", "-B", win_script]
+        if force_private:
+            wrapper_cmd.append("--force-private")
+        elif not use_private:
+            wrapper_cmd.append("--visible")
+        if stdin == subprocess.PIPE:
+            wrapper_cmd.append("--passthrough-stdin")
+        if cwd is not None:
+            wrapper_cmd.extend(["--cwd", _wsl_to_win(cwd)])
+        wrapper_cmd.append("--")
+        wrapper_cmd.extend(win_args)
+
+        child_env = dict(os.environ if env is None else env)
+        bridge_keys = [
+            k for k in (
+                "IMPOSSIBLE_BUILD",
+                "IMPOSSIBLE_SDK_DIR",
+                "IMPOSSIBLE_DISPLAY",
+                "IMPOSSIBLE_VISIBLE_DESKTOP",
+                "IMPOSSIBLE_PRIVATE_DESKTOP_ACTIVE",
+                "IMPOSSIBLE_REQUIRE_MIXED_DPI",
+                "IMPOSSIBLE_VISUAL_DUMP",
+                "IMPOSSIBLE_VISUAL_DUMP_RUN_ID",
+                "PYTHONDONTWRITEBYTECODE",
+            )
+            if k in child_env
+        ]
+        if env is not None:
+            for k in env:
+                if k not in ("PATH", "WSLENV") and k not in bridge_keys and os.environ.get(k) != env[k]:
+                    bridge_keys.append(k)
+        if bridge_keys:
+            child_env["WSLENV"] = _merge_wslenv(child_env.get("WSLENV"), bridge_keys)
+
+        return subprocess.Popen(
+            wrapper_cmd,
+            cwd="/mnt/c/Windows/Temp" if Path("/mnt/c/Windows/Temp").is_dir() else None,
+            env=child_env,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            text=text,
+            start_new_session=True,
+        )
+
+    return subprocess.Popen(
+        str_cmd,
+        cwd=cwd,
+        env=env,
+        stdin=stdin,
+        stdout=stdout,
+        stderr=stderr,
+        text=text,
+        start_new_session=True,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--timeout", type=float, default=None, help="timeout in seconds")
     parser.add_argument("--cwd", type=str, default=None, help="working directory")
     parser.add_argument("--force-private", action="store_true", help="always create a private desktop (even in CI)")
+    parser.add_argument("--visible", action="store_true", help="keep the caller's desktop while still containing the child in a Job Object")
     parser.add_argument("--watch-stdin-eof", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--passthrough-stdin", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--stdin-file", type=str, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--timeout-marker", type=str, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--show-window", type=int, default=None, help=argparse.SUPPRESS)
@@ -1024,21 +1171,29 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if os.name == "nt":
-            use_private = should_use_private_desktop(force_private=args.force_private)
+            if args.visible and not args.force_private:
+                use_private = False
+            else:
+                use_private = should_use_private_desktop(force_private=args.force_private)
             res = _run_windows_job(
                 cmd,
                 use_private_desktop=use_private,
                 cwd=args.cwd,
                 timeout=args.timeout,
                 stdin_file=args.stdin_file,
+                passthrough_stdin=args.passthrough_stdin,
                 capture_output=False,
                 startupinfo=si,
                 watch_stdin_eof=args.watch_stdin_eof,
             )
             return res.returncode
+        env = dict(os.environ)
+        if args.visible and not args.force_private:
+            env["IMPOSSIBLE_VISIBLE_DESKTOP"] = "1"
         res = run(
             cmd,
             cwd=args.cwd,
+            env=env,
             timeout=args.timeout,
             capture_output=False,
             startupinfo=si,

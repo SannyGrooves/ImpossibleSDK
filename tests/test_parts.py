@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = Path(os.environ.get("IMPOSSIBLE_BUILD", ROOT / "build" / ("windows" if os.name == "nt" else "linux")))
 sys.path.insert(0, str(ROOT / "tools"))
 import bootstrap
+import private_desktop
 
 LLVM = bootstrap.home(next(p for p in bootstrap.components() if p["name"] == "llvm-mingw")) / "bin"
 EXE = ".exe" if os.name == "nt" else ""
@@ -1049,12 +1050,12 @@ class InflateAndChecksum(unittest.TestCase):
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
 
         # 1. Self-contained unit vectors (CRC-32, Adler-32, zlib vector, exact limit, FDICT, truncation, trailing bytes).
-        res = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("inflate_tests: ALL PASSED", res.stdout)
 
         # 2. Persistent batch process for 10,000 random zlib round-trips, byte-by-byte streaming, gzip, and 1 GB bomb!
-        proc = subprocess.Popen(
+        proc = private_desktop.popen(
             [str(exe), "--batch"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -1330,7 +1331,7 @@ class PngDecoder(unittest.TestCase):
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
 
         # 1. Unit tests (max IHDR 0 allocs, independent limits, 33B probe, NULL limits, RGBA8/BGRA8, OOM, late CRC).
-        res = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("png_tests: ALL PASSED", res.stdout)
 
@@ -1348,12 +1349,11 @@ class PngDecoder(unittest.TestCase):
             "IM_IMAGE_NO_MEMORY": 6,
         }
 
-        proc = subprocess.Popen(
+        proc = private_desktop.popen(
             [str(exe), "--batch"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            start_new_session=(os.name != "nt"),
         )
         killed = False
         timed_out = False
@@ -1650,7 +1650,7 @@ class BmpDecoder(unittest.TestCase):
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
 
         # 1. Self-contained unit tests (max header 0 allocs, independent limits, 54B probe, NULL limits, OOM, BAD_ARG).
-        res = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("bmp_tests: ALL PASSED", res.stdout)
 
@@ -1668,12 +1668,11 @@ class BmpDecoder(unittest.TestCase):
             "IM_IMAGE_NO_MEMORY": 6,
         }
 
-        proc = subprocess.Popen(
+        proc = private_desktop.popen(
             [str(exe), "--batch"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            start_new_session=(os.name != "nt"),
         )
         killed = False
         timed_out = False
@@ -1948,7 +1947,7 @@ class GifDecoder(unittest.TestCase):
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
 
         # 1. Unit tests (max 65535x65535 header 0 allocs, independent limits, 13B probe, NULL limits, OOM, BAD_ARG).
-        res = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("gif_tests: ALL PASSED", res.stdout)
 
@@ -1968,12 +1967,11 @@ class GifDecoder(unittest.TestCase):
             "IM_IMAGE_NO_MEMORY": 6,
         }
 
-        proc = subprocess.Popen(
+        proc = private_desktop.popen(
             [str(exe), "--batch"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            start_new_session=(os.name != "nt"),
         )
         killed = False
         timed_out = False
@@ -2244,22 +2242,21 @@ class DeflatePart(unittest.TestCase):
             self.assertEqual(fres.returncode, 0, fres.stdout + fres.stderr)
 
         # 1. Self-contained C unit tests (API contracts, window slides, stored fallback, EOF boundaries).
-        res = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("deflate_tests: ALL PASSED", res.stdout)
 
         # 2. 10 GiB streaming proof under 1 MB fixed memory.
-        res10 = subprocess.run([str(exe), "--stream10g"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+        res10 = private_desktop.run([str(exe), "--stream10g"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
         self.assertEqual(res10.returncode, 0, res10.stdout + res10.stderr)
         self.assertIn("deflate_tests 10GB: ALL PASSED", res10.stdout)
 
         # 3. Batch tests: 1,000 random inputs (zlib + gzip + raw/zipfile), streaming cut parity, and pinned corpus <= 3%.
-        proc = subprocess.Popen(
+        proc = private_desktop.popen(
             [str(exe), "--batch"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            start_new_session=(os.name != "nt"),
         )
         killed = False
         timed_out = False
@@ -2504,7 +2501,7 @@ class CxxLibc(unittest.TestCase):
             comp = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
             if comp.returncode != 0:
                 return comp.returncode, comp.stdout, f"COMPILE FAILED:\n{comp.stderr}"
-            run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=timeout)
+            run = private_desktop.run([str(exe)], capture_output=True, text=True, timeout=timeout)
             return run.returncode, run.stdout, run.stderr
 
     def test_cxx_needs_inventory_and_planted_undef_refusal(self):
@@ -2749,7 +2746,7 @@ class CxxLibc(unittest.TestCase):
             comp = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
             self.assertEqual(comp.returncode, 0, comp.stderr)
             if self._can_run_win_exe():
-                run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+                run = private_desktop.run([str(exe)], capture_output=True, text=True, timeout=30)
                 self.assertEqual(run.returncode, 0, f"io_test.exe failed with code {run.returncode}")
 
 
@@ -2982,7 +2979,7 @@ class CxxThreading(unittest.TestCase):
                 return
 
             # 1. Run full Tier 0 Windows stress suite (8x100,000 handoff, broadcast, foreign unlock, recursive, once, self-join, TLS, 1000 cycles).
-            run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=180)
+            run = private_desktop.run([str(exe)], capture_output=True, text=True, timeout=180)
             self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
             self.assertIn("threading_test: OK", run.stdout)
 
@@ -3070,7 +3067,7 @@ class CxxThreading(unittest.TestCase):
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(inj_link.returncode, 0, inj_link.stderr)
-            inj_run = subprocess.run([str(inj_exe)], capture_output=True, text=True, timeout=180)
+            inj_run = private_desktop.run([str(inj_exe)], capture_output=True, text=True, timeout=180)
             self.assertEqual(inj_run.returncode, 0, inj_run.stderr + inj_run.stdout)
 
             # 4. Negative §4 checkpoint mutation: releasing an unowned mutex must fail the thread test. The owner
@@ -3098,7 +3095,7 @@ class CxxThreading(unittest.TestCase):
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(mut_link.returncode, 0, mut_link.stderr)
-            mut_run = subprocess.run([str(mut_exe)], capture_output=True, text=True, timeout=60)
+            mut_run = private_desktop.run([str(mut_exe)], capture_output=True, text=True, timeout=60)
             self.assertNotEqual(mut_run.returncode, 0, f"unowned-unlock mutation unexpectedly passed: {mut_run.stdout}")
 
     def test_cxx_threading_tsan(self):
@@ -3119,7 +3116,7 @@ class CxxThreading(unittest.TestCase):
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(comp.returncode, 0, comp.stderr)
-            run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+            run = private_desktop.run([str(exe)], capture_output=True, text=True, timeout=60)
             self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
             self.assertIn("threading_test: OK", run.stdout)
             self.assertNotIn("ThreadSanitizer", run.stderr)
@@ -3349,7 +3346,7 @@ class CxxPart(unittest.TestCase):
                                  capture_output=True, text=True, timeout=60)
             self.assertEqual(imp.returncode, 0, imp.stderr + imp.stdout)
             if CxxLibc._can_run_win_exe():
-                run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+                run = private_desktop.run([str(exe)], capture_output=True, text=True, timeout=60)
                 self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
                 self.assertIn("cxx_part_containers: OK", run.stdout)
 
@@ -3799,29 +3796,14 @@ class CxxLifecycle(unittest.TestCase):
         want_trace = self._expected_normal_trace()
 
         def run_in_dir(exe_path, args, work_dir):
-            import errno as _errno
-            import signal
-            kw = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True, "cwd": str(work_dir)}
-            if os.name == "nt":
-                kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            else:
-                kw["start_new_session"] = True
-            proc = subprocess.Popen([str(exe_path), *args], **kw)
-            try:
-                out, err = proc.communicate(timeout=60)
-                return proc.returncode, out, err
-            except BaseException:
-                if os.name == "nt":
-                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                else:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except OSError as exc:
-                        if exc.errno != _errno.ESRCH:
-                            raise
-                proc.wait(timeout=10)
-                raise
+            res = private_desktop.run(
+                [str(exe_path), *args],
+                cwd=str(work_dir),
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            return res.returncode, res.stdout, res.stderr
 
         with tempfile.TemporaryDirectory(prefix="cxx_lc_run_") as td:
             root_td = Path(td)

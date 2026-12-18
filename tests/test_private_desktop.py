@@ -1,9 +1,11 @@
 """Tests for tools/private_desktop.py: invisible private Windows desktop launcher,
 atomic creation-time Job Object tree teardown, selection precedence, and capture parity."""
+import ast
 import concurrent.futures
 import ctypes
 import os
 import platform
+import signal
 import subprocess
 import sys
 import tempfile
@@ -156,6 +158,48 @@ class PrivateDesktopPrecedenceTests(unittest.TestCase):
         self.assertTrue(private_desktop._is_windows_path(r"\\server\share\x.exe"))
         self.assertFalse(private_desktop._is_windows_path("/home/user/test.exe"))
 
+    def test_wsl_visible_and_ci_still_route_through_windows_job_wrapper(self):
+        # On WSL, Windows executables must ALWAYS route through _run_wsl_windows (Windows Job Object)
+        # even when IMPOSSIBLE_VISIBLE_DESKTOP=1, IMPOSSIBLE_DISPLAY=desktop, or CI=true.
+        for env, want_private in (
+            ({}, True),
+            ({"IMPOSSIBLE_VISIBLE_DESKTOP": "1"}, False),
+            ({"IMPOSSIBLE_DISPLAY": "desktop"}, False),
+            ({"CI": "true"}, False),
+            ({"CI": "true"}, True),
+        ):
+            force = (env == {"CI": "true"} and want_private)
+            with mock.patch.object(private_desktop.os, "name", "posix"), \
+                 mock.patch.object(private_desktop, "_is_wsl", return_value=True), \
+                 mock.patch.object(private_desktop, "_run_wsl_windows", return_value=subprocess.CompletedProcess(["x.exe"], 0)) as m_wsl, \
+                 mock.patch.object(private_desktop, "_run_direct_kill_tree_linux") as m_lin:
+                private_desktop.run(["build/test/demo.exe"], env=env, force_private=force)
+                m_wsl.assert_called_once()
+                self.assertEqual(m_wsl.call_args.kwargs["use_private"], want_private, f"env={env} force={force}")
+                m_lin.assert_not_called()
+
+    def test_no_unisolated_standalone_exe_launches_in_tests(self):
+        skip_toks = (
+            "sys.executable", "cmake", "ninja", "clang", "cc", "git", "taskkill", "wslpath",
+            "cmd.exe", "powershell.exe", "python", "TOOL", "PROBE", "cxx", "ar", "objdump",
+            "llvm", "san_bin", "c_bin",
+        )
+        violations = []
+        for p in sorted((ROOT / "tests").glob("test_*.py")):
+            if p.name in ("test_live.py", "test_private_desktop.py"):
+                continue
+            tree = ast.parse(p.read_text(encoding="utf-8"), str(p))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                    if (isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"
+                            and node.func.attr in ("run", "Popen") and node.args):
+                        first = ast.unparse(node.args[0])
+                        if any(tok in first for tok in skip_toks):
+                            continue
+                        if any(tok in first.lower() for tok in ("exe", "build")):
+                            violations.append(f"{p.name}:{node.lineno}: subprocess.{node.func.attr}({first})")
+        self.assertEqual(violations, [], "Direct subprocess launches of built test executables bypass private_desktop:\n" + "\n".join(violations))
+
 
 @unittest.skipUnless(_win_python_available(), "needs Windows or WSL with python.exe")
 class PrivateDesktopWindowsExecutionTests(unittest.TestCase):
@@ -286,8 +330,8 @@ class PrivateDesktopWindowsExecutionTests(unittest.TestCase):
         chk = subprocess.run([self._win_py(), "-c", check_code], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
         self.assertEqual(chk.stdout.strip(), "DEAD", f"grandchild PID {gc_pid} survived private_desktop exit")
 
-        # Timeout test with sleeping grandchild: must raise TimeoutExpired (even via WSL wrapper)
-        # AND terminate the grandchild PID cleanly.
+        # Timeout test with sleeping grandchild: must raise TimeoutExpired (even via WSL wrapper),
+        # MUST deliver the grandchild PID on stdout, AND terminate the grandchild PID cleanly.
         t1 = time.monotonic()
         with self.assertRaises(subprocess.TimeoutExpired) as ctx:
             private_desktop.run(
@@ -297,22 +341,174 @@ class PrivateDesktopWindowsExecutionTests(unittest.TestCase):
                  "print(p.pid, flush=True); time.sleep(60)"],
                 capture_output=True,
                 text=True,
-                timeout=2,
+                timeout=3,
                 force_private=True,
             )
         self.assertLess(time.monotonic() - t1, 15.0, "timeout must terminate child tree promptly")
-        if ctx.exception.output and ctx.exception.output.strip().isdigit():
-            to_gc_pid = int(ctx.exception.output.strip())
-            chk_to = subprocess.run(
+        to_out = (ctx.exception.output or "").strip().splitlines()
+        self.assertTrue(to_out and to_out[0].strip().isdigit(), f"timeout proof must capture grandchild PID, got: {ctx.exception.output!r}")
+        to_gc_pid = int(to_out[0].strip())
+        chk_to = subprocess.run(
+            [self._win_py(), "-c",
+             f"import ctypes; h = ctypes.windll.kernel32.OpenProcess(0x1000, False, {to_gc_pid}); "
+             "ec = ctypes.c_ulong(0); "
+             "alive = bool(h) and bool(ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(ec))) and ec.value == 259; "
+             "h and ctypes.windll.kernel32.CloseHandle(h); "
+             "print('ALIVE' if alive else 'DEAD')"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(chk_to.stdout.strip(), "DEAD", f"timeout grandchild PID {to_gc_pid} survived")
+
+        # Visible-mode tree-containment proof: IMPOSSIBLE_VISIBLE_DESKTOP=1 still runs inside a Windows Job Object
+        # and terminates surviving descendants on timeout.
+        vis_env = dict(os.environ)
+        vis_env["IMPOSSIBLE_VISIBLE_DESKTOP"] = "1"
+        vis_env.pop("IMPOSSIBLE_DISPLAY", None)
+        with self.assertRaises(subprocess.TimeoutExpired) as ctx_vis:
+            private_desktop.run(
                 [self._win_py(), "-c",
-                 f"import ctypes; h = ctypes.windll.kernel32.OpenProcess(0x1000, False, {to_gc_pid}); "
+                 "import subprocess, sys, time; "
+                 "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                 "print(p.pid, flush=True); time.sleep(60)"],
+                env=vis_env,
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+        vis_out = (ctx_vis.exception.output or "").strip().splitlines()
+        self.assertTrue(vis_out and vis_out[0].strip().isdigit(), f"visible-mode timeout must capture grandchild PID, got: {ctx_vis.exception.output!r}")
+        vis_gc_pid = int(vis_out[0].strip())
+        chk_vis = subprocess.run(
+            [self._win_py(), "-c",
+             f"import ctypes; h = ctypes.windll.kernel32.OpenProcess(0x1000, False, {vis_gc_pid}); "
+             "ec = ctypes.c_ulong(0); "
+             "alive = bool(h) and bool(ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(ec))) and ec.value == 259; "
+             "h and ctypes.windll.kernel32.CloseHandle(h); "
+             "print('ALIVE' if alive else 'DEAD')"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(chk_vis.stdout.strip(), "DEAD", f"visible-mode timeout grandchild PID {vis_gc_pid} survived")
+
+        # Ctrl-C / interrupt cancellation test: interrupting the launcher while child+grandchild sleep
+        # must terminate the entire descendant tree promptly.
+        if os.name == "nt":
+            import _thread
+            import threading as _threading
+            with tempfile.TemporaryDirectory(prefix="im_pd_ctrlc_") as td_c:
+                pid_file = Path(td_c) / "gc.pid"
+
+                def _trigger_interrupt():
+                    deadline = time.monotonic() + 10.0
+                    while not pid_file.is_file() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    time.sleep(0.1)
+                    _thread.interrupt_main()
+
+                t_int = _threading.Thread(target=_trigger_interrupt, daemon=True)
+                t_int.start()
+                t_ctrl = time.monotonic()
+                with self.assertRaises(KeyboardInterrupt):
+                    private_desktop.run(
+                        [self._win_py(), "-c",
+                         "import pathlib, subprocess, sys, time; "
+                         "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                         "pathlib.Path(sys.argv[1]).write_text(str(p.pid), encoding='utf-8'); "
+                         "time.sleep(60)",
+                         str(pid_file)],
+                        capture_output=True, text=True, timeout=60, force_private=True,
+                    )
+                t_int.join(timeout=5)
+                self.assertLess(time.monotonic() - t_ctrl, 15.0, "Ctrl-C KeyboardInterrupt must terminate job promptly")
+                self.assertTrue(pid_file.is_file(), "Ctrl-C test must record grandchild PID before interrupt")
+                gc_pid_ctrl = int(pid_file.read_text(encoding="utf-8").strip())
+                chk_ctrl = subprocess.run(
+                    [self._win_py(), "-c",
+                     f"import ctypes; h = ctypes.windll.kernel32.OpenProcess(0x1000, False, {gc_pid_ctrl}); "
+                     "ec = ctypes.c_ulong(0); "
+                     "alive = bool(h) and bool(ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(ec))) and ec.value == 259; "
+                     "h and ctypes.windll.kernel32.CloseHandle(h); "
+                     "print('ALIVE' if alive else 'DEAD')"],
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(chk_ctrl.stdout.strip(), "DEAD", f"grandchild PID {gc_pid_ctrl} survived Ctrl-C cancellation")
+        else:
+            ctrl_cmd = [
+                sys.executable, "-B", str(ROOT / "tools" / "private_desktop.py"),
+                "--force-private", "--timeout", "60", "--",
+                self._win_py(), "-c",
+                "import subprocess, sys, time; p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                "print(p.pid, flush=True); time.sleep(60)",
+            ]
+            ctrl_proc = subprocess.Popen(
+                ctrl_cmd,
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                start_new_session=True,
+            )
+            try:
+                gc_line = ctrl_proc.stdout.readline().strip()
+                self.assertTrue(gc_line.isdigit(), f"Ctrl-C test must capture grandchild PID, got: {gc_line!r}")
+                gc_pid_ctrl = int(gc_line)
+                t_ctrl = time.monotonic()
+                ctrl_proc.send_signal(signal.SIGINT)
+                ctrl_proc.wait(timeout=15)
+                self.assertLess(time.monotonic() - t_ctrl, 10.0, "Ctrl-C cancellation must terminate launcher promptly")
+                chk_ctrl = subprocess.run(
+                    [self._win_py(), "-c",
+                     f"import ctypes; h = ctypes.windll.kernel32.OpenProcess(0x1000, False, {gc_pid_ctrl}); "
+                     "ec = ctypes.c_ulong(0); "
+                     "alive = bool(h) and bool(ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(ec))) and ec.value == 259; "
+                     "h and ctypes.windll.kernel32.CloseHandle(h); "
+                     "print('ALIVE' if alive else 'DEAD')"],
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(chk_ctrl.stdout.strip(), "DEAD", f"grandchild PID {gc_pid_ctrl} survived Ctrl-C cancellation")
+            finally:
+                if ctrl_proc.poll() is None:
+                    ctrl_proc.kill()
+                    ctrl_proc.wait(timeout=10)
+                if ctrl_proc.stdout:
+                    ctrl_proc.stdout.close()
+                if ctrl_proc.stderr:
+                    ctrl_proc.stderr.close()
+
+        # Async popen proof: interactive stdin/stdout + private desktop + kill terminates descendant tree.
+        aproc = private_desktop.popen(
+            [self._win_py(), "-c",
+             "import os, subprocess, sys, time; "
+             "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+             "line = sys.stdin.readline().strip(); "
+             "print(f\"{p.pid}|{os.environ.get('IMPOSSIBLE_PRIVATE_DESKTOP_NAME', '')}|{line}\", flush=True); "
+             "time.sleep(60)"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, force_private=True,
+        )
+        try:
+            aproc.stdin.write("ping-popen\n")
+            aproc.stdin.flush()
+            aline = aproc.stdout.readline().strip()
+            parts = aline.split("|")
+            self.assertEqual(len(parts), 3, f"unexpected popen line: {aline!r}")
+            self.assertTrue(parts[0].isdigit(), f"expected grandchild PID: {aline!r}")
+            self.assertTrue(parts[1].startswith("im-test-"), f"popen must run on private desktop: {aline!r}")
+            self.assertEqual(parts[2], "ping-popen")
+            aproc.kill()
+            aproc.wait(timeout=15)
+            chk_pop = subprocess.run(
+                [self._win_py(), "-c",
+                 f"import ctypes; h = ctypes.windll.kernel32.OpenProcess(0x1000, False, {int(parts[0])}); "
                  "ec = ctypes.c_ulong(0); "
                  "alive = bool(h) and bool(ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(ec))) and ec.value == 259; "
                  "h and ctypes.windll.kernel32.CloseHandle(h); "
                  "print('ALIVE' if alive else 'DEAD')"],
                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15,
             )
-            self.assertEqual(chk_to.stdout.strip(), "DEAD", f"timeout grandchild PID {to_gc_pid} survived")
+            self.assertEqual(chk_pop.stdout.strip(), "DEAD", f"popen grandchild PID {parts[0]} survived kill()")
+        finally:
+            if aproc.poll() is None:
+                aproc.kill()
+                aproc.wait(timeout=10)
+            for s in (aproc.stdin, aproc.stdout, aproc.stderr):
+                if s:
+                    s.close()
 
         # Abrupt owner-loss test: close wrapper stdin pipe while child+grandchild sleep -> job terminates promptly.
         owner_proc = subprocess.Popen(
@@ -406,20 +602,29 @@ class PrivateDesktopWindowsExecutionTests(unittest.TestCase):
         if not dirty_exe.is_file() or not win_exe.is_file():
             self.skipTest(f"test binaries not built under {build / 'test'}")
 
-        # 1. test-dirty.exe renders a real window and reads back presented pixels via GetDC+BitBlt,
-        # asserting exact pixel parity against its independent expected pixel oracle.
-        r_dirty = private_desktop.run(
-            [str(dirty_exe)],
+        # 1. test-dirty.exe renders a real window on a private desktop and reads back presented pixels
+        # via GetDC+BitBlt, asserting exact pixel parity against its independent expected pixel oracle.
+        # Verify the capture desktop identity via the same private-desktop launcher path.
+        r_desk_id = private_desktop.run(
+            [self._win_py(), "-c",
+             "import os, subprocess, sys; "
+             "desk = os.environ.get('IMPOSSIBLE_PRIVATE_DESKTOP_NAME', ''); "
+             "r = subprocess.run([sys.argv[1]], capture_output=True, text=True, timeout=60); "
+             "print(f'CAPTURE_DESKTOP={desk}'); "
+             "sys.stdout.write(r.stdout); sys.stderr.write(r.stderr); sys.exit(r.returncode)",
+             private_desktop._wsl_to_win(dirty_exe)],
             capture_output=True,
             text=True,
             timeout=60,
             force_private=True,
         )
-        self.assertEqual(r_dirty.returncode, 0, r_dirty.stdout + r_dirty.stderr)
-        self.assertIn("ALL PASSED", r_dirty.stdout)
+        self.assertEqual(r_desk_id.returncode, 0, r_desk_id.stdout + r_desk_id.stderr)
+        self.assertIn("CAPTURE_DESKTOP=im-test-", r_desk_id.stdout)
+        self.assertIn("ALL PASSED", r_desk_id.stdout)
 
-        # 2. Real planted 1-pixel mismatch in test_dirty.c's actual presented-pixel comparator:
-        # flipping 1 bit in asym_pixel(x, y) must cause the compiled comparator to fail on the private desktop.
+        # 2. Real planted SINGLE-PIXEL mismatch in test_dirty.c's actual presented-pixel comparator:
+        # flipping 1 bit at exactly one sampled coordinate (x==11, y==7) must cause the compiled comparator
+        # to fail with the exact resize-screen verification failure on the private desktop.
         import bootstrap as _boot
         llvm = _boot.home(next(p for p in _boot.components() if p["name"] == "llvm-mingw"))
         cc = llvm / ("bin/x86_64-w64-mingw32-clang.exe" if os.name == "nt" else "bin/x86_64-w64-mingw32-clang")
@@ -428,36 +633,43 @@ class PrivateDesktopWindowsExecutionTests(unittest.TestCase):
         parts_a = build / "libImpossibleParts.a"
         win_a = build / "generated" / "libim_win.a"
         priv_h = build / "generated" / "im_private.h"
-        if cc.is_file() and sdk_a.is_file() and ui_a.is_file() and parts_a.is_file() and win_a.is_file() and priv_h.is_file():
-            orig_dirty = (ROOT / "tests/fixtures/test_dirty.c").read_text(encoding="utf-8")
-            mut_dirty = (
-                orig_dirty.replace('../../src/', '').replace('../../ui/', '').replace(
-                    "if (scr[y * lw + x] != asym_pixel(x, y)) {",
-                    "if (scr[y * lw + x] != (asym_pixel(x, y) ^ 1u)) {",
-                    1,
-                )
+        for req in (cc, sdk_a, ui_a, parts_a, win_a, priv_h):
+            self.assertTrue(req.is_file(), f"required single-pixel mutation prerequisite missing: {req}")
+        orig_dirty = (ROOT / "tests/fixtures/test_dirty.c").read_text(encoding="utf-8")
+        mut_dirty = (
+            orig_dirty.replace('../../src/', '').replace('../../ui/', '').replace(
+                "if (scr[y * lw + x] != asym_pixel(x, y)) {",
+                "if (scr[y * lw + x] != (asym_pixel(x, y) ^ ((x == 11 && y == 7) ? 1u : 0u))) {",
+                1,
             )
-            self.assertNotEqual(orig_dirty, mut_dirty)
-            with tempfile.TemporaryDirectory(prefix="im_dirty_mut_") as td:
-                mut_c = Path(td) / "test_dirty_mut.c"
-                mut_exe = Path(td) / "test_dirty_mut.exe"
-                mut_c.write_text(mut_dirty, encoding="utf-8")
-                rc_c = subprocess.run(
-                    [
-                        str(cc), "-std=gnu23", "-O2", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
-                        "-DWIN32_LEAN_AND_MEAN", "-D_WIN32_WINNT=0x0A00", "-DUNICODE", "-D_UNICODE",
-                        "-include", str(priv_h),
-                        f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'ui'}",
-                        str(mut_c), str(ui_a), str(parts_a), str(sdk_a), str(win_a),
-                        "-lkernel32", "-luser32", "-lgdi32", "-ldwmapi",
-                        "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,windows",
-                        "-o", str(mut_exe),
-                    ],
-                    capture_output=True, text=True, timeout=60,
-                )
-                self.assertEqual(rc_c.returncode, 0, rc_c.stderr + rc_c.stdout)
-                r_mut = private_desktop.run([str(mut_exe)], capture_output=True, text=True, timeout=60, force_private=True)
-                self.assertNotEqual(r_mut.returncode, 0, "planted 1-pixel mismatch must fail test-dirty comparator")
+        )
+        self.assertNotEqual(orig_dirty, mut_dirty)
+        with tempfile.TemporaryDirectory(prefix="im_dirty_mut_") as td:
+            mut_c = Path(td) / "test_dirty_mut.c"
+            mut_exe = Path(td) / "test_dirty_mut.exe"
+            mut_c.write_text(mut_dirty, encoding="utf-8")
+            rc_c = subprocess.run(
+                [
+                    str(cc), "-std=gnu23", "-O2", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
+                    "-DWIN32_LEAN_AND_MEAN", "-D_WIN32_WINNT=0x0A00", "-DUNICODE", "-D_UNICODE",
+                    "-include", str(priv_h),
+                    f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'ui'}",
+                    str(mut_c), str(ui_a), str(parts_a), str(sdk_a), str(win_a),
+                    "-lkernel32", "-luser32", "-lgdi32", "-ldwmapi",
+                    "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,windows",
+                    "-o", str(mut_exe),
+                ],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(rc_c.returncode, 0, rc_c.stderr + rc_c.stdout)
+            r_mut = private_desktop.run([str(mut_exe)], capture_output=True, text=True, timeout=60, force_private=True)
+            self.assertEqual(r_mut.returncode, 1, f"planted 1-pixel mismatch must exit 1, got {r_mut.returncode}")
+            self.assertIn(
+                "stride-changing resize triggers full_redraw == true and presented DC pixels match",
+                r_mut.stderr,
+                f"expected exact resize pixel comparator failure in stderr, got: {r_mut.stderr!r}",
+            )
+            self.assertIn("test_dirty: FAILED", r_mut.stderr)
 
         # 3. Run test-windows.exe on the private desktop and verify foreground preservation on Windows.
         fg_before = None

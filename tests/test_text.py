@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import bootstrap
+import private_desktop
 
 BUILD = Path(os.environ.get("IMPOSSIBLE_BUILD", ROOT / "build" / bootstrap.host()))
 
@@ -160,7 +161,7 @@ class TextBreaksTest(unittest.TestCase):
                 for txt, start_b, keys in scripts
             ]
             nav_file.write_text("\n".join(nav_lines) + "\n", encoding="utf-8")
-            n_res = subprocess.run(
+            n_res = private_desktop.run(
                 [str(exe), "--nav-scripts", _win_path(nav_file)],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL,
             )
@@ -267,7 +268,7 @@ class TextBreaksTest(unittest.TestCase):
                 for wm, wpx, spx, para in paragraphs
             ]
             batch_file.write_text("\n".join(batch_lines) + "\n", encoding="utf-8")
-            l_res = subprocess.run(
+            l_res = private_desktop.run(
                 [str(exe), "--layout-batch", _win_path(selawk), _win_path(batch_file)],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL,
             )
@@ -426,7 +427,7 @@ class GlyphCacheTest(unittest.TestCase):
         selawk = ROOT / "fonts" / "selawk.ttf"
         self.assertTrue(selawk.is_file(), f"missing {selawk}")
 
-        res = subprocess.run(
+        res = private_desktop.run(
             [str(exe), _win_path(selawk)],
             capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120,
         )
@@ -438,7 +439,7 @@ class GlyphCacheTest(unittest.TestCase):
         cache_bytes = int(cfg["cache_bytes"])
         max_miss_ratio = float(cfg["max_miss_ratio"])
 
-        sres = subprocess.run(
+        sres = private_desktop.run(
             [str(exe), _win_path(selawk), "--scroll", _win_path(scroll_txt), str(cache_bytes)],
             capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120,
         )
@@ -506,7 +507,7 @@ class GlyphCacheTest(unittest.TestCase):
                 capture_output=True, text=True, stdin=subprocess.DEVNULL,
             )
             self.assertEqual(l_res.returncode, 0, l_res.stdout + l_res.stderr)
-            fres = subprocess.run(
+            fres = private_desktop.run(
                 [str(mut_exe), _win_path(selawk), "--scroll", _win_path(scroll_txt), str(cache_bytes)],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120,
             )
@@ -530,7 +531,7 @@ class ParagraphLayoutTest(unittest.TestCase):
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
         selawk = ROOT / "fonts" / "selawk.ttf"
         cascadia = ROOT / "fonts" / "CascadiaCode-Regular.ttf"
-        res = subprocess.run(
+        res = private_desktop.run(
             [str(exe), "--self-test", _win_path(selawk), _win_path(cascadia)],
             capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120,
         )
@@ -670,7 +671,7 @@ class ParagraphLayoutTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="para-60-") as td:
             spec_p = Path(td) / "cases.txt"
             spec_p.write_text("\n".join(lines_in) + "\n", encoding="utf-8")
-            res = subprocess.run(
+            res = private_desktop.run(
                 [str(exe), "--probe", _win_path(spec_p), _win_path(selawk), _win_path(cascadia)],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
             )
@@ -830,7 +831,7 @@ class CaretTest(unittest.TestCase):
         selawk = ROOT / "fonts" / "selawk.ttf"
         cascadia = ROOT / "fonts" / "CascadiaCode-Regular.ttf"
 
-        res = subprocess.run(
+        res = private_desktop.run(
             [str(exe), "--self-test", _win_path(selawk), _win_path(cascadia)],
             capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
         )
@@ -847,7 +848,7 @@ class CaretTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="caret-probe-") as td:
             sp = Path(td) / "spec.txt"
             sp.write_text("\n".join(spec_lines) + "\n", encoding="utf-8")
-            pr = subprocess.run(
+            pr = private_desktop.run(
                 [str(exe), "--probe", _win_path(sp), _win_path(selawk), _win_path(cascadia)],
                 capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
             )
@@ -883,7 +884,7 @@ class GsubShapingTest(unittest.TestCase):
         """D01 T02 s10: all 8 GSUB lookup types, GDEF filtering/carets, CPU budget, tnum, tracking, and Calculator faces."""
         exe = BUILD / "test" / "test-gsub.exe"
         self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
-        res = subprocess.run(
+        res = private_desktop.run(
             [str(exe), _win_path(ROOT / "fonts")],
             capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
         )
@@ -1233,7 +1234,7 @@ public static class DWriteProbe {
                 ]
                 batch_p.write_text("\n".join(batch_lines) + "\n", encoding="utf-8")
 
-                sdk_res = subprocess.run(
+                sdk_res = private_desktop.run(
                     [str(exe), "--shape-batch", _win_path(font_p), _win_path(batch_p)],
                     capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
                 )
@@ -1301,7 +1302,7 @@ public static class DWriteProbe {
                 exe = BUILD / "test" / "test-gsub.exe"
                 self.assertTrue(exe.exists(), f"missing {exe}; run tools/build.py first")
                 for bp in blob_paths:
-                    res = subprocess.run(
+                    res = private_desktop.run(
                         [str(exe), "--fuzz-file", _win_path(bp)],
                         capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
                     )

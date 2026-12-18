@@ -109,7 +109,7 @@ class Pin(unittest.TestCase):
             import signal
             sys.path.insert(0, str(self.sdk / "tools"))
             import private_desktop as _pd
-            if cmd and _pd._is_windows_exe(cmd[0]) and _pd.should_use_private_desktop():
+            if cmd and _pd._is_windows_exe(cmd[0]):
                 res = _pd.run(cmd, timeout=timeout, capture_output=True, text=True)
                 return res.returncode, res.stdout or "", res.stderr or ""
             kw = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True}
@@ -176,7 +176,7 @@ class CxxProgramBuild(unittest.TestCase):
         if tools_dir not in sys.path:
             sys.path.insert(0, tools_dir)
         import private_desktop as _pd
-        if cmd and _pd._is_windows_exe(cmd[0]) and _pd.should_use_private_desktop(env):
+        if cmd and _pd._is_windows_exe(cmd[0]):
             res = _pd.run(cmd, cwd=cwd, env=env, timeout=timeout, capture_output=True, text=True)
             return res.returncode, res.stdout or "", res.stderr or ""
         kw = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True, "env": env, "cwd": cwd}
