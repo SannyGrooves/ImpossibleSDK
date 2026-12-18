@@ -252,17 +252,21 @@ Segoe UI Variable on Windows chooses weight and optical size by axis.
 
 ## 8. Font fallback
 
+> **Started:** 2026-12-18T08:00Z
+
 A character missing from the chosen font is drawn from another that has it. Includes measured and drawn fallback runs in `ui/text.h` for mathematical symbols (`√`, `π`, `ˣ`, `ʸ`) missing from Selawik / Selenium UI.
 
 **Requested-by:** impossible/calculator 1797479510061984-90ae35, blocked since 2026-12-17
 **Phase:** 3
 **Needs:** windows-host
 **Surface:** no
+**Threat model:** Targets freestanding C23/C++23 portable `ui/` (x86_64 Windows PE via clang/lld and Linux test hosts) plus Tier-0 Windows 11 x64 host font loading (`src/fonts.c`) and Python 3.11+ test runners; untrusted inputs include arbitrary UTF-8 text (malformed sequences, long combining chains, Private Use Area, supplementary scalars), malformed or hostile `fonts/fallback.json` bytes (deep nesting, overlong strings, invalid UTF-8, duplicate/unknown scripts), and damaged, truncated, or reparse/directory entries in host font directories (`%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts`, or caller `override_dir`), with concurrent host font directory changes or missing fonts skipped safely without gaps or crashes.
 
 **Build order:**
 
-1. Write `ui/fallback.c` with its first item. Done when: the first item below passes.
-2. Cover it in `tests/test_ui.py`. Done when: the checks fail on a planted fault.
+1. Add `fonts/fallback.json`, `ui/fallback.h`, and `ui/fallback.c` (registered in `ui/sources.json`, `parts.json`, and `tests/fixtures/header_cxx.cpp`), plus host fallback loading in `include/impossible/fonts.h` and `src/fonts.c`. Done when: grapheme-atomic script+coverage run splitting, `fonts/fallback.json` parsing, host+bundled chain loading, and hex missing-glyph box drawing compile cleanly as freestanding C23 and C++23.
+2. Wire `const im_font_fallback *fallback` into `im_text_style` (`ui/text.h`, `ui/text.c`) and `im_para_run` (`ui/paragraph.h`, `ui/paragraph.c`) with per-glyph `const im_font *font` and `uint32_t missing_cp` so `im_text_layout_build`, `im_text_layout_measure`, `im_text_layout_draw`, `im_paragraph_build`, `im_paragraph_edit`, and `im_paragraph_draw` measure and draw fallback runs and missing-glyph hex boxes identically. Done when: Calculator symbols (`√`, `π`, `ˣ`, `ʸ`) missing from Selawik resolve to fallback runs, measure accurately, and rasterise visibly without `.notdef` tofu, and private-use codepoints draw their hex box.
+3. Cover all four items plus DirectWrite fallback run comparison, grapheme atomicity, missing-font skipping, private-use hex boxes, and mutation checks in `tests/fixtures/test_fallback.c` and `tests/test_ui.py` (and update `docs/guide/drawing.md` if needed). Done when: the checks fail on a planted fault.
 
 - [ ] Split runs by coverage and script in `ui/fallback.c`. Done when: a mixed line names the same font per run as DirectWrite. Cheaper substitute: per character.
 - [ ] Keep a grapheme in one font in `ui/fallback.c`. Done when: combining sequences are never split. Cheaper substitute: splitting them.
