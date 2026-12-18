@@ -3355,6 +3355,9 @@ static int test_live_client_resize(void) {
     CHECK(GetWindowRect(h, &outer1_144) && outer1_144.left == outer0_144.left && outer1_144.top == outer0_144.top &&
           r.paint_count > paints_144 && r.last_full_redraw && r.last_w == 711 && r.last_h == 792,
           "144 DPI Scientific preserved top-left position and delivered full-client paint");
+    CHECK(im_window_set_client_size(&w, 320, 481) && GetClientRect(h, &rc) && rc.right == 480 && rc.bottom == 722 &&
+          w.width == 320 && w.height == 481,
+          "144 DPI Scientific -> Standard 320x481 -> 480x722");
     CHECK(im_window_set_client_size(&w, 360, 352) && GetClientRect(h, &rc) && rc.right == 540 && rc.bottom == 528,
           "144 DPI Date 360x352 -> 540x528");
     CHECK(im_window_set_client_size(&w, 360, 382) && GetClientRect(h, &rc) && rc.right == 540 && rc.bottom == 573,
