@@ -48,7 +48,7 @@ title: "TODO-02 -- Text Engine"
 | 14 | §14 | Colour glyphs and emoji | §8, T01 §11, T01 §13 | [ ] |
 | 15 | §15 | Impossible Symbols Phase B (full Segoe coverage) | §6 | [ ] |
 | 16 | §16 | Impossible Symbols Phase C (Fluent breadth) | §15 | [ ] |
-| 17 | §17 | Authored optical grid selection for im_icon_draw | §6 | [ ] |
+| 17 | §17 | Authored optical grid selection for im_icon_draw | §6 | [x] |
 
 ## 1. Bundled fonts and font lookup
 
@@ -489,6 +489,9 @@ Allow callers of `im_icon_draw` / `im_icon_draw_ex` to select an explicit author
 - [x] Commit: `ui: authored optical grid selection for im_icon_draw`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the optical-grid test fails when explicit 20 px selection at 18 px is ignored.
+
+> **Verified:** 2026-12-18 | §17 | ac2779c80e6850993bf3c5dde256f6ca3e9eaef1
+> **Review:** `docs/reviews/d01-t02-s17.json`
 
 ## Verification
 
