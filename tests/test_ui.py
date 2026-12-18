@@ -9756,6 +9756,7 @@ class ControlsContractTests(unittest.TestCase):
             (tr / "ui").mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / "ui" / "template_data.h", tr / "ui" / "template_data.h")
             shutil.copy2(ROOT / "ui" / "template_data.c", tr / "ui" / "template_data.c")
+            shutil.copy2(ROOT / "ui" / "engine.h", tr / "ui" / "engine.h")
 
             r_new = subprocess.run(
                 [sys.executable, str(ROOT / "tools" / "new_control.py"), "sample_widget",
@@ -9827,6 +9828,36 @@ class ControlsContractTests(unittest.TestCase):
                 )
                 self.assertNotEqual(r_btchk.returncode, 0, f"compiled_template mode must refuse non-registry key {bad_key!r}")
                 self.assertIn("[template]", r_btchk.stderr)
+
+            # Direct template identifiers (IM_TEMPLATE_* / IM_ENGINE_TEMPLATE_*) are also validated against registries:
+            # IM_TEMPLATE_COUNT and IM_ENGINE_TEMPLATE_FAKE fail, while IM_ENGINE_TEMPLATE_BUTTON passes.
+            tpl_c_path = tr / "ui" / "controls" / "tpl_only_widget.c"
+            tpl_c_orig = tpl_c_path.read_text(encoding="utf-8")
+            for bad_id in ("IM_TEMPLATE_COUNT", "IM_ENGINE_TEMPLATE_FAKE"):
+                tpl_c_path.write_text(
+                    tpl_c_orig.replace("im_template_tpl_only_widget", "unused_helper").replace(
+                        "(void)unused_helper();", f"(void){bad_id};"
+                    ),
+                    encoding="utf-8",
+                )
+                r_dir_bad = subprocess.run(
+                    [sys.executable, str(ROOT / "tools" / "check_control.py"), "tpl_only_widget", "--root", str(tr)],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertNotEqual(r_dir_bad.returncode, 0, f"direct identifier {bad_id} must be refused")
+                self.assertIn("[template]", r_dir_bad.stderr)
+            tpl_c_path.write_text(
+                tpl_c_orig.replace("im_template_tpl_only_widget", "unused_helper").replace(
+                    "(void)unused_helper();", "(void)IM_ENGINE_TEMPLATE_BUTTON;"
+                ),
+                encoding="utf-8",
+            )
+            r_dir_ok = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "tpl_only_widget", "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(r_dir_ok.returncode, 0, r_dir_ok.stdout + r_dir_ok.stderr)
+            tpl_c_path.write_text(tpl_c_orig, encoding="utf-8")
 
             # Generated C-executing test lives on normal unittest discovery path (tests/test_control_*.py):
             # 1) untouched stub fails with AssertionError;

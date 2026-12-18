@@ -177,7 +177,7 @@ def load_control_cases(root: pathlib.Path, name: str) -> tuple[list[dict] | None
 
 
 def load_compiled_template_registry(root: pathlib.Path) -> tuple[set[str], set[str]]:
-    """Parse ONLY the authoritative compiled template registry tables in ui/template_data.{h,c}.
+    """Parse ONLY the authoritative compiled template registry tables in ui/template_data.{h,c} and ui/engine.h.
 
     Returns (template_names_and_targets, template_enum_ids).
     Never scans setter, element, or property tables so unrelated strings like
@@ -193,6 +193,15 @@ def load_compiled_template_registry(root: pathlib.Path) -> tuple[set[str], set[s
         if em:
             for ident in re.findall(r"\b(IM_TEMPLATE_[A-Z0-9_]+)\s*=", em.group(1)):
                 if ident != "IM_TEMPLATE_COUNT":
+                    enum_ids.add(ident)
+
+    eng_h = root / "ui" / "engine.h"
+    if eng_h.is_file():
+        e_txt = strip_c_comments(eng_h.read_text(encoding="utf-8", errors="replace"))
+        em = re.search(r"typedef\s+enum\s+im_engine_template_id\s*\{([^}]+)\}\s*im_engine_template_id\s*;", e_txt, re.S)
+        if em:
+            for ident in re.findall(r"\b(IM_ENGINE_TEMPLATE_[A-Z0-9_]+)\s*=", em.group(1)):
+                if not ident.endswith("_COUNT"):
                     enum_ids.add(ident)
 
     tpl_c = root / "ui" / "template_data.c"
@@ -237,25 +246,34 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     case_scales = {float(c.get("scale")) for c in (cases or []) if isinstance(c.get("scale"), (int, float))}
     case_flows = {c.get("flow_direction") for c in (cases or []) if isinstance(c.get("flow_direction"), str)}
 
-    # 1. template (+ no raw hex colour literals + compiled template existence in compiled_template mode)
+    # 1. template (+ no raw hex colour literals + authoritative registry validation for both quoted keys and direct IDs)
     if not c_path.is_file() or not h_path.is_file():
         failures.append(("template", f"missing ui/controls/{name}.h or ui/controls/{name}.c"))
     else:
         tpl_body = find_c_func_body(c_clean, r"im_template_[A-Za-z0-9_]+")
         tpl_key_m = re.search(r'return\s+"([^"]+)"', tpl_body) if tpl_body else None
-        has_tpl = (_is_nonempty_body(tpl_body) and tpl_key_m is not None) or bool(
-            re.search(r"\bIM_(?:ENGINE_)?TEMPLATE_[A-Za-z0-9_]+\b", c_clean)
-        )
+        direct_ids = re.findall(r"\bIM_(?:ENGINE_)?TEMPLATE_[A-Z0-9_]+\b", c_clean)
+        has_tpl = (_is_nonempty_body(tpl_body) and tpl_key_m is not None) or bool(direct_ids)
         raw_lits = has_raw_color_literal(c_text)
         if not has_tpl:
             failures.append(("template", f"ui/controls/{name}.c does not bind a compiled template"))
         elif raw_lits:
             failures.append(("template", f"ui/controls/{name}.c contains hardcoded hex literals: {raw_lits[:5]}"))
-        elif ref_mode == "compiled_template" and tpl_key_m is not None:
-            if not _compiled_template_exists(root, tpl_key_m.group(1)):
+        else:
+            _reg_names, reg_enums = load_compiled_template_registry(root)
+            invalid_direct = [d for d in direct_ids if d not in reg_enums]
+            if invalid_direct:
                 failures.append(
-                    ("template", f"compiled_template mode references unknown template {tpl_key_m.group(1)!r}")
+                    ("template", f"ui/controls/{name}.c references non-registry template identifier(s): {invalid_direct[:5]}")
                 )
+            elif ref_mode == "compiled_template":
+                key_ok = tpl_key_m is not None and _compiled_template_exists(root, tpl_key_m.group(1))
+                direct_ok = bool(direct_ids) and not invalid_direct
+                if not key_ok and not direct_ok:
+                    bad = tpl_key_m.group(1) if tpl_key_m else "<none>"
+                    failures.append(
+                        ("template", f"compiled_template mode references unknown template {bad!r}")
+                    )
 
     # 2. states
     st_body = find_c_func_body(c_clean, r"im_state_[A-Za-z0-9_]+")
