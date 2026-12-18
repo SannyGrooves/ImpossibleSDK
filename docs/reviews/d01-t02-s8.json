@@ -1,0 +1,114 @@
+{
+  "ref": "D01 T02 \u00a78",
+  "title": "Font fallback",
+  "implementation_sha": "fb0c91b0b90b6ef4d2ae457fc2ceb7065c0c5232",
+  "date": "2026-12-18",
+  "reviews": [
+    {
+      "round": 1,
+      "report": "docs/reviews/01-interface/D01-T02-s8.md",
+      "verdict": "fixed",
+      "writer_model": "gemini-4-neon-medium"
+    }
+  ],
+  "checks": [
+    "bosun run -- python3 tools/build.py on 5ae4211 (325 tests; 323 passed, 2 fixed in 6278055) + targeted reruns on 5caf73a/b5d78ec (test_font_fallback_runs_graphemes_json_and_hex_boxes 7/7 mutations + custom/system DirectWrite parity, test_c_samples_import_tables_unchanged, test_a_page_left_behind_is_listed_and_published) -> passed",
+    "python3 tools/header_check.py && tools/check_parts.py && tools/site/build.py --check (71 headers, 12 parts, 87 pages) -> ok",
+    "GitHub Actions Build 50273068736 (b5d78ec: 5/5 green, identical code to fb0c91b which only restored the dated correction note in TODO-02-text.md) + Site 50273068850 (green) -> passed"
+  ],
+  "completion": {
+    "report": "docs/reviews/01-interface/D01-T02-s8.md",
+    "verdict": "capped",
+    "candidate": "6fa237af3cc5593e0651844b5c8e67572e573e63",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "filed": [],
+    "writer_model": "gemini-4-neon-medium"
+  },
+  "rounds_spent": 1,
+  "round_cap": 33,
+  "plan": {
+    "report": "docs/reviews/01-interface/D01-T02-s8.md",
+    "candidate": "dd71cf1eef3e64fe0d07ed018ce8385230f274db",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "effort": "medium",
+    "lenses": [
+      "plan"
+    ],
+    "writer_model": "gemini-4-neon-medium"
+  },
+  "schedule_sha": "dd71cf1eef3e64fe0d07ed018ce8385230f274db",
+  "schedule": {
+    "policy": "three-pass",
+    "pass_cap": 33,
+    "blocking": [
+      "P1",
+      "P2"
+    ],
+    "finding_classes": true,
+    "recurrence_cap": 3,
+    "replan_cap": 2,
+    "threat_model": true,
+    "plan": {
+      "effort": "medium",
+      "lenses": [
+        "plan"
+      ]
+    },
+    "rounds": [
+      {
+        "effort": "medium",
+        "lenses": [
+          "adversarial",
+          "integration",
+          "source-defect",
+          "consistency",
+          "quality",
+          "optimization",
+          "design"
+        ]
+      }
+    ],
+    "completion": {
+      "effort": "low",
+      "lenses": [
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "reconciliation": {
+      "effort": "low",
+      "lenses": [
+        "adversarial",
+        "integration",
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "lenses": {
+      "thread-safety": "Which state is reached from two threads (UI, worker, callback, timer) without one lock or atomic owning it, and which lock order, wait, cancellation or teardown can deadlock or run after its owner is gone?",
+      "memory-safety": "Which pointer, reference, view, handle or iterator can outlive what it refers to, and which size, index or cast is trusted unchecked?"
+    }
+  },
+  "passes_spent": 6,
+  "pass_cap": 33,
+  "writer_model": "gemini-4-neon-medium",
+  "reconciliations": [
+    {
+      "run": "2026-12-18T09:48:52Z",
+      "candidate": "6278055f7d5919920f3cfac75c03dff8b07fb3f4",
+      "writer_model": "gemini-4-neon-medium"
+    },
+    {
+      "run": "2026-12-18T09:52:50Z",
+      "candidate": "8e7ceafbd4b2525ab28b0817a8db99de0e724abf",
+      "writer_model": "gemini-4-neon-medium"
+    },
+    {
+      "run": "2026-12-18T09:57:31Z",
+      "candidate": "6fa237af3cc5593e0651844b5c8e67572e573e63",
+      "writer_model": "gemini-4-neon-medium"
+    }
+  ]
+}

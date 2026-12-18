@@ -39,7 +39,7 @@ title: "TODO-02 -- Text Engine"
 | 5 | §5 | Caret, hit testing and selection | §4 | [x] |
 | 6 | §6 | Icon set | T01 §13 | [x] |
 | 7 | §7 | Variable fonts | §1 | [ ] |
-| 8 | §8 | Font fallback | §1, D06 T01 §5 | [ ] |
+| 8 | §8 | Font fallback | §1, D06 T01 §5 | [x] |
 | 9 | §9 | Right-to-left and mixed direction text | §4, §5, D06 T01 §5 | [ ] |
 | 10 | §10 | Glyph substitution | §4 | [x] |
 | 11 | §11 | Glyph positioning | §10 | [ ] |
@@ -290,6 +290,9 @@ A character missing from the chosen font is drawn from another that has it. Incl
 - [x] Commit: `ui: font fallback`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+
+> **Verified:** 2026-12-18 | §8 | fb0c91b0b90b6ef4d2ae457fc2ceb7065c0c5232
+> **Review:** `docs/reviews/d01-t02-s8.json`
 
 ## 9. Right-to-left and mixed direction text
 
