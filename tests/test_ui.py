@@ -8999,7 +8999,7 @@ class HostEngineInterface(unittest.TestCase):
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(rk.returncode, 0, rk.stdout + rk.stderr)
-            run_kit = subprocess.run([str(kit_exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            run_kit = subprocess.run([str(kit_exe)], cwd=str(ROOT), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
             self.assertEqual(run_kit.returncode, 0, run_kit.stdout + run_kit.stderr)
             self.assertIn("test-engine-controls: ok", run_kit.stdout)
 
@@ -9020,7 +9020,7 @@ class HostEngineInterface(unittest.TestCase):
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(ra.returncode, 0, ra.stdout + ra.stderr)
-            run_alt = subprocess.run([str(alt_exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            run_alt = subprocess.run([str(alt_exe)], cwd=str(ROOT), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
             self.assertEqual(run_alt.returncode, 0, run_alt.stdout + run_alt.stderr)
             self.assertIn("test-engine-controls: ok", run_alt.stdout)
 
@@ -9039,7 +9039,7 @@ class HostEngineInterface(unittest.TestCase):
                     capture_output=True, text=True, timeout=60,
                 )
                 self.assertEqual(rb.returncode, 0, rb.stdout + rb.stderr)
-                run_bad = subprocess.run([str(bad_alt_exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+                run_bad = subprocess.run([str(bad_alt_exe)], cwd=str(ROOT), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
                 self.assertNotEqual(run_bad.returncode, 0, f"behavioural mutation ({label}) in second engine must fail four-control suite")
 
             # 4. Standalone C++23 consumer linked against BOTH kit engine and alternate engine.
@@ -9068,7 +9068,7 @@ class HostEngineInterface(unittest.TestCase):
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(rck.returncode, 0, rck.stdout + rck.stderr)
-            self.assertEqual(subprocess.run([str(cxx_kit)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30).returncode, 0)
+            self.assertEqual(subprocess.run([str(cxx_kit)], cwd=str(ROOT), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30).returncode, 0)
 
             alt_c_obj = tdp / "engine_alt_c.o"
             rc_alt = subprocess.run([str(cc), *c_flags, "-c", str(ROOT / "tests" / "fixtures" / "engine_alt.c"), "-o", str(alt_c_obj)],
@@ -9082,7 +9082,7 @@ class HostEngineInterface(unittest.TestCase):
                 capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(rca.returncode, 0, rca.stdout + rca.stderr)
-            self.assertEqual(subprocess.run([str(cxx_alt)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30).returncode, 0)
+            self.assertEqual(subprocess.run([str(cxx_alt)], cwd=str(ROOT), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30).returncode, 0)
 
 
 if __name__ == "__main__":
