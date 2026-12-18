@@ -173,11 +173,12 @@ static bool has_short_name_tilde(const char *comp, size_t len) {
     return false;
 }
 
-/* True if stem (before first '.') is a Windows reserved device name (CON, PRN, AUX, NUL, COM0..9, LPT0..9,
-   or COM/LPT + UTF-8 superscript 1/2/3: C2 B9, C2 B2, C2 B3). */
+/* True if stem (before first '.', with trailing ASCII spaces stripped) is a Windows reserved device name
+   (CON, PRN, AUX, NUL, COM0..9, LPT0..9, or COM/LPT + UTF-8 superscript 1/2/3: C2 B9, C2 B2, C2 B3). */
 static bool is_reserved_device_name(const char *comp, size_t len) {
     size_t stem = 0;
     while (stem < len && comp[stem] != '.') stem++;
+    while (stem > 0u && comp[stem - 1u] == ' ') stem--;
     if (stem == 3u) {
         char a = ascii_lower(comp[0]), b = ascii_lower(comp[1]), c = ascii_lower(comp[2]);
         if ((a == 'c' && b == 'o' && c == 'n') ||
@@ -224,9 +225,11 @@ static bool is_valid_component(const char *comp, size_t len, bool app_mode) {
     return true;
 }
 
-/* Matches reserved guarded staging suffix: ".imtx-<8hex>-<16hex>-<8hex>.part" (45 bytes, case-insensitive). */
+/* Matches reserved guarded staging suffix: ".imtx-<8hex>-<16hex>-<8hex>.part" (45 bytes, case-insensitive,
+   after stripping Windows-normalized trailing dots and spaces). */
 static bool is_reserved_tx_basename(const char *base, size_t len) {
     enum { SUFFIX_LEN = 45 };
+    while (len > 0u && (base[len - 1u] == '.' || base[len - 1u] == ' ')) len--;
     if (len <= SUFFIX_LEN) return false;
     const char *s = base + (len - SUFFIX_LEN);
     if (s[0] != '.' || ascii_lower(s[1]) != 'i' || ascii_lower(s[2]) != 'm' ||
@@ -242,6 +245,7 @@ static bool is_reserved_tx_basename(const char *base, size_t len) {
 }
 
 static bool is_lock_basename(const char *base, size_t len) {
+    while (len > 0u && (base[len - 1u] == '.' || base[len - 1u] == ' ')) len--;
     if (len <= 5u) return false;
     const char *s = base + (len - 5u);
     return s[0] == '.' && ascii_lower(s[1]) == 'l' && ascii_lower(s[2]) == 'o' &&
@@ -470,22 +474,23 @@ static im_result write_staged_file(const char *path, const char *stage_path, con
     for (size_t left = length; good && left;) {
         DWORD part = left > 0x100000u ? 0x100000u : (DWORD)left;
         DWORD wrote = 0;
+        bool wr_ok = false;
 #ifdef IM_FILE_TEST_HOOKS
         g_ft_stats.write_calls++;
         if (ft_take_fault(IM_FILE_FAULT_WRITE)) {
-            good = false;
-            break;
+            wr_ok = false;
+            wrote = 0u;
+        } else if (ft_take_fault(IM_FILE_FAULT_WRITE_ZERO)) {
+            wr_ok = true;
+            wrote = 0u;
+        } else {
+            DWORD req = (part > 1u && ft_take_fault(IM_FILE_FAULT_WRITE_SHORT)) ? (part / 2u) : part;
+            wr_ok = WriteFile(file, at, req, &wrote, NULL) != 0;
         }
-        if (ft_take_fault(IM_FILE_FAULT_WRITE_ZERO)) {
-            wrote = 0;
-            good = false;
-            break;
-        }
-        if (part > 1u && ft_take_fault(IM_FILE_FAULT_WRITE_SHORT)) {
-            part = part / 2u;
-        }
+#else
+        wr_ok = WriteFile(file, at, part, &wrote, NULL) != 0;
 #endif
-        good = WriteFile(file, at, part, &wrote, NULL) && wrote > 0u;
+        good = wr_ok && wrote > 0u;
         at += wrote;
         left -= wrote;
     }
@@ -919,6 +924,11 @@ im_result im_file_lock_acquire(const char *path, uint32_t timeout_ms, im_file_lo
             return IM_BUSY;
         }
         Sleep(4);
+        if (ms_now() - start_ms >= (uint64_t)timeout_ms) {
+            im_free(w_lock);
+            im_free(abs_path);
+            return IM_BUSY;
+        }
     }
     im_free(w_lock);
 
@@ -962,7 +972,7 @@ im_result im_file_lock_write(im_file_lock *lock, const void *data, size_t length
     for (int attempt = 0; attempt < 64; attempt++) {
         LARGE_INTEGER qpc = {0};
         QueryPerformanceCounter(&qpc);
-        uint32_t seq = ++g_stage_seq;
+        uint32_t seq = __atomic_add_fetch(&g_stage_seq, 1u, __ATOMIC_RELAXED);
         im_text stage = {0};
         im_add(&stage, lock->path);
         im_add(&stage, ".imtx-");

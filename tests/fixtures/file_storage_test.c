@@ -150,9 +150,13 @@ static void test_app_data_dir_cases(const char *work) {
     SetEnvironmentVariableW(L"LOCALAPPDATA", w_prim);
     SetEnvironmentVariableW(L"USERPROFILE", w_user);
     char *p1 = NULL, *p2 = NULL, *p128 = NULL;
-    check(im_app_data_dir("AlphaApp", &p1) == IM_OK && p1 != NULL && im_exists(p1), "app_data AlphaApp");
-    check(im_app_data_dir("BetaApp", &p2) == IM_OK && p2 != NULL && im_exists(p2), "app_data BetaApp");
+    char *want_p1 = join2(env_primary, "AlphaApp");
+    char *want_p2 = join2(env_primary, "BetaApp");
+    check(im_app_data_dir("AlphaApp", &p1) == IM_OK && p1 != NULL && im_equal(p1, want_p1) && im_exists(p1), "app_data AlphaApp exact root");
+    check(im_app_data_dir("BetaApp", &p2) == IM_OK && p2 != NULL && im_equal(p2, want_p2) && im_exists(p2), "app_data BetaApp exact root");
     check(p1 && p2 && !im_equal(p1, p2), "two apps resolve distinct folders");
+    im_free(want_p1);
+    im_free(want_p2);
     /* Re-calling existing folder succeeds. */
     char *p1_again = NULL;
     check(im_app_data_dir("AlphaApp", &p1_again) == IM_OK && p1 && p1_again && im_equal(p1, p1_again), "existing app folder ok");
@@ -174,6 +178,7 @@ static void test_app_data_dir_cases(const char *work) {
         "", ".", "..", "a/b", "a\\b", "a:b", " lead", "trail ", "dot.",
         "ctrl\x01x", "CON", "con.txt", "PRN", "AUX", "NUL", "nul.log",
         "COM0", "COM1", "COM9.txt", "LPT1", "LPT9.dat",
+        "CON .dat", "NUL .txt", "COM1 .log", "LPT2 .log", "COM\xC2\xB9 .log",
         "COM\xC2\xB9", "LPT\xC2\xB2.log", "COM\xC2\xB3",
         "LONGAP~1", "short~12.txt", "a<b", "a>b", "a\"b", "a|b", "a?b", "a*b",
         "\xFF", "\xC0\xAF", "\xED\xA0\x80", name129
@@ -187,14 +192,20 @@ static void test_app_data_dir_cases(const char *work) {
     check(im_app_data_dir(NULL, &null_out) == IM_INVALID && null_out == NULL, "NULL app_name rejected");
     check(im_app_data_dir("Valid", NULL) == IM_INVALID, "NULL out_path rejected");
 
-    /* 3. USERPROFILE fallback when LOCALAPPDATA is unset or empty. */
+    /* 3. USERPROFILE fallback when LOCALAPPDATA is unset or empty (exact path check). */
     SetEnvironmentVariableW(L"LOCALAPPDATA", NULL);
     char *fb1 = NULL;
-    check(im_app_data_dir("FallbackApp", &fb1) == IM_OK && fb1 != NULL && im_exists(fb1), "USERPROFILE fallback (unset)");
+    char *want_fb1 = join2(env_user, "AppData\\Local\\FallbackApp");
+    check(im_app_data_dir("FallbackApp", &fb1) == IM_OK && fb1 != NULL && im_equal(fb1, want_fb1) && im_exists(fb1),
+          "USERPROFILE fallback (unset) exact path");
+    im_free(want_fb1);
     im_free(fb1);
     SetEnvironmentVariableW(L"LOCALAPPDATA", L"");
     char *fb2 = NULL;
-    check(im_app_data_dir("FallbackEmpty", &fb2) == IM_OK && fb2 != NULL && im_exists(fb2), "USERPROFILE fallback (empty)");
+    char *want_fb2 = join2(env_user, "AppData\\Local\\FallbackEmpty");
+    check(im_app_data_dir("FallbackEmpty", &fb2) == IM_OK && fb2 != NULL && im_equal(fb2, want_fb2) && im_exists(fb2),
+          "USERPROFILE fallback (empty) exact path");
+    im_free(want_fb2);
     im_free(fb2);
 
     /* 4. Both missing -> IM_MISSING (no CWD fallback). */
@@ -232,11 +243,14 @@ static void test_app_data_dir_cases(const char *work) {
     /* 7. Long env path (> 200 chars) via dynamic sizing. */
     im_text long_root = {0};
     im_add(&long_root, env_primary);
-    im_add(&long_root, "\\longroot_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789");
+    im_add(&long_root, "\\longroot_0123456789_0123456789_0123456789\\seg2_0123456789_0123456789_0123456789\\seg3_0123456789_0123456789_0123456789_0123456789");
+    check(long_root.length > 180u, "long_root exceeds 180 chars");
     wchar_t *w_lroot = im_wide(long_root.data);
     SetEnvironmentVariableW(L"LOCALAPPDATA", w_lroot);
     char *lout = NULL;
-    check(im_app_data_dir("LongEnvApp", &lout) == IM_OK && lout != NULL && im_exists(lout), "long env root ok");
+    char *want_lout = join2(long_root.data, "LongEnvApp");
+    check(im_app_data_dir("LongEnvApp", &lout) == IM_OK && lout != NULL && im_equal(lout, want_lout) && im_exists(lout), "long env root ok");
+    im_free(want_lout);
     im_free(lout);
     im_free(w_lroot);
     im_text_free(&long_root);
@@ -270,9 +284,16 @@ static void test_lock_and_fault_boundaries(const char *work) {
     check(im_file_lock_acquire(p_tx, 0u, &bad) == IM_INVALID && bad == NULL, "lock .imtx target");
     check(im_file_lock_acquire(p_par, 0u, &bad) == IM_INVALID && bad == NULL, "lock .. path");
 
-    /* Ordinary im_write also rejects reserved destination and reserved constructed temp name. */
+    /* Ordinary im_write also rejects reserved destination (including Windows-normalized trailing dot/space) and reserved constructed temp name. */
     check(im_write(p_tx, "x", 1u, true, "u1") == IM_INVALID, "im_write rejects reserved target");
     check(im_write(p_lck, "x", 1u, true, "u1") == IM_INVALID, "im_write rejects .lock target");
+    char *p_tx_dot = join2(dir_a, "save.imtx-01234567-0123456789abcdef-01234567.part.");
+    char *p_tx_spc = join2(dir_a, "save.imtx-01234567-0123456789abcdef-01234567.part ");
+    char *p_lck_dot = join2(dir_a, "save.lock.");
+    check(im_write(p_tx_dot, "x", 1u, true, "u1") == IM_INVALID, "im_write rejects normalized trailing-dot staging target");
+    check(im_write(p_tx_spc, "x", 1u, true, "u1") == IM_INVALID, "im_write rejects normalized trailing-space staging target");
+    check(im_write(p_lck_dot, "x", 1u, true, "u1") == IM_INVALID, "im_write rejects normalized trailing-dot .lock target");
+    im_free(p_tx_dot); im_free(p_tx_spc); im_free(p_lck_dot);
     char *p_plain = join2(dir_a, "settings");
     check(im_write(p_plain, "x", 1u, true, "backup.imtx-01234567-0123456789abcdef-01234567") == IM_INVALID,
           "im_write rejects reserved constructed temp name");
@@ -326,10 +347,25 @@ static void test_lock_and_fault_boundaries(const char *work) {
     elapsed_ms = (uint64_t)(t1.QuadPart - t0.QuadPart) * 1000u / (uint64_t)freq.QuadPart;
     check(elapsed_ms >= 45u && elapsed_ms < 500u, "bounded wait elapsed within bounds");
 
-    /* Missing target + fault -> stays missing. */
+    /* Mixed-separator contention (forward slash vs backslash) resolves to the same sidecar -> IM_BUSY. */
+    im_text slash_target = {0};
+    for (size_t i = 0; target[i]; i++) {
+        char c = target[i] == '\\' ? '/' : target[i];
+        im_add_bytes(&slash_target, &c, 1u);
+    }
+    check(im_file_lock_acquire(slash_target.data, 0u, &lk2) == IM_BUSY && lk2 == NULL, "mixed-separator contention -> IM_BUSY");
+    im_text_free(&slash_target);
+
+    /* Missing target + write/flush/replace faults -> stays absent on every boundary. */
     im_file_test_reset();
     im_file_test_fail_next(IM_FILE_FAULT_WRITE, 0u);
-    check(im_file_lock_write(lk, "abc", 3u, false) == IM_FAILED && !im_exists(target), "failed create keeps target absent");
+    check(im_file_lock_write(lk, "abc", 3u, false) == IM_FAILED && !im_exists(target), "failed write keeps missing target absent");
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_FLUSH, 0u);
+    check(im_file_lock_write(lk, "abc", 3u, false) == IM_FAILED && !im_exists(target), "failed flush keeps missing target absent");
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_REPLACE, 0u);
+    check(im_file_lock_write(lk, "abc", 3u, false) == IM_FAILED && !im_exists(target), "failed replace keeps missing target absent");
 
     /* replace=false succeeds once, then refuses second write with IM_EXISTS. */
     im_file_test_reset();

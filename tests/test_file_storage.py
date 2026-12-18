@@ -21,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = Path(os.environ.get("IMPOSSIBLE_BUILD", ROOT / "build" / ("windows" if os.name == "nt" else "linux")))
 sys.path.insert(0, str(ROOT / "tools"))
+import app_build
 import bootstrap
 import check_imports
 
@@ -139,9 +140,11 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
                 '#include <impossible/file_test.h>\n'
                 'int im_main(void) {\n'
                 '    im_file_test_reset();\n'
-                '    im_file_test_fail_next(IM_FILE_FAULT_FLUSH, 0u);\n'
+                '    im_file_test_fail_next(IM_FILE_FAULT_READ_ALLOC, 0u);\n'
+                '    char *d = NULL; size_t n = 0;\n'
+                '    if (im_read("any_path.bin", 1024u, &d, &n) != IM_NO_MEMORY) return 1;\n'
                 '    im_file_test_stats s = im_file_test_get_stats();\n'
-                '    return s.flush_calls == 0u ? 0 : 1;\n'
+                '    return s.read_alloc_calls >= 1u ? 0 : 2;\n'
                 '}\n',
                 encoding="utf-8",
             )
@@ -176,10 +179,13 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
             ship_bytes = ship_exe.read_bytes()
             self.assertFalse(check_imports.is_test_build(ship_bytes), "shipping binary must not carry .imtest")
 
-            # External test harness linked with --gc-sections MUST retain .imtest and be refused by check_imports.
+            # External test harness linked with --gc-sections MUST retain .imtest and be refused by BOTH check_imports and app_build.
             harness_bytes = harness_exe.read_bytes()
             self.assertTrue(check_imports.is_test_build(harness_bytes),
                             "external harness linked with ImpossibleFileTest + --gc-sections must retain .imtest")
+            if os.name == "nt":
+                rc_run, out_run, err_run = run_with_watchdog([str(harness_exe)])
+                self.assertEqual(rc_run, 0, f"external harness execution failed:\n{out_run}\n{err_run}")
             rc_ci, out_ci, err_ci = run_with_watchdog([
                 sys.executable, "-B", str(ROOT / "tools" / "check_imports.py"),
                 str(harness_exe), "--tier", "0",
@@ -187,7 +193,17 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
             self.assertNotEqual(rc_ci, 0, "check_imports.py must refuse ImpossibleFileTest external harness")
             self.assertIn(".imtest", out_ci + err_ci)
 
-            # A shipping consumer calling im_file_test_reset against ImpossibleSDK must fail to link.
+            # app_build.refuse_test_builds must also refuse the external harness build directory.
+            with self.assertRaises(SystemExit) as ctx:
+                app_build.refuse_test_builds(build_dir)
+            self.assertIn(".imtest", str(ctx.exception))
+
+            # Marker-removal mutation: removing .imtest flips check_imports.is_test_build from True to False.
+            mutated = harness_bytes.replace(b".imtest\x00", b".xmtext\x00", 1)
+            self.assertNotEqual(mutated, harness_bytes, "expected .imtest section header in external harness")
+            self.assertFalse(check_imports.is_test_build(mutated), "removing .imtest must flip is_test_build")
+
+            # A shipping consumer calling im_file_test_* against ImpossibleSDK must fail to link with exact symbol diagnostic.
             bad_ship = root / "bad_ship.exe"
             rc_link, out_link, err_link = run_with_watchdog([
                 cc, "-std=c23", "-nostdlib", "-fno-builtin", "-Wl,-u,impossible_start", "-Wl,-e,impossible_start", "-Wl,--subsystem,console",
@@ -196,6 +212,7 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
                 "-o", str(bad_ship),
             ])
             self.assertNotEqual(rc_link, 0, "shipping ImpossibleSDK must not export im_file_test_* symbols")
+            self.assertIn("im_file_test_", out_link + err_link)
 
 
 @unittest.skipUnless(os.name == "nt", "native Windows storage and multi-process tests require Windows")
@@ -220,16 +237,22 @@ class FileStorageWindows(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="fst_rmw_") as td:
             target = str(Path(td) / "counter.txt")
             flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-            p1 = subprocess.Popen([str(self.exe), "rmw-worker", target, "25", "10000"],
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                                  text=True, creationflags=flags)
-            p2 = subprocess.Popen([str(self.exe), "rmw-worker", target, "25", "10000"],
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                                  text=True, creationflags=flags)
-            out1, err1 = p1.communicate(timeout=60)
-            out2, err2 = p2.communicate(timeout=60)
-            self.assertEqual(p1.returncode, 0, f"worker 1 failed: {out1}\n{err1}")
-            self.assertEqual(p2.returncode, 0, f"worker 2 failed: {out2}\n{err2}")
+            procs = []
+            try:
+                for _ in range(2):
+                    procs.append(subprocess.Popen(
+                        [str(self.exe), "rmw-worker", target, "25", "10000"],
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                        text=True, creationflags=flags,
+                    ))
+                for idx, p in enumerate(procs, 1):
+                    out, err = p.communicate(timeout=60)
+                    self.assertEqual(p.returncode, 0, f"worker {idx} failed: {out}\n{err}")
+            finally:
+                for p in procs:
+                    if p.poll() is None:
+                        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, timeout=30, check=False)
+                        p.wait(timeout=10)
             self.assertEqual(Path(target).read_text(encoding="utf-8"), "50")
 
     def test_cross_process_bounded_wait_and_crash_release(self):
@@ -296,19 +319,53 @@ class FileStorageWindows(unittest.TestCase):
             self.assertEqual(rc_l, 11, f"expected ACCESS_DENIED (11) on junction ancestor, got {rc_l}: {out_l}")
             self.assertFalse((sub_in_sentinel / "save.bin.lock").exists(), "must not create .lock through junction")
 
-            # 3. Concurrent app-data folder creation (4 processes).
+            # 2b. Junction at intermediate USERPROFILE\AppData -> IM_ACCESS_DENIED (6).
+            user_junc_root = root / "user_junc_root"
+            user_junc_root.mkdir()
+            rc_ju, out_ju, err_ju = run_with_watchdog(["cmd", "/c", "mklink", "/J", str(user_junc_root / "AppData"), str(sentinel_dir)])
+            self.assertEqual(rc_ju, 0, f"mklink /J AppData failed: {out_ju}\n{err_ju}")
+            env_fb = {k: v for k, v in os.environ.items() if k.upper() != "LOCALAPPDATA"}
+            env_fb["USERPROFILE"] = str(user_junc_root)
+            rc_au, out_au, _ = run_with_watchdog([str(self.exe), "app-data", "MidJuncApp"], env=env_fb)
+            self.assertNotEqual(rc_au, 0)
+            self.assertIn("ERR 6", out_au)
+
+            # 2c. Junction at sidecar <work>\sidecar_junc.bin.lock -> IM_ACCESS_DENIED (11) immediately.
+            sidecar_target = root / "sidecar_junc.bin"
+            rc_js, out_js, err_js = run_with_watchdog(["cmd", "/c", "mklink", "/J", str(root / "sidecar_junc.bin.lock"), str(sentinel_dir)])
+            self.assertEqual(rc_js, 0, f"mklink /J sidecar failed: {out_js}\n{err_js}")
+            t0 = time.monotonic()
+            rc_ls, out_ls, _ = run_with_watchdog([str(self.exe), "acquire-once", str(sidecar_target), "500"])
+            self.assertEqual(rc_ls, 11, f"expected ACCESS_DENIED (11) on junction sidecar, got {rc_ls}: {out_ls}")
+            self.assertLess(time.monotonic() - t0, 0.4, "permanent sidecar error must not spin for timeout_ms")
+
+            # 2d. Directory at sidecar <work>\dir_sidecar.bin.lock -> IM_ACCESS_DENIED (11) immediately.
+            (root / "dir_sidecar.bin.lock").mkdir()
+            t0 = time.monotonic()
+            rc_ld, out_ld, _ = run_with_watchdog([str(self.exe), "acquire-once", str(root / "dir_sidecar.bin"), "500"])
+            self.assertEqual(rc_ld, 11, f"expected ACCESS_DENIED (11) on dir sidecar, got {rc_ld}: {out_ld}")
+            self.assertLess(time.monotonic() - t0, 0.4, "directory sidecar error must not spin for timeout_ms")
+
+            # 3. Concurrent app-data folder creation (4 processes) with whole-tree teardown.
             flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-            procs = [
-                subprocess.Popen([str(self.exe), "app-data", "ConcurrentApp"],
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                                 text=True, env=env, creationflags=flags)
-                for _ in range(4)
-            ]
+            procs = []
             outs = []
-            for p in procs:
-                o, e = p.communicate(timeout=30)
-                self.assertEqual(p.returncode, 0, f"concurrent app-data failed: {o}\n{e}")
-                outs.append(o.strip())
+            try:
+                for _ in range(4):
+                    procs.append(subprocess.Popen(
+                        [str(self.exe), "app-data", "ConcurrentApp"],
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                        text=True, env=env, creationflags=flags,
+                    ))
+                for p in procs:
+                    o, e = p.communicate(timeout=30)
+                    self.assertEqual(p.returncode, 0, f"concurrent app-data failed: {o}\n{e}")
+                    outs.append(o.strip())
+            finally:
+                for p in procs:
+                    if p.poll() is None:
+                        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, timeout=30, check=False)
+                        p.wait(timeout=10)
             self.assertEqual(len(set(outs)), 1, f"expected identical path from all 4 processes: {outs}")
             self.assertEqual(sentinel_file.read_text(encoding="utf-8"), "do-not-touch")
 
