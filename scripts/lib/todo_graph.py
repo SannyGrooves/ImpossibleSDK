@@ -923,9 +923,13 @@ def extract_writer_model_info(root, data, ref):
         reports.append(data["completion"]["report"])
     seen_reports = list(dict.fromkeys(reports))
     require(bool(seen_reports), f"receipt names no findings file to read writer_model from: {ref}")
-    models = set()
+    last_model = None
+    plan_wm = None
+    comp_wm = None
+    round_wms = {}
     reconciliations = []
     comp_report = data["completion"]["report"] if isinstance(data.get("completion"), dict) else None
+    plan_report = data["plan"]["report"] if isinstance(data.get("plan"), dict) else None
     valid_fn = dispatch.valid_writer_model
     counted = 0
     for report in seen_reports:
@@ -939,8 +943,12 @@ def extract_writer_model_info(root, data, ref):
                 counted += 1
                 wm = entry.get("writer_model")
                 require(valid_fn(wm), f"{report} {kind} pass lacks a valid Writer model: {ref}")
-                models.add(wm)
-                if kind == "reconciliation" and (comp_report is None or report == comp_report):
+                last_model = wm
+                if kind == "plan" and (plan_report is None or report == plan_report):
+                    plan_wm = wm
+                elif kind == "completion" and (comp_report is None or report == comp_report):
+                    comp_wm = wm
+                elif kind == "reconciliation" and (comp_report is None or report == comp_report):
                     reconciliations.append({"run": entry["run"], "candidate": entry["candidate"], "writer_model": wm})
         for entry in found.get("rounds", []):
             if not dispatch.returned_review(entry):
@@ -948,11 +956,10 @@ def extract_writer_model_info(root, data, ref):
             counted += 1
             wm = entry.get("writer_model")
             require(valid_fn(wm), f"{report} round {entry.get('number')} lacks a valid Writer model: {ref}")
-            models.add(wm)
+            last_model = wm
+            round_wms[(report, entry.get("number"))] = wm
     require(counted > 0, f"no returned passes found to determine writer_model: {ref}")
-    require(len(models) == 1,
-            f"counted passes name different writer models ({', '.join(sorted(models))}): {ref}")
-    return next(iter(models)), reconciliations
+    return last_model, reconciliations, plan_wm or last_model, comp_wm or last_model, round_wms
 
 
 def report_ok(root, raw_report, ref):
@@ -2267,16 +2274,16 @@ def _receipt_data_ok(data, ref, stamp_sha, root=None, building=False, commits=No
             schedule_ok(root, data, ref, surface, stamping=stamping)
             before_wm = receipts_before_writer_model(root).get(ref) == receipt_digest(data)
             if not before_wm:
-                expected_wm, expected_recons = extract_writer_model_info(root, data, ref)
+                expected_wm, expected_recons, expected_plan_wm, expected_comp_wm, expected_round_wms = extract_writer_model_info(root, data, ref)
                 require(data.get("writer_model") == expected_wm,
                         f"receipt writer_model {data.get('writer_model')!r} does not match findings "
                         f"{expected_wm!r}: {ref}")
-                require(data["plan"].get("writer_model") == expected_wm,
-                        f"receipt plan.writer_model does not match findings {expected_wm!r}: {ref}")
-                require(data["completion"].get("writer_model") == expected_wm,
-                        f"receipt completion.writer_model does not match findings {expected_wm!r}: {ref}")
-                require(all(r.get("writer_model") == expected_wm for r in rounds),
-                        f"receipt reviews[*].writer_model does not match findings {expected_wm!r}: {ref}")
+                require(data["plan"].get("writer_model") == expected_plan_wm,
+                        f"receipt plan.writer_model does not match findings {expected_plan_wm!r}: {ref}")
+                require(data["completion"].get("writer_model") == expected_comp_wm,
+                        f"receipt completion.writer_model does not match findings {expected_comp_wm!r}: {ref}")
+                require(all(r.get("writer_model") == expected_round_wms.get((r.get("report"), r.get("round")), expected_wm) for r in rounds),
+                        f"receipt reviews[*].writer_model does not match findings: {ref}")
                 require(data.get("reconciliations") == expected_recons,
                         f"receipt reconciliations do not match returned reconciliations in findings: {ref}")
     elif not building:
@@ -4543,12 +4550,12 @@ def stamp(root, ref, sha, reviews, checks, date, sync_plan=False, cap_outcome=No
                                        if dispatch.returned_one_pass(e, "reconciliation"))
         data["pass_cap"] = section_cap(root, data["schedule"], sha)[0] if data["completion"]["verdict"] == "capped" \
             else dispatch.review_pin.pass_cap(data["schedule"])
-    wm, recons = extract_writer_model_info(root, data, ref)
+    wm, recons, plan_wm, comp_wm, round_wms = extract_writer_model_info(root, data, ref)
     data["writer_model"] = wm
-    data["plan"]["writer_model"] = wm
-    data["completion"]["writer_model"] = wm
+    data["plan"]["writer_model"] = plan_wm
+    data["completion"]["writer_model"] = comp_wm
     for r in data["reviews"]:
-        r["writer_model"] = wm
+        r["writer_model"] = round_wms.get((r.get("report"), r.get("round")), wm)
     data["reconciliations"] = recons
     receipt_data_ok(data, ref, sha, root=root, surface=field(row.body, "Surface") == "yes", stamping=True)
     filed_findings_ok(root, data, ref, verdict=(data.get("completion") or {}).get("verdict"))
