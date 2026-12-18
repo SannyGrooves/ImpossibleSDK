@@ -2523,6 +2523,17 @@ static void pl_pump(HWND h) {
     }
 }
 
+static bool pl_pop_quit(WPARAM *out_code) {
+    MSG qm = {0};
+    for (int i = 0; i < 64 && PeekMessageW(&qm, NULL, 0, 0, PM_REMOVE); i++) {
+        if (qm.message == WM_QUIT) {
+            if (out_code) *out_code = qm.wParam;
+            return true;
+        }
+    }
+    return false;
+}
+
 typedef struct pl_drain_ctx {
     int mode; /* 1=swap leave->quit between peeks, 2=transfer capture on phase 1, 3=close window on phase 1, 4=sync WM_MOUSELEAVE on phase 1, 5=nested WM_MOUSEMOVE then sync WM_MOUSELEAVE on phase 1 */
     int quit_code;
@@ -2635,9 +2646,8 @@ static int test_pointer_leave(void) {
         /* 1) WM_QUIT already queued before PM_NOREMOVE. */
         PostQuitMessage(qcodes_pl[qi]);
         SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(41, 41));
-        MSG qm = {0};
-        CHECK(PeekMessageW(&qm, NULL, WM_QUIT, WM_QUIT, PM_REMOVE) && qm.message == WM_QUIT &&
-              qm.wParam == (WPARAM)qcodes_pl[qi],
+        WPARAM got_q = (WPARAM)-1;
+        CHECK(pl_pop_quit(&got_q) && got_q == (WPARAM)qcodes_pl[qi],
               "drain_stale_mouse_leave preserved external WM_QUIT (0 and 7) before PM_NOREMOVE");
         SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
         r1.leave_count--; /* keep baseline count 4 for subsequent assertions */
@@ -2648,9 +2658,8 @@ static int test_pointer_leave(void) {
         PostMessageW(h1, WM_MOUSELEAVE, 0, 0);
         SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(41, 41));
         im_win_test_set_drain_hook(NULL, NULL);
-        MSG qm2 = {0};
-        CHECK(qctx.fired && PeekMessageW(&qm2, NULL, WM_QUIT, WM_QUIT, PM_REMOVE) && qm2.message == WM_QUIT &&
-              qm2.wParam == (WPARAM)qcodes_pl[qi],
+        WPARAM got_q2 = (WPARAM)-1;
+        CHECK(qctx.fired && pl_pop_quit(&got_q2) && got_q2 == (WPARAM)qcodes_pl[qi],
               "drain_stale_mouse_leave reposted WM_QUIT (0 and 7) retrieved by PM_REMOVE");
         SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
         r1.leave_count--;
