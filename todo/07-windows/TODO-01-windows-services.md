@@ -55,11 +55,11 @@ title: "TODO-01 -- Windows Services"
 | 21 | §21 | Clipboard fixture P3 polish | §2 | [ ] |
 | 22 | §22 | Window activation state and redraw on changes | §1 | [x] |
 | 23 | §23 | Per-user storage, file guard and read OOM | -- | [x] |
-| 24 | §24 | Retain logical client size across monitor DPI moves | §1 | [ ] |
+| 24 | §24 | Retain logical client size across monitor DPI moves | §1 | [x] |
 | 25 | §25 | Live logical client resize for open top-level windows | §1 | [ ] |
 | 26 | §26 | Window client pointer-leave event | §1 | [x] |
-| 27 | §27 | File test observers, disk-full and im_move OOM | §23 | [ ] |
-| 28 | §28 | Cancellable user window close callback | §1 | [ ] |
+| 27 | §27 | File test observers, disk-full and im_move OOM | §23 | [x] |
+| 28 | §28 | Cancellable user window close callback | §1 | [x] |
 
 ## 1. Several windows and pop-up windows
 
@@ -680,6 +680,9 @@ Round DPI-scaled client extents cleanly instead of truncating in `src/window.c`,
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the DPI move regression test fails when `src/window.c` truncates scaled client sizes or accepts the raw `WM_DPICHANGED` suggested rect.
 
+> **Verified:** 2026-12-18 | §24 | 102c395c1c03648d14b74f66ec3fb63e871c9c26
+> **Review:** `docs/reviews/d07-t01-s24.json`
+
 ## 25. Live logical client resize for open top-level windows
 
 > **Started:** 2026-12-18T17:19Z
@@ -694,12 +697,10 @@ Add `im_window_set_client_size` (logical DIPs) to `include/impossible/window.h` 
 
 **Corrected 2026-12-18 (plan review):** Folds all 5 Astra plan-review findings from `docs/reviews/07-windows/D07-T01-s25.md`: (1) snapshot `prev_outer` before fitting and roll back native geometry inside `dpi_change_depth` on pass-0 or pass-1 native failure (leaving `logical_width`/`height` untouched and setting `IM_WINDOW_ERR_DRAW_FAILED`, tested with pass-1 fault injection via negative skip-count in `im_win_test_set_dpi_fit_faults`); (2) verify exact `GetClientRect` pixel read-back (`actual.right == target_cw && actual.bottom == target_ch`) before committing logical dimensions, rolling back and refusing with `IM_WINDOW_ERR_INVALID_SIZE` when Windows native tracking constraints prevent reaching the target (tested with `1x1` DIP); (3) check `st->invalidate_fail_seq` after resize and explicit same-size `window_invalidate_full`, rolling back geometry and returning `false` with `IM_WINDOW_ERR_DRAW_FAILED` on redraw failure (tested on both resize and same-size calls); (4) check `(st, sid, !closing, !close_pending, dpi_fit_gen == my_gen, normal state)` before committing or rolling back so superseding nested `im_window_set_client_size`, `WM_DPICHANGED`, or maximize callbacks are never overwritten (tested for all three); (5) test an isolated same-size call after draining paints asserting a fresh full-client paint (`resize_skip_redraw` fails exit 10), include 192 DPI (`320x481 -> 640x962`), and assert exact `im_window_last_error` on every refusal.
 
-**Corrected 2026-12-18 (CI 1024x768 ceiling):** On `windows-latest` headless CI (1024x768 virtual display, `SM_CYMAXTRACK` ~788 px), `WS_OVERLAPPEDWINDOW` clamps outer heights above ~788 px, so `474x528` at 144 DPI (`711x792` client) and `320x481` at 192 DPI (`640x962` client) exceed the display ceiling; 96 DPI tests the exact Calculator sequence (`320x481 -> 474x528 -> 320x481 -> 360x352 -> 360x382`), 144 DPI tests the scaled round-trip within `SM_CYMAXTRACK` (`320x441 -> 474x428 -> 320x441 -> 360x352 -> 360x382`, preserving odd-pixel rounding, return, and both Calculator Date sizes), and 192 DPI tests `320x301` (`640x602` px).
-
 **Build order:**
 
 1. Declare `bool im_window_set_client_size(im_window *window, int width_dip, int height_dip);` in `include/impossible/window.h` (zero new `abi/tiers.json` imports, preserving existing `im_window` and `im_window_error` ABI) and implement it in `src/window.c`: validate `window != NULL`, live open state (`IM_WINDOW_ERR_NOT_OPEN`), `1 <= width_dip, height_dip <= 32767`, `min_width`/`min_height` bounds, and normal non-maximized/non-minimized display state (`IM_WINDOW_ERR_INVALID_SIZE`) BEFORE any mutation; size via two-pass `fit_client_for_dpi` at `effective_window_dpi` preserving top-left position (`SWP_NOMOVE`), leaving `st->logical_width`/`st->logical_height` untouched and returning `false` (`IM_WINDOW_ERR_DRAW_FAILED` / `IM_WINDOW_ERR_NOT_OPEN` / `IM_WINDOW_ERR_INVALID_SIZE`) on native failure or re-entrant close/state change; on success update `st->logical_width`/`st->logical_height`, clear `pending_dpi_fit_on_restore`, ensure a full-client redraw is scheduled even on same-size calls, and set `IM_WINDOW_OK`. Update `docs/guide/first-window.md` (`reviewed=2026-12-18`). Done when: `tools/header_check.py`, `tools/check_parts.py`, `tools/check_imports.py`, and `tools/site/build.py --check` pass.
-2. Add native Windows regression tests in `tests/fixtures/test_windows.c` (distinct exit code 10) and planted-fault mutations in `tests/test_boundary.py` verifying Standard 320x481 -> Scientific 474x528 -> Standard 320x481 and Date 360x352 -> 360x382 at 96 and 144 DPI (including `GetClientRect`, top-left preservation, `WM_PAINT` `canvas->width`/`height`/`full_redraw`, and post-resize `WM_DPICHANGED` preservation), all refusal paths with zero mutation (NULL, closed, non-positive, > 32767, below min size, maximized, minimized, injected native fit failures, re-entrant pop-up close/maximize), and 4 planted-fault mutations (`resize_ignore_dpi`, `resize_skip_min_refusal`, `resize_skip_max_refusal`, `resize_skip_redraw`) all failing exit 10. Done when: tests pass and fail on planted faults.
+2. Add native Windows regression tests in `tests/fixtures/test_windows.c` (distinct exit code 10) and planted-fault mutations in `tests/test_boundary.py` verifying Standard 320x481 -> Scientific 474x528 -> Standard 320x481 and Date 360x352 -> 360x382 at 96 and 144 DPI (including `GetClientRect`, top-left preservation, `WM_PAINT` `canvas->width`/`height`/`full_redraw`, and post-resize `WM_DPICHANGED` preservation), all refusal paths with zero mutation (NULL, closed, non-positive, > 32767, below min size, maximized, minimized, injected native fit failures, re-entrant pop-up close/maximize), and 4 planted-fault mutations (`resize_ignore_dpi`, `resize_skip_min_refusal`, `resize_skip_max_refusal`, `resize_skip_redraw`) all failing exit 10. Done when: tests pass and fail on planted faults. **Corrected 2026-12-18:** On `windows-latest` headless CI (1024x768 virtual display, `SM_CYMAXTRACK` ~788 px), `WS_OVERLAPPEDWINDOW` clamps outer heights above ~788 px, so 96 DPI tests the exact Calculator sequence (`320x481 -> 474x528 -> 320x481 -> 360x352 -> 360x382`), 144 DPI tests the scaled round-trip within `SM_CYMAXTRACK` (`320x441 -> 474x428 -> 320x441 -> 360x352 -> 360x382`), and 192 DPI tests `320x301` (`640x602` px).
 
 - [x] Declare and implement `im_window_set_client_size` in `include/impossible/window.h` and `src/window.c` taking logical DIP width and height, returning reliable status, updating DPI-aware client dimensions and triggering resize/redraw on success, and leaving the window unchanged on refusal. Done when: an open top-level window resizes cleanly across 320x481, 474x528, 360x352, and 360x382 DIPs and refuses invalid/closed/non-positive sizes without mutation. Cheaper substitute: ignoring DPI or mutating size on refusal.
 - [x] Add regression tests in `tests/fixtures/test_windows.c` and `tests/test_boundary.py` and update `docs/guide/first-window.md` for `im_window_set_client_size`. Done when: `python3 tools/build.py` and `tools/site/build.py --check` exit 0 and reverting the resize or refusal guard fails the test. Cheaper substitute: compile-only check.
@@ -775,6 +776,9 @@ Extend `D07 T01 §23` (`include/impossible/file.h`, `include/impossible/file_tes
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and `tests/test_file_storage.py` fails when `im_move` OOM status, `IM_FILE_FAULT_DISK_FULL`, or any observer boundary is reverted.
 
+> **Verified:** 2026-12-18 | §27 | 73c65d6bdd18f1fb7d1d345f78905e9fbefa86e5
+> **Review:** `docs/reviews/d07-t01-s27.json`
+
 ## 28. Cancellable user window close callback
 
 > **Started:** 2026-12-18T18:15Z
@@ -799,6 +803,9 @@ Add an optional `on_close` callback to `im_window` (`include/impossible/window.h
 - [x] Commit: `win: add cancellable on_close callback for user close requests`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and `tests/fixtures/test_windows.c` fails when `WM_CLOSE` ignores `on_close` returning `false`.
+
+> **Verified:** 2026-12-18 | §28 | 2e46be1e759d4c758bbc7200a02f575e3b5fb11f
+> **Review:** `docs/reviews/d07-t01-s28.json`
 
 ## Verification
 
