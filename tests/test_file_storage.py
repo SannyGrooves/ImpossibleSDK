@@ -111,8 +111,12 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
         if (r == IM_OK) r = im_file_lock_clean_abandoned(*lk, rem);
         im_file_lock_release(*lk);
     }
+    im_publish_entry pe[2] = {{"a.png", "x", 1u}, {"b.json", "y", 1u}};
+    if (r == IM_OK) r = im_publish_dir(p, pe, 2u);
+    if (r == IM_OK) r = im_publish_dir_clean_abandoned(p, rem);
     im_file_test_reset();
     im_file_test_fail_next(IM_FILE_FAULT_DISK_FULL, 0u);
+    im_file_test_fail_next_output(IM_FILE_FAULT_DISK_FULL, 1u, 0u);
     im_file_test_set_observer(probe_obs, dir);
     im_file_test_stats st = im_file_test_get_stats();
     return (int)r + (int)st.flush_calls + (int)st.disk_full_partial_bytes;
@@ -147,6 +151,10 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
                 '    im_free(d);\n'
                 '    im_file_lock *lk = NULL;\n'
                 '    if (im_file_lock_acquire("nonexistent_dir\\\\x.bin", 0u, &lk) == IM_OK) im_file_lock_release(lk);\n'
+                '    im_publish_entry pe[1] = {{"a.bin", "x", 1u}};\n'
+                '    (void)im_publish_dir("nonexistent_dir\\\\pub", pe, 1u);\n'
+                '    size_t cleaned = 0u;\n'
+                '    (void)im_publish_dir_clean_abandoned("nonexistent_dir\\\\pub", &cleaned);\n'
                 '    return r == IM_OK ? 0 : 0;\n'
                 '}\n',
                 encoding="utf-8",
@@ -591,6 +599,24 @@ class FileStorageWindows(unittest.TestCase):
              "        if (good) ft_notify(IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH, path, stage_path);\n"
              "#endif",
              "FAIL: observer fired [1,2,3,4] in order"),
+            ("publish_skip_dup_check",
+             "        for (size_t j = 0u; j < i; j++) {\n"
+             "            if (ascii_ieq(en, entries[j].name)) return IM_INVALID;\n"
+             "        }",
+             "        for (size_t j = 0u; j < i; j++) { (void)j; }",
+             "FAIL: publish case-insensitive duplicate refused"),
+            ("publish_skip_rollback_cleanup",
+             "    } else if (!abandon_only) {\n"
+             "        (void)remove_staged_dir_safe(stage_dir.data);\n"
+             "    }",
+             "    } else if (!abandon_only) {\n"
+             "        /* planted fault: skip staging cleanup */\n"
+             "    }",
+             "FAIL: no dest or leftover staging after output 1 DISK_FULL"),
+            ("publish_allow_replace_existing",
+             "            if (MoveFileExW(w_stage, w_dest, MOVEFILE_WRITE_THROUGH)) {",
+             "            if (MoveFileExW(w_stage, w_dest, MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING)) {",
+             "FAIL: TOCTOU foreign replacement sentinel untouched"),
         ]
         with tempfile.TemporaryDirectory(prefix="fst_mut_") as td:
             tmp = Path(td)

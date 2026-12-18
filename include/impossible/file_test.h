@@ -50,6 +50,10 @@ void im_file_test_reset(void);
 /* Arms a one-shot fault on kind after after_calls successful invocations of that boundary (0 fails the very next). */
 void im_file_test_fail_next(im_file_fault_kind kind, uint32_t after_calls);
 
+/* Arms a one-shot fault on kind specifically for output_index (0-based) in im_publish_dir, independent of
+   multi-chunk writes, short writes, or zero-byte predecessors. Cleared by im_file_test_reset. */
+void im_file_test_fail_next_output(im_file_fault_kind kind, size_t output_index, uint32_t after_calls);
+
 /* Installs or clears (NULL) the synchronous transaction-boundary observer; cleared by im_file_test_reset. */
 void im_file_test_set_observer(im_file_test_observer observer, IM_CONTEXT void *user);
 

@@ -84,6 +84,30 @@ im_result im_file_lock_clean_abandoned(im_file_lock *lock, size_t *removed_count
 /* Releases the exclusive lock handle and frees lock. Safe to call with NULL. */
 void im_file_lock_release(im_file_lock *lock);
 
+/* One output file in an atomic directory publication (im_publish_dir). */
+typedef struct im_publish_entry {
+    const char *name;
+    const IM_MEMORY void *data;
+    size_t length;
+} im_publish_entry;
+
+/* Atomically publishes all count entries together into a fresh nonexistent destination directory dir_path.
+   Validates dir_path, all ancestors, and every entry name (single safe component, no duplicates) before touching
+   the filesystem, stages all entries into a unique private sibling directory (<resolved>.imtx-<tid>-<qpc>-<seq>.dir),
+   writes and flushes each file (supporting per-output ImpossibleFileTest faults), and atomically renames the staging
+   directory to dir_path without replacing an existing file, directory, or foreign replacement. On any failure before
+   publication, cleans up only the private staging directory (preserving any existing dir_path untouched). Returns
+   IM_OK on atomic publication, IM_EXISTS when dir_path already exists, IM_INVALID on invalid/duplicate arguments,
+   IM_ACCESS_DENIED on reparse points or permission refusal, IM_MISSING if the parent directory is absent,
+   IM_SHARING_VIOLATION on sharing refusal, IM_NO_MEMORY on allocation failure, or IM_FAILED on I/O failure. */
+im_result im_publish_dir(const char *dir_path, const im_publish_entry *entries, size_t count);
+
+/* Removes abandoned staging directories (<basename>.imtx-<8hex>-<16hex>-<8hex>.dir) for dir_path left by an
+   interrupted or locked im_publish_dir call, skipping reparse points, non-directories, and unrelated entries.
+   Sets *removed_count (when non-NULL) to the number of staging directories removed; if any removal fails,
+   continues removing remaining matches and returns the first error. */
+im_result im_publish_dir_clean_abandoned(const char *dir_path, size_t *removed_count);
+
 /* Makes one folder; IM_OK too when it is there. */
 im_result im_make_folder(const char *path);
 

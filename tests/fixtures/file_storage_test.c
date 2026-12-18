@@ -849,6 +849,251 @@ static int cmd_write_pause(const char *target, const char *ready_flag, uint32_t 
     return r == IM_OK ? 0 : 1;
 }
 
+typedef struct pub_obs_ctx {
+    int count;
+    int stages[16];
+    bool dest_absent_precommit;
+    bool dest_present_postcommit;
+    const char *toctou_create_dir;
+    const char *toctou_sentinel_file;
+    HANDLE hold_handle;
+    bool hold_first_write;
+} pub_obs_ctx;
+
+static void publish_test_observer(im_file_tx_stage stage, const char *target_path,
+                                  const char *stage_path, void *user) {
+    pub_obs_ctx *ctx = (pub_obs_ctx *)user;
+    if (!ctx) return;
+    if (ctx->count < 16) ctx->stages[ctx->count] = (int)stage;
+    ctx->count++;
+    if (stage == IM_FILE_TX_AFTER_STAGE_CREATE ||
+        stage == IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH ||
+        stage == IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE) {
+        if (im_exists(target_path)) ctx->dest_absent_precommit = false;
+    } else if (stage == IM_FILE_TX_AFTER_PUBLISH_BEFORE_RETURN) {
+        if (im_exists(target_path)) ctx->dest_present_postcommit = true;
+    }
+    if (stage == IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE && ctx->hold_first_write &&
+        ctx->hold_handle == INVALID_HANDLE_VALUE && stage_path) {
+        ctx->hold_first_write = false;
+        char *first_f = join2(stage_path, "capture.png");
+        wchar_t *ws = im_wide(first_f);
+        im_free(first_f);
+        if (ws) {
+            ctx->hold_handle = CreateFileW(ws, GENERIC_READ, FILE_SHARE_READ,
+                                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            im_free(ws);
+        }
+    }
+    if (stage == IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE && ctx->toctou_create_dir && ctx->toctou_sentinel_file) {
+        (void)im_make_folder(ctx->toctou_create_dir);
+        (void)im_write(ctx->toctou_sentinel_file, "FOREIGN-RACE", 12u, true, "race");
+    }
+}
+
+static bool count_entries_cb(void *user, const char *name, bool folder) {
+    (void)name;
+    (void)folder;
+    size_t *cnt = (size_t *)user;
+    (*cnt)++;
+    return true;
+}
+
+static size_t count_dir_entries(const char *dir) {
+    size_t n = 0u;
+    (void)im_list(dir, count_entries_cb, &n);
+    return n;
+}
+
+static void test_publish_dir_and_faults(const char *root) {
+    char *dir = join2(root, "publish_dir");
+    check(im_make_folder(dir) == IM_OK, "create publish_dir test root");
+
+    im_publish_entry valid_pair[2] = {
+        {.name = "capture.png", .data = "\x89PNG\r\n\x1a\nPAYLOAD", .length = 15u},
+        {.name = "layout.json", .data = "{\"ok\":true}", .length = 11u},
+    };
+    char *bad_dest = join2(dir, "out_bad");
+
+    /* 1. Upfront argument and filename validation with zero filesystem changes. */
+    size_t before_n = count_dir_entries(dir);
+    check(im_publish_dir(NULL, valid_pair, 2u) == IM_INVALID, "publish NULL dir refused");
+    check(im_publish_dir("", valid_pair, 2u) == IM_INVALID, "publish empty dir refused");
+    check(im_publish_dir(bad_dest, NULL, 2u) == IM_INVALID, "publish NULL entries refused");
+    check(im_publish_dir(bad_dest, valid_pair, 0u) == IM_INVALID, "publish count=0 refused");
+    im_publish_entry null_data = {.name = "x.bin", .data = NULL, .length = 5u};
+    check(im_publish_dir(bad_dest, &null_data, 1u) == IM_INVALID, "publish NULL data with len>0 refused");
+    const char *bad_names[] = {
+        "", ".", "..", "a/b", "a\\b", "a:b", "CON", "con.txt", "NUL", "FOO~1.TXT",
+        "trail ", "trail.", "x.lock",
+        "x.imtx-01234567-0123456789abcdef-01234567.part",
+        "x.imtx-01234567-0123456789abcdef-01234567.dir",
+    };
+    for (size_t i = 0u; i < sizeof(bad_names) / sizeof(bad_names[0]); i++) {
+        im_publish_entry e = {.name = bad_names[i], .data = "ok", .length = 2u};
+        check(im_publish_dir(bad_dest, &e, 1u) == IM_INVALID, "publish bad entry name refused");
+    }
+    im_publish_entry dup_pair[2] = {
+        {.name = "Layout.json", .data = "a", .length = 1u},
+        {.name = "layout.json", .data = "b", .length = 1u},
+    };
+    check(im_publish_dir(bad_dest, dup_pair, 2u) == IM_INVALID, "publish case-insensitive duplicate refused");
+    char *reserved_dest = join2(dir, "cap.imtx-01234567-0123456789abcdef-01234567.dir");
+    check(im_publish_dir(reserved_dest, valid_pair, 2u) == IM_INVALID, "publish reserved .dir dest refused");
+    im_free(reserved_dest);
+    char *missing_parent = join2(dir, "no_such_parent\\child");
+    check(im_publish_dir(missing_parent, valid_pair, 2u) == IM_MISSING, "publish missing parent returns IM_MISSING");
+    im_free(missing_parent);
+    check(count_dir_entries(dir) == before_n, "all upfront refusals left zero filesystem mutations");
+
+    /* 2. Successful atomic publication (PNG + JSON + 0-byte file) with observer proving pre-commit absence. */
+    char *ok_dest = join2(dir, "pub_ok");
+    im_publish_entry trio[3] = {
+        {.name = "capture.png", .data = valid_pair[0].data, .length = valid_pair[0].length},
+        {.name = "layout.json", .data = valid_pair[1].data, .length = valid_pair[1].length},
+        {.name = "empty.bin", .data = NULL, .length = 0u},
+    };
+    pub_obs_ctx obs = {.dest_absent_precommit = true, .hold_handle = INVALID_HANDLE_VALUE};
+    im_file_test_reset();
+    im_file_test_set_observer(publish_test_observer, &obs);
+    check(im_publish_dir(ok_dest, trio, 3u) == IM_OK, "im_publish_dir trio succeeds");
+    im_file_test_reset();
+    check(obs.dest_absent_precommit && obs.dest_present_postcommit,
+          "dest absent at every precommit observer stage and present at stage 4");
+    check(count_dir_entries(dir) == before_n + 1u, "only published directory exists in parent");
+    char *p_png = join2(ok_dest, "capture.png");
+    char *p_json = join2(ok_dest, "layout.json");
+    char *p_empty = join2(ok_dest, "empty.bin");
+    char *rd = NULL;
+    size_t rl = 0u;
+    check(im_read(p_png, 4096u, &rd, &rl) == IM_OK && rl == 15u && memcmp(rd, trio[0].data, 15u) == 0, "PNG bytes match");
+    im_free(rd); rd = NULL;
+    check(im_read(p_json, 4096u, &rd, &rl) == IM_OK && rl == 11u && memcmp(rd, trio[1].data, 11u) == 0, "JSON bytes match");
+    im_free(rd); rd = NULL;
+    check(im_read(p_empty, 4096u, &rd, &rl) == IM_OK && rl == 0u, "0-byte entry published cleanly");
+    im_free(rd); rd = NULL;
+    im_free(p_png); im_free(p_json); im_free(p_empty);
+
+    /* 3. Occupied directory & occupied file refusal leaving foreign sentinels untouched. */
+    char *occ_dir = join2(dir, "occ_dir");
+    char *occ_sent = join2(occ_dir, "keep.txt");
+    check(im_make_folder(occ_dir) == IM_OK && im_write(occ_sent, "KEEP-DIR", 8u, true, "k1") == IM_OK, "seed occupied dir");
+    check(im_publish_dir(occ_dir, valid_pair, 2u) == IM_EXISTS, "occupied dir returns IM_EXISTS");
+    check(im_read(occ_sent, 4096u, &rd, &rl) == IM_OK && rl == 8u && memcmp(rd, "KEEP-DIR", 8u) == 0, "occupied dir sentinel intact");
+    im_free(rd); rd = NULL;
+    char *occ_file = join2(dir, "occ_file");
+    check(im_write(occ_file, "KEEP-FILE", 9u, true, "k2") == IM_OK, "seed occupied file");
+    check(im_publish_dir(occ_file, valid_pair, 2u) == IM_EXISTS, "occupied file returns IM_EXISTS");
+    check(im_read(occ_file, 4096u, &rd, &rl) == IM_OK && rl == 9u && memcmp(rd, "KEEP-FILE", 9u) == 0, "occupied file sentinel intact");
+    im_free(rd); rd = NULL;
+
+    /* 4. Concurrent TOCTOU foreign replacement created before MoveFileExW -> IM_EXISTS + foreign sentinel intact. */
+    char *race_dest = join2(dir, "race_dest");
+    char *race_sent = join2(race_dest, "foreign.txt");
+    pub_obs_ctx race_obs = {
+        .dest_absent_precommit = true,
+        .toctou_create_dir = race_dest,
+        .toctou_sentinel_file = race_sent,
+        .hold_handle = INVALID_HANDLE_VALUE,
+    };
+    im_file_test_reset();
+    im_file_test_set_observer(publish_test_observer, &race_obs);
+    size_t before_race = count_dir_entries(dir);
+    check(im_publish_dir(race_dest, valid_pair, 2u) == IM_EXISTS, "concurrent TOCTOU replacement returns IM_EXISTS");
+    im_file_test_reset();
+    check(im_read(race_sent, 4096u, &rd, &rl) == IM_OK && rl == 12u && memcmp(rd, "FOREIGN-RACE", 12u) == 0,
+          "TOCTOU foreign replacement sentinel untouched");
+    check(count_dir_entries(dir) == before_race + 1u, "TOCTOU failure cleaned staging dir");
+
+    /* 5. Output-index-targeted faults across multi-chunk output 0 (>1 MiB) and output 1, plus WRITE/WRITE_ZERO/FLUSH/DISK_FULL/REPLACE/STAGE_EXISTS. */
+    size_t big_len = 1200000u;
+    char *big_png = (char *)im_alloc(big_len);
+    check(big_png != NULL, "alloc multi-chunk PNG buffer");
+    if (big_png) {
+        memset(big_png, 0x5A, big_len);
+        im_publish_entry big_pair[2] = {
+            {.name = "big.png", .data = big_png, .length = big_len},
+            {.name = "layout.json", .data = valid_pair[1].data, .length = valid_pair[1].length},
+        };
+        char *fault_dest = join2(dir, "fault_dest");
+        size_t base_cnt = count_dir_entries(dir);
+
+        /* Fault output 1 (JSON) with DISK_FULL after multi-chunk output 0 (PNG) succeeds! */
+        im_file_test_reset();
+        im_file_test_fail_next_output(IM_FILE_FAULT_WRITE_SHORT, 0u, 0u);
+        im_file_test_fail_next_output(IM_FILE_FAULT_DISK_FULL, 1u, 0u);
+        check(im_publish_dir(fault_dest, big_pair, 2u) == IM_FAILED, "DISK_FULL on output 1 after multi-chunk output 0 fails");
+        check(!im_exists(fault_dest) && count_dir_entries(dir) == base_cnt, "no dest or leftover staging after output 1 DISK_FULL");
+
+        /* Fault output 0 with DISK_FULL, WRITE, FLUSH; output 1 with WRITE, WRITE_ZERO, FLUSH; commit with REPLACE. */
+        im_file_fault_kind kinds0[3] = {IM_FILE_FAULT_DISK_FULL, IM_FILE_FAULT_WRITE, IM_FILE_FAULT_FLUSH};
+        for (int k = 0; k < 3; k++) {
+            im_file_test_reset();
+            im_file_test_fail_next_output(kinds0[k], 0u, 0u);
+            check(im_publish_dir(fault_dest, valid_pair, 2u) == IM_FAILED, "output 0 fault fails");
+            check(!im_exists(fault_dest) && count_dir_entries(dir) == base_cnt, "output 0 fault leaves clean parent");
+        }
+        im_file_fault_kind kinds1[3] = {IM_FILE_FAULT_WRITE, IM_FILE_FAULT_WRITE_ZERO, IM_FILE_FAULT_FLUSH};
+        for (int k = 0; k < 3; k++) {
+            im_file_test_reset();
+            im_file_test_fail_next_output(kinds1[k], 1u, 0u);
+            check(im_publish_dir(fault_dest, valid_pair, 2u) == IM_FAILED, "output 1 fault fails");
+            check(!im_exists(fault_dest) && count_dir_entries(dir) == base_cnt, "output 1 fault leaves clean parent");
+        }
+        im_file_test_reset();
+        im_file_test_fail_next(IM_FILE_FAULT_REPLACE, 0u);
+        check(im_publish_dir(fault_dest, valid_pair, 2u) == IM_FAILED, "REPLACE fault fails");
+        check(!im_exists(fault_dest) && count_dir_entries(dir) == base_cnt, "REPLACE fault leaves clean parent");
+
+        /* STAGE_EXISTS collision retry succeeds. */
+        im_file_test_reset();
+        im_file_test_fail_next(IM_FILE_FAULT_STAGE_EXISTS, 0u);
+        check(im_publish_dir(fault_dest, valid_pair, 2u) == IM_OK, "STAGE_EXISTS collision retry succeeds");
+        im_file_test_stats st_col = im_file_test_get_stats();
+        check(st_col.collision_retries >= 1u && im_exists(fault_dest), "collision retry recorded and dest published");
+
+        /* ABANDON_BEFORE_REPLACE leaves staging dir; im_publish_dir_clean_abandoned removes it. */
+        char *ab_dest = join2(dir, "ab_dest");
+        size_t before_ab = count_dir_entries(dir);
+        im_file_test_reset();
+        im_file_test_fail_next(IM_FILE_FAULT_ABANDON_BEFORE_REPLACE, 0u);
+        check(im_publish_dir(ab_dest, valid_pair, 2u) == IM_FAILED && !im_exists(ab_dest), "ABANDON_BEFORE_REPLACE fails without publishing");
+        check(count_dir_entries(dir) == before_ab + 1u, "ABANDON_BEFORE_REPLACE intentionally retains staging dir");
+        size_t cleaned = 0u;
+        check(im_publish_dir_clean_abandoned(ab_dest, &cleaned) == IM_OK && cleaned == 1u, "clean_abandoned removes 1 staging dir");
+        check(count_dir_entries(dir) == before_ab, "parent clean after im_publish_dir_clean_abandoned");
+
+        /* Held handle on staged output 0 during rollback -> deletes output 1 cleanly, then recovers after release. */
+        char *lock_dest = join2(dir, "lock_dest");
+        size_t before_lk = count_dir_entries(dir);
+        pub_obs_ctx hold_obs = {.dest_absent_precommit = true, .hold_handle = INVALID_HANDLE_VALUE, .hold_first_write = true};
+        im_file_test_reset();
+        im_file_test_set_observer(publish_test_observer, &hold_obs);
+        im_file_test_fail_next(IM_FILE_FAULT_REPLACE, 0u);
+        check(im_publish_dir(lock_dest, valid_pair, 2u) == IM_FAILED && !im_exists(lock_dest),
+              "held output 0 + failing commit fails without publishing");
+        im_file_test_reset();
+        check(hold_obs.hold_handle != INVALID_HANDLE_VALUE, "observer held staged output 0 handle");
+        if (hold_obs.hold_handle != INVALID_HANDLE_VALUE) {
+            CloseHandle(hold_obs.hold_handle);
+            hold_obs.hold_handle = INVALID_HANDLE_VALUE;
+        }
+        cleaned = 0u;
+        check(im_publish_dir_clean_abandoned(lock_dest, &cleaned) == IM_OK && cleaned == 1u,
+              "clean_abandoned recovers staging dir after held handle released");
+        check(count_dir_entries(dir) == before_lk, "parent clean after held-handle recovery");
+
+        im_free(lock_dest);
+        im_free(ab_dest);
+        im_free(fault_dest);
+        im_free(big_png);
+    }
+
+    im_free(race_sent); im_free(race_dest);
+    im_free(occ_file); im_free(occ_sent); im_free(occ_dir);
+    im_free(ok_dest); im_free(bad_dest); im_free(dir);
+}
+
 static int cmd_read_input_oom(void) {
     im_file_test_reset();
     im_file_test_fail_next(IM_FILE_FAULT_READ_ALLOC, 0u);
@@ -876,6 +1121,7 @@ int im_main(void) {
         test_app_data_dir_cases(argv[2]);
         test_lock_and_fault_boundaries(argv[2]);
         test_move_oom_disk_full_and_observers(argv[2]);
+        test_publish_dir_and_faults(argv[2]);
         if (g_fails == 0) {
             say("file-storage-test: ok\n");
             rc = 0;

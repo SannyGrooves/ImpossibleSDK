@@ -51,6 +51,7 @@
           "ReadConsoleW",
           "ReadFile",
           "ReleaseSRWLockExclusive",
+          "RemoveDirectoryW",
           "RtlCaptureContext",
           "RtlLookupFunctionEntry",
           "RtlRestoreContext",
