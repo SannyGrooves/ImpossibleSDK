@@ -271,11 +271,11 @@ bool im_win_pointer_decode_message(void *hwnd, uint32_t message, uintptr_t wpara
             }
             return true;
         }
-        if (in_contact || !have || sample.kind != IM_POINTER_KIND_PEN) {
+        if (in_contact || sample.kind != IM_POINTER_KIND_PEN) {
             return false;
         }
-        int32_t x = sample.screen_x;
-        int32_t y = sample.screen_y;
+        int32_t x = have ? sample.screen_x : (int32_t)decode_s16_lo(lparam);
+        int32_t y = have ? sample.screen_y : (int32_t)decode_s16_hi(lparam);
         pointer_screen_to_client(hwnd, &x, &y);
         out_event->kind = IM_POINTER_LEAVE;
         out_event->x = (int)x;
@@ -283,12 +283,14 @@ bool im_win_pointer_decode_message(void *hwnd, uint32_t message, uintptr_t wpara
         out_event->pointer_id = pid;
         out_event->pointer_kind = IM_POINTER_KIND_PEN;
         out_event->mods = mods;
-        out_event->timestamp_ms = (sample.timestamp_ms != 0u) ? sample.timestamp_ms : pointer_now_ms();
-        out_event->pointer_valid_mask = sample.valid_mask;
-        out_event->pressure = (sample.valid_mask & IM_POINTER_HAS_PRESSURE) ? sample.pressure : 0u;
-        out_event->tilt_x = (sample.valid_mask & IM_POINTER_HAS_TILT_X) ? sample.tilt_x : 0;
-        out_event->tilt_y = (sample.valid_mask & IM_POINTER_HAS_TILT_Y) ? sample.tilt_y : 0;
-        out_event->pen_flags = (sample.valid_mask & IM_POINTER_HAS_PEN_FLAGS) ? sample.pen_flags : 0u;
+        out_event->timestamp_ms = (have && sample.timestamp_ms != 0u) ? sample.timestamp_ms : pointer_now_ms();
+        if (have) {
+            out_event->pointer_valid_mask = sample.valid_mask;
+            out_event->pressure = (sample.valid_mask & IM_POINTER_HAS_PRESSURE) ? sample.pressure : 0u;
+            out_event->tilt_x = (sample.valid_mask & IM_POINTER_HAS_TILT_X) ? sample.tilt_x : 0;
+            out_event->tilt_y = (sample.valid_mask & IM_POINTER_HAS_TILT_Y) ? sample.tilt_y : 0;
+            out_event->pen_flags = (sample.valid_mask & IM_POINTER_HAS_PEN_FLAGS) ? sample.pen_flags : 0u;
+        }
         return true;
     }
 

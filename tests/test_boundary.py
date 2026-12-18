@@ -1007,8 +1007,8 @@ class OpaqueWindowBoundary(unittest.TestCase):
                  "        if (canceled) {",
                  "        if (in_contact) return false;\n        if (canceled) {"),
                 ("duplicate_mouse_pointerleave", "ptr",
-                 "        if (in_contact || !have || sample.kind != IM_POINTER_KIND_PEN) {",
-                 "        if (in_contact || !have || sample.kind == IM_POINTER_KIND_TOUCH) {"),
+                 "        if (in_contact || sample.kind != IM_POINTER_KIND_PEN) {",
+                 "        if (in_contact || sample.kind == IM_POINTER_KIND_TOUCH) {"),
             ]
             for label, which, old, new in mutations:
                 src_text = orig_win if which == "win" else orig_ptr

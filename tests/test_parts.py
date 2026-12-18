@@ -3751,6 +3751,7 @@ class CxxLifecycle(unittest.TestCase):
             ("user32.dll", "MonitorFromWindow"),
             ("user32.dll", "PeekMessageW"),
             ("user32.dll", "PostMessageW"),
+            ("user32.dll", "PostQuitMessage"),
             ("user32.dll", "RegisterClassExW"),
             ("user32.dll", "ReleaseCapture"),
             ("user32.dll", "ScreenToClient"),

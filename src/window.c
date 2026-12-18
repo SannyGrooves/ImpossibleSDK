@@ -85,7 +85,13 @@ static BOOL call_track_mouse_event(LPTRACKMOUSEEVENT tme) {
 
 static void drain_stale_mouse_leave(HWND handle) {
     MSG stale;
-    while (PeekMessageW(&stale, handle, WM_MOUSELEAVE, WM_MOUSELEAVE, PM_REMOVE)) {
+    while (PeekMessageW(&stale, handle, WM_MOUSELEAVE, WM_MOUSELEAVE, PM_NOREMOVE)) {
+        if (stale.message != WM_MOUSELEAVE) break;
+        if (!PeekMessageW(&stale, handle, WM_MOUSELEAVE, WM_MOUSELEAVE, PM_REMOVE)) break;
+        if (stale.message == WM_QUIT) {
+            PostQuitMessage((int)stale.wParam);
+            break;
+        }
     }
 }
 
@@ -842,17 +848,25 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         }
         break;
     case WM_MOUSEMOVE:
-        if (window_is_live(window) && !window->state->mouse_captured) {
-            if (!window->state->mouse_inside) {
+        if (window->state == st && st && st->instance_id == sid &&
+            !st->closing && !st->close_pending && !st->mouse_captured) {
+            if (!st->mouse_inside) {
                 drain_stale_mouse_leave(handle);
-                window->state->mouse_inside = true;
+                if (window->state == st && st->instance_id == sid &&
+                    !st->closing && !st->close_pending && !st->mouse_captured) {
+                    st->mouse_inside = true;
+                    arm_mouse_leave(window, handle);
+                }
+            } else {
+                arm_mouse_leave(window, handle);
             }
-            arm_mouse_leave(window, handle);
         }
-        event.kind = IM_POINTER_MOVE;
-        event.mods = current_mods();
-        event.timestamp_ms = win_event_now_ms();
-        send(window, handle, event);
+        if (window->state == st && st && st->instance_id == sid && !st->closing && !st->close_pending) {
+            event.kind = IM_POINTER_MOVE;
+            event.mods = current_mods();
+            event.timestamp_ms = win_event_now_ms();
+            send(window, handle, event);
+        }
         break;
     case WM_MOUSELEAVE:
         if (window->state) window->state->mouse_leave_armed = false;
@@ -897,22 +911,25 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
             if (window->state == st && st->instance_id == sid &&
                 !st->closing && !st->close_pending && !st->mouse_captured) {
                 st->mouse_leave_armed = false;
-                if (point_in_interactive_client(window, handle, event.x, event.y)) {
-                    drain_stale_mouse_leave(handle);
-                    st->mouse_inside = true;
-                    arm_mouse_leave(window, handle);
-                } else {
-                    drain_stale_mouse_leave(handle);
-                    st->mouse_inside = false;
-                    send(window, handle, (im_event){
-                        .kind = IM_POINTER_LEAVE,
-                        .x = event.x,
-                        .y = event.y,
-                        .pointer_id = 0u,
-                        .mods = current_mods(),
-                        .timestamp_ms = win_event_now_ms(),
-                        .pointer_kind = IM_POINTER_KIND_MOUSE
-                    });
+                bool inside = point_in_interactive_client(window, handle, event.x, event.y);
+                drain_stale_mouse_leave(handle);
+                if (window->state == st && st->instance_id == sid &&
+                    !st->closing && !st->close_pending && !st->mouse_captured) {
+                    if (inside) {
+                        st->mouse_inside = true;
+                        arm_mouse_leave(window, handle);
+                    } else {
+                        st->mouse_inside = false;
+                        send(window, handle, (im_event){
+                            .kind = IM_POINTER_LEAVE,
+                            .x = event.x,
+                            .y = event.y,
+                            .pointer_id = 0u,
+                            .mods = current_mods(),
+                            .timestamp_ms = win_event_now_ms(),
+                            .pointer_kind = IM_POINTER_KIND_MOUSE
+                        });
+                    }
                 }
             }
         }

@@ -2428,6 +2428,7 @@ static BOOL tme_spy_hook(LPTRACKMOUSEEVENT tme, void *user) {
 
 typedef struct pl_ptr_fake {
     bool ok;
+    bool set_pen_kind_on_fail;
     im_win_pointer_sample sample;
     int32_t offset_x;
     int32_t offset_y;
@@ -2435,7 +2436,10 @@ typedef struct pl_ptr_fake {
 
 static bool pl_fake_query(void *user, uint32_t pid, im_win_pointer_sample *out) {
     pl_ptr_fake *f = (pl_ptr_fake *)user;
-    if (!f->ok) return false;
+    if (!f->ok) {
+        if (f->set_pen_kind_on_fail) out->kind = IM_POINTER_KIND_PEN;
+        return false;
+    }
     *out = f->sample;
     out->pointer_id = pid;
     return true;
@@ -2568,7 +2572,7 @@ static int test_pointer_leave(void) {
     SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
     CHECK(r1.leave_count == 3, "WM_MOUSELEAVE after retry delivered IM_POINTER_LEAVE");
 
-    /* Case D: delayed queued WM_MOUSELEAVE drained on re-entry. */
+    /* Case D: delayed queued WM_MOUSELEAVE drained on re-entry, preserving external WM_QUIT (0 and 7). */
     PostMessageW(h1, WM_MOUSELEAVE, 0, 0);
     SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(40, 40));
     pl_pump(h1);
@@ -2576,6 +2580,18 @@ static int test_pointer_leave(void) {
           "re-entry WM_MOUSEMOVE drained stale queued WM_MOUSELEAVE without false leave");
     SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
     CHECK(r1.leave_count == 4, "fresh WM_MOUSELEAVE after stale drain delivered IM_POINTER_LEAVE");
+
+    int qcodes_pl[2] = {0, 7};
+    for (int qi = 0; qi < 2; qi++) {
+        PostQuitMessage(qcodes_pl[qi]);
+        SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(41, 41));
+        MSG qm = {0};
+        CHECK(PeekMessageW(&qm, NULL, WM_QUIT, WM_QUIT, PM_REMOVE) && qm.message == WM_QUIT &&
+              qm.wParam == (WPARAM)qcodes_pl[qi],
+              "drain_stale_mouse_leave preserved external WM_QUIT (0 and 7) on re-entry");
+        SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
+        r1.leave_count--; /* keep baseline count 4 for subsequent assertions */
+    }
 
     /* Case E: held-pointer drag, outside move, synthetic WM_MOUSELEAVE while captured, re-entry, inside release. */
     SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(45, 45));
@@ -2750,9 +2766,20 @@ static int test_pointer_leave(void) {
 
     /* Failed pointer query (invalid ID) suppressed and does not disturb mouse hover. */
     fake.ok = false;
+    fake.set_pen_kind_on_fail = false;
     SendMessageW(h1, 0x024Au, MAKEWPARAM(999, 0), MAKELPARAM(155, 266));
     CHECK(r1.leave_count == leaves_pen + 2 && w1.state->mouse_leave_armed,
           "failed pointer query on WM_POINTERLEAVE was suppressed");
+
+    /* Known pen with unavailable detail queries falls back to lParam client coords, valid_mask=0, nonzero timestamp. */
+    fake.ok = false;
+    fake.set_pen_kind_on_fail = true;
+    SendMessageW(h1, 0x024Au, MAKEWPARAM(43, 0), MAKELPARAM(170, 280));
+    CHECK(r1.leave_count == leaves_pen + 3 && r1.last_leave.pointer_kind == IM_POINTER_KIND_PEN &&
+          r1.last_leave.pointer_id == 43u && r1.last_leave.x == 70 && r1.last_leave.y == 80 &&
+          r1.last_leave.pointer_valid_mask == 0u && r1.last_leave.timestamp_ms == 7777u,
+          "known pen with unavailable detail queries fell back to lParam coords and emitted IM_POINTER_LEAVE");
+    fake.set_pen_kind_on_fail = false;
     im_win_set_pointer_ops(NULL);
 
     /* Portable input translator returns false for IM_POINTER_LEAVE (scoped to top-level im_window). */
