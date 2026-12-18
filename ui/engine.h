@@ -26,17 +26,28 @@ typedef struct im_host im_host;
 struct im_frame_scheduler;
 struct im_dirty_list;
 
-/* Opaque aligned storage for a host engine's per-control visual state machine.
+/* Opaque aligned byte storage for a host engine's per-control visual state machine.
    Size (7680 bytes) and 8-byte alignment are part of the abi/engine.json contract;
    both the kit engine and replacement engines validate compatibility at compile time
-   and via im_engine_state_validate. */
+   and via im_engine_state_validate.
+   Lifetime contract:
+   - Initialization: callers must initialize via im_engine_states_init before any read or transition.
+   - Ownership & destruction: im_engine_state owns no heap memory and requires no separate destroy call.
+   - Copying / relocation: trivially byte-copyable; callers that relocate a control bound to a node
+     must re-bind resource context via im_engine_states_set_resource_context.
+   - Typed access: providers read and write the opaque unsigned char buffer through byte copies
+     (never strict-aliasing pointer casts across incompatible struct types). */
 #define IM_ENGINE_STATE_WORDS 960u
 #define IM_ENGINE_STATE_BYTES (IM_ENGINE_STATE_WORDS * sizeof(uint64_t))
 #define IM_ENGINE_STATE_ALIGN 8u
 
 /* Opaque per-control visual state storage embedded by value in control structs. */
 typedef struct im_engine_state {
-    uint64_t opaque[IM_ENGINE_STATE_WORDS];
+#ifdef __cplusplus
+    alignas(IM_ENGINE_STATE_ALIGN) unsigned char opaque[IM_ENGINE_STATE_BYTES];
+#else
+    _Alignas(IM_ENGINE_STATE_ALIGN) unsigned char opaque[IM_ENGINE_STATE_BYTES];
+#endif
 } im_engine_state;
 
 /* Focus acquisition kind matching WinUI FocusState. */
@@ -216,8 +227,8 @@ im_fixed im_engine_states_sample_fixed(const im_engine_state *sm, const char *ta
 /* Set a named 16.16 fixed-point template binding value on sm (e.g. KnobTranslateX). */
 bool im_engine_states_set_binding_fixed(im_engine_state *sm, const char *name, im_fixed value);
 
-/* Return a pointer to sm's current effective palette, or NULL when sm is NULL. */
-const im_palette *im_engine_states_palette(const im_engine_state *sm);
+/* Copy sm's current effective palette into *out_palette; returns false when sm is NULL, uninitialized, or out_palette is NULL. */
+bool im_engine_states_palette(const im_engine_state *sm, im_palette *out_palette);
 
 /* Draw a button's background and border from its visual state machine at now_ms. */
 void im_engine_states_draw_button(const im_engine_state *sm, im_surface *surface,

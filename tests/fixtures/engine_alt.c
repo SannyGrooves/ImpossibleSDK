@@ -65,6 +65,8 @@ typedef struct alt_state_machine {
 
     uint8_t common;     /* 0=Normal, 1=PointerOver, 2=Pressed, 3=Disabled, 4=Focused, 5=Selected, 6=PointerOverSelected */
     uint8_t toggle;     /* 0=Off, 1=On, 2=Dragging */
+    bool on_content;
+    bool multi_select;
     bool disabled_row;
     bool placeholder_row;
     bool delete_visible;
@@ -84,12 +86,12 @@ _Static_assert(sizeof(alt_state_machine) <= sizeof(im_engine_state),
 _Static_assert(_Alignof(alt_state_machine) <= _Alignof(im_engine_state),
                "im_engine_state alignment insufficient for alt_state_machine");
 
-static alt_state_machine *alt_sm(im_engine_state *sm) {
-    return (alt_state_machine *)(void *)sm->opaque;
+static void alt_sm_load(alt_state_machine *out, const im_engine_state *sm) {
+    alt_copy(out, sm->opaque, sizeof(*out));
 }
 
-static const alt_state_machine *alt_sm_const(const im_engine_state *sm) {
-    return (const alt_state_machine *)(const void *)sm->opaque;
+static void alt_sm_store(im_engine_state *sm, const alt_state_machine *in) {
+    alt_copy(sm->opaque, in, sizeof(*in));
 }
 
 static im_palette alt_effective_palette(const im_node *node, const im_palette *base) {
@@ -204,144 +206,142 @@ void im_engine_resources_resolve_value(const im_node *node, const im_palette *wi
 
 void im_engine_states_init(im_engine_state *sm, im_engine_template_id id, const im_palette *palette) {
     if (!sm) return;
-    alt_state_machine *a = alt_sm(sm);
-    alt_zero(a, sizeof(*a));
-    a->magic = ALT_SM_MAGIC;
-    a->tmpl_id = id;
+    alt_state_machine a;
+    alt_zero(&a, sizeof(a));
+    a.magic = ALT_SM_MAGIC;
+    a.tmpl_id = id;
     if (palette) {
-        a->palette = *palette;
+        a.palette = *palette;
     } else {
-        a->palette.theme = IM_DARK;
-        im_accent_fill_palette(&a->palette, 0xFF0078D4u);
+        a.palette.theme = IM_DARK;
+        im_accent_fill_palette(&a.palette, 0xFF0078D4u);
     }
-    a->anim_duration_ms = 100u;
+    a.anim_duration_ms = 100u;
+    alt_sm_store(sm, &a);
 }
 
 void im_engine_states_set_resource_context(im_engine_state *sm, const im_node *node,
                                            const im_palette *window_palette) {
     if (!sm) return;
-    alt_state_machine *a = alt_sm(sm);
-    if (a->magic != ALT_SM_MAGIC) return;
-    a->res_node = node;
+    alt_state_machine a;
+    alt_sm_load(&a, sm);
+    if (a.magic != ALT_SM_MAGIC) return;
+    a.res_node = node;
     if (window_palette) {
-        a->has_window_palette = true;
-        a->window_palette = *window_palette;
+        a.has_window_palette = true;
+        a.window_palette = *window_palette;
     }
-    a->palette = alt_effective_palette(node, a->has_window_palette ? &a->window_palette : &a->palette);
+    a.palette = alt_effective_palette(node, a.has_window_palette ? &a.window_palette : &a.palette);
+    alt_sm_store(sm, &a);
 }
 
 void im_engine_states_set_reduced_motion(im_engine_state *sm, bool reduced_motion, uint32_t now_ms) {
     (void)now_ms;
     if (!sm) return;
-    alt_state_machine *a = alt_sm(sm);
-    if (a->magic != ALT_SM_MAGIC) return;
-    a->reduced_motion = reduced_motion;
-    if (reduced_motion) a->anim_active = false;
+    alt_state_machine a;
+    alt_sm_load(&a, sm);
+    if (a.magic != ALT_SM_MAGIC) return;
+    a.reduced_motion = reduced_motion;
+    if (reduced_motion) a.anim_active = false;
+    alt_sm_store(sm, &a);
 }
 
 bool im_engine_states_go_to(im_engine_state *sm, const char *state_name, uint32_t now_ms) {
     if (!sm || !state_name) return false;
-    alt_state_machine *a = alt_sm(sm);
-    if (a->magic != ALT_SM_MAGIC) return false;
+    alt_state_machine a;
+    alt_sm_load(&a, sm);
+    if (a.magic != ALT_SM_MAGIC) return false;
 
+    bool ch = false;
     if (alt_streq(state_name, "Normal")) {
-        bool ch = (a->common != 0u);
-        a->common = 0u;
-        return ch;
-    }
-    if (alt_streq(state_name, "PointerOver")) {
-        bool ch = (a->common != 1u);
-        a->common = 1u;
-        return ch;
-    }
-    if (alt_streq(state_name, "Pressed")) {
-        bool ch = (a->common != 2u);
-        a->common = 2u;
-        return ch;
-    }
-    if (alt_streq(state_name, "Disabled")) {
-        bool ch = (a->common != 3u);
-        a->common = 3u;
-        a->disabled_row = true;
-        return ch;
-    }
-    if (alt_streq(state_name, "Enabled")) {
-        bool ch = a->disabled_row;
-        a->disabled_row = false;
-        return ch;
-    }
-    if (alt_streq(state_name, "Focused")) {
-        bool ch = (a->common != 4u);
-        a->common = 4u;
-        return ch;
-    }
-    if (alt_streq(state_name, "Selected")) {
-        bool ch = (a->common != 5u);
-        a->common = 5u;
-        return ch;
-    }
-    if (alt_streq(state_name, "PointerOverSelected") || alt_streq(state_name, "PressedSelected")) {
-        bool ch = (a->common != 6u);
-        a->common = 6u;
-        return ch;
-    }
-    if (alt_streq(state_name, "Off") || alt_streq(state_name, "On") || alt_streq(state_name, "Dragging")) {
+        ch = (a.common != 0u);
+        a.common = 0u;
+    } else if (alt_streq(state_name, "PointerOver")) {
+        ch = (a.common != 1u);
+        a.common = 1u;
+    } else if (alt_streq(state_name, "Pressed")) {
+        ch = (a.common != 2u);
+        a.common = 2u;
+    } else if (alt_streq(state_name, "Disabled")) {
+        ch = (a.common != 3u);
+        a.common = 3u;
+        a.disabled_row = true;
+    } else if (alt_streq(state_name, "Enabled")) {
+        ch = a.disabled_row;
+        a.disabled_row = false;
+    } else if (alt_streq(state_name, "Focused")) {
+        ch = (a.common != 4u);
+        a.common = 4u;
+    } else if (alt_streq(state_name, "Selected")) {
+        ch = (a.common != 5u);
+        a.common = 5u;
+    } else if (alt_streq(state_name, "PointerOverSelected") || alt_streq(state_name, "PressedSelected")) {
+        ch = (a.common != 6u);
+        a.common = 6u;
+    } else if (alt_streq(state_name, "Off") || alt_streq(state_name, "On") || alt_streq(state_name, "Dragging")) {
         uint8_t next = alt_streq(state_name, "On") ? 1u : (alt_streq(state_name, "Dragging") ? 2u : 0u);
-        bool ch = (a->toggle != next);
-        if (ch && next != 2u && !a->reduced_motion && now_ms > 0u) {
-            a->anim_active = true;
-            a->anim_start_ms = now_ms;
-            a->anim_from_x = (a->toggle == 1u) ? (20 * IM_ONE) : ((a->toggle == 2u) ? a->binding_knob_x : 0);
-            a->anim_to_x = (next == 1u) ? (20 * IM_ONE) : 0;
-        } else if (next == 2u || a->reduced_motion) {
-            a->anim_active = false;
+        ch = (a.toggle != next);
+        if (ch && next != 2u && !a.reduced_motion && now_ms > 0u) {
+            a.anim_active = true;
+            a.anim_start_ms = now_ms;
+            a.anim_from_x = (a.toggle == 1u) ? (20 * IM_ONE) : ((a.toggle == 2u) ? a.binding_knob_x : 0);
+            a.anim_to_x = (next == 1u) ? (20 * IM_ONE) : 0;
+        } else if (next == 2u || a.reduced_motion) {
+            a.anim_active = false;
         }
-        a->toggle = next;
-        return ch;
+        a.toggle = next;
+    } else if (alt_streq(state_name, "OnContent")) {
+        ch = !a.on_content;
+        a.on_content = true;
+    } else if (alt_streq(state_name, "OffContent")) {
+        ch = a.on_content;
+        a.on_content = false;
+    } else if (alt_streq(state_name, "MultiSelectEnabled")) {
+        ch = !a.multi_select;
+        a.multi_select = true;
+    } else if (alt_streq(state_name, "MultiSelectDisabled")) {
+        ch = a.multi_select;
+        a.multi_select = false;
+    } else if (alt_streq(state_name, "ButtonVisible")) {
+        ch = !a.delete_visible;
+        a.delete_visible = true;
+    } else if (alt_streq(state_name, "ButtonCollapsed")) {
+        ch = a.delete_visible;
+        a.delete_visible = false;
+    } else if (alt_streq(state_name, "DataPlaceholder")) {
+        ch = !a.placeholder_row;
+        a.placeholder_row = true;
+    } else if (alt_streq(state_name, "DataAvailable")) {
+        ch = a.placeholder_row;
+        a.placeholder_row = false;
     }
-    if (alt_streq(state_name, "ButtonVisible")) {
-        bool ch = !a->delete_visible;
-        a->delete_visible = true;
-        return ch;
-    }
-    if (alt_streq(state_name, "ButtonCollapsed")) {
-        bool ch = a->delete_visible;
-        a->delete_visible = false;
-        return ch;
-    }
-    if (alt_streq(state_name, "DataPlaceholder")) {
-        bool ch = !a->placeholder_row;
-        a->placeholder_row = true;
-        return ch;
-    }
-    if (alt_streq(state_name, "DataAvailable")) {
-        bool ch = a->placeholder_row;
-        a->placeholder_row = false;
-        return ch;
-    }
-    return false;
+    alt_sm_store(sm, &a);
+    return ch;
 }
 
 bool im_engine_states_is_animating(const im_engine_state *sm, uint32_t now_ms) {
     if (!sm) return false;
-    const alt_state_machine *a = alt_sm_const(sm);
-    if (a->magic != ALT_SM_MAGIC || !a->anim_active || a->reduced_motion) return false;
-    uint32_t elapsed = now_ms - a->anim_start_ms;
-    return elapsed < a->anim_duration_ms;
+    alt_state_machine a;
+    alt_sm_load(&a, sm);
+    if (a.magic != ALT_SM_MAGIC || !a.anim_active || a.reduced_motion) return false;
+    uint32_t elapsed = now_ms - a.anim_start_ms;
+    return elapsed < a.anim_duration_ms;
 }
 
 bool im_engine_states_refresh_theme(im_engine_state *sm, const im_palette *window_palette, uint32_t now_ms) {
     (void)now_ms;
     if (!sm) return false;
-    alt_state_machine *a = alt_sm(sm);
-    if (a->magic != ALT_SM_MAGIC) return false;
+    alt_state_machine a;
+    alt_sm_load(&a, sm);
+    if (a.magic != ALT_SM_MAGIC) return false;
     if (window_palette) {
-        a->has_window_palette = true;
-        a->window_palette = *window_palette;
+        a.has_window_palette = true;
+        a.window_palette = *window_palette;
     }
-    im_palette next = alt_effective_palette(a->res_node, a->has_window_palette ? &a->window_palette : &a->palette);
-    bool ch = (next.theme != a->palette.theme) || (next.slot[0] != a->palette.slot[0]);
-    a->palette = next;
+    im_palette next = alt_effective_palette(a.res_node, a.has_window_palette ? &a.window_palette : &a.palette);
+    bool ch = (next.theme != a.palette.theme) || (next.slot[0] != a.palette.slot[0]);
+    a.palette = next;
+    alt_sm_store(sm, &a);
     return ch;
 }
 
@@ -349,30 +349,35 @@ uint32_t im_engine_states_sample_color(const im_engine_state *sm, const char *ta
                                        const char *property, uint32_t now_ms, uint32_t fallback_argb) {
     (void)now_ms;
     if (!sm || !target || !property) return fallback_argb;
-    const alt_state_machine *a = alt_sm_const(sm);
-    if (a->magic != ALT_SM_MAGIC) return fallback_argb;
-    const im_palette *p = &a->palette;
+    alt_state_machine a;
+    alt_sm_load(&a, sm);
+    if (a.magic != ALT_SM_MAGIC) return fallback_argb;
+    const im_palette *p = &a.palette;
 
     if (alt_streq(target, "ContentPresenter") && alt_streq(property, "Foreground")) {
-        if (a->common == 3u || a->disabled_row) return im_brush_over(p, IM_BRUSH_TextFillColorDisabled, 0, IM_ONE, IM_ONE);
-        if (a->tmpl_id == IM_ENGINE_TEMPLATE_BUTTON_ACCENT) return im_brush_over(p, IM_BRUSH_TextOnAccentFillColorPrimary, 0, IM_ONE, IM_ONE);
+        if (a.common == 3u || a.disabled_row || a.placeholder_row) return im_brush_over(p, IM_BRUSH_TextFillColorDisabled, 0, IM_ONE, IM_ONE);
+        if (a.tmpl_id == IM_ENGINE_TEMPLATE_BUTTON_ACCENT) return im_brush_over(p, IM_BRUSH_TextOnAccentFillColorPrimary, 0, IM_ONE, IM_ONE);
+        return im_brush_over(p, IM_BRUSH_TextFillColorPrimary, 0, IM_ONE, IM_ONE);
+    }
+    if ((alt_streq(target, "OnContentPresenter") || alt_streq(target, "OffContentPresenter")) && alt_streq(property, "Foreground")) {
+        if (a.common == 3u) return im_brush_over(p, IM_BRUSH_TextFillColorDisabled, 0, IM_ONE, IM_ONE);
         return im_brush_over(p, IM_BRUSH_TextFillColorPrimary, 0, IM_ONE, IM_ONE);
     }
     if (alt_streq(target, "BorderBackground") && alt_streq(property, "Fill")) {
-        if (a->common == 5u || a->common == 6u) return im_brush_over(p, IM_BRUSH_SubtleFillColorSecondary, 0, IM_ONE, IM_ONE);
-        if (a->common == 1u) return im_brush_over(p, IM_BRUSH_SubtleFillColorSecondary, 0, IM_ONE, IM_ONE);
-        if (a->common == 2u) return im_brush_over(p, IM_BRUSH_SubtleFillColorTertiary, 0, IM_ONE, IM_ONE);
+        if (a.common == 5u || a.common == 6u) return im_brush_over(p, IM_BRUSH_SubtleFillColorSecondary, 0, IM_ONE, IM_ONE);
+        if (a.common == 1u) return im_brush_over(p, IM_BRUSH_SubtleFillColorSecondary, 0, IM_ONE, IM_ONE);
+        if (a.common == 2u) return im_brush_over(p, IM_BRUSH_SubtleFillColorTertiary, 0, IM_ONE, IM_ONE);
         return 0u;
     }
     if (alt_streq(target, "SwitchKnobBounds") && alt_streq(property, "Fill")) {
-        if (a->common == 3u) return im_brush_over(p, IM_BRUSH_ToggleSwitchFillOnDisabled, 0, IM_ONE, IM_ONE);
-        if (a->common == 2u) return im_brush_over(p, IM_BRUSH_ToggleSwitchFillOnPressed, 0, IM_ONE, IM_ONE);
-        if (a->common == 1u) return im_brush_over(p, IM_BRUSH_ToggleSwitchFillOnPointerOver, 0, IM_ONE, IM_ONE);
+        if (a.common == 3u) return im_brush_over(p, IM_BRUSH_ToggleSwitchFillOnDisabled, 0, IM_ONE, IM_ONE);
+        if (a.common == 2u) return im_brush_over(p, IM_BRUSH_ToggleSwitchFillOnPressed, 0, IM_ONE, IM_ONE);
+        if (a.common == 1u) return im_brush_over(p, IM_BRUSH_ToggleSwitchFillOnPointerOver, 0, IM_ONE, IM_ONE);
         return im_brush_over(p, IM_BRUSH_ToggleSwitchFillOn, 0, IM_ONE, IM_ONE);
     }
     if (alt_streq(target, "BorderElement") && alt_streq(property, "Background")) {
-        if (a->common == 4u) return im_brush_over(p, IM_BRUSH_TextControlBackgroundFocused, 0, IM_ONE, IM_ONE);
-        if (a->common == 3u) return im_brush_over(p, IM_BRUSH_TextControlBackgroundDisabled, 0, IM_ONE, IM_ONE);
+        if (a.common == 4u) return im_brush_over(p, IM_BRUSH_TextControlBackgroundFocused, 0, IM_ONE, IM_ONE);
+        if (a.common == 3u) return im_brush_over(p, IM_BRUSH_TextControlBackgroundDisabled, 0, IM_ONE, IM_ONE);
         return im_brush_over(p, IM_BRUSH_TextControlBackground, 0, IM_ONE, IM_ONE);
     }
     return fallback_argb;
@@ -381,54 +386,60 @@ uint32_t im_engine_states_sample_color(const im_engine_state *sm, const char *ta
 im_fixed im_engine_states_sample_fixed(const im_engine_state *sm, const char *target,
                                        const char *property, uint32_t now_ms, im_fixed fallback_val) {
     if (!sm || !target || !property) return fallback_val;
-    const alt_state_machine *a = alt_sm_const(sm);
-    if (a->magic != ALT_SM_MAGIC) return fallback_val;
+    alt_state_machine a;
+    alt_sm_load(&a, sm);
+    if (a.magic != ALT_SM_MAGIC) return fallback_val;
 
     if (alt_streq(target, "KnobTranslateTransform") && alt_streq(property, "X")) {
-        if (a->toggle == 2u) return a->binding_knob_x;
-        if (a->anim_active && !a->reduced_motion) {
-            uint32_t elapsed = now_ms - a->anim_start_ms;
-            if (elapsed < a->anim_duration_ms) {
-                int64_t delta = (int64_t)a->anim_to_x - (int64_t)a->anim_from_x;
-                return (im_fixed)((int64_t)a->anim_from_x + (delta * (int64_t)elapsed) / (int64_t)a->anim_duration_ms);
+        if (a.toggle == 2u) return a.binding_knob_x;
+        if (a.anim_active && !a.reduced_motion) {
+            uint32_t elapsed = now_ms - a.anim_start_ms;
+            if (elapsed < a.anim_duration_ms) {
+                int64_t delta = (int64_t)a.anim_to_x - (int64_t)a.anim_from_x;
+                return (im_fixed)((int64_t)a.anim_from_x + (delta * (int64_t)elapsed) / (int64_t)a.anim_duration_ms);
             }
         }
-        return (a->toggle == 1u) ? (20 * IM_ONE) : 0;
+        return (a.toggle == 1u) ? (20 * IM_ONE) : 0;
     }
     if (alt_streq(target, "BorderBackground") && alt_streq(property, "Opacity")) {
-        return (a->common == 1u || a->common == 2u || a->common == 5u || a->common == 6u) ? IM_ONE : 0;
+        return (a.common == 1u || a.common == 2u || a.common == 5u || a.common == 6u) ? IM_ONE : 0;
     }
     return fallback_val;
 }
 
 bool im_engine_states_set_binding_fixed(im_engine_state *sm, const char *name, im_fixed value) {
     if (!sm || !name) return false;
-    alt_state_machine *a = alt_sm(sm);
-    if (a->magic != ALT_SM_MAGIC) return false;
+    alt_state_machine a;
+    alt_sm_load(&a, sm);
+    if (a.magic != ALT_SM_MAGIC) return false;
     if (alt_streq(name, "KnobTranslateX")) {
-        a->binding_knob_x = value;
+        a.binding_knob_x = value;
+        alt_sm_store(sm, &a);
         return true;
     }
     return false;
 }
 
-const im_palette *im_engine_states_palette(const im_engine_state *sm) {
-    if (!sm) return NULL;
-    const alt_state_machine *a = alt_sm_const(sm);
-    if (a->magic != ALT_SM_MAGIC) return NULL;
-    return &a->palette;
+bool im_engine_states_palette(const im_engine_state *sm, im_palette *out_palette) {
+    if (!sm || !out_palette) return false;
+    alt_state_machine a;
+    alt_sm_load(&a, sm);
+    if (a.magic != ALT_SM_MAGIC) return false;
+    *out_palette = a.palette;
+    return true;
 }
 
 void im_engine_states_draw_button(const im_engine_state *sm, im_surface *surface,
                                   im_rect bounds, uint32_t now_ms) {
     (void)now_ms;
     if (!sm || !surface) return;
-    const alt_state_machine *a = alt_sm_const(sm);
-    if (a->magic != ALT_SM_MAGIC) return;
+    alt_state_machine a;
+    alt_sm_load(&a, sm);
+    if (a.magic != ALT_SM_MAGIC) return;
 
     im_fixed s = (surface->scale > 0) ? surface->scale : IM_ONE;
     im_fixed corner[4];
-    im_engine_resources_resolve_value(a->res_node, &a->palette, IM_VALUE_ControlCornerRadius, corner);
+    im_engine_resources_resolve_value(a.res_node, &a.palette, IM_VALUE_ControlCornerRadius, corner);
     im_radii rad = {
         (im_fixed)(((int64_t)corner[0] * s + IM_ONE / 2) >> 16),
         (im_fixed)(((int64_t)corner[1] * s + IM_ONE / 2) >> 16),
@@ -436,20 +447,20 @@ void im_engine_states_draw_button(const im_engine_state *sm, im_surface *surface
         (im_fixed)(((int64_t)corner[3] * s + IM_ONE / 2) >> 16)
     };
     enum im_brush_id bg_id = IM_BRUSH_ControlFillColorDefault;
-    if (a->tmpl_id == IM_ENGINE_TEMPLATE_BUTTON_ACCENT) {
-        bg_id = (a->common == 3u) ? IM_BRUSH_AccentFillColorDisabled
-              : (a->common == 2u) ? IM_BRUSH_AccentFillColorTertiaryBrush
-              : (a->common == 1u) ? IM_BRUSH_AccentFillColorSecondaryBrush
+    if (a.tmpl_id == IM_ENGINE_TEMPLATE_BUTTON_ACCENT) {
+        bg_id = (a.common == 3u) ? IM_BRUSH_AccentFillColorDisabled
+              : (a.common == 2u) ? IM_BRUSH_AccentFillColorTertiaryBrush
+              : (a.common == 1u) ? IM_BRUSH_AccentFillColorSecondaryBrush
               : IM_BRUSH_AccentFillColorDefaultBrush;
-    } else if (a->common == 3u) {
+    } else if (a.common == 3u) {
         bg_id = IM_BRUSH_ControlFillColorDisabled;
-    } else if (a->common == 2u) {
+    } else if (a.common == 2u) {
         bg_id = IM_BRUSH_ControlFillColorTertiary;
-    } else if (a->common == 1u) {
+    } else if (a.common == 1u) {
         bg_id = IM_BRUSH_ControlFillColorSecondary;
     }
-    uint32_t bg = im_brush_over(&a->palette, bg_id, 0, IM_ONE, s);
-    uint32_t bd = im_brush_over(&a->palette, IM_BRUSH_ControlStrokeColorDefault, 0, IM_ONE, s);
+    uint32_t bg = im_brush_over(&a.palette, bg_id, 0, IM_ONE, s);
+    uint32_t bd = im_brush_over(&a.palette, IM_BRUSH_ControlStrokeColorDefault, 0, IM_ONE, s);
     im_fill_argb(surface, bounds, rad, bg);
     im_stroke_argb(surface, bounds, rad, s, bd);
 }
@@ -488,10 +499,10 @@ im_host_result im_engine_host_clipboard_set_utf8(const im_host *host, const char
     if (!host) return IM_HOST_INVALID;
     if (host->fail_set) return IM_HOST_FAILED;
     if (!utf8 && len > 0u) return IM_HOST_INVALID;
+    if (len > ALT_CLIP_CAP) return IM_HOST_FAILED;
     im_host *mh = (im_host *)(uintptr_t)host;
-    size_t n = (len < ALT_CLIP_CAP) ? len : ALT_CLIP_CAP;
-    if (n > 0u) alt_copy(mh->clip, utf8, n);
-    mh->clip_len = n;
+    if (len > 0u) alt_copy(mh->clip, utf8, len);
+    mh->clip_len = len;
     return IM_HOST_OK;
 }
 

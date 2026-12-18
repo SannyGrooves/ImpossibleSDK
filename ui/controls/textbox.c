@@ -12,6 +12,16 @@
 /* Bound clipboard paste allocations so a faulty or untrusted engine length cannot overflow need + 1u. */
 #define IM_TEXTBOX_MAX_CLIPBOARD_BYTES (16u * 1024u * 1024u)
 
+static im_palette tb_safe_palette(const im_textbox *tb) {
+    im_palette pal = { .theme = IM_DARK };
+    if (!tb) return pal;
+    if (!im_engine_states_palette(&tb->sm, &pal) || (pal.theme != IM_DARK && pal.theme != IM_LIGHT)) {
+        im_palette fallback = { .theme = IM_DARK };
+        return fallback;
+    }
+    return pal;
+}
+
 static void tb_memcpy(void *dst, const void *src, size_t n) {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
@@ -711,7 +721,8 @@ static void tb_move_fallback(im_textbox *tb, im_caret_move_kind kind, bool exten
 
 static void tb_move(im_textbox *tb, im_caret_move_kind kind, bool extend, im_rect bounds, im_fixed scale, uint32_t now_ms) {
     tb->coalescing_active = false;
-    const im_fixed *pad = im_value(im_engine_states_palette(&tb->sm), IM_VALUE_TextControlThemePadding);
+    im_palette safe_pal = tb_safe_palette(tb);
+    const im_fixed *pad = im_value(&safe_pal, IM_VALUE_TextControlThemePadding);
     im_fixed pad_l = tb_scaled(pad[0], scale);
     im_fixed pad_r = tb->delete_btn_visible ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[2], scale);
     im_fixed inner_w = tb_scaled(bounds.right - bounds.left, scale) - pad_l - pad_r;
@@ -928,7 +939,8 @@ im_rect im_textbox_delete_button_rect(const im_textbox *tb, im_rect bounds) {
 
 static uint32_t tb_hit_pos(im_textbox *tb, im_rect bounds, im_fixed scale, im_fixed lx, im_fixed ly) {
     if (scale <= 0) scale = IM_ONE;
-    const im_fixed *pad = im_value(im_engine_states_palette(&tb->sm), IM_VALUE_TextControlThemePadding);
+    im_palette safe_pal = tb_safe_palette(tb);
+    const im_fixed *pad = im_value(&safe_pal, IM_VALUE_TextControlThemePadding);
     im_fixed pad_l = tb_scaled(pad[0], scale);
     im_fixed pad_t = tb_scaled(pad[1], scale);
     im_fixed pad_r = tb->delete_btn_visible ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[2], scale);

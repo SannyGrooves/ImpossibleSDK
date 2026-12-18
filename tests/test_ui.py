@@ -8837,11 +8837,58 @@ class HostEngineInterface(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="eng_contract_") as td:
             tdp = Path(td)
 
-            # Planted-fault 1: indirect include of a forbidden engine header must be caught by clang -MM.
+            # Planted-fault 1a (direct include) and 1b (indirect include) of a forbidden engine header must be caught by clang -MM.
+            direct_bad = tdp / "direct_bad_ctrl.c"
+            direct_bad.write_text('#include "tree.h"\n', encoding="utf-8")
+            self.assertTrue(bool(deps_of(direct_bad) & forbidden), "planted direct include must be caught")
+
             (tdp / "sneaky_helper.h").write_text('#include "tree.h"\n', encoding="utf-8")
             bad_ctrl = tdp / "bad_ctrl.c"
             bad_ctrl.write_text('#include "sneaky_helper.h"\n', encoding="utf-8")
             self.assertTrue(bool(deps_of(bad_ctrl, extra_inc=(tdp,)) & forbidden), "planted indirect include must be caught")
+
+            # Storage layout assertions generated directly from abi/engine.json (bound to compiled ui/engine.h in C23 and C++23).
+            st_bytes = spec["state_storage"]["bytes"]
+            st_align = spec["state_storage"]["align"]
+            st_words = spec["state_storage"]["words"]
+            cxx = self._clangxx()
+            layout_c = tdp / "layout_check.c"
+            layout_c.write_text(
+                '#include "engine.h"\n'
+                f'_Static_assert(sizeof(im_engine_state) == {st_bytes}u, "bytes drift");\n'
+                f'_Static_assert(_Alignof(im_engine_state) == {st_align}u, "align drift");\n'
+                f'_Static_assert(IM_ENGINE_STATE_WORDS == {st_words}u, "words drift");\n',
+                encoding="utf-8",
+            )
+            rlc = subprocess.run([str(cc), "-std=gnu23", "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"),
+                                  "-fsyntax-only", str(layout_c)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(rlc.returncode, 0, rlc.stdout + rlc.stderr)
+            layout_cpp = tdp / "layout_check.cpp"
+            layout_cpp.write_text(
+                '#include "engine.h"\n'
+                f'static_assert(sizeof(im_engine_state) == {st_bytes}u);\n'
+                f'static_assert(alignof(im_engine_state) == {st_align}u);\n'
+                f'static_assert(IM_ENGINE_STATE_WORDS == {st_words}u);\n',
+                encoding="utf-8",
+            )
+            rlx = subprocess.run([str(cxx), "-std=c++23", "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"),
+                                  "-fsyntax-only", str(layout_cpp)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(rlx.returncode, 0, rlx.stdout + rlx.stderr)
+
+            # Planted storage-layout mutation: bumping IM_ENGINE_STATE_WORDS 960 -> 961 must fail the JSON-generated check.
+            mut_inc = tdp / "mut_ui"
+            mut_inc.mkdir()
+            (mut_inc / "engine.h").write_text(
+                (ROOT / "ui" / "engine.h").read_text(encoding="utf-8").replace(
+                    f"#define IM_ENGINE_STATE_WORDS {st_words}u",
+                    f"#define IM_ENGINE_STATE_WORDS {st_words + 1}u",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            rlm = subprocess.run([str(cxx), "-std=c++23", "-I", str(mut_inc), "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"),
+                                  "-fsyntax-only", str(layout_cpp)], capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(rlm.returncode, 0, "storage layout mutation (960 -> 961 words) must fail JSON-bound assertion")
 
             # 3. Compile both providers (engine_kit.c and portable engine_alt.c) and verify exact exported im_engine_* set.
             kit_obj = tdp / "engine_kit.o"
@@ -8861,8 +8908,28 @@ class HostEngineInterface(unittest.TestCase):
             self.assertEqual(self._defined_engine_symbols(nm, kit_obj), declared_names, "engine_kit.c exports must match abi/engine.json")
             self.assertEqual(self._defined_engine_symbols(nm, alt_obj), declared_names, "engine_alt.c exports must match abi/engine.json")
 
-            # Planted-fault 2 (missing export) and 3 (extra undeclared export) on engine_alt.c.
+            # Portable dependency check on engine_alt.o: undefined symbols must be strictly within the permitted portable surface.
+            permitted_undef = {
+                "im_accent_fill_palette", "im_brush_over", "im_fill_argb", "im_stroke_argb", "im_theme_values", "im_value",
+                "memcpy", "memmove", "memset", "memcmp", "___chkstk_ms",
+            }
+            def undef_symbols(obj: Path) -> set[str]:
+                ur = subprocess.run([str(nm), "-u", str(obj)], capture_output=True, text=True, check=True, timeout=30)
+                return {line.split()[-1] for line in ur.stdout.splitlines() if line.strip()}
+
+            alt_bad_undef = undef_symbols(alt_obj) - permitted_undef
+            self.assertEqual(alt_bad_undef, set(), f"engine_alt.o has forbidden undefined symbols: {alt_bad_undef}")
+
+            # Planted forbidden dependency in engine_alt.c must be rejected by undefined-symbol audit.
             alt_text = (ROOT / "tests" / "fixtures" / "engine_alt.c").read_text(encoding="utf-8")
+            forb_src = tdp / "alt_forbidden_dep.c"
+            forb_src.write_text(alt_text + "\nextern void forbidden_os_call(void);\nvoid alt_forb_probe(void) { forbidden_os_call(); }\n", encoding="utf-8")
+            forb_obj = tdp / "alt_forbidden_dep.o"
+            subprocess.run([str(cc), *c_flags, "-c", str(forb_src), "-o", str(forb_obj)],
+                           capture_output=True, text=True, check=True, timeout=30)
+            self.assertTrue(bool(undef_symbols(forb_obj) - permitted_undef), "planted forbidden external call must be caught")
+
+            # Planted-fault 2 (missing export) and 3 (extra undeclared export) on engine_alt.c.
             missing_src = tdp / "alt_missing.c"
             missing_src.write_text(
                 alt_text.replace("bool im_engine_node_is_rtl(const im_node *node)", "static bool im_engine_node_is_rtl_hidden(const im_node *node)"),
@@ -8998,10 +9065,14 @@ class HostEngineInterface(unittest.TestCase):
             self.assertEqual(rck.returncode, 0, rck.stdout + rck.stderr)
             self.assertEqual(subprocess.run([str(cxx_kit)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30).returncode, 0)
 
+            alt_c_obj = tdp / "engine_alt_c.o"
+            rc_alt = subprocess.run([str(cc), *c_flags, "-c", str(ROOT / "tests" / "fixtures" / "engine_alt.c"), "-o", str(alt_c_obj)],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(rc_alt.returncode, 0, rc_alt.stdout + rc_alt.stderr)
             cxx_alt = tdp / "engine_cxx23_alt.exe"
             rca = subprocess.run(
                 [str(cxx), "-std=c++23", "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"),
-                 str(cxx_src), ctrl_objs[0], str(ROOT / "tests" / "fixtures" / "engine_alt.c"), *non_eng_objs,
+                 str(cxx_src), ctrl_objs[0], str(alt_c_obj), *non_eng_objs,
                  str(BUILD / "libImpossibleParts.a"), "-o", str(cxx_alt)],
                 capture_output=True, text=True, timeout=60,
             )

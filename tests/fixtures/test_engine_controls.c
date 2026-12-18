@@ -146,7 +146,9 @@ static void test_storage_and_null_guards(void) {
     im_engine_states_init(NULL, IM_ENGINE_TEMPLATE_BUTTON, NULL);
     check(!im_engine_states_go_to(NULL, "Normal", 0u), "NULL sm go_to refused");
     check(!im_engine_states_is_animating(NULL, 0u), "NULL sm not animating");
-    check(im_engine_states_palette(NULL) == NULL, "NULL sm palette is NULL");
+    im_palette out_pal = {0};
+    check(!im_engine_states_palette(NULL, &out_pal), "NULL sm palette refused");
+    check(!im_engine_states_palette(NULL, NULL), "NULL sm + out_pal refused");
     check(im_engine_host_clipboard_get_utf8(NULL, NULL, 0u, NULL) == IM_HOST_INVALID, "NULL host clip get invalid");
     check(im_engine_host_clipboard_set_utf8(NULL, "a", 1u) == IM_HOST_INVALID, "NULL host clip set invalid");
     uint32_t ms = 0u;
@@ -335,6 +337,7 @@ static void test_textbox_on_engine(im_eng_test_ctx *ectx, test_heap *th, im_allo
     im_focus_manager *fm = im_eng_test_focus(ectx);
     im_host *host = im_eng_test_host(ectx);
     im_eng_test_set_caret_blink_ms(ectx, 420u);
+    check(im_engine_host_caret_blink_ms(host, NULL) == IM_HOST_INVALID, "valid host + NULL out_ms refused");
 
     im_textbox tb;
     check(im_textbox_init(&tb, alloc, host, dark), "tb init");
@@ -385,12 +388,46 @@ static void test_textbox_on_engine(im_eng_test_ctx *ectx, test_heap *th, im_allo
     im_textbox_handle_event(&tb, &e, b, IM_ONE, fm, 90u, &rep);
     check(streq_n(tb.text, tb.text_len, "World"), "tb Ctrl+Y redid paste");
 
-    /* OOM during typing preserves existing text cleanly. */
+    /* OOM during typing preserves exact existing text cleanly. */
     th->fail_after = th->alloc_calls;
     e = ev_text('!', 100u);
     im_textbox_handle_event(&tb, &e, b, IM_ONE, fm, 100u, &rep);
     th->fail_after = -1;
-    check(tb.text_len >= 5u, "tb OOM does not corrupt or null out text");
+    check(streq_n(tb.text, tb.text_len, "World"), "tb OOM preserves exact text without corruption");
+
+    /* DeleteButton click clears text cleanly. */
+    e = ev_ptr(IM_INPUT_POINTER_DOWN, 198, 25, 105u);
+    im_textbox_handle_event(&tb, &e, b, IM_ONE, fm, 105u, &rep);
+    e = ev_ptr(IM_INPUT_POINTER_UP, 198, 25, 108u);
+    im_textbox_handle_event(&tb, &e, b, IM_ONE, fm, 108u, &rep);
+    check(tb.text_len == 0u, "tb DeleteButton click clears text");
+
+    /* Oversized Cut (> 4096 bytes) fails atomically: preserves text, selection, and existing clipboard. */
+    static char big_text[4200];
+    for (int i = 0; i < 4200; i++) big_text[i] = 'x';
+    check(im_textbox_set_text(&tb, big_text, 4200u, 109u), "tb set 4200-byte text");
+    im_eng_test_clipboard_seed(ectx, "KEEP", 4u);
+    e = ev_key(IM_INPUT_KEY_DOWN, 'A', IM_INPUT_MOD_CTRL, 109u);
+    im_textbox_handle_event(&tb, &e, b, IM_ONE, fm, 109u, &rep);
+    e = ev_key(IM_INPUT_KEY_DOWN, 'X', IM_INPUT_MOD_CTRL, 109u);
+    im_textbox_handle_event(&tb, &e, b, IM_ONE, fm, 109u, &rep);
+    check(tb.text_len == 4200u, "tb oversized Ctrl+X preserves full 4200-byte text");
+    clen = im_eng_test_clipboard_read(ectx, clip, sizeof(clip));
+    check(streq_n(clip, clen, "KEEP"), "tb oversized Ctrl+X preserves prior clipboard");
+
+    /* Uninitialized / NULL-palette state machine must not crash on click or arrow navigation. */
+    im_textbox bad_tb;
+    check(im_textbox_init(&bad_tb, alloc, host, dark), "bad_tb init");
+    check(im_textbox_set_text(&bad_tb, "abc", 3u, 110u), "bad_tb set text");
+    for (size_t i = 0u; i < sizeof(bad_tb.sm.opaque); i++) bad_tb.sm.opaque[i] = 0u;
+    im_palette chk_pal = {0};
+    check(!im_engine_states_palette(&bad_tb.sm, &chk_pal), "zeroed sm returns false palette");
+    im_textbox_set_focus(&bad_tb, true, 110u);
+    e = ev_ptr(IM_INPUT_POINTER_DOWN, 20, 25, 110u);
+    im_textbox_handle_event(&bad_tb, &e, b, IM_ONE, fm, 110u, &rep);
+    e = ev_key(IM_INPUT_KEY_DOWN, IM_VK_LEFT, 0u, 111u);
+    im_textbox_handle_event(&bad_tb, &e, b, IM_ONE, fm, 111u, &rep);
+    im_textbox_destroy(&bad_tb);
 
     /* Draw textbox with keyboard focus visual. */
     check(im_engine_focus_set(fm, node, IM_FOCUS_KEYBOARD), "focus tb via keyboard");
@@ -435,15 +472,41 @@ static void test_listview_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, c
     check(im_listview_init(&lv, alloc, dark), "lv init");
     im_listview_attach_node(&lv, node, dark);
     im_listview_set_items(&lv, 100000u, lv_provider, NULL);
-    im_listview_set_selection_mode(&lv, IM_LIST_SELECT_MULTIPLE);
-
-    /* Click row 0 -> selected; click disabled row 2 -> ignored; wheel scroll moves viewport. */
+    /* Test all 4 selection modes: NONE, SINGLE, MULTIPLE, EXTENDED. */
+    im_listview_set_selection_mode(&lv, IM_LIST_SELECT_NONE);
     bool rep = false;
-    im_input_event e = ev_ptr(IM_INPUT_POINTER_DOWN, 40, 20, 10u);
+    im_input_event e = ev_ptr(IM_INPUT_POINTER_DOWN, 40, 20, 5u);
+    im_listview_handle_event(&lv, &e, b, IM_ONE, fm, 5u, &rep);
+    e = ev_ptr(IM_INPUT_POINTER_UP, 40, 20, 6u);
+    im_listview_handle_event(&lv, &e, b, IM_ONE, fm, 6u, &rep);
+    check(!im_listview_is_selected(&lv, 0u), "lv NONE mode selects nothing");
+
+    im_listview_set_selection_mode(&lv, IM_LIST_SELECT_SINGLE);
+    e = ev_ptr(IM_INPUT_POINTER_DOWN, 40, 20, 7u);
+    im_listview_handle_event(&lv, &e, b, IM_ONE, fm, 7u, &rep);
+    e = ev_ptr(IM_INPUT_POINTER_UP, 40, 20, 8u);
+    im_listview_handle_event(&lv, &e, b, IM_ONE, fm, 8u, &rep);
+    check(im_listview_is_selected(&lv, 0u), "lv SINGLE mode selects row 0");
+    e = ev_ptr(IM_INPUT_POINTER_DOWN, 40, 60, 9u);
+    im_listview_handle_event(&lv, &e, b, IM_ONE, fm, 9u, &rep);
+    e = ev_ptr(IM_INPUT_POINTER_UP, 40, 60, 10u);
     im_listview_handle_event(&lv, &e, b, IM_ONE, fm, 10u, &rep);
-    e = ev_ptr(IM_INPUT_POINTER_UP, 40, 20, 20u);
+    check(!im_listview_is_selected(&lv, 0u) && im_listview_is_selected(&lv, 1u), "lv SINGLE mode replaces row 0 with row 1");
+
+    im_listview_set_selection_mode(&lv, IM_LIST_SELECT_EXTENDED);
+    e = ev_ptr(IM_INPUT_POINTER_DOWN, 40, 20, 11u);
+    im_listview_handle_event(&lv, &e, b, IM_ONE, fm, 11u, &rep);
+    e = ev_ptr(IM_INPUT_POINTER_UP, 40, 20, 12u);
+    im_listview_handle_event(&lv, &e, b, IM_ONE, fm, 12u, &rep);
+    check(im_listview_is_selected(&lv, 0u) && !im_listview_is_selected(&lv, 1u), "lv EXTENDED plain click selects row 0");
+
+    im_listview_set_selection_mode(&lv, IM_LIST_SELECT_MULTIPLE);
+    /* Click row 1 (additive) and disabled row 2 (ignored). */
+    e = ev_ptr(IM_INPUT_POINTER_DOWN, 40, 60, 15u);
+    im_listview_handle_event(&lv, &e, b, IM_ONE, fm, 15u, &rep);
+    e = ev_ptr(IM_INPUT_POINTER_UP, 40, 60, 20u);
     im_listview_handle_event(&lv, &e, b, IM_ONE, fm, 20u, &rep);
-    check(im_listview_is_selected(&lv, 0u), "lv row 0 selected");
+    check(im_listview_is_selected(&lv, 0u) && im_listview_is_selected(&lv, 1u), "lv MULTIPLE keeps row 0 and selects row 1");
 
     e = ev_ptr(IM_INPUT_POINTER_DOWN, 40, 100, 30u);
     im_listview_handle_event(&lv, &e, b, IM_ONE, fm, 30u, &rep);

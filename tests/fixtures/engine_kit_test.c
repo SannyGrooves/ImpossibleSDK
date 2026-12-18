@@ -59,9 +59,9 @@ static im_host_result kit_clip_set(IM_CONTEXT void *vctx, const char *utf8, size
     if (!c) return IM_HOST_UNSUPPORTED;
     if (c->fail_set) return IM_HOST_FAILED;
     if (!utf8 && len > 0u) return IM_HOST_INVALID;
-    size_t n = (len < KIT_CLIP_CAP) ? len : KIT_CLIP_CAP;
-    if (n > 0u) kit_copy(c->clip, utf8, n);
-    c->clip_len = n;
+    if (len > KIT_CLIP_CAP) return IM_HOST_FAILED;
+    if (len > 0u) kit_copy(c->clip, utf8, len);
+    c->clip_len = len;
     return IM_HOST_OK;
 }
 

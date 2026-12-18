@@ -140,8 +140,8 @@
     {
       "name": "im_engine_states_palette",
       "category": "states",
-      "return_type": "const im_palette *",
-      "params": ["const im_engine_state *"]
+      "return_type": "bool",
+      "params": ["const im_engine_state *", "im_palette *"]
     },
     {
       "name": "im_engine_states_draw_button",

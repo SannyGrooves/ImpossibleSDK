@@ -24,12 +24,18 @@ _Static_assert((int)IM_ENGINE_TEMPLATE_LIST_VIEW == (int)IM_TEMPLATE_LIST_VIEW, 
 _Static_assert((int)IM_ENGINE_TEMPLATE_LIST_VIEW_ITEM == (int)IM_TEMPLATE_LIST_VIEW_ITEM, "template id mismatch: LIST_VIEW_ITEM");
 _Static_assert((int)IM_ENGINE_TEMPLATE_LIST_VIEW_ITEM_EXPANDED == (int)IM_TEMPLATE_LIST_VIEW_ITEM_EXPANDED, "template id mismatch: LIST_VIEW_ITEM_EXPANDED");
 
-static inline im_state_machine *kit_sm(im_engine_state *sm) {
-    return (im_state_machine *)(void *)sm->opaque;
+static void kit_bytes_copy(void *dst, const void *src, size_t n) {
+    unsigned char *d = (unsigned char *)dst;
+    const unsigned char *s = (const unsigned char *)src;
+    for (size_t i = 0u; i < n; i++) d[i] = s[i];
 }
 
-static inline const im_state_machine *kit_sm_const(const im_engine_state *sm) {
-    return (const im_state_machine *)(const void *)sm->opaque;
+static void kit_sm_load(im_state_machine *out, const im_engine_state *sm) {
+    kit_bytes_copy(out, sm->opaque, sizeof(*out));
+}
+
+static void kit_sm_store(im_engine_state *sm, const im_state_machine *in) {
+    kit_bytes_copy(sm->opaque, in, sizeof(*in));
 }
 
 static bool eng_streq(const char *a, const char *b) {
@@ -97,64 +103,96 @@ void im_engine_resources_resolve_value(const im_node *node, const im_palette *wi
 
 void im_engine_states_init(im_engine_state *sm, im_engine_template_id id, const im_palette *palette) {
     if (!sm) return;
-    im_states_init(kit_sm(sm), (im_template_id)id, palette);
+    im_state_machine local;
+    im_states_init(&local, (im_template_id)id, palette);
+    kit_sm_store(sm, &local);
 }
 
 void im_engine_states_set_resource_context(im_engine_state *sm, const im_node *node,
                                            const im_palette *window_palette) {
     if (!sm) return;
-    im_states_set_resource_context(kit_sm(sm), node, window_palette);
+    im_state_machine local;
+    kit_sm_load(&local, sm);
+    im_states_set_resource_context(&local, node, window_palette);
+    kit_sm_store(sm, &local);
 }
 
 void im_engine_states_set_reduced_motion(im_engine_state *sm, bool reduced_motion, uint32_t now_ms) {
     if (!sm) return;
-    im_states_set_reduced_motion(kit_sm(sm), reduced_motion, now_ms);
+    im_state_machine local;
+    kit_sm_load(&local, sm);
+    im_states_set_reduced_motion(&local, reduced_motion, now_ms);
+    kit_sm_store(sm, &local);
 }
 
 bool im_engine_states_go_to(im_engine_state *sm, const char *state_name, uint32_t now_ms) {
     if (!sm || !state_name) return false;
-    return im_states_go_to(kit_sm(sm), state_name, now_ms);
+    im_state_machine local;
+    kit_sm_load(&local, sm);
+    bool ch = im_states_go_to(&local, state_name, now_ms);
+    kit_sm_store(sm, &local);
+    return ch;
 }
 
 bool im_engine_states_is_animating(const im_engine_state *sm, uint32_t now_ms) {
     if (!sm) return false;
-    return im_states_is_animating(kit_sm_const(sm), now_ms);
+    im_state_machine local;
+    kit_sm_load(&local, sm);
+    return im_states_is_animating(&local, now_ms);
 }
 
 bool im_engine_states_refresh_theme(im_engine_state *sm, const im_palette *window_palette, uint32_t now_ms) {
     if (!sm) return false;
-    return im_states_refresh_theme(kit_sm(sm), window_palette, now_ms);
+    im_state_machine local;
+    kit_sm_load(&local, sm);
+    bool ch = im_states_refresh_theme(&local, window_palette, now_ms);
+    kit_sm_store(sm, &local);
+    return ch;
 }
 
 uint32_t im_engine_states_sample_color(const im_engine_state *sm, const char *target,
                                        const char *property, uint32_t now_ms, uint32_t fallback_argb) {
     if (!sm) return fallback_argb;
-    return im_states_sample_color(kit_sm_const(sm), target, property, now_ms, fallback_argb);
+    im_state_machine local;
+    kit_sm_load(&local, sm);
+    return im_states_sample_color(&local, target, property, now_ms, fallback_argb);
 }
 
 im_fixed im_engine_states_sample_fixed(const im_engine_state *sm, const char *target,
                                        const char *property, uint32_t now_ms, im_fixed fallback_val) {
     if (!sm) return fallback_val;
-    return im_states_sample_fixed(kit_sm_const(sm), target, property, now_ms, fallback_val);
+    im_state_machine local;
+    kit_sm_load(&local, sm);
+    return im_states_sample_fixed(&local, target, property, now_ms, fallback_val);
 }
 
 bool im_engine_states_set_binding_fixed(im_engine_state *sm, const char *name, im_fixed value) {
     if (!sm || !name) return false;
+    im_state_machine local;
+    kit_sm_load(&local, sm);
     im_template_value v = {0};
     v.kind = IM_TVAL_FIXED;
     v.a = value;
-    return im_states_set_binding(kit_sm(sm), name, v);
+    bool ok = im_states_set_binding(&local, name, v);
+    kit_sm_store(sm, &local);
+    return ok;
 }
 
-const im_palette *im_engine_states_palette(const im_engine_state *sm) {
-    if (!sm) return NULL;
-    return &kit_sm_const(sm)->palette;
+bool im_engine_states_palette(const im_engine_state *sm, im_palette *out_palette) {
+    if (!sm || !out_palette) return false;
+    im_state_machine local;
+    kit_sm_load(&local, sm);
+    if (!local.tmpl) return false;
+    *out_palette = local.palette;
+    return true;
 }
 
 void im_engine_states_draw_button(const im_engine_state *sm, im_surface *surface,
                                   im_rect bounds, uint32_t now_ms) {
     if (!sm || !surface) return;
-    im_states_draw_button(kit_sm_const(sm), surface, bounds, now_ms);
+    im_state_machine local;
+    kit_sm_load(&local, sm);
+    im_states_draw_button(&local, surface, bounds, now_ms);
 }
 
 bool im_engine_template_resolve_nested(im_engine_template_id id, const char *element_name,
@@ -185,6 +223,7 @@ im_host_result im_engine_host_clipboard_set_utf8(const im_host *host, const char
 }
 
 im_host_result im_engine_host_caret_blink_ms(const im_host *host, uint32_t *out_ms) {
+    if (!host || !out_ms) return IM_HOST_INVALID;
     return im_host_caret_blink_ms(host, out_ms);
 }
 
