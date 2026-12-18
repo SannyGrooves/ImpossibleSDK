@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import pathlib
@@ -53,24 +54,24 @@ PHASE1_DEFERRED_OBLIGATIONS: dict[str, dict[str, str]] = {
     for ctrl in ("button", "listview", "textbox", "toggle")
 }
 
-# Exact (folder, exclusion_category) allowlist: prevents moving an approved reason onto another control.
-EXACT_ALLOWED_EXCLUSIONS: dict[str, str] = {
-    "MapControl": "service-map-provider",
-    "WebView2": "service-browser",
-    "Charts": "tests-only-in-pinned-commit",
-    "Common": "winui-internal-helper",
-    "CommonManaged": "winui-build-infrastructure",
-    "DllHost": "winui-build-infrastructure",
-    "Generated": "winui-build-infrastructure",
-    "Lightup": "winui-internal-helper",
-    "Microsoft.UI.Xaml.Design": "winui-build-infrastructure",
-    "Microsoft.UI.Xaml.FrameworkPackagePRI": "winui-build-infrastructure",
-    "ResourceHelper": "winui-internal-helper",
-    "Telemetry": "winui-build-infrastructure",
-    "TestHooks": "winui-build-infrastructure",
-    "dll": "winui-build-infrastructure",
-    "dll-tabular": "winui-build-infrastructure",
-    "inc": "winui-internal-helper",
+# Exact (folder -> (exclusion_category, exact_reason)) allowlist: prevents swapping category or explanation.
+EXACT_ALLOWED_EXCLUSIONS: dict[str, tuple[str, str]] = {
+    "Charts": ("tests-only-in-pinned-commit", "Charts has only tests in the pinned WinUI commit"),
+    "Common": ("winui-internal-helper", "Shared WinUI C++ helper utilities"),
+    "CommonManaged": ("winui-build-infrastructure", "Managed C# WinUI build helpers"),
+    "DllHost": ("winui-build-infrastructure", "WinUI DLL host scaffolding"),
+    "Generated": ("winui-build-infrastructure", "WinUI codegen output folder"),
+    "Lightup": ("winui-internal-helper", "WinUI OS version light-up shim"),
+    "MapControl": ("service-map-provider", "MapControl is a service of a map provider"),
+    "Microsoft.UI.Xaml.Design": ("winui-build-infrastructure", "Visual Studio designer metadata package"),
+    "Microsoft.UI.Xaml.FrameworkPackagePRI": ("winui-build-infrastructure", "WinUI PRI resource packaging"),
+    "ResourceHelper": ("winui-internal-helper", "WinUI resource lookup helper"),
+    "Telemetry": ("winui-build-infrastructure", "WinUI telemetry instrumentation"),
+    "TestHooks": ("winui-build-infrastructure", "WinUI internal test hooks"),
+    "WebView2": ("service-browser", "WebView2 is a service of a browser"),
+    "dll": ("winui-build-infrastructure", "WinUI DLL entry and exports"),
+    "dll-tabular": ("winui-build-infrastructure", "WinUI tabular DLL packaging"),
+    "inc": ("winui-internal-helper", "Shared WinUI C++ headers"),
 }
 
 CHARTS_EXPECTED_ENTRIES = {"APITests", "InteractionTests", "TestUI"}
@@ -166,6 +167,51 @@ def _is_nonempty_body(body: str | None) -> bool:
     return len(stripped) > 0 and stripped not in {";", "return0;"}
 
 
+def _load_missing_reference_controls(root: pathlib.Path) -> dict[str, str]:
+    pkg_path = root / "reference" / "package.json"
+    if not pkg_path.is_file():
+        return {}
+    pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
+    out: dict[str, str] = {}
+    for entry in pkg.get("missing_controls", []):
+        if isinstance(entry, dict) and isinstance(entry.get("control"), str) and isinstance(entry.get("compiled_template"), str):
+            out[entry["control"]] = entry["compiled_template"]
+    return out
+
+
+def _has_discoverable_registry_test(test_text: str, name: str) -> bool:
+    """Verify tests/test_control_<name>.py defines a unittest.TestCase method def test_* checking
+    im_template_<name>, IM_CONTROL_TEMPLATE_KEY, im_templates, and IM_TEMPLATE_COUNT."""
+    if not test_text.strip():
+        return False
+    try:
+        tree = ast.parse(test_text)
+    except SyntaxError:
+        return False
+    lines = test_text.splitlines()
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        is_tc = any(
+            (isinstance(b, ast.Attribute) and b.attr == "TestCase")
+            or (isinstance(b, ast.Name) and b.id == "TestCase")
+            for b in node.bases
+        )
+        if not is_tc:
+            continue
+        for item in node.body:
+            if isinstance(item, ast.FunctionDef) and item.name.startswith("test_"):
+                seg = "\n".join(lines[item.lineno - 1 : item.end_lineno])
+                if (
+                    f"im_template_{name}" in seg
+                    and "IM_CONTROL_TEMPLATE_KEY" in seg
+                    and "im_templates" in seg
+                    and "IM_TEMPLATE_COUNT" in seg
+                ):
+                    return True
+    return False
+
+
 def load_control_cases(root: pathlib.Path, name: str) -> tuple[list[dict] | None, str | None, str | None]:
     """Load reference/cases/<name>.json or reference/template_cases/<name>.json using reference/run.py's loader.
 
@@ -173,9 +219,19 @@ def load_control_cases(root: pathlib.Path, name: str) -> tuple[list[dict] | None
     """
     pkg_path = root / "reference" / "cases" / f"{name}.json"
     tpl_path = root / "reference" / "template_cases" / f"{name}.json"
+    if pkg_path.is_file() and tpl_path.is_file():
+        return None, None, f"conflicting manifests: both {pkg_path.name} and template_cases/{tpl_path.name} exist"
     if pkg_path.is_file():
         case_path, mode = pkg_path, "winui_package"
     elif tpl_path.is_file():
+        camel = "".join(part.capitalize() for part in name.split("_"))
+        missing_map = _load_missing_reference_controls(root)
+        if camel not in missing_map:
+            return (
+                None,
+                "compiled_template",
+                f"compiled_template fallback not permitted for {camel!r}: not listed in reference/package.json missing_controls",
+            )
         case_path, mode = tpl_path, "compiled_template"
     else:
         return None, None, f"missing reference/cases/{name}.json or reference/template_cases/{name}.json"
@@ -219,26 +275,36 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     case_scales = {float(c.get("scale")) for c in (cases or []) if isinstance(c.get("scale"), (int, float))}
     case_flows = {c.get("flow_direction") for c in (cases or []) if isinstance(c.get("flow_direction"), str)}
 
-    # 1. template (compiler-backed im_templates registry test + no raw hex color literals)
+    # 1. template (compiler-backed discoverable im_templates registry test + no raw hex color literals in .h or .c)
     if not c_path.is_file() or not h_path.is_file():
         failures.append(("template", f"missing ui/controls/{name}.h or ui/controls/{name}.c"))
     else:
-        raw_lits = has_raw_color_literal(c_text)
+        raw_lits = has_raw_color_literal(c_text) + has_raw_color_literal(h_text)
         t_text = test_path.read_text(encoding="utf-8", errors="replace") if test_path.is_file() else ""
-        has_ctrl_test_registry = "im_templates" in t_text and "IM_TEMPLATE_COUNT" in t_text
+        has_ctrl_test_registry = _has_discoverable_registry_test(t_text, name)
+        has_tpl_key_macro = bool(re.search(r'#\s*define\s+IM_CONTROL_TEMPLATE_KEY\s+"[^"]+"', h_text))
         has_phase1_direct = bool(re.search(r"\bIM_(?:ENGINE_)?TEMPLATE_[A-Z0-9_]+\b", c_clean))
         if raw_lits:
-            failures.append(("template", f"ui/controls/{name}.c contains hardcoded hex literals: {raw_lits[:5]}"))
-        elif not has_ctrl_test_registry and not (name in PHASE1_DEFERRED_OBLIGATIONS and has_phase1_direct):
+            failures.append(("template", f"ui/controls/{name}.{{h,c}} contains hardcoded hex literals: {raw_lits[:5]}"))
+        elif not (has_ctrl_test_registry and has_tpl_key_macro) and not (
+            name in PHASE1_DEFERRED_OBLIGATIONS and has_phase1_direct
+        ):
             failures.append(
-                ("template", f"missing compiler-backed im_templates registry check in tests/test_control_{name}.py")
+                (
+                    "template",
+                    f"missing discoverable unittest im_templates + IM_CONTROL_TEMPLATE_KEY check in tests/test_control_{name}.py",
+                )
             )
 
-    # 2. states
+    # 2. states (must cover all declared IM_CONTROL_STATES in .h, not just >=2)
     st_body = find_c_func_body(c_clean, r"im_state_[A-Za-z0-9_]+")
     has_c_states = _is_nonempty_body(st_body) or bool(re.search(r"\bIM_STATE_[A-Za-z0-9_]+\b", c_clean))
-    if not has_c_states or len(case_states) < 2:
-        failures.append(("states", "missing non-empty visual state handler in .c or >=2 states in reference cases[]"))
+    declared_m = re.search(r'#\s*define\s+IM_CONTROL_STATES\s+"([^"]+)"', h_text)
+    declared_states = [s.strip() for s in declared_m.group(1).split(",") if s.strip()] if declared_m else []
+    missing_declared = sorted(set(declared_states) - set(case_states))
+    if not has_c_states or len(case_states) < 2 or (not declared_states) or missing_declared:
+        detail = f"missing declared states {missing_declared}" if missing_declared else "missing IM_CONTROL_STATES or >=2 states in reference cases[]"
+        failures.append(("states", f"{detail}"))
 
     # 3. keyboard
     kb_body = find_c_func_body(c_clean, r"(?:im_key_[A-Za-z0-9_]+|on_key)")
@@ -512,13 +578,15 @@ def check_winui_coverage(root: pathlib.Path, winui_root: pathlib.Path | None = N
         else:
             cat = entry.get("exclusion_category")
             reason = entry.get("reason", "")
-            expected_cat = EXACT_ALLOWED_EXCLUSIONS.get(name)
-            if expected_cat is None or cat != expected_cat:
+            expected = EXACT_ALLOWED_EXCLUSIONS.get(name)
+            if expected is None or cat != expected[0]:
                 errors.append(
-                    f"controls_dev:{name}: exclusion_category {cat!r} not permitted for {name!r} (expected {expected_cat!r})"
+                    f"controls_dev:{name}: exclusion_category {cat!r} not permitted for {name!r} (expected {expected[0] if expected else None!r})"
                 )
-            if not isinstance(reason, str) or not reason.strip():
-                errors.append(f"controls_dev:{name}: missing exclusion reason")
+            elif reason != expected[1]:
+                errors.append(
+                    f"controls_dev:{name}: exclusion reason {reason!r} != approved {expected[1]!r}"
+                )
 
     for tid, entry in sorted(tpl_map.items()):
         if not isinstance(entry, dict):

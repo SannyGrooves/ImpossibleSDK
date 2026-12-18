@@ -80,11 +80,11 @@ DETAILED_ANSWERS: dict[tuple[str, int, int], tuple[str, str]] = {
     # TODO-19 §1 (Control Authoring Contract)
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 1, 1): (
         "test",
-        "docs/control-contract.md defines all 13 points and names each check; covered by tests/test_ui.py.",
+        "docs/control-contract.md defines all 14 points and names each check; covered by tests/test_ui.py.",
     ),
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 1, 2): (
         "test",
-        "tools/check_control.py checks all 13 mechanical points and fails naming any removed point in tests/test_ui.py.",
+        "tools/check_control.py checks all 14 mechanical points and fails naming any removed point in tests/test_ui.py.",
     ),
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 1, 3): (
         "test",

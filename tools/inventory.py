@@ -480,28 +480,63 @@ def build_inventory_manifest(root: pathlib.Path, commit: str) -> dict:
 
 
 def sync_inventory(root: pathlib.Path, os_root: pathlib.Path, commit: str) -> None:
-    blobs: dict[str, bytes] = {}
-    for dest_rel, src_rel in PINNED_SOURCES.items():
-        data = git_show_bytes(os_root, commit, src_rel)
-        dest_path = root / dest_rel
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        dest_path.write_bytes(data)
-        blobs[dest_rel] = data
+    """Refresh pinned inventory files atomically via a validated staging directory.
 
-    derived = build_states_metrics_motions(
-        blobs["docs/inventory/tokens.json"],
-        blobs["docs/inventory/window/chrome.json"],
-        blobs["docs/inventory/dialogs/common.json"],
-    )
-    derived_path = root / DERIVED_STATES_FILE
-    derived_path.parent.mkdir(parents=True, exist_ok=True)
-    derived_path.write_bytes(derived)
+    If fetching any source blob, deriving states-metrics-motions.json, validating the staged
+    snapshot, or committing files fails, existing files under root remain intact.
+    """
+    import shutil
+    import tempfile
 
-    manifest = build_inventory_manifest(root, commit)
-    (root / "inventory.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=False) + "\n",
-        encoding="utf-8",
-    )
+    stage_dir = pathlib.Path(tempfile.mkdtemp(prefix=".im_inventory_stage_", dir=str(root)))
+    backups: list[tuple[pathlib.Path, bytes | None]] = []
+    try:
+        blobs: dict[str, bytes] = {}
+        for dest_rel, src_rel in PINNED_SOURCES.items():
+            data = git_show_bytes(os_root, commit, src_rel)
+            dest_path = stage_dir / dest_rel
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+            dest_path.write_bytes(data)
+            blobs[dest_rel] = data
+
+        derived = build_states_metrics_motions(
+            blobs["docs/inventory/tokens.json"],
+            blobs["docs/inventory/window/chrome.json"],
+            blobs["docs/inventory/dialogs/common.json"],
+        )
+        derived_path = stage_dir / DERIVED_STATES_FILE
+        derived_path.parent.mkdir(parents=True, exist_ok=True)
+        derived_path.write_bytes(derived)
+
+        manifest = build_inventory_manifest(stage_dir, commit)
+        manifest_bytes = (json.dumps(manifest, indent=2, sort_keys=False) + "\n").encode("utf-8")
+        (stage_dir / "inventory.json").write_bytes(manifest_bytes)
+
+        stage_errors = check_inventory(stage_dir)
+        if stage_errors:
+            raise RuntimeError("staged inventory failed validation: " + "; ".join(stage_errors[:5]))
+
+        # All files fetched and validated; commit with rollback protection on any I/O failure.
+        rel_targets = list(PINNED_SOURCES.keys()) + [DERIVED_STATES_FILE, "inventory.json"]
+        try:
+            for rel in rel_targets:
+                dst = root / rel
+                backups.append((dst, dst.read_bytes() if dst.is_file() else None))
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                tmp_dst = dst.parent / f".{dst.name}.imtmp"
+                tmp_dst.write_bytes((stage_dir / rel).read_bytes())
+                os.replace(tmp_dst, dst)
+        except BaseException:
+            for dst, prev in reversed(backups):
+                if prev is None:
+                    dst.unlink(missing_ok=True)
+                else:
+                    tmp_rb = dst.parent / f".{dst.name}.imrb"
+                    tmp_rb.write_bytes(prev)
+                    os.replace(tmp_rb, dst)
+            raise
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
 
 
 def check_inventory(root: pathlib.Path) -> list[str]:

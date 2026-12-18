@@ -12,8 +12,8 @@ Every checklist item in `docs/os-roadmap/` is mapped below by stable item identi
 - `08-graphics-ui-TODO-05-widget-library-core.md::S8::2::66ff6e9b` -> `D05 T01 §5` [need]: Automation roles are exposed via ui/peer.c (D05 T01 §5) and native Windows UIA provider in src/uia.c (D07 T01 §9).
 - `08-graphics-ui-TODO-05-widget-library-core.md::S8::3::51587124` -> `D05 T01 §5` [need]: Public peer declarations live in ui/peer.h under D05 T01 §5 rather than legacy include/desktop/controls.h.
 - `08-graphics-ui-TODO-05-widget-library-core.md::S8::4::3adfca66` -> `D05 T01 §5` [reason]: Replaced by D05 T01 §5 automation peers and D07 T01 §9 UIA bridge; stub-only ARIA strings are not shipped.
-- `08-graphics-ui-TODO-19-fluent-component-library.md::S1::1::57f6b5f4` -> `D05 T01 §1` [test]: docs/control-contract.md defines all 13 points and names each check; covered by tests/test_ui.py.
-- `08-graphics-ui-TODO-19-fluent-component-library.md::S1::2::b6360dd8` -> `D05 T01 §1` [test]: tools/check_control.py checks all 13 mechanical points and fails naming any removed point in tests/test_ui.py.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S1::1::57f6b5f4` -> `D05 T01 §1` [test]: docs/control-contract.md defines all 14 points and names each check; covered by tests/test_ui.py.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S1::2::b6360dd8` -> `D05 T01 §1` [test]: tools/check_control.py checks all 14 mechanical points and fails naming any removed point in tests/test_ui.py.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S1::3::6a971598` -> `D05 T01 §1` [test]: tools/new_control.py generates control files and a red-first test stub; verified in tests/test_ui.py.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S1::4::b4d17d96` -> `D05 T01 §1` [reason]: SDK TODO sections in todo/05-controls/ already inherit docs/control-contract.md through D05 T01 §1.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S1::5::9e53b48d` -> `D05 T01 §1` [test]: tools/check_control.py and tests/test_ui.py run in build.yml on every push; OS scripts/lint.sh is OS-side.

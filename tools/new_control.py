@@ -35,6 +35,18 @@ def _write_exclusive(path: pathlib.Path, content: str, created: list[pathlib.Pat
     created.append(path)
 
 
+def _load_missing_reference_controls(root: pathlib.Path) -> dict[str, str]:
+    pkg_path = root / "reference" / "package.json"
+    if not pkg_path.is_file():
+        return {}
+    pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
+    out: dict[str, str] = {}
+    for entry in pkg.get("missing_controls", []):
+        if isinstance(entry, dict) and isinstance(entry.get("control"), str) and isinstance(entry.get("compiled_template"), str):
+            out[entry["control"]] = entry["compiled_template"]
+    return out
+
+
 def scaffold_control(
     root: pathlib.Path,
     name: str,
@@ -50,6 +62,21 @@ def scaffold_control(
     camel = "".join(part.capitalize() for part in name.split("_"))
     tpl_key = template_key or camel
 
+    if reference_mode == "compiled_template":
+        missing_map = _load_missing_reference_controls(root)
+        expected_tpl = missing_map.get(camel)
+        if expected_tpl is None:
+            raise ValueError(
+                f"control {camel!r} is not declared in reference/package.json missing_controls; "
+                f"cannot use compiled_template fallback (eligible: {sorted(missing_map)})"
+            )
+        if template_key is None:
+            tpl_key = expected_tpl
+        elif tpl_key != expected_tpl:
+            raise ValueError(
+                f"control {camel!r} compiled_template must be {expected_tpl!r} per reference/package.json, got {tpl_key!r}"
+            )
+
     h_path = root / "ui" / "controls" / f"{name}.h"
     c_path = root / "ui" / "controls" / f"{name}.c"
     gallery_path = root / "samples" / "gallery" / f"{name}.c"
@@ -58,12 +85,17 @@ def scaffold_control(
     # Placed directly under tests/test_*.py so sharded CI and unittest discovery run it automatically.
     test_path = root / "tests" / f"test_control_{name}.py"
 
+    states = ["Normal", "PointerOver", "Pressed", "Disabled", "Focused"]
+    states_csv = ",".join(states)
+
     h_content = (
         f"#ifndef IMPOSSIBLE_UI_CONTROL_{upper}_H\n"
         f"#define IMPOSSIBLE_UI_CONTROL_{upper}_H\n\n"
         f"#include <stdbool.h>\n"
         f"#include <stdint.h>\n\n"
         f"#define IM_CONTROL_INVENTORY_ID \"{inventory_id}\"\n"
+        f"#define IM_CONTROL_TEMPLATE_KEY \"{tpl_key}\"\n"
+        f"#define IM_CONTROL_STATES \"{states_csv}\"\n"
         f"#define IM_TOUCH_MIN_DIP 40\n\n"
         f"typedef struct im_{name} {{\n"
         f"    const char *inventory_id;\n"
@@ -118,6 +150,7 @@ def scaffold_control(
         f"void im_{name}_init(im_{name} *ctl) {{\n"
         f"    if (!ctl) return;\n"
         f"    ctl->inventory_id = IM_CONTROL_INVENTORY_ID;\n"
+        f"    ctl->visual_state = 0;\n"
         f"    ctl->visual_state = im_state_{name}(ctl);\n"
         f"    ctl->density = 0;\n"
         f"    ctl->flow_rtl = 0;\n"
@@ -141,7 +174,6 @@ def scaffold_control(
         f"}}\n"
     )
 
-    states = ["Normal", "PointerOver", "Pressed", "Disabled", "Focused"]
     cases_list = [
         {
             "id": f"{name}-{st}-Dark",
@@ -236,6 +268,7 @@ def scaffold_control(
         f"            'int main(void) {{\\n'\n"
         f"            '    const char *tpl = im_template_{name}();\\n'\n"
         f"            '    if (!tpl) return 1;\\n'\n"
+        f"            '    if (strcmp(tpl, IM_CONTROL_TEMPLATE_KEY) != 0) return 2;\\n'\n"
         f"            '    for (int i = 0; i < IM_TEMPLATE_COUNT; i++) {{\\n'\n"
         f"            '        if ((im_templates[i].key && strcmp(tpl, im_templates[i].key) == 0) ||\\n'\n"
         f"            '            (im_templates[i].target_type && strcmp(tpl, im_templates[i].target_type) == 0)) {{\\n'\n"

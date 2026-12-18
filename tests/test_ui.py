@@ -9742,6 +9742,17 @@ class ControlsContractTests(unittest.TestCase):
             self.assertNotEqual(r4.returncode, 0, "changed derived motion value must fail offline rederivation")
             self.assertIn("drifted from pinned sources", r4.stderr)
 
+            # Fault 5 (Finding #6): failed sync_inventory leaves existing inventory files untouched.
+            shutil.copy2(ROOT / "inventory.json", tr / "inventory.json")
+            shutil.copy2(ROOT / "docs" / "inventory" / "states-metrics-motions.json", smm_path)
+            before_inv = (tr / "inventory.json").read_bytes()
+            before_ctrl = (tr / "docs" / "inventory" / "controls.md").read_bytes()
+            import inventory as _inv_mod
+            with self.assertRaises(Exception):
+                _inv_mod.sync_inventory(tr, tr / "nonexistent_os_repo", _inv_mod.DEFAULT_PIN_COMMIT)
+            self.assertEqual((tr / "inventory.json").read_bytes(), before_inv, "failed refresh must not alter inventory.json")
+            self.assertEqual((tr / "docs" / "inventory" / "controls.md").read_bytes(), before_ctrl, "failed refresh must not alter controls.md")
+
     def test_new_control_passes_structure_fails_first_test_and_check_control_catches_each_removed_point(self):
         # Repository-wide --all audit passes on the real tree.
         r_all = subprocess.run(
@@ -9751,11 +9762,22 @@ class ControlsContractTests(unittest.TestCase):
         self.assertEqual(r_all.returncode, 0, r_all.stdout + r_all.stderr)
         self.assertIn("controls audit ok:", r_all.stdout)
 
+        # Finding #8: docs/control-contract.md documented points must match tools/check_control.py CONTRACT_POINTS 1:1.
+        import check_control as _cc_mod
+        contract_md = (ROOT / "docs" / "control-contract.md").read_text(encoding="utf-8")
+        doc_points = [
+            m.group(1).replace(" ", "_")
+            for m in re.finditer(r"^- \*\*`([^`]+)`\*\*:", contract_md, flags=re.M)
+        ]
+        self.assertEqual(doc_points, list(_cc_mod.CONTRACT_POINTS), "docs/control-contract.md points must match CONTRACT_POINTS")
+
         with tempfile.TemporaryDirectory() as td:
             tr = Path(td)
             shutil.copy2(ROOT / "inventory.json", tr / "inventory.json")
             (tr / "docs").mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / "docs" / "winui-coverage.json", tr / "docs" / "winui-coverage.json")
+            (tr / "reference").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / "reference" / "package.json", tr / "reference" / "package.json")
             (tr / "ui").mkdir(parents=True, exist_ok=True)
             for ui_hdr in (ROOT / "ui").glob("*.h"):
                 shutil.copy2(ui_hdr, tr / "ui" / ui_hdr.name)
@@ -9799,50 +9821,94 @@ class ControlsContractTests(unittest.TestCase):
             self.assertEqual(r_chk.returncode, 0, r_chk.stdout + r_chk.stderr)
             self.assertIn("14 of 14 points", r_chk.stdout)
 
-            # Compiled-template fallback mode passes ONLY when template exists in ui/template_data.h/.c (Button),
-            # and refuses AppBar even though AppBar is listed in docs/winui-coverage.json.
-            r_tpl = subprocess.run(
-                [sys.executable, str(ROOT / "tools" / "new_control.py"), "tpl_only_widget",
+            # Finding #5: compiled_template fallback is refused for a control NOT in reference/package.json missing_controls,
+            # accepted for a control declared in missing_controls (data_grid), and conflicting dual manifests are refused.
+            r_tpl_inelig = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "new_control.py"), "button_clone",
                  "--inventory-id", "controls:Button", "--template-key", "Button",
+                 "--reference-mode", "compiled_template", "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(r_tpl_inelig.returncode, 0, "compiled_template must be refused for controls not in missing_controls")
+            r_tpl = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "new_control.py"), "data_grid",
+                 "--inventory-id", "controls:Button",
                  "--reference-mode", "compiled_template", "--root", str(tr)],
                 capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(r_tpl.returncode, 0, r_tpl.stdout + r_tpl.stderr)
             r_tchk = subprocess.run(
-                [sys.executable, str(ROOT / "tools" / "check_control.py"), "tpl_only_widget", "--root", str(tr)],
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "data_grid", "--root", str(tr)],
                 capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(r_tchk.returncode, 0, r_tchk.stdout + r_tchk.stderr)
+            # Conflicting manifests (both reference/cases/data_grid.json and reference/template_cases/data_grid.json) must fail.
+            dup_case = tr / "reference" / "cases" / "data_grid.json"
+            shutil.copy2(tr / "reference" / "template_cases" / "data_grid.json", dup_case)
+            r_dup = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "data_grid", "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(r_dup.returncode, 0, "conflicting cases/ and template_cases/ manifests must fail")
+            dup_case.unlink()
 
-            # Compiler-backed template registry regression: the built control test calls im_template_<name>()
-            # and checks the returned pointer against im_templates[]. Passing when returning "Button",
-            # failing when returning any template outside im_templates[] regardless of C source spelling.
+            # Compiler-backed template registry regression (Findings #1, #2, #10):
+            # 1) passes when sample_widget returns its own registered template ("Button");
+            # 2) fails when returning an unregistered template ("AppBar");
+            # 3) fails when returning a WRONG-but-registered template ("ToggleSwitch" != IM_CONTROL_TEMPLATE_KEY "Button");
+            # 4) deterministic init: pre-filling im_sample_widget with 0xA5 bytes yields visual_state == 0 after init.
             test_env = os.environ.copy()
             if not (shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")):
                 clang_cand = LLVM / ("clang.exe" if os.name == "nt" else "clang")
                 if clang_cand.is_file():
                     test_env["CC"] = str(clang_cand)
             r_tpl_ok = subprocess.run(
-                [sys.executable, "-m", "unittest", "discover", "-s", str(tr / "tests"), "-p", "test_control_tpl_only_widget.py",
-                 "-k", "test_tpl_only_widget_template_in_registry"],
+                [sys.executable, "-m", "unittest", "discover", "-s", str(tr / "tests"), "-p", "test_control_sample_widget.py",
+                 "-k", "test_sample_widget_template_in_registry"],
                 capture_output=True, text=True, timeout=30, env=test_env,
             )
             self.assertEqual(r_tpl_ok.returncode, 0, r_tpl_ok.stdout + r_tpl_ok.stderr)
-            tpl_c_path = tr / "ui" / "controls" / "tpl_only_widget.c"
-            tpl_c_orig = tpl_c_path.read_text(encoding="utf-8")
-            tpl_c_path.write_text(
+            c_path.write_text(
                 'static const char k_outside[] = "AppBar";\n'
-                + tpl_c_orig.replace('return "Button";', 'return (1 ? k_outside : "Button");'),
+                + orig_c.replace('return "Button";', 'return (1 ? k_outside : "Button");'),
                 encoding="utf-8",
             )
             r_tpl_bad = subprocess.run(
-                [sys.executable, "-m", "unittest", "discover", "-s", str(tr / "tests"), "-p", "test_control_tpl_only_widget.py",
-                 "-k", "test_tpl_only_widget_template_in_registry"],
+                [sys.executable, "-m", "unittest", "discover", "-s", str(tr / "tests"), "-p", "test_control_sample_widget.py",
+                 "-k", "test_sample_widget_template_in_registry"],
                 capture_output=True, text=True, timeout=30, env=test_env,
             )
             self.assertNotEqual(r_tpl_bad.returncode, 0, "returning a template outside im_templates[] must fail compiled test")
             self.assertIn("AssertionError:", r_tpl_bad.stderr)
-            tpl_c_path.write_text(tpl_c_orig, encoding="utf-8")
+            c_path.write_text(
+                orig_c.replace('return "Button";', 'return "ToggleSwitch";'),
+                encoding="utf-8",
+            )
+            r_tpl_wrong = subprocess.run(
+                [sys.executable, "-m", "unittest", "discover", "-s", str(tr / "tests"), "-p", "test_control_sample_widget.py",
+                 "-k", "test_sample_widget_template_in_registry"],
+                capture_output=True, text=True, timeout=30, env=test_env,
+            )
+            self.assertNotEqual(r_tpl_wrong.returncode, 0, "returning another control's registered template must fail compiled test")
+            self.assertIn("AssertionError:", r_tpl_wrong.stderr)
+            c_path.write_text(orig_c, encoding="utf-8")
+
+            # Finding #10: deterministic init from pre-filled 0xA5 struct bytes.
+            cc_bin = test_env.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+            if cc_bin:
+                init_drv = tr / "init_check.c"
+                init_bin = tr / "init_check.bin"
+                init_drv.write_text(
+                    '#include <string.h>\n#include "ui/controls/sample_widget.h"\n'
+                    'int main(void) { im_sample_widget ctl; memset(&ctl, 0xA5, sizeof(ctl)); '
+                    'im_sample_widget_init(&ctl); return (ctl.visual_state == 0 && ctl.activated_count == 0) ? 0 : 1; }\n',
+                    encoding="utf-8",
+                )
+                r_ic = subprocess.run([cc_bin, "-I", str(tr), str(c_path), str(init_drv), "-o", str(init_bin)],
+                                      capture_output=True, text=True, timeout=30)
+                self.assertEqual(r_ic.returncode, 0, r_ic.stdout + r_ic.stderr)
+                r_ir = subprocess.run([str(init_bin)], capture_output=True, text=True, timeout=30)
+                self.assertEqual(r_ir.returncode, 0, "im_sample_widget_init must deterministically zero visual_state")
 
             # Generated C-executing test lives on normal unittest discovery path (tests/test_control_*.py):
             # 1) untouched stub fails with AssertionError;
@@ -9888,8 +9954,10 @@ class ControlsContractTests(unittest.TestCase):
             orig_t = t_path.read_text(encoding="utf-8")
 
             mutations = [
-                ("template", lambda: t_path.write_text(orig_t.replace("im_templates", "removed_registry"), encoding="utf-8")),
-                ("states", lambda: c_path.write_text(orig_c.replace("im_state_sample_widget", "im_vmode_sample_widget"), encoding="utf-8")),
+                # Finding #1: renaming test_* to helper_* disables unittest discovery while retaining registry tokens.
+                ("template", lambda: t_path.write_text(orig_t.replace("def test_sample_widget_template_in_registry", "def helper_sample_widget_template_in_registry"), encoding="utf-8")),
+                # Finding #3: deleting an entire declared state ("Disabled") while retaining 4 valid states must fail [states].
+                ("states", lambda: j_path.write_text(json.dumps({"cases": [c for c in json.loads(orig_j)["cases"] if c["state"] != "Disabled"]}, indent=2) + "\n", encoding="utf-8")),
                 ("keyboard", lambda: c_path.write_text(orig_c.replace("on_key", "handle_k"), encoding="utf-8")),
                 ("pointer", lambda: c_path.write_text(orig_c.replace("on_pointer", "handle_p"), encoding="utf-8")),
                 ("touch", lambda: c_path.write_text(orig_c.replace("on_touch", "handle_t"), encoding="utf-8")),
@@ -9931,6 +9999,16 @@ class ControlsContractTests(unittest.TestCase):
                 )
                 self.assertNotEqual(rlit.returncode, 0, f"hardcoded hex literal {lit} must fail check_control.py")
                 self.assertIn("[template]", rlit.stderr)
+            # Finding #4: hardcoded hex colour literal in header (.h) must also fail [template].
+            c_path.write_text(orig_c, encoding="utf-8")
+            h_path.write_text(orig_h.replace("#endif", "#define BAD_FILL 0xFF112233u\n#endif"), encoding="utf-8")
+            rh_lit = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(rh_lit.returncode, 0, "hardcoded hex literal in .h must fail check_control.py")
+            self.assertIn("[template]", rh_lit.stderr)
+            h_path.write_text(orig_h, encoding="utf-8")
             c_path.write_text(orig_c + "\nstatic unsigned mask_rgb(unsigned c) { return c & 0x00FFFFFFu; }\n", encoding="utf-8")
             rmask = subprocess.run(
                 [sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)],
@@ -10088,6 +10166,19 @@ class ControlsContractTests(unittest.TestCase):
             )
             self.assertNotEqual(rb.returncode, 0, "misassigned exclusion category must fail")
             self.assertIn("TreeView", rb.stderr)
+
+            # Fault 6 (Finding #9): changing Charts's exclusion reason while keeping its category -> fails.
+            cov_r = json.loads((ROOT / "docs" / "winui-coverage.json").read_text(encoding="utf-8"))
+            cov_r["winui_commit"] = json.loads((tr / "tools" / "winui" / "pin.json").read_text(encoding="utf-8"))["commit"]
+            cov_r["controls_dev"]["Charts"]["reason"] = "browser service"
+            (tr / "docs" / "winui-coverage.json").write_text(json.dumps(cov_r, indent=2) + "\n", encoding="utf-8")
+            rr = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "--root", str(tr),
+                 "--winui-coverage", "--winui-root", str(fake_winui)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(rr.returncode, 0, "swapped exclusion reason with same category must fail")
+            self.assertIn("Charts", rr.stderr)
 
     def test_os_roadmap_answers_and_unmapped_or_shifted_item_faults(self):
         rc = subprocess.run(

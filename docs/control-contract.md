@@ -8,9 +8,9 @@ Every control shipped in the pinned WinUI reference package is verified against 
 
 ## Contract Points and Checks
 
-Every control must satisfy all thirteen points below. Mechanical points are checked automatically by `python3 tools/check_control.py <name>` (and `--all`); runtime and visual points are checked by the named test harness.
+Every control must satisfy all fourteen points below. Mechanical points are checked automatically by `python3 tools/check_control.py <name>` (and `--all`); runtime and visual points are checked by the named test harness.
 
-- **`template`**: Compiled WinUI template referenced by key with no hardcoded colour or duration literals; checked by `tools/check_control.py` (`template`) and `tools/winui/templates.py`.
+- **`template`**: Compiled WinUI template referenced by key (`IM_CONTROL_TEMPLATE_KEY`) and verified against `im_templates[]` by a discoverable `unittest.TestCase` method, with no hardcoded hex colour literals in `.h` or `.c`; checked by `tools/check_control.py` (`template`) and `tools/winui/templates.py`.
 - **`states`**: Declares and drives the WinUI visual states from the template without ad-hoc state forks; checked by `tools/check_control.py` (`states`) and `reference/cases/<name>.json`.
 - **`keyboard`**: Reachable by Tab, operated by pinned inventory shortcuts, with an access key where labelled; checked by `tools/check_control.py` (`keyboard`) and `tests/test_ui.py` input scripts.
 - **`pointer`**: Hover, press, capture, cancel, and leave semantics match WinUI; checked by `tools/check_control.py` (`pointer`) and `tests/test_ui.py` pointer scripts.
