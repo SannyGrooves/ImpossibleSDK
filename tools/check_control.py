@@ -129,47 +129,34 @@ def has_raw_color_literal(c_source: str) -> list[str]:
     return bad
 
 
-def find_all_c_func_bodies(c_clean: str, pattern: str) -> list[str]:
-    bodies: list[str] = []
-    n = len(c_clean)
-    pos = 0
-    rx = re.compile(rf"\b(?:{pattern})\s*\([^)]*\)\s*\{{", re.S)
-    while pos < n:
-        m = rx.search(c_clean, pos)
-        if not m:
-            break
-        start = m.end()
-        depth = 1
-        i = start
-        in_str: str | None = None
-        while i < n and depth > 0:
-            ch = c_clean[i]
-            if in_str is not None:
-                if ch == "\\" and i + 1 < n:
-                    i += 2
-                    continue
-                if ch == in_str:
-                    in_str = None
-            else:
-                if ch in ('"', "'"):
-                    in_str = ch
-                elif ch == "{":
-                    depth += 1
-                elif ch == "}":
-                    depth -= 1
-                    if depth == 0:
-                        bodies.append(c_clean[start:i])
-                        pos = i + 1
-                        break
-            i += 1
-        else:
-            break
-    return bodies
-
-
 def find_c_func_body(c_clean: str, pattern: str) -> str | None:
-    bodies = find_all_c_func_bodies(c_clean, pattern)
-    return bodies[0] if bodies else None
+    m = re.search(rf"\b(?:{pattern})\s*\([^)]*\)\s*\{{", c_clean, re.S)
+    if not m:
+        return None
+    start = m.end()
+    depth = 1
+    i = start
+    n = len(c_clean)
+    in_str: str | None = None
+    while i < n and depth > 0:
+        ch = c_clean[i]
+        if in_str is not None:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+        else:
+            if ch in ('"', "'"):
+                in_str = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return c_clean[start:i]
+        i += 1
+    return None
 
 
 def _is_nonempty_body(body: str | None) -> bool:
@@ -214,65 +201,13 @@ def load_control_cases(root: pathlib.Path, name: str) -> tuple[list[dict] | None
     return matching, mode, None
 
 
-def load_compiled_template_registry(root: pathlib.Path) -> tuple[set[str], set[str]]:
-    """Parse ONLY the authoritative compiled template registry tables in ui/template_data.{h,c} and ui/engine.h.
-
-    Returns (template_names_and_targets, template_enum_ids).
-    Never scans setter, element, or property tables so unrelated strings like
-    'ContentPresenter' or 'Background' can never match.
-    """
-    names: set[str] = set()
-    enum_ids: set[str] = set()
-
-    tpl_h = root / "ui" / "template_data.h"
-    if tpl_h.is_file():
-        h_txt = strip_c_comments(tpl_h.read_text(encoding="utf-8", errors="replace"))
-        em = re.search(r"typedef\s+enum\s+im_template_id\s*\{([^}]+)\}\s*im_template_id\s*;", h_txt, re.S)
-        if em:
-            for ident in re.findall(r"\b(IM_TEMPLATE_[A-Z0-9_]+)\s*=", em.group(1)):
-                if ident != "IM_TEMPLATE_COUNT":
-                    enum_ids.add(ident)
-
-    eng_h = root / "ui" / "engine.h"
-    if eng_h.is_file():
-        e_txt = strip_c_comments(eng_h.read_text(encoding="utf-8", errors="replace"))
-        em = re.search(r"typedef\s+enum\s+im_engine_template_id\s*\{([^}]+)\}\s*im_engine_template_id\s*;", e_txt, re.S)
-        if em:
-            for ident in re.findall(r"\b(IM_ENGINE_TEMPLATE_[A-Z0-9_]+)\s*=", em.group(1)):
-                if not ident.endswith("_COUNT"):
-                    enum_ids.add(ident)
-
-    tpl_c = root / "ui" / "template_data.c"
-    if tpl_c.is_file():
-        c_txt = strip_c_comments(tpl_c.read_text(encoding="utf-8", errors="replace"))
-        tm = re.search(r"const\s+im_template\s+im_templates\s*\[[^\]]*\]\s*=\s*\{(.*?)\}\s*;", c_txt, re.S)
-        if tm:
-            for style_name, target_type in re.findall(r'\{\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,', tm.group(1)):
-                names.add(style_name)
-                names.add(target_type)
-
-    return names, enum_ids
-
-
-def _compiled_template_exists(root: pathlib.Path, template_key: str) -> bool:
-    """Verify template_key matches an actual entry in im_templates[] or enum im_template_id."""
-    if not template_key:
-        return False
-    names, enum_ids = load_compiled_template_registry(root)
-    if template_key in names or template_key in enum_ids:
-        return True
-    snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", template_key).upper()
-    if f"IM_TEMPLATE_{snake}" in enum_ids:
-        return True
-    return False
-
-
 def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     """Return list of (point_name, reason) failures for a control."""
     failures: list[tuple[str, str]] = []
     h_path = root / "ui" / "controls" / f"{name}.h"
     c_path = root / "ui" / "controls" / f"{name}.c"
     gallery_path = root / "samples" / "gallery" / f"{name}.c"
+    test_path = root / "tests" / f"test_control_{name}.py"
 
     h_text = h_path.read_text(encoding="utf-8") if h_path.is_file() else ""
     c_text = c_path.read_text(encoding="utf-8") if c_path.is_file() else ""
@@ -284,53 +219,20 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     case_scales = {float(c.get("scale")) for c in (cases or []) if isinstance(c.get("scale"), (int, float))}
     case_flows = {c.get("flow_direction") for c in (cases or []) if isinstance(c.get("flow_direction"), str)}
 
-    # 1. template (+ no raw hex colour literals + authoritative registry validation for both quoted keys and direct IDs)
+    # 1. template (compiler-backed im_templates registry test + no raw hex color literals)
     if not c_path.is_file() or not h_path.is_file():
         failures.append(("template", f"missing ui/controls/{name}.h or ui/controls/{name}.c"))
     else:
-        tpl_bodies = find_all_c_func_bodies(c_clean, r"im_template_[A-Za-z0-9_]+")
-        # Require every `return <expr>;` inside every im_template_* function to return a pure quoted
-        # string literal (no variable, helper call, or ternary indirection) and validate every key.
-        tpl_keys: list[str] = []
-        non_literal_returns: list[str] = []
-        for body in tpl_bodies:
-            rets = re.findall(r"\breturn\s+([^;]+);", body)
-            if not rets:
-                non_literal_returns.append("<missing-return>")
-            for expr in rets:
-                m_lit = re.fullmatch(r'\s*\(*\s*"([^"\\]*(?:\\.[^"\\]*)*)"\s*\)*\s*', expr)
-                if not m_lit:
-                    non_literal_returns.append(expr.strip())
-                else:
-                    tpl_keys.append(m_lit.group(1))
-        direct_ids = re.findall(r"\bIM_(?:ENGINE_)?TEMPLATE_[A-Z0-9_]+\b", c_clean)
-        has_tpl = (bool(tpl_bodies) and not non_literal_returns and bool(tpl_keys)) or (bool(direct_ids) and not non_literal_returns)
         raw_lits = has_raw_color_literal(c_text)
-        if non_literal_returns:
-            failures.append(
-                ("template", f"ui/controls/{name}.c im_template_* must return only pure string literals; found {non_literal_returns[:5]}")
-            )
-        elif not has_tpl:
-            failures.append(("template", f"ui/controls/{name}.c does not bind a compiled template"))
-        elif raw_lits:
+        t_text = test_path.read_text(encoding="utf-8", errors="replace") if test_path.is_file() else ""
+        has_ctrl_test_registry = "im_templates" in t_text and "IM_TEMPLATE_COUNT" in t_text
+        has_phase1_direct = bool(re.search(r"\bIM_(?:ENGINE_)?TEMPLATE_[A-Z0-9_]+\b", c_clean))
+        if raw_lits:
             failures.append(("template", f"ui/controls/{name}.c contains hardcoded hex literals: {raw_lits[:5]}"))
-        else:
-            _reg_names, reg_enums = load_compiled_template_registry(root)
-            invalid_direct = [d for d in direct_ids if d not in reg_enums]
-            if invalid_direct:
-                failures.append(
-                    ("template", f"ui/controls/{name}.c references non-registry template identifier(s): {invalid_direct[:5]}")
-                )
-            elif ref_mode == "compiled_template":
-                invalid_keys = [k for k in tpl_keys if not _compiled_template_exists(root, k)]
-                if invalid_keys:
-                    failures.append(
-                        ("template", f"compiled_template mode references unknown template key(s): {invalid_keys[:5]}")
-                    )
-                elif not tpl_keys and not direct_ids:
-                    failures.append(
-                        ("template", "compiled_template mode references unknown template '<none>'")
-                    )
+        elif not has_ctrl_test_registry and not (name in PHASE1_DEFERRED_OBLIGATIONS and has_phase1_direct):
+            failures.append(
+                ("template", f"missing compiler-backed im_templates registry check in tests/test_control_{name}.py")
+            )
 
     # 2. states
     st_body = find_c_func_body(c_clean, r"im_state_[A-Za-z0-9_]+")

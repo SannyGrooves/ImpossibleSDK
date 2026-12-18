@@ -9754,13 +9754,13 @@ class ControlsContractTests(unittest.TestCase):
             (tr / "docs").mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / "docs" / "winui-coverage.json", tr / "docs" / "winui-coverage.json")
             (tr / "ui").mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / "ui" / "template_data.h", tr / "ui" / "template_data.h")
+            for ui_hdr in (ROOT / "ui").glob("*.h"):
+                shutil.copy2(ui_hdr, tr / "ui" / ui_hdr.name)
             shutil.copy2(ROOT / "ui" / "template_data.c", tr / "ui" / "template_data.c")
-            shutil.copy2(ROOT / "ui" / "engine.h", tr / "ui" / "engine.h")
 
             r_new = subprocess.run(
                 [sys.executable, str(ROOT / "tools" / "new_control.py"), "sample_widget",
-                 "--inventory-id", "controls:Button", "--root", str(tr)],
+                 "--inventory-id", "controls:Button", "--template-key", "Button", "--root", str(tr)],
                 capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(r_new.returncode, 0, r_new.stdout + r_new.stderr)
@@ -9811,128 +9811,40 @@ class ControlsContractTests(unittest.TestCase):
             )
             self.assertEqual(r_tchk.returncode, 0, r_tchk.stdout + r_tchk.stderr)
 
-            # Compiled-template fallback refuses AppBar (only in winui-coverage.json), ContentPresenter
-            # (element name in template_data.c), Background (property name in template_data.c), and IM_TEMPLATE_COUNT.
-            for idx, bad_key in enumerate(("AppBar", "ContentPresenter", "Background", "IM_TEMPLATE_COUNT")):
-                wname = f"uncompiled_widget_{idx}"
-                r_bad_tpl = subprocess.run(
-                    [sys.executable, str(ROOT / "tools" / "new_control.py"), wname,
-                     "--inventory-id", "controls:AppBarButton", "--template-key", bad_key,
-                     "--reference-mode", "compiled_template", "--root", str(tr)],
-                    capture_output=True, text=True, timeout=30,
-                )
-                self.assertEqual(r_bad_tpl.returncode, 0, r_bad_tpl.stdout + r_bad_tpl.stderr)
-                r_btchk = subprocess.run(
-                    [sys.executable, str(ROOT / "tools" / "check_control.py"), wname, "--root", str(tr)],
-                    capture_output=True, text=True, timeout=30,
-                )
-                self.assertNotEqual(r_btchk.returncode, 0, f"compiled_template mode must refuse non-registry key {bad_key!r}")
-                self.assertIn("[template]", r_btchk.stderr)
-
-            # Direct template identifiers (IM_TEMPLATE_* / IM_ENGINE_TEMPLATE_*) are also validated against registries:
-            # IM_TEMPLATE_COUNT and IM_ENGINE_TEMPLATE_FAKE fail, while IM_ENGINE_TEMPLATE_BUTTON passes.
+            # Compiler-backed template registry regression: the built control test calls im_template_<name>()
+            # and checks the returned pointer against im_templates[]. Passing when returning "Button",
+            # failing when returning any template outside im_templates[] regardless of C source spelling.
+            test_env = os.environ.copy()
+            if not (shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")):
+                clang_cand = LLVM / ("clang.exe" if os.name == "nt" else "clang")
+                if clang_cand.is_file():
+                    test_env["CC"] = str(clang_cand)
+            r_tpl_ok = subprocess.run(
+                [sys.executable, "-m", "unittest", "discover", "-s", str(tr / "tests"), "-p", "test_control_tpl_only_widget.py",
+                 "-k", "test_tpl_only_widget_template_in_registry"],
+                capture_output=True, text=True, timeout=30, env=test_env,
+            )
+            self.assertEqual(r_tpl_ok.returncode, 0, r_tpl_ok.stdout + r_tpl_ok.stderr)
             tpl_c_path = tr / "ui" / "controls" / "tpl_only_widget.c"
             tpl_c_orig = tpl_c_path.read_text(encoding="utf-8")
-            for bad_id in ("IM_TEMPLATE_COUNT", "IM_ENGINE_TEMPLATE_FAKE"):
-                tpl_c_path.write_text(
-                    tpl_c_orig.replace("im_template_tpl_only_widget", "unused_helper").replace(
-                        "(void)unused_helper();", f"(void){bad_id};"
-                    ),
-                    encoding="utf-8",
-                )
-                r_dir_bad = subprocess.run(
-                    [sys.executable, str(ROOT / "tools" / "check_control.py"), "tpl_only_widget", "--root", str(tr)],
-                    capture_output=True, text=True, timeout=30,
-                )
-                self.assertNotEqual(r_dir_bad.returncode, 0, f"direct identifier {bad_id} must be refused")
-                self.assertIn("[template]", r_dir_bad.stderr)
             tpl_c_path.write_text(
-                tpl_c_orig.replace("im_template_tpl_only_widget", "unused_helper").replace(
-                    "(void)unused_helper();", "(void)IM_ENGINE_TEMPLATE_BUTTON;"
-                ),
+                'static const char k_outside[] = "AppBar";\n'
+                + tpl_c_orig.replace('return "Button";', 'return (1 ? k_outside : "Button");'),
                 encoding="utf-8",
             )
-            r_dir_ok = subprocess.run(
-                [sys.executable, str(ROOT / "tools" / "check_control.py"), "tpl_only_widget", "--root", str(tr)],
-                capture_output=True, text=True, timeout=30,
+            r_tpl_bad = subprocess.run(
+                [sys.executable, "-m", "unittest", "discover", "-s", str(tr / "tests"), "-p", "test_control_tpl_only_widget.py",
+                 "-k", "test_tpl_only_widget_template_in_registry"],
+                capture_output=True, text=True, timeout=30, env=test_env,
             )
-            self.assertEqual(r_dir_ok.returncode, 0, r_dir_ok.stdout + r_dir_ok.stderr)
-            # Mixed reference class: a valid direct identifier must NOT mask any invalid quoted template key
-            # (plain return, parenthesized return, second return after valid key, or ternary branch).
-            for mixed_label, mixed_ret in (
-                ("plain", 'return "AppBar";'),
-                ("parenthesized", 'return ("AppBar");'),
-                ("second_return", 'if (0) return "Button"; return "AppBar";'),
-                ("braced_conditional", 'if (0) { return "Button"; } return "AppBar";'),
-                ("ternary", 'return (1 ? "Button" : "AppBar");'),
-            ):
-                tpl_c_path.write_text(
-                    tpl_c_orig.replace('return "Button";', mixed_ret).replace(
-                        "(void)im_template_tpl_only_widget();",
-                        "(void)im_template_tpl_only_widget(); (void)IM_ENGINE_TEMPLATE_BUTTON;",
-                    ),
-                    encoding="utf-8",
-                )
-                r_mix_bad = subprocess.run(
-                    [sys.executable, str(ROOT / "tools" / "check_control.py"), "tpl_only_widget", "--root", str(tr)],
-                    capture_output=True, text=True, timeout=30,
-                )
-                self.assertNotEqual(r_mix_bad.returncode, 0, f"mixed reference ({mixed_label}) must fail [template]")
-                self.assertIn("[template]", r_mix_bad.stderr)
-            # Preceding helper im_template_default() must NOT mask an invalid key in im_template_tpl_only_widget().
-            tpl_c_path.write_text(
-                'static const char *im_template_default(void) { return "Button"; }\n'
-                + tpl_c_orig.replace('return "Button";', 'return "AppBar";').replace(
-                    "(void)im_template_tpl_only_widget();",
-                    "(void)im_template_default(); (void)im_template_tpl_only_widget();",
-                ),
-                encoding="utf-8",
-            )
-            r_helper_bad = subprocess.run(
-                [sys.executable, str(ROOT / "tools" / "check_control.py"), "tpl_only_widget", "--root", str(tr)],
-                capture_output=True, text=True, timeout=30,
-            )
-            self.assertNotEqual(r_helper_bad.returncode, 0, "preceding im_template_default() helper must not mask invalid control template key")
-            self.assertIn("[template]", r_helper_bad.stderr)
-            # File-scope constant indirection inside im_template_<name>() must NOT be masked by im_template_default().
-            tpl_c_path.write_text(
-                'static const char k_bad_tpl[] = "AppBar";\n'
-                'static const char *im_template_default(void) { return "Button"; }\n'
-                + tpl_c_orig.replace('return "Button";', "return k_bad_tpl;").replace(
-                    "(void)im_template_tpl_only_widget();",
-                    "(void)im_template_default(); (void)im_template_tpl_only_widget();",
-                ),
-                encoding="utf-8",
-            )
-            r_indir_bad = subprocess.run(
-                [sys.executable, str(ROOT / "tools" / "check_control.py"), "tpl_only_widget", "--root", str(tr)],
-                capture_output=True, text=True, timeout=30,
-            )
-            self.assertNotEqual(r_indir_bad.returncode, 0, "helper must not mask unresolved file-scope constant in im_template_<name>()")
-            self.assertIn("[template]", r_indir_bad.stderr)
-            # Conditional ternary mixing a valid literal with an unresolved constant must fail [template].
-            tpl_c_path.write_text(
-                'static const char k_bad_tpl[] = "AppBar";\n'
-                + tpl_c_orig.replace('return "Button";', 'return (1 ? k_bad_tpl : "Button");'),
-                encoding="utf-8",
-            )
-            r_cond_bad = subprocess.run(
-                [sys.executable, str(ROOT / "tools" / "check_control.py"), "tpl_only_widget", "--root", str(tr)],
-                capture_output=True, text=True, timeout=30,
-            )
-            self.assertNotEqual(r_cond_bad.returncode, 0, "valid branch must not mask unresolved constant in im_template_<name>()")
-            self.assertIn("[template]", r_cond_bad.stderr)
+            self.assertNotEqual(r_tpl_bad.returncode, 0, "returning a template outside im_templates[] must fail compiled test")
+            self.assertIn("AssertionError:", r_tpl_bad.stderr)
             tpl_c_path.write_text(tpl_c_orig, encoding="utf-8")
 
             # Generated C-executing test lives on normal unittest discovery path (tests/test_control_*.py):
             # 1) untouched stub fails with AssertionError;
             # 2) fake non-mutating stub ('return ctl->activated_count;') STILL fails;
             # 3) real state transition ('ctl->activated_count += 1; return ctl->activated_count;') passes.
-            test_env = os.environ.copy()
-            if not (shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")):
-                clang_cand = LLVM / ("clang.exe" if os.name == "nt" else "clang")
-                if clang_cand.is_file():
-                    test_env["CC"] = str(clang_cand)
             r_disc_red = subprocess.run(
                 [sys.executable, "-m", "unittest", "discover", "-s", str(tr / "tests"), "-p", "test_control_sample_widget.py"],
                 capture_output=True, text=True, timeout=30, env=test_env,
@@ -9973,7 +9885,7 @@ class ControlsContractTests(unittest.TestCase):
             orig_t = t_path.read_text(encoding="utf-8")
 
             mutations = [
-                ("template", lambda: c_path.write_text(orig_c.replace("im_template_sample_widget", "get_name"), encoding="utf-8")),
+                ("template", lambda: t_path.write_text(orig_t.replace("im_templates", "removed_registry"), encoding="utf-8")),
                 ("states", lambda: c_path.write_text(orig_c.replace("im_state_sample_widget", "im_vmode_sample_widget"), encoding="utf-8")),
                 ("keyboard", lambda: c_path.write_text(orig_c.replace("on_key", "handle_k"), encoding="utf-8")),
                 ("pointer", lambda: c_path.write_text(orig_c.replace("on_pointer", "handle_p"), encoding="utf-8")),
