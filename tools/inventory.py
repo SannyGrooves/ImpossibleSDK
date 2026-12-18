@@ -481,7 +481,12 @@ def build_inventory_manifest(root: pathlib.Path, commit: str) -> dict:
 
 
 def recover_inventory(root: pathlib.Path) -> bool:
-    """Restore any interrupted inventory publication recorded in .im_inventory_journal.json."""
+    """Restore any interrupted inventory publication recorded in .im_inventory_journal.json.
+
+    Continues restoring every independently recoverable destination even if one destination is
+    temporarily locked, preserving any still-unrestored entries in the journal and re-raising
+    the first OSError so a subsequent recovery pass can finish cleanly.
+    """
     import shutil
 
     journal_path = root / ".im_inventory_journal.json"
@@ -489,14 +494,33 @@ def recover_inventory(root: pathlib.Path) -> bool:
         return False
     journal = json.loads(journal_path.read_text(encoding="utf-8"))
     backup_dir = root / journal["backup_dir"]
+    published = set(journal.get("published", []))
+    remaining: list[list] = []
+    first_err: Exception | None = None
     for rel, existed in reversed(journal.get("targets", [])):
+        if published and rel not in published:
+            continue
         dst = root / rel
         bak = backup_dir / rel
-        if existed and bak.is_file():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(bak, dst)
-        elif not existed:
-            dst.unlink(missing_ok=True)
+        try:
+            if existed and bak.is_file():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(bak, dst)
+            elif not existed:
+                dst.unlink(missing_ok=True)
+        except OSError as exc:
+            if first_err is None:
+                first_err = exc
+            remaining.append([rel, existed])
+    if remaining:
+        remaining.reverse()
+        journal["targets"] = remaining
+        journal["published"] = [r[0] for r in remaining]
+        tmp_j = root / ".im_inventory_journal.json.tmp"
+        tmp_j.write_text(json.dumps(journal, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp_j, journal_path)
+        assert first_err is not None
+        raise first_err
     shutil.rmtree(backup_dir, ignore_errors=True)
     journal_path.unlink(missing_ok=True)
     return True
@@ -507,7 +531,7 @@ def sync_inventory(root: pathlib.Path, os_root: pathlib.Path, commit: str) -> No
 
     If fetching any source blob, deriving states-metrics-motions.json, validating the staged
     snapshot, or committing files fails (or is interrupted mid-commit), recover_inventory restores
-    existing files under root from the on-disk backup directory via os.replace.
+    every published destination from the on-disk backup directory via os.replace.
     """
     import shutil
     import tempfile
@@ -553,20 +577,33 @@ def sync_inventory(root: pathlib.Path, os_root: pathlib.Path, commit: str) -> No
                 bak.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(dst, bak)
             journal_entries.append([rel, existed])
-        journal_tmp = root / ".im_inventory_journal.json.tmp"
-        journal_tmp.write_text(
-            json.dumps({"backup_dir": backup_dir.name, "targets": journal_entries}, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        os.replace(journal_tmp, journal_path)
+        published: list[str] = []
 
+        def _write_journal() -> None:
+            jt = root / ".im_inventory_journal.json.tmp"
+            jt.write_text(
+                json.dumps(
+                    {"backup_dir": backup_dir.name, "targets": journal_entries, "published": published},
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            os.replace(jt, journal_path)
+
+        _write_journal()
         try:
             for rel in rel_targets:
                 dst = root / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
+                published.append(rel)
+                _write_journal()
                 os.replace(stage_dir / rel, dst)
         except BaseException:
-            recover_inventory(root)
+            try:
+                recover_inventory(root)
+            except OSError as rb_err:
+                sys.stderr.write(f"inventory rollback deferred (journal preserved): {rb_err}\n")
             raise
         journal_path.unlink(missing_ok=True)
     finally:

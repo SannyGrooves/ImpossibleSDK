@@ -179,8 +179,8 @@ def _load_missing_reference_controls(root: pathlib.Path) -> dict[str, str]:
     return out
 
 
-def _is_skipped_test_node(item: ast.FunctionDef, seg: str) -> bool:
-    for dec in item.decorator_list:
+def _is_skipped_node(node: ast.AST, seg: str) -> bool:
+    for dec in getattr(node, "decorator_list", ()):
         dec_src = ast.unparse(dec)
         if any(tok in dec_src for tok in ("skip", "expectedFailure")):
             return True
@@ -189,7 +189,7 @@ def _is_skipped_test_node(item: ast.FunctionDef, seg: str) -> bool:
 
 def _check_control_test_file(test_text: str, name: str) -> tuple[bool, bool]:
     """Return (has_discoverable_registry_test, has_discoverable_behaviour_test) from AST,
-    rejecting skipped/decorated-out tests."""
+    rejecting class-level and method-level skips."""
     if not test_text.strip():
         return False, False
     try:
@@ -207,12 +207,12 @@ def _check_control_test_file(test_text: str, name: str) -> tuple[bool, bool]:
             or (isinstance(b, ast.Name) and b.id == "TestCase")
             for b in node.bases
         )
-        if not is_tc:
+        if not is_tc or _is_skipped_node(node, ""):
             continue
         for item in node.body:
             if isinstance(item, ast.FunctionDef) and item.name.startswith("test_"):
                 seg = "\n".join(lines[item.lineno - 1 : item.end_lineno])
-                if _is_skipped_test_node(item, seg):
+                if _is_skipped_node(item, seg):
                     continue
                 if (
                     f"im_template_{name}" in seg
@@ -268,6 +268,22 @@ def load_control_cases(root: pathlib.Path, name: str) -> tuple[list[dict] | None
     matching = [c for c in specs.values() if c.get("case_group") == name]
     if not matching:
         return None, mode, f"{case_path.name}: no cases with case_group={name!r}"
+    camel = "".join(part.capitalize() for part in name.split("_"))
+    wrong_ctrl = [c.get("control") for c in matching if c.get("control") != camel]
+    if wrong_ctrl:
+        return None, mode, f"{case_path.name}: case control identity {wrong_ctrl[0]!r} != expected {camel!r}"
+    if mode == "compiled_template":
+        winui_dir = str(ROOT / "tools" / "winui")
+        if winui_dir not in sys.path:
+            sys.path.insert(0, winui_dir)
+        import check_package as _cp
+        pkg_data = json.loads((root / "reference" / "package.json").read_text(encoding="utf-8"))
+        tpl_c = root / "ui" / "template_data.c"
+        for cs in matching:
+            try:
+                _cp.check_missing_control_case(cs, pkg_data, tpl_c)
+            except Exception as exc:
+                return None, mode, f"{case_path.name}: rejected by check_missing_control_case: {exc}"
     return matching, mode, None
 
 
@@ -329,10 +345,11 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     # 2. states (must declare active IM_CONTROL_STATES in stripped .h and cover all declared states)
     st_body = find_c_func_body(c_clean, r"im_state_[A-Za-z0-9_]+")
     has_c_states = _is_nonempty_body(st_body) or bool(re.search(r"\bIM_STATE_[A-Za-z0-9_]+\b", c_clean))
-    declared_m = re.search(r'#\s*define\s+IM_CONTROL_STATES\s+"([^"]+)"', h_clean)
+    declared_m = re.search(r'#\s*define\s+IM_CONTROL_STATES\s+"([^"]*)"', h_clean)
     declared_states = [s.strip() for s in declared_m.group(1).split(",") if s.strip()] if declared_m else []
     missing_declared = sorted(set(declared_states) - set(case_states))
-    if not has_c_states or len(case_states) < 2 or (not declared_states) or missing_declared:
+    stateless_compiled = ref_mode == "compiled_template" and declared_m is not None and not declared_states
+    if not has_c_states or (not stateless_compiled and (len(case_states) < 2 or not declared_states or missing_declared)):
         detail = f"missing declared states {missing_declared}" if missing_declared else "missing active IM_CONTROL_STATES or >=2 states in reference cases[]"
         failures.append(("states", f"{detail}"))
 
@@ -346,29 +363,31 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     if not _is_nonempty_body(ptr_body) and not re.search(r"\bIM_EVENT_POINTER[A-Za-z0-9_]*\b", c_clean):
         failures.append(("pointer", f"ui/controls/{name}.c missing non-empty pointer handler"))
 
-    # 5. touch (>= 40 DIP hit target)
-    touch_min_m = re.search(r"#\s*define\s+IM_TOUCH_MIN_DIP\s+(\d+)", h_text)
-    touch_ok = (touch_min_m is not None and int(touch_min_m.group(1)) >= 40) or bool(
-        re.search(r"\bIM_POINTER_TOUCH\b", c_clean)
-    )
+    # 5. touch (>= 40 DIP hit target from stripped header + non-empty touch handler)
+    touch_min_m = re.search(r"#\s*define\s+IM_TOUCH_MIN_DIP\s+(\d+)", h_clean)
+    touch_ok = touch_min_m is not None and int(touch_min_m.group(1)) >= 40
     touch_body = find_c_func_body(c_clean, r"on_touch")
     if not touch_ok or not (_is_nonempty_body(touch_body) or re.search(r"\bIM_POINTER_TOUCH\b", c_clean)):
-        failures.append(("touch", f"ui/controls/{name}.c missing non-empty touch handler or >=40 DIP touch target"))
+        failures.append(("touch", f"ui/controls/{name}.{{h,c}} missing active IM_TOUCH_MIN_DIP >= 40 or non-empty touch handler"))
 
     # 6. pen
     pen_body = find_c_func_body(c_clean, r"on_pen")
     if not _is_nonempty_body(pen_body) and not re.search(r"\bIM_POINTER_PEN\b", c_clean):
         failures.append(("pen", f"ui/controls/{name}.c missing non-empty pen handler"))
 
-    # 7. automation (source-qualified inventory id matching a control record + non-empty peer function)
-    inv_id_match = re.search(r'#\s*define\s+IM_CONTROL_INVENTORY_ID\s+"([^"]+)"', h_text)
+    # 7. automation (active source-qualified inventory id matching a control record or eligible compiled-template id + peer)
+    inv_id_match = re.search(r'#\s*define\s+IM_CONTROL_INVENTORY_ID\s+"([^"]+)"', h_clean)
     peer_body = find_c_func_body(c_clean, r"(?:im_peer_[A-Za-z0-9_]+|automation_peer)")
     has_peer = _is_nonempty_body(peer_body) or bool(re.search(r"\bIM_ROLE_[A-Za-z0-9_]+\b", c_clean))
     if not inv_id_match or not has_peer:
-        failures.append(("automation", "missing IM_CONTROL_INVENTORY_ID in .h or non-empty automation peer in .c"))
+        failures.append(("automation", "missing active IM_CONTROL_INVENTORY_ID in .h or non-empty automation peer in .c"))
     else:
         inv_id = inv_id_match.group(1)
-        if (root / "inventory.json").is_file():
+        camel = "".join(part.capitalize() for part in name.split("_"))
+        missing_map = _load_missing_reference_controls(root)
+        if ref_mode == "compiled_template" and inv_id == f"compiled-template:{camel}" and camel in missing_map:
+            pass
+        elif (root / "inventory.json").is_file():
             inv_data = json.loads((root / "inventory.json").read_text(encoding="utf-8"))
             recs = inv_data.get("records", {})
             if inv_id not in recs:
@@ -386,11 +405,12 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     if not has_c_density:
         failures.append(("density", "missing compact density handling in .c"))
 
-    # 10. themes
+    # 10. themes (valid WinUI ElementTheme values Light/Dark/Default + IM_THEME_HIGH_CONTRAST in .c)
     theme_body = find_c_func_body(c_clean, r"im_theme_[A-Za-z0-9_]+")
     has_c_theme = _is_nonempty_body(theme_body) or bool(re.search(r"\b(theme->|IM_THEME_[A-Za-z0-9_]+)\b", c_clean))
-    if not has_c_theme or not {"Light", "Dark", "HighContrast"}.issubset(case_themes):
-        failures.append(("themes", "missing theme token usage in .c or Light/Dark/HighContrast in reference cases[]"))
+    has_c_hc = bool(re.search(r"\bIM_THEME_HIGH_CONTRAST\b", c_clean))
+    if not has_c_theme or not has_c_hc or not {"Light", "Dark", "Default"}.issubset(case_themes):
+        failures.append(("themes", "missing theme/high-contrast token usage in .c or Light/Dark/Default ElementTheme cases"))
 
     # 11. text_size
     has_c_text = bool(re.search(r"\b(im_text_[A-Za-z0-9_]*|text_scale|dpi_scale)\b", c_clean))
@@ -413,7 +433,7 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
             )
 
     # 13. matrix_row (validated via reference/run.py:load_case_specs for this control's case_group)
-    if case_err is not None or cases is None or ref_mode not in {"winui_package", "compiled_template"} or len(case_states) < 2:
+    if case_err is not None or cases is None or ref_mode not in {"winui_package", "compiled_template"} or (not stateless_compiled and len(case_states) < 2):
         failures.append(("matrix_row", case_err or f"invalid matrix cases for {name}"))
 
     # 14. test_file (5th generated file: must define a discoverable non-skipped behavioural unittest)

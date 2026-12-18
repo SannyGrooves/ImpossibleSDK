@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zlib
 from pathlib import Path
 
@@ -9764,21 +9765,41 @@ class ControlsContractTests(unittest.TestCase):
             fake_sha = subprocess.run(
                 ["git", "-C", str(fake_os), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
             ).stdout.strip()
-            with unittest.mock.patch.object(_inv_mod, "DEFAULT_PIN_COMMIT", fake_sha):
+            with mock.patch.object(_inv_mod, "DEFAULT_PIN_COMMIT", fake_sha):
                 _inv_mod.sync_inventory(tr, fake_os, fake_sha)
                 self.assertEqual(_inv_mod.check_inventory(tr), [])
-                # Simulate mid-commit failure on 2nd file replace -> recover_inventory restores original bytes.
+                # Seed a distinguishable pre-refresh sentinel byte in controls.md and simulate a mid-commit
+                # failure on the 2nd destination replacement: rollback must restore the exact sentinel!
+                ctrl_path = tr / "docs" / "inventory" / "controls.md"
+                sentinel = b"SENTINEL-PRE-REFRESH-CONTROLS\n"
+                ctrl_path.write_bytes(sentinel)
                 orig_replace = os.replace
-                calls = [0]
-                def _fail_second(src, dst):
-                    calls[0] += 1
-                    if calls[0] == 3:
-                        raise OSError("simulated disk full during commit")
+                fail_once = [True]
+                def _fail_second_target(src, dst):
+                    if fail_once[0] and str(dst).endswith("tokens.json"):
+                        fail_once[0] = False
+                        raise OSError("simulated sharing violation on tokens.json")
                     return orig_replace(src, dst)
-                with unittest.mock.patch.object(_inv_mod.os, "replace", side_effect=_fail_second):
+                with mock.patch.object(_inv_mod.os, "replace", side_effect=_fail_second_target):
                     with self.assertRaises(OSError):
                         _inv_mod.sync_inventory(tr, fake_os, fake_sha)
-                self.assertEqual((tr / "docs" / "inventory" / "controls.md").read_bytes(), before_ctrl)
+                self.assertEqual(ctrl_path.read_bytes(), sentinel, "rollback must restore distinguishable pre-refresh sentinel")
+                # Persistent lock on tokens.json during BOTH commit and rollback: controls.md STILL restores immediately
+                # and the journal retains tokens.json so a follow-up recover_inventory finishes cleanly!
+                ctrl_path.write_bytes(sentinel)
+                def _persistent_lock_tokens(src, dst):
+                    if str(dst).endswith("tokens.json"):
+                        raise OSError("persistent sharing violation on tokens.json")
+                    return orig_replace(src, dst)
+                with mock.patch.object(_inv_mod.os, "replace", side_effect=_persistent_lock_tokens):
+                    with self.assertRaises(OSError):
+                        _inv_mod.sync_inventory(tr, fake_os, fake_sha)
+                self.assertEqual(ctrl_path.read_bytes(), sentinel, "controls.md must restore even when tokens.json stays locked")
+                self.assertTrue((tr / ".im_inventory_journal.json").is_file(), "journal must persist for locked file")
+                self.assertTrue(_inv_mod.recover_inventory(tr), "follow-up recover_inventory must complete cleanly")
+                self.assertFalse((tr / ".im_inventory_journal.json").is_file())
+                # Restore valid controls.md and verify sync_inventory succeeds end-to-end.
+                _inv_mod.sync_inventory(tr, fake_os, fake_sha)
                 self.assertEqual(_inv_mod.check_inventory(tr), [])
             with self.assertRaises(Exception):
                 _inv_mod.sync_inventory(tr, tr / "nonexistent_os_repo", _inv_mod.DEFAULT_PIN_COMMIT)
@@ -9811,6 +9832,11 @@ class ControlsContractTests(unittest.TestCase):
             shutil.copy2(ROOT / "reference" / "package.json", tr / "reference" / "package.json")
             if (ROOT / "reference" / "templates").is_dir():
                 shutil.copytree(ROOT / "reference" / "templates", tr / "reference" / "templates")
+            if (ROOT / "tools" / "winui").is_dir():
+                shutil.copytree(ROOT / "tools" / "winui", tr / "tools" / "winui")
+            (tr / "icons").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / "icons" / "manifest.json", tr / "icons" / "manifest.json")
+            shutil.copy2(ROOT / "icons" / "legacy-aliases.json", tr / "icons" / "legacy-aliases.json")
             (tr / "ui").mkdir(parents=True, exist_ok=True)
             for ui_hdr in (ROOT / "ui").glob("*.h"):
                 shutil.copy2(ui_hdr, tr / "ui" / ui_hdr.name)
@@ -9854,8 +9880,9 @@ class ControlsContractTests(unittest.TestCase):
             self.assertEqual(r_chk.returncode, 0, r_chk.stdout + r_chk.stderr)
             self.assertIn("14 of 14 points", r_chk.stdout)
 
-            # Finding #5: compiled_template fallback is refused for a control NOT in reference/package.json missing_controls,
-            # accepted for a control declared in missing_controls (data_grid), and conflicting dual manifests are refused.
+            # Finding #5 & #8: compiled_template fallback is refused for a control NOT in reference/package.json missing_controls,
+            # accepted for data_grid WITHOUT borrowing another control's --inventory-id, passes check_missing_control_case(),
+            # and conflicting dual manifests are refused.
             r_tpl_inelig = subprocess.run(
                 [sys.executable, str(ROOT / "tools" / "new_control.py"), "button_clone",
                  "--inventory-id", "controls:Button", "--template-key", "Button",
@@ -9865,7 +9892,6 @@ class ControlsContractTests(unittest.TestCase):
             self.assertNotEqual(r_tpl_inelig.returncode, 0, "compiled_template must be refused for controls not in missing_controls")
             r_tpl = subprocess.run(
                 [sys.executable, str(ROOT / "tools" / "new_control.py"), "data_grid",
-                 "--inventory-id", "controls:Button",
                  "--reference-mode", "compiled_template", "--root", str(tr)],
                 capture_output=True, text=True, timeout=30,
             )
@@ -9875,6 +9901,17 @@ class ControlsContractTests(unittest.TestCase):
                 capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(r_tchk.returncode, 0, r_tchk.stdout + r_tchk.stderr)
+            # Finding #1 (Round 1): KeyboardInterrupt during _write_exclusive must leave zero orphaned files so retry succeeds.
+            import new_control as _nc_mod
+            orig_fdopen = os.fdopen
+            def _kb_interrupt_fdopen(fd, *args, **kwargs):
+                os.close(fd)
+                raise KeyboardInterrupt("simulated Ctrl-C during write")
+            with mock.patch.object(_nc_mod.os, "fdopen", side_effect=_kb_interrupt_fdopen):
+                with self.assertRaises(KeyboardInterrupt):
+                    _nc_mod.scaffold_control(tr, "interrupted_widget", "controls:Button", "winui_package", "Button")
+            self.assertFalse((tr / "ui" / "controls" / "interrupted_widget.h").exists(), "KeyboardInterrupt must not leave orphan .h")
+            self.assertFalse((tr / "ui" / "controls" / "interrupted_widget.c").exists(), "KeyboardInterrupt must not leave orphan .c")
             # Finding #3: eligible compiled_template control (data_grid) must pass its generated registry test!
             test_env_dg = os.environ.copy()
             if not (shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")):
@@ -10025,7 +10062,7 @@ class ControlsContractTests(unittest.TestCase):
                 ("automation", lambda: h_path.write_text(orig_h.replace("controls:Button", "controls:MapControl"), encoding="utf-8")),
                 ("mirroring", lambda: j_path.write_text(orig_j.replace("RightToLeft", "LeftToRight"), encoding="utf-8")),
                 ("density", lambda: c_path.write_text(orig_c.replace("density", "spacing_mode"), encoding="utf-8")),
-                ("themes", lambda: j_path.write_text(orig_j.replace("HighContrast", "Dark"), encoding="utf-8")),
+                ("themes", lambda: j_path.write_text(orig_j.replace('"theme": "Default"', '"theme": "Dark"'), encoding="utf-8")),
                 ("text_size", lambda: j_path.write_text(orig_j.replace("3.0", "1.0"), encoding="utf-8")),
                 ("gallery_page", lambda: g_path.write_text('#include "ui/controls/sample_widget.h"\nvoid gallery_page_sample_widget(void) {}\n', encoding="utf-8")),
                 ("matrix_row", lambda: j_path.write_text(orig_j.replace('"id": "sample_widget-Normal-Dark",', ""), encoding="utf-8")),
@@ -10045,7 +10082,12 @@ class ControlsContractTests(unittest.TestCase):
                 self.assertNotEqual(rm.returncode, 0, f"removing {pt} must fail check_control.py")
                 self.assertIn(f"[{pt}]", rm.stderr, f"failure for {pt} must name [{pt}]: {rm.stderr}")
 
-            # Finding #5: skipping registry test with @unittest.skip or renaming activation test must fail check_control.
+            # Finding #5 + Round 1 #3: class-level @unittest.skip, method-level @unittest.skip, or renaming activation test must fail.
+            t_path.write_text(orig_t.replace("class TestControlSampleWidget", "@unittest.skip('pending')\nclass TestControlSampleWidget"), encoding="utf-8")
+            r_csk = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(r_csk.returncode, 0, "class-level @unittest.skip must fail [template] and [test_file]")
+            self.assertIn("[template]", r_csk.stderr)
+            self.assertIn("[test_file]", r_csk.stderr)
             t_path.write_text(orig_t.replace("    def test_sample_widget_template_in_registry", "    @unittest.skip('pending')\n    def test_sample_widget_template_in_registry"), encoding="utf-8")
             r_sk = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=30)
             self.assertNotEqual(r_sk.returncode, 0, "@unittest.skip on registry test must fail [template]")
@@ -10055,6 +10097,25 @@ class ControlsContractTests(unittest.TestCase):
             self.assertNotEqual(r_bh.returncode, 0, "renaming activation test to helper_ must fail [test_file]")
             self.assertIn("[test_file]", r_bh.stderr)
             t_path.write_text(orig_t, encoding="utf-8")
+
+            # Round 1 #4: commented-out valid IM_TOUCH_MIN_DIP / IM_CONTROL_INVENTORY_ID followed by invalid active ones must fail.
+            h_path.write_text(
+                orig_h.replace("#define IM_TOUCH_MIN_DIP 40", "/* #define IM_TOUCH_MIN_DIP 40 */\n#define IM_TOUCH_MIN_DIP 20")
+                      .replace('#define IM_CONTROL_INVENTORY_ID "controls:Button"', '/* #define IM_CONTROL_INVENTORY_ID "controls:Button" */\n#define IM_CONTROL_INVENTORY_ID "controls:Wrong"'),
+                encoding="utf-8",
+            )
+            r_cm = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(r_cm.returncode, 0, "commented-out touch/automation macros must not mask invalid active macros")
+            self.assertIn("[touch]", r_cm.stderr)
+            self.assertIn("[automation]", r_cm.stderr)
+            h_path.write_text(orig_h, encoding="utf-8")
+
+            # Round 1 #6: package-mode cases carrying another control's identity ("Button" for SampleWidget) must fail.
+            j_path.write_text(orig_j.replace('"control": "SampleWidget"', '"control": "Button"'), encoding="utf-8")
+            r_wc = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(r_wc.returncode, 0, "package-mode case with mismatched control identity must fail")
+            self.assertIn("[matrix_row]", r_wc.stderr)
+            j_path.write_text(orig_j, encoding="utf-8")
 
             # Finding #6: commenting out IM_CONTROL_STATES in .h must fail [states].
             h_path.write_text(orig_h.replace('#define IM_CONTROL_STATES', '/* #define IM_CONTROL_STATES') .replace('"Normal,PointerOver,Pressed,Disabled,Focused"', '"Normal,PointerOver,Pressed,Disabled,Focused" */'), encoding="utf-8")

@@ -26,13 +26,23 @@ def _write_exclusive(path: pathlib.Path, content: str, created: list[pathlib.Pat
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     fd = os.open(str(path), flags, 0o644)
+    # Register ownership immediately after atomic creation so KeyboardInterrupt/BaseException cleans it up.
+    created.append(path)
+    fh = None
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(content)
-    except Exception:
+        fh = os.fdopen(fd, "w", encoding="utf-8", newline="\n")
+        fh.write(content)
+    except BaseException:
+        if fh is None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         path.unlink(missing_ok=True)
         raise
-    created.append(path)
+    finally:
+        if fh is not None:
+            fh.close()
 
 
 def _load_missing_reference_controls(root: pathlib.Path) -> dict[str, dict]:
@@ -88,6 +98,14 @@ def scaffold_control(
     test_path = root / "tests" / f"test_control_{name}.py"
 
     states = ["Normal", "PointerOver", "Pressed", "Disabled", "Focused"]
+    if reference_mode == "compiled_template" and missing_entry is not None:
+        winui_dir = str(ROOT / "tools" / "winui")
+        if winui_dir not in sys.path:
+            sys.path.insert(0, winui_dir)
+        import check_package as _cp
+        compiled_map = _cp.parse_compiled_templates(root / "ui" / "template_data.c")
+        tpl_info = _cp._resolve_missing_control_template(missing_entry, compiled_map, root)
+        states = sorted(tpl_info.get("states", set()))
     states_csv = ",".join(states)
 
     h_content = (
@@ -98,7 +116,8 @@ def scaffold_control(
         f"#define IM_CONTROL_INVENTORY_ID \"{inventory_id}\"\n"
         f"#define IM_CONTROL_TEMPLATE_KEY \"{tpl_key}\"\n"
         f"#define IM_CONTROL_STATES \"{states_csv}\"\n"
-        f"#define IM_TOUCH_MIN_DIP 40\n\n"
+        f"#define IM_TOUCH_MIN_DIP 40\n"
+        f"#define IM_THEME_HIGH_CONTRAST 2\n\n"
         f"typedef struct im_{name} {{\n"
         f"    const char *inventory_id;\n"
         f"    int visual_state;\n"
@@ -141,8 +160,9 @@ def scaffold_control(
         f"static const char *automation_peer(const im_{name} *ctl) {{\n"
         f"    return ctl ? ctl->inventory_id : IM_CONTROL_INVENTORY_ID;\n"
         f"}}\n\n"
-        f"static int im_theme_{name}_token(int density, int flow_rtl, int text_scale) {{\n"
-        f"    return density + flow_rtl + text_scale;\n"
+        f"static int im_theme_{name}_token(int theme_kind, int density, int flow_rtl, int text_scale) {{\n"
+        f"    int hc = (theme_kind == IM_THEME_HIGH_CONTRAST) ? 1 : 0;\n"
+        f"    return hc + density + flow_rtl + text_scale;\n"
         f"}}\n\n"
         f"int im_{name}_activate(im_{name} *ctl) {{\n"
         f"    if (!ctl) return 0;\n"
@@ -163,7 +183,7 @@ def scaffold_control(
         f"    (void)on_touch(ctl);\n"
         f"    (void)on_pen(ctl);\n"
         f"    (void)automation_peer(ctl);\n"
-        f"    (void)im_theme_{name}_token(ctl->density, ctl->flow_rtl, ctl->text_scale);\n"
+        f"    (void)im_theme_{name}_token(IM_THEME_HIGH_CONTRAST, ctl->density, ctl->flow_rtl, ctl->text_scale);\n"
         f"}}\n"
     )
 
@@ -176,65 +196,63 @@ def scaffold_control(
         f"}}\n"
     )
 
-    cases_list = [
-        {
-            "id": f"{name}-{st}-Dark",
+    if reference_mode == "compiled_template" and missing_entry is not None:
+        base_props: dict = {}
+        extra_meta = {
+            "expected_elements": missing_entry["expected_elements"],
+            "expected_states": missing_entry["expected_states"],
+            "expected_setters": missing_entry["expected_setters"],
+        }
+        primary_state = states[0] if states else None
+    else:
+        base_props = {"Width": 120, "Height": 32}
+        extra_meta = {}
+        primary_state = "Normal"
+
+    def _make_case(cid: str, theme: str, scale: float, flow: str, st: str | None) -> dict:
+        c = {
+            "id": cid,
             "case_group": name,
             "control": camel,
-            "theme": "Dark",
-            "scale": 1.0,
-            "flow_direction": "LeftToRight",
-            "state": st,
+            "theme": theme,
+            "scale": scale,
+            "flow_direction": flow,
             "frame": {"width": 160, "height": 64},
-            "properties": {"Width": 120, "Height": 32},
+            "properties": dict(base_props),
+            **extra_meta,
         }
+        if st is not None:
+            c["state"] = st
+        return c
+
+    cases_list = [
+        _make_case(f"{name}-{st}-Dark", "Dark", 1.0, "LeftToRight", st)
         for st in states
     ]
+    if not cases_list:
+        cases_list.append(_make_case(f"{name}-Dark", "Dark", 1.0, "LeftToRight", None))
     cases_list.extend([
-        {
-            "id": f"{name}-Normal-Light",
-            "case_group": name,
-            "control": camel,
-            "theme": "Light",
-            "scale": 1.5,
-            "flow_direction": "LeftToRight",
-            "state": "Normal",
-            "frame": {"width": 160, "height": 64},
-            "properties": {"Width": 120, "Height": 32},
-        },
-        {
-            "id": f"{name}-Normal-HighContrast",
-            "case_group": name,
-            "control": camel,
-            "theme": "HighContrast",
-            "scale": 2.0,
-            "flow_direction": "LeftToRight",
-            "state": "Normal",
-            "frame": {"width": 160, "height": 64},
-            "properties": {"Width": 120, "Height": 32},
-        },
-        {
-            "id": f"{name}-Normal-RTL-300",
-            "case_group": name,
-            "control": camel,
-            "theme": "Light",
-            "scale": 3.0,
-            "flow_direction": "RightToLeft",
-            "state": "Normal",
-            "frame": {"width": 160, "height": 64},
-            "properties": {"Width": 120, "Height": 32},
-        },
+        _make_case(f"{name}-Light-150", "Light", 1.5, "LeftToRight", primary_state),
+        _make_case(f"{name}-Default-200", "Default", 2.0, "LeftToRight", primary_state),
+        _make_case(f"{name}-RTL-300", "Light", 3.0, "RightToLeft", primary_state),
     ])
     case_content = json.dumps({"cases": cases_list}, indent=2) + "\n"
 
     if reference_mode == "compiled_template":
         tpl_check_body = (
-            f"        pkg = json.loads((root / \"reference\" / \"package.json\").read_text(encoding=\"utf-8\"))\n"
+            f"        import sys as _sys\n"
+            f"        _winui_dir = str(root / \"tools\" / \"winui\")\n"
+            f"        if _winui_dir not in _sys.path:\n"
+            f"            _sys.path.insert(0, _winui_dir)\n"
+            f"        import check_package as _cp\n"
+            f"        pkg_path = root / \"reference\" / \"package.json\"\n"
+            f"        pkg = json.loads(pkg_path.read_text(encoding=\"utf-8\"))\n"
             f"        entries = {{e[\"control\"]: e for e in pkg.get(\"missing_controls\", [])}}\n"
             f"        self.assertIn(\"{camel}\", entries, \"missing_controls entry required for compiled_template mode\")\n"
             f"        want_tpl = entries[\"{camel}\"][\"compiled_template\"]\n"
-            f"        tpl_src = root / entries[\"{camel}\"][\"template_source\"]\n"
-            f"        self.assertTrue(tpl_src.is_file(), f\"compiled_template source missing: {{tpl_src}}\")\n"
+            f"        tpl_cases = json.loads((root / \"reference\" / \"template_cases\" / \"{name}.json\").read_text(encoding=\"utf-8\"))[\"cases\"]\n"
+            f"        for _cs in tpl_cases:\n"
+            f"            _cp.check_missing_control_case(_cs, pkg, root / \"ui\" / \"template_data.c\")\n"
             f"        driver = (\n"
             f"            '#include <string.h>\\n'\n"
             f"            '#include \"ui/template.h\"\\n'\n"
@@ -359,7 +377,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=pathlib.Path, default=ROOT, help="Repository root")
     args = parser.parse_args(argv)
 
-    inv_id = args.inventory_id or "controls:" + "".join(p.capitalize() for p in args.name.split("_"))
+    camel = "".join(p.capitalize() for p in args.name.split("_"))
+    inv_id = args.inventory_id
+    if not inv_id:
+        inv_path = args.root / "inventory.json"
+        recs = json.loads(inv_path.read_text(encoding="utf-8")).get("records", {}) if inv_path.is_file() else {}
+        if f"controls:{camel}" in recs:
+            inv_id = f"controls:{camel}"
+        elif args.reference_mode == "compiled_template":
+            inv_id = f"compiled-template:{camel}"
+        else:
+            inv_id = f"controls:{camel}"
     try:
         created = scaffold_control(args.root, args.name, inv_id, args.reference_mode, args.template_key)
     except (FileExistsError, OSError, ValueError) as exc:
