@@ -267,12 +267,13 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
                     ("template", f"ui/controls/{name}.c references non-registry template identifier(s): {invalid_direct[:5]}")
                 )
             elif ref_mode == "compiled_template":
-                key_ok = tpl_key_m is not None and _compiled_template_exists(root, tpl_key_m.group(1))
-                direct_ok = bool(direct_ids) and not invalid_direct
-                if not key_ok and not direct_ok:
-                    bad = tpl_key_m.group(1) if tpl_key_m else "<none>"
+                if tpl_key_m is not None and not _compiled_template_exists(root, tpl_key_m.group(1)):
                     failures.append(
-                        ("template", f"compiled_template mode references unknown template {bad!r}")
+                        ("template", f"compiled_template mode references unknown template {tpl_key_m.group(1)!r}")
+                    )
+                elif tpl_key_m is None and not direct_ids:
+                    failures.append(
+                        ("template", "compiled_template mode references unknown template '<none>'")
                     )
 
     # 2. states
