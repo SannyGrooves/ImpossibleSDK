@@ -1585,10 +1585,11 @@ class PngDecoder(unittest.TestCase):
 class BmpDecoder(unittest.TestCase):
     def _ensure_bmpsuite(self, manifest: dict) -> Path:
         import hashlib
+        import time
         import urllib.request
         import zipfile
 
-        cache_root = Path.home() / ".cache" / "impossible-sdk" / "bmpsuite"
+        cache_root = bootstrap.tools_root() / "bmpsuite"
         suite_dir = cache_root / "bmpsuite-2.7"
         groups = [
             ("g", manifest["good"]),
@@ -1612,7 +1613,23 @@ class BmpDecoder(unittest.TestCase):
         if not cache_valid():
             cache_root.mkdir(parents=True, exist_ok=True)
             zip_path = cache_root / "bmpsuite-2.7.zip"
-            urllib.request.urlretrieve(manifest["archive_url"], zip_path)
+            if not zip_path.is_file() or hashlib.sha256(zip_path.read_bytes()).hexdigest() != manifest["archive_sha256"]:
+                tmp_zip = cache_root / f"bmpsuite-2.7.{os.getpid()}.part"
+                last_err = None
+                for attempt in range(4):
+                    try:
+                        with urllib.request.urlopen(manifest["archive_url"], timeout=30) as resp:
+                            tmp_zip.write_bytes(resp.read())
+                        os.replace(tmp_zip, zip_path)
+                        last_err = None
+                        break
+                    except OSError as exc:
+                        last_err = exc
+                        tmp_zip.unlink(missing_ok=True)
+                        if attempt < 3:
+                            time.sleep(1 << attempt)
+                if last_err is not None:
+                    raise last_err
             got_sha = hashlib.sha256(zip_path.read_bytes()).hexdigest()
             self.assertEqual(got_sha, manifest["archive_sha256"], "bmpsuite archive SHA-256 mismatch")
             with zipfile.ZipFile(zip_path, "r") as zf:
