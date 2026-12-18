@@ -6283,14 +6283,28 @@ public static class DwFallbackProbe {
                     Console.WriteLine("CUSTOM " + u8off[pos] + " " + u8off[pos + mlen] + " " + w + " " + st + " " + sl + " " + fam);
                     pos += mlen;
                 }
-                // Also probe Windows system IDWriteFontFallback on the exact same string and emit MAPPED/MISSING ranges.
+                // Also probe Windows system IDWriteFontFallback on the exact same string and emit full face identity.
                 IDWriteFontFallback sysFb;
                 Marshal.ThrowExceptionForHR(getSysFb(fac, out sysFb));
                 uint sp = 0;
                 while (sp < (uint)text.Length) {
                     uint mlen; IDWriteFont mf; float scale;
                     Marshal.ThrowExceptionForHR(sysFb.MapCharacters(src, sp, (uint)text.Length - sp, IntPtr.Zero, "Segoe UI", 400, 0, 5, out mlen, out mf, out scale));
-                    Console.WriteLine("SYS " + u8off[sp] + " " + u8off[sp + mlen] + " " + (mf != null ? "MAPPED" : "MISSING"));
+                    string fam = "MISSING";
+                    int w = 0, st = 0, sl = 0;
+                    if (mf != null) {
+                        IDWriteFontFamily ffam;
+                        Marshal.ThrowExceptionForHR(mf.GetFontFamily(out ffam));
+                        IDWriteLocalizedStrings names;
+                        Marshal.ThrowExceptionForHR(ffam.GetFamilyNames(out names));
+                        uint slen;
+                        Marshal.ThrowExceptionForHR(names.GetStringLength(0, out slen));
+                        var sbuf = new StringBuilder((int)slen + 1);
+                        Marshal.ThrowExceptionForHR(names.GetString(0, sbuf, slen + 1));
+                        fam = sbuf.ToString();
+                        w = mf.GetWeight(); st = mf.GetStretch(); sl = mf.GetStyle();
+                    }
+                    Console.WriteLine("SYS " + u8off[sp] + " " + u8off[sp + mlen] + " " + w + " " + st + " " + sl + " " + fam);
                     sp += mlen;
                 }
             }
@@ -6321,12 +6335,10 @@ public static class DwFallbackProbe {
             dw_sys_runs = []
             for ln in ps_res.stdout.splitlines():
                 parts = ln.strip().split()
-                if len(parts) >= 7 and parts[0] == "CUSTOM":
+                if len(parts) >= 7 and parts[0] in ("CUSTOM", "SYS"):
                     b0, b1, w, st_v, sl_v = int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4]), int(parts[5])
                     fam = " ".join(parts[6:])
-                    dw_runs.append((b0, b1, w, st_v, sl_v, fam))
-                elif len(parts) == 4 and parts[0] == "SYS":
-                    dw_sys_runs.append((int(parts[1]), int(parts[2]), parts[3]))
+                    (dw_runs if parts[0] == "CUSTOM" else dw_sys_runs).append((b0, b1, w, st_v, sl_v, fam))
             self.assertGreaterEqual(len(dw_runs), 4, f"unexpected DirectWrite runs: {dw_runs}")
             self.assertGreaterEqual(len(dw_sys_runs), 2, f"unexpected DirectWrite system runs: {dw_sys_runs}")
 
@@ -6344,24 +6356,27 @@ public static class DwFallbackProbe {
             dw_by_face = coalesce_by_face(dw_runs)
             self.assertEqual(sdk_by_face, dw_by_face, f"SDK fallback faces {sdk_by_face} != DirectWrite {dw_by_face}")
 
-            # Compare Windows host system fallback (fonts/fallback.json + Segoe UI) mapped/missing byte ranges
+            # Compare Windows host system fallback full face identity (byte_start, byte_end, weight, stretch, slope, family)
             # directly against Windows system IDWriteFontFallback on the exact same mixed string!
+            sys_fams = ["MissingSystemFamily"]
+            for _, _, _, _, _, fam in dw_sys_runs:
+                if fam not in ("MISSING", "Segoe UI") and fam not in sys_fams:
+                    sys_fams.append(fam)
+            sys_cfg = ddir / "sys_order.json"
+            sys_cfg.write_text(json.dumps({"version": 1, "default": sys_fams}) + "\n", encoding="utf-8")
             sr = subprocess.run(
-                [str(exe), "--dump-system-runs", win_path(fonts_dir / "fallback.json"), utf8_bytes.hex()],
-                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
+                [str(exe), "--dump-system-runs", win_path(sys_cfg), utf8_bytes.hex()],
+                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
             )
             self.assertEqual(sr.returncode, 0, sr.stdout + sr.stderr)
-            def coalesce_mapped(seq):
-                out = []
-                for b0, b1, tag in seq:
-                    if out and out[-1][2] == tag and out[-1][1] == b0:
-                        out[-1] = (out[-1][0], b1, tag)
-                    else:
-                        out.append((b0, b1, tag))
-                return out
-            sdk_sys = coalesce_mapped([(int(p[0]), int(p[1]), p[2]) for ln in sr.stdout.splitlines() for p in [ln.strip().split()] if len(p) == 3])
-            dw_sys = coalesce_mapped(dw_sys_runs)
-            self.assertEqual(sdk_sys, dw_sys, f"SDK host system fallback {sdk_sys} != DirectWrite system fallback {dw_sys}")
+            sdk_sys_raw = []
+            for ln in sr.stdout.splitlines():
+                parts = ln.strip().split()
+                if len(parts) >= 6:
+                    sdk_sys_raw.append((int(parts[0]), int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4]), " ".join(parts[5:])))
+            sdk_sys_by_face = coalesce_by_face(sdk_sys_raw)
+            dw_sys_by_face = coalesce_by_face(dw_sys_runs)
+            self.assertEqual(sdk_sys_by_face, dw_sys_by_face, f"SDK host system faces {sdk_sys_by_face} != DirectWrite system faces {dw_sys_by_face}")
 
         # 3. Independent planted-fault mutation checks (exact expected exit code per mutation).
         cc = next(c for c in (LLVM / f"x86_64-w64-mingw32-clang{EXE}", LLVM / f"clang{EXE}") if c.is_file())

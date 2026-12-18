@@ -134,7 +134,19 @@ static bool wf_pin_safe_dir(const wchar_t *dir_path, wf_dir_pin *pin) {
     return true;
 }
 
-static bool wf_read_file_ex(const wchar_t *path, const wchar_t *dir_path, im_win_font_buffer *out, bool *out_oom) {
+static void *wf_alloc(const im_allocator *alloc, size_t size) {
+    if (alloc && alloc->alloc) return alloc->alloc(alloc->ctx, size);
+    return im_alloc(size);
+}
+
+static void wf_free(const im_allocator *alloc, void *ptr, size_t size) {
+    if (!ptr) return;
+    if (alloc && alloc->free) alloc->free(alloc->ctx, ptr, size);
+    else im_free(ptr);
+}
+
+static bool wf_read_file_ex(const wchar_t *path, const wchar_t *dir_path,
+                            const im_allocator *alloc, im_win_font_buffer *out, bool *out_oom) {
     if (out_oom) *out_oom = false;
     if (dir_path && wf_dir_is_reparse(dir_path)) return false;
     if (wf_is_reparse_or_dir(path)) return false;
@@ -153,7 +165,7 @@ static bool wf_read_file_ex(const wchar_t *path, const wchar_t *dir_path, im_win
         return false;
     }
     size_t total = (size_t)sz.QuadPart;
-    uint8_t *mem = (uint8_t *)im_alloc(total);
+    uint8_t *mem = (uint8_t *)wf_alloc(alloc, total);
     if (!mem) {
         CloseHandle(f);
         if (out_oom) *out_oom = true;
@@ -164,7 +176,7 @@ static bool wf_read_file_ex(const wchar_t *path, const wchar_t *dir_path, im_win
         DWORD chunk = (total - got > 0x40000000u) ? 0x40000000u : (DWORD)(total - got);
         DWORD nread = 0;
         if (!ReadFile(f, mem + got, chunk, &nread, NULL) || nread == 0) {
-            im_free(mem);
+            wf_free(alloc, mem, total);
             CloseHandle(f);
             return false;
         }
@@ -177,7 +189,7 @@ static bool wf_read_file_ex(const wchar_t *path, const wchar_t *dir_path, im_win
 }
 
 static bool wf_read_file(const wchar_t *path, im_win_font_buffer *out) {
-    return wf_read_file_ex(path, NULL, out, NULL);
+    return wf_read_file_ex(path, NULL, NULL, out, NULL);
 }
 
 static bool wf_try_file_match(const wchar_t *full_path, const char *family_utf8, im_win_font_buffer *out_buf) {
@@ -308,15 +320,25 @@ bool im_win_fonts_resolve_or_fallback(const wchar_t *override_dir, const char *f
 
 void im_win_font_fallback_store_destroy(im_win_font_fallback_store *store) {
     if (!store) return;
+    im_allocator a = { store->alloc_fn, NULL, store->free_fn, store->alloc_ctx };
+    const im_allocator *ap = (a.free != NULL) ? &a : NULL;
     if (store->buffers) {
         for (uint32_t i = 0; i < store->count; ++i) {
-            im_win_font_buffer_free(&store->buffers[i]);
+            if (store->buffers[i].data) {
+                wf_free(ap, store->buffers[i].data, store->buffers[i].size);
+            }
+            store->buffers[i].data = NULL;
+            store->buffers[i].size = 0u;
+            store->buffers[i].face_index = 0u;
         }
-        im_free(store->buffers);
+        wf_free(ap, store->buffers, (size_t)store->capacity * sizeof(im_win_font_buffer));
     }
     store->buffers = NULL;
     store->count = 0u;
     store->capacity = 0u;
+    store->alloc_fn = NULL;
+    store->free_fn = NULL;
+    store->alloc_ctx = NULL;
 }
 
 typedef struct wf_family_slot {
@@ -337,14 +359,16 @@ static uint32_t wf_wws_distance(const im_font_face_info *info) {
     return dp * 100000u + ds * 2000u + dw;
 }
 
-static bool wf_store_push(im_win_font_fallback_store *store, im_win_font_buffer buf, uint32_t *out_idx) {
+static bool wf_store_push(im_win_font_fallback_store *store, const im_allocator *alloc,
+                          im_win_font_buffer buf, uint32_t *out_idx) {
     if (store->count >= store->capacity) {
         uint32_t ncap = store->capacity ? store->capacity * 2u : 8u;
-        size_t nbytes = (size_t)ncap * sizeof(im_win_font_buffer);
-        im_win_font_buffer *nb = (im_win_font_buffer *)im_alloc(nbytes);
+        size_t old_bytes = (size_t)store->capacity * sizeof(im_win_font_buffer);
+        size_t new_bytes = (size_t)ncap * sizeof(im_win_font_buffer);
+        im_win_font_buffer *nb = (im_win_font_buffer *)wf_alloc(alloc, new_bytes);
         if (!nb) return false;
         for (uint32_t i = 0; i < store->count; ++i) nb[i] = store->buffers[i];
-        if (store->buffers) im_free(store->buffers);
+        if (store->buffers) wf_free(alloc, store->buffers, old_bytes);
         store->buffers = nb;
         store->capacity = ncap;
     }
@@ -354,10 +378,11 @@ static bool wf_store_push(im_win_font_fallback_store *store, im_win_font_buffer 
 }
 
 static bool wf_match_file_into_slots(const wchar_t *full_path, const wchar_t *dir_path,
+                                     const im_allocator *alloc,
                                      wf_family_slot *slots, uint32_t slot_count,
                                      im_win_font_fallback_store *store, uint32_t *exact_remaining, bool *oom) {
     im_win_font_buffer cand = { NULL, 0u, 0u };
-    if (!wf_read_file_ex(full_path, dir_path, &cand, oom)) return false;
+    if (!wf_read_file_ex(full_path, dir_path, alloc, &cand, oom)) return false;
     uint32_t nfaces = im_fontset_face_count(cand.data, cand.size);
     bool kept = false;
     /* Validate each face ONCE and reuse its metadata across all configured family slots. */
@@ -372,8 +397,8 @@ static bool wf_match_file_into_slots(const wchar_t *full_path, const wchar_t *di
             im_font opened;
             if (!im_font_init_face(&opened, cand.data, cand.size, fi)) continue;
             if (!kept) {
-                if (!wf_store_push(store, cand, NULL)) {
-                    im_win_font_buffer_free(&cand);
+                if (!wf_store_push(store, alloc, cand, NULL)) {
+                    wf_free(alloc, cand.data, cand.size);
                     *oom = true;
                     return false;
                 }
@@ -388,11 +413,12 @@ static bool wf_match_file_into_slots(const wchar_t *full_path, const wchar_t *di
             }
         }
     }
-    if (!kept) im_win_font_buffer_free(&cand);
+    if (!kept) wf_free(alloc, cand.data, cand.size);
     return kept;
 }
 
-static void wf_scan_dir_for_slots(const wchar_t *dir_path, wf_family_slot *slots, uint32_t slot_count,
+static void wf_scan_dir_for_slots(const wchar_t *dir_path, const im_allocator *alloc,
+                                  wf_family_slot *slots, uint32_t slot_count,
                                   im_win_font_fallback_store *store, uint32_t *exact_remaining, bool *oom) {
     if (!dir_path || !dir_path[0] || *exact_remaining == 0u || *oom) return;
     wf_dir_pin dir_pin;
@@ -424,7 +450,7 @@ static void wf_scan_dir_for_slots(const wchar_t *dir_path, wf_family_slot *slots
         }
         if (!want) continue;
         if (wf_join_path(full, sizeof(full) / sizeof(full[0]), dir_path, k_fast[i].file)) {
-            wf_match_file_into_slots(full, dir_path, slots, slot_count, store, exact_remaining, oom);
+            wf_match_file_into_slots(full, dir_path, alloc, slots, slot_count, store, exact_remaining, oom);
         }
     }
     if (*exact_remaining == 0u || *oom) {
@@ -449,7 +475,7 @@ static void wf_scan_dir_for_slots(const wchar_t *dir_path, wf_family_slot *slots
         if (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
         if (!wf_has_font_ext(fd.cFileName)) continue;
         if (wf_join_path(full, sizeof(full) / sizeof(full[0]), dir_path, fd.cFileName)) {
-            wf_match_file_into_slots(full, dir_path, slots, slot_count, store, exact_remaining, oom);
+            wf_match_file_into_slots(full, dir_path, alloc, slots, slot_count, store, exact_remaining, oom);
         }
     } while (FindNextFileW(h, &fd));
     FindClose(h);
@@ -472,9 +498,11 @@ bool im_win_fonts_load_fallback(im_win_font_fallback_store *out_store,
     }
 
     wf_family_slot *slots = NULL;
+    size_t slots_bytes = 0u;
     uint32_t slot_count = 0u;
     if (list.count > 0u) {
-        slots = (wf_family_slot *)im_alloc((size_t)list.count * sizeof(wf_family_slot));
+        slots_bytes = (size_t)list.count * sizeof(wf_family_slot);
+        slots = (wf_family_slot *)wf_alloc(alloc, slots_bytes);
         if (!slots) {
             im_fallback_list_destroy(&list);
             return false;
@@ -497,7 +525,7 @@ bool im_win_fonts_load_fallback(im_win_font_fallback_store *out_store,
         }
     }
 
-    im_win_font_fallback_store tmp_store = { NULL, 0u, 0u };
+    im_win_font_fallback_store tmp_store = { NULL, 0u, 0u, alloc->alloc, alloc->free, alloc->ctx };
     im_font_fallback tmp_chain;
     im_font_fallback_init(&tmp_chain, *alloc);
     uint32_t remaining = slot_count;
@@ -505,18 +533,18 @@ bool im_win_fonts_load_fallback(im_win_font_fallback_store *out_store,
 
     if (remaining > 0u) {
         if (override_dir) {
-            wf_scan_dir_for_slots(override_dir, slots, slot_count, &tmp_store, &remaining, &oom);
+            wf_scan_dir_for_slots(override_dir, alloc, slots, slot_count, &tmp_store, &remaining, &oom);
         } else {
             wchar_t env[MAX_PATH];
             wchar_t dir[MAX_PATH * 2];
             DWORD n = GetEnvironmentVariableW(L"WINDIR", env, MAX_PATH);
             if (n > 0 && n < MAX_PATH && wf_join_path(dir, sizeof(dir) / sizeof(dir[0]), env, L"Fonts")) {
-                wf_scan_dir_for_slots(dir, slots, slot_count, &tmp_store, &remaining, &oom);
+                wf_scan_dir_for_slots(dir, alloc, slots, slot_count, &tmp_store, &remaining, &oom);
             }
             if (remaining > 0u && !oom) {
                 n = GetEnvironmentVariableW(L"LOCALAPPDATA", env, MAX_PATH);
                 if (n > 0 && n < MAX_PATH && wf_join_path(dir, sizeof(dir) / sizeof(dir[0]), env, L"Microsoft\\Windows\\Fonts")) {
-                    wf_scan_dir_for_slots(dir, slots, slot_count, &tmp_store, &remaining, &oom);
+                    wf_scan_dir_for_slots(dir, alloc, slots, slot_count, &tmp_store, &remaining, &oom);
                 }
             }
         }
@@ -549,7 +577,7 @@ bool im_win_fonts_load_fallback(im_win_font_fallback_store *out_store,
         }
     }
 
-    if (slots) im_free(slots);
+    if (slots) wf_free(alloc, slots, slots_bytes);
     im_fallback_list_destroy(&list);
 
     if (!ok) {

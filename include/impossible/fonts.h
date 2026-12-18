@@ -39,11 +39,16 @@ struct im_fontset;
 struct im_font_fallback;
 
 /* Owned Windows host font byte buffers backing an im_font_fallback chain built by im_win_fonts_load_fallback.
-   Caller must keep store alive while out_chain and any layouts/paragraphs built from it are used. */
+   Caller must keep store alive while out_chain and any layouts/paragraphs built from it are used.
+   All internal allocations (host file buffers, buffer table, and temporary slots) use the caller's
+   im_allocator passed to im_win_fonts_load_fallback. */
 typedef struct im_win_font_fallback_store {
     im_win_font_buffer *buffers;
     uint32_t count;
     uint32_t capacity;
+    IM_MEMORY void *(*alloc_fn)(IM_CONTEXT void *ctx, size_t size);
+    void (*free_fn)(IM_CONTEXT void *ctx, IM_MEMORY void *ptr, size_t size);
+    IM_CONTEXT void *alloc_ctx;
 } im_win_font_fallback_store;
 
 /* Release all host font buffers held by store and zero its fields. */

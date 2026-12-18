@@ -817,7 +817,7 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
 
         static const char k_host_json[] =
             "{\"version\":1,\"default\":[\"MissingHost\",\"Cascadia Code\",\"Lato\"]}";
-        im_win_font_fallback_store store = { NULL, 0u, 0u };
+        im_win_font_fallback_store store = {0};
         im_font_fallback hchain;
         im_font_fallback_init(&hchain, alloc);
         bool hok = im_win_fonts_load_fallback(&store, &hchain, &alloc, k_host_json, sizeof(k_host_json) - 1u, wdir, &fs);
@@ -834,19 +834,23 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
             store.count < 1u) {
             return fail_msg("host loader did not pick Regular over Bold or apply host->bundled precedence") ? 0 : 1;
         }
-        /* Populated host-loader OOM rollback across ALL allocation stages (JSON parse + post-host-scan chain build). */
+        /* Populated host-loader OOM rollback across EVERY allocation stage (JSON parse, slots, host file
+           buffers, store->buffers, and chain build) with lifetime-safe allocator & exact zero-leak check. */
         uint32_t prev_sc = store.count;
         uint32_t prev_cc = hchain.count;
         uint64_t prev_fid0 = hchain.entries[0].font->face_id;
         wchar_t *wdir2 = im_wide(override_dir_utf8);
         if (!wdir2) return fail_msg("wdir2 alloc") ? 0 : 1;
-        bool saw_post_parse_fail = false;
-        for (int step = 0; step < 8; ++step) {
-            test_alloc_ctx hoctx = { 0u, 0u, step };
-            im_allocator hoalloc = make_alloc(&hoctx);
+        test_alloc_ctx hoctx = { 0u, 0u, -1 };
+        im_allocator hoalloc = make_alloc(&hoctx);
+        int fail_count = 0;
+        bool reached_success = false;
+        for (int step = 0; step < 32; ++step) {
+            hoctx.fail_after = step;
             bool hok2 = im_win_fonts_load_fallback(&store, &hchain, &hoalloc, k_host_json, sizeof(k_host_json) - 1u, wdir2, &fs);
+            hoctx.fail_after = -1;
             if (!hok2) {
-                if (step >= 2) saw_post_parse_fail = true;
+                ++fail_count;
                 if (store.count != prev_sc || hchain.count != prev_cc || hchain.entries[0].font->face_id != prev_fid0) {
                     im_free(wdir2);
                     return fail_msg("OOM host reload corrupted prior store/chain") ? 0 : 1;
@@ -856,16 +860,19 @@ static int run_self_test(const char *fonts_dir, const char *override_dir_utf8) {
                     return fail_msg("OOM host reload leaked allocator memory") ? 0 : 1;
                 }
             } else {
-                /* Succeeded once step exceeded total allocations; stop loop. */
+                reached_success = true;
                 break;
             }
         }
         im_free(wdir2);
-        if (!saw_post_parse_fail) {
-            return fail_msg("host loader OOM loop never exercised post-parse rollback") ? 0 : 1;
+        if (!reached_success || fail_count < 6) {
+            return fail_msg("host loader OOM sweep did not cover all host+chain allocation stages") ? 0 : 1;
         }
         im_font_fallback_destroy(&hchain);
         im_win_font_fallback_store_destroy(&store);
+        if (hoctx.live_blocks != 0u || hoctx.live_bytes != 0u) {
+            return fail_msg("host loader successful replacement leaked allocator memory on destroy") ? 0 : 1;
+        }
     }
 
     im_free(pix_lay);
@@ -998,7 +1005,7 @@ static int run_check_reparse_dir(const char *junction_dir_utf8) {
     wchar_t *wdir = im_wide(junction_dir_utf8);
     if (!wdir) return 2;
     static const char k_j[] = "{\"version\":1,\"default\":[\"Lato\",\"Cascadia Code\"]}";
-    im_win_font_fallback_store store = { NULL, 0u, 0u };
+    im_win_font_fallback_store store = {0};
     im_font_fallback chain;
     im_font_fallback_init(&chain, alloc);
     bool ok = im_win_fonts_load_fallback(&store, &chain, &alloc, k_j, sizeof(k_j) - 1u, wdir, NULL);
@@ -1030,7 +1037,7 @@ static int run_dump_system_runs(const char *json_path, const char *utf8_hex) {
         free_file_bytes(&b_json);
         return 4;
     }
-    im_win_font_fallback_store store = { NULL, 0u, 0u };
+    im_win_font_fallback_store store = {0};
     im_font_fallback fb;
     im_font_fallback_init(&fb, alloc);
     if (!im_win_fonts_load_fallback(&store, &fb, &alloc, (const char *)b_json.data, b_json.size, NULL, NULL)) {
@@ -1044,13 +1051,47 @@ static int run_dump_system_runs(const char *json_path, const char *utf8_hex) {
     im_fallback_run *runs = NULL;
     uint32_t rcount = 0u;
     if (!im_fallback_split_runs(&f_prim, &fb, (const char *)utf8, utf8_len, alloc, &runs, &rcount)) return 7;
+    im_font_face_info prim_info;
+    im_fontset_inspect_face(prim_buf.data, prim_buf.size, prim_buf.face_index, &prim_info);
     im_text out = {0};
     for (uint32_t i = 0; i < rcount; ++i) {
         write_u32(&out, runs[i].byte_start);
         im_add_bytes(&out, " ", 1u);
         write_u32(&out, runs[i].byte_end);
         im_add_bytes(&out, " ", 1u);
-        im_add_bytes(&out, runs[i].font ? "MAPPED" : "MISSING", runs[i].font ? 6u : 7u);
+        uint16_t rw = 0u; uint8_t rst = 0u; uint32_t rsl = 0u;
+        const char *fname = "MISSING";
+        if (runs[i].font == &f_prim) {
+            rw = prim_info.weight; rst = prim_info.stretch; rsl = (uint32_t)prim_info.slope;
+            fname = prim_info.family;
+        } else if (runs[i].font != NULL) {
+            uint32_t nf = im_fontset_face_count(runs[i].font->data, runs[i].font->size);
+            for (uint32_t fi = 0u; fi < nf; ++fi) {
+                im_font probe;
+                if (im_font_init_face(&probe, runs[i].font->data, runs[i].font->size, fi) &&
+                    probe.face_id == runs[i].font->face_id) {
+                    im_font_face_info fi_cur;
+                    if (im_fontset_inspect_face(runs[i].font->data, runs[i].font->size, fi, &fi_cur)) {
+                        rw = fi_cur.weight; rst = fi_cur.stretch; rsl = (uint32_t)fi_cur.slope;
+                    }
+                    break;
+                }
+            }
+            fname = "UNKNOWN";
+            for (uint32_t k = 0; k < fb.count; ++k) {
+                if (fb.entries[k].font == runs[i].font) {
+                    fname = fb.entries[k].family;
+                    break;
+                }
+            }
+        }
+        write_u32(&out, rw);
+        im_add_bytes(&out, " ", 1u);
+        write_u32(&out, rst);
+        im_add_bytes(&out, " ", 1u);
+        write_u32(&out, rsl);
+        im_add_bytes(&out, " ", 1u);
+        im_add_bytes(&out, fname, cstr_len(fname));
         im_add_bytes(&out, "\n", 1u);
     }
     if (out.data) im_print(out.data);
