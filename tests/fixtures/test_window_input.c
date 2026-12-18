@@ -138,7 +138,8 @@ static void on_paint(im_window *window, im_canvas *canvas) {
     /* 2. Stolen capture + negative drag coordinates (defined fixed-point conversion) */
     proc(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(50, 35));
     proc(hwnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM((WORD)(SHORT)-10, (WORD)(SHORT)-5));
-    proc(hwnd, WM_CAPTURECHANGED, 0, 0);
+    ReleaseCapture();
+    if (window->state && window->state->mouse_captured) proc(hwnd, WM_CAPTURECHANGED, 0, 0);
     proc(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(50, 35));
 
     /* 3. Vertical & horizontal wheel specifically targeting btn at (50, 35) */
