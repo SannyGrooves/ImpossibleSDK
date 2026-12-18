@@ -6,6 +6,8 @@
 #include <impossible/window.h>
 #include "../ui/theme.h"
 
+#define IM_WIN_MAX_TRACKED_POINTERS 256u
+
 typedef struct im_window_state {
     HWND native;
     HCURSOR cursor;
@@ -13,10 +15,10 @@ typedef struct im_window_state {
     bool mouse_captured;
     bool releasing_capture;
     uint32_t capture_gen;
-    uint32_t active_pointer_ids[16];
-    uint8_t active_pointer_count;
-    uint32_t suppressed_pointer_ids[16];
-    uint8_t suppressed_pointer_count;
+    uint32_t active_pointer_ids[IM_WIN_MAX_TRACKED_POINTERS];
+    uint16_t active_pointer_count;
+    uint32_t suppressed_pointer_ids[IM_WIN_MAX_TRACKED_POINTERS];
+    uint16_t suppressed_pointer_count;
     bool mouse_inside;
     bool mouse_leave_armed;
     int drain_mouse_leave_depth;

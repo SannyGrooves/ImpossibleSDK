@@ -1151,25 +1151,29 @@ class OpaqueWindowBoundary(unittest.TestCase):
 
             cancel_capture_mutations = [
                 ("cancel_capture_steal_other",
-                 "    bool own_sdk_mouse = (st->mouse_captured && g_capture_owner == st);\n"
-                 "    bool own_native = (own_sdk_mouse && GetCapture() == handle);",
-                 "    bool own_sdk_mouse = true;\n"
-                 "    bool own_native = (GetCapture() != NULL);"),
+                 "    bool own_mouse = (st->mouse_captured && g_capture_owner == st && GetCapture() == handle);",
+                 "    bool own_mouse = (GetCapture() != NULL);"),
                 ("cancel_capture_skip_queue_drain",
-                 "        while (PeekMessageW(&qmsg, handle, WM_LBUTTONUP, WM_LBUTTONUP, PM_REMOVE)) {",
-                 "        while (0 && PeekMessageW(&qmsg, handle, WM_LBUTTONUP, WM_LBUTTONUP, PM_REMOVE)) {"),
+                 "            if (!PeekMessageW(&peek, handle, WM_LBUTTONDOWN, WM_LBUTTONUP, PM_NOREMOVE)) break;",
+                 "            if (1 || !PeekMessageW(&peek, handle, WM_LBUTTONDOWN, WM_LBUTTONUP, PM_NOREMOVE)) break;"),
+                ("cancel_capture_drain_swallows_next_click",
+                 "            if (peek.message == WM_QUIT || peek.message != WM_LBUTTONUP) break;",
+                 "            if (peek.message == WM_QUIT) break;"),
                 ("cancel_capture_emit_spurious_cancel",
-                 "    if (own_native) {\n        st->releasing_capture = true;",
-                 "    if (own_native) {\n        st->releasing_capture = false;"),
+                 "    if (own_mouse) {\n        st->releasing_capture = true;",
+                 "    if (own_mouse) {\n        st->releasing_capture = false;"),
                 ("cancel_capture_skip_pointer_suppress",
                  "    if (had_pointers) {\n"
-                 "        for (uint8_t i = 0u; i < st->active_pointer_count; i++) {\n"
-                 "            pointer_id_list_add(st->suppressed_pointer_ids, &st->suppressed_pointer_count, st->active_pointer_ids[i]);\n"
+                 "        for (uint16_t i = 0u; i < st->active_pointer_count; i++) {\n"
+                 "            pointer_id_list_add_fifo(st->suppressed_pointer_ids, &st->suppressed_pointer_count, st->active_pointer_ids[i]);\n"
                  "        }",
                  "    if (had_pointers) {\n"
-                 "        for (uint8_t i = 0u; i < 0u; i++) {\n"
-                 "            pointer_id_list_add(st->suppressed_pointer_ids, &st->suppressed_pointer_count, st->active_pointer_ids[i]);\n"
+                 "        for (uint16_t i = 0u; i < 0u; i++) {\n"
+                 "            pointer_id_list_add_fifo(st->suppressed_pointer_ids, &st->suppressed_pointer_count, st->active_pointer_ids[i]);\n"
                  "        }"),
+                ("cancel_capture_skip_pen_suppress",
+                 "                (pev.pointer_kind == IM_POINTER_KIND_TOUCH || pev.pointer_kind == IM_POINTER_KIND_PEN)) {",
+                 "                (pev.pointer_kind == IM_POINTER_KIND_TOUCH)) {"),
             ]
             for label, old, new in cancel_capture_mutations:
                 mut_text = orig_win.replace(old, new, 1)

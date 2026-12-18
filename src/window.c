@@ -47,28 +47,37 @@ void im_win_test_set_cancel_capture_faults(bool fail_release, bool fail_cursor) 
     g_test_fail_cursor_pos = fail_cursor;
 }
 
-static bool pointer_id_list_has(const uint32_t *ids, uint8_t count, uint32_t id) {
-    for (uint8_t i = 0u; i < count; i++) {
+static bool pointer_id_list_has(const uint32_t *ids, uint16_t count, uint32_t id) {
+    for (uint16_t i = 0u; i < count; i++) {
         if (ids[i] == id) return true;
     }
     return false;
 }
 
-static void pointer_id_list_add(uint32_t *ids, uint8_t *count, uint32_t id) {
+static bool pointer_id_list_add(uint32_t *ids, uint16_t *count, uint32_t id) {
+    if (id == 0u) return false;
+    if (pointer_id_list_has(ids, *count, id)) return true;
+    if (*count >= IM_WIN_MAX_TRACKED_POINTERS) return false;
+    ids[*count] = id;
+    (*count)++;
+    return true;
+}
+
+static void pointer_id_list_add_fifo(uint32_t *ids, uint16_t *count, uint32_t id) {
     if (id == 0u || pointer_id_list_has(ids, *count, id)) return;
-    if (*count < 16u) {
+    if (*count < IM_WIN_MAX_TRACKED_POINTERS) {
         ids[*count] = id;
         (*count)++;
     } else {
-        for (uint8_t i = 1u; i < 16u; i++) ids[i - 1u] = ids[i];
-        ids[15u] = id;
+        for (uint16_t i = 1u; i < IM_WIN_MAX_TRACKED_POINTERS; i++) ids[i - 1u] = ids[i];
+        ids[IM_WIN_MAX_TRACKED_POINTERS - 1u] = id;
     }
 }
 
-static bool pointer_id_list_remove(uint32_t *ids, uint8_t *count, uint32_t id) {
-    for (uint8_t i = 0u; i < *count; i++) {
+static bool pointer_id_list_remove(uint32_t *ids, uint16_t *count, uint32_t id) {
+    for (uint16_t i = 0u; i < *count; i++) {
         if (ids[i] == id) {
-            for (uint8_t j = (uint8_t)(i + 1u); j < *count; j++) ids[j - 1u] = ids[j];
+            for (uint16_t j = (uint16_t)(i + 1u); j < *count; j++) ids[j - 1u] = ids[j];
             (*count)--;
             return true;
         }
@@ -1202,20 +1211,24 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
                 im_window_state *pst = window->state;
                 if (pev.kind == IM_POINTER_DOWN || pev.kind == IM_TOUCH_DOWN) {
                     pointer_id_list_remove(pst->suppressed_pointer_ids, &pst->suppressed_pointer_count, pev.pointer_id);
-                    pointer_id_list_add(pst->active_pointer_ids, &pst->active_pointer_count, pev.pointer_id);
+                    if (!pointer_id_list_add(pst->active_pointer_ids, &pst->active_pointer_count, pev.pointer_id)) {
+                        /* Reject excess contacts above IM_WIN_MAX_TRACKED_POINTERS rather than evicting live contacts. */
+                        pointer_id_list_add_fifo(pst->suppressed_pointer_ids, &pst->suppressed_pointer_count, pev.pointer_id);
+                        deliver = false;
+                    }
                 } else if (pev.kind == IM_POINTER_MOVE || pev.kind == IM_TOUCH_MOVE) {
                     if (pointer_id_list_has(pst->suppressed_pointer_ids, pst->suppressed_pointer_count, pev.pointer_id)) {
                         deliver = false;
                     }
                 } else if (pev.kind == IM_POINTER_UP || pev.kind == IM_POINTER_CANCEL ||
                            pev.kind == IM_TOUCH_UP || pev.kind == IM_TOUCH_CANCEL) {
-                    if (pointer_id_list_remove(pst->suppressed_pointer_ids, &pst->suppressed_pointer_count, pev.pointer_id)) {
+                    if (pointer_id_list_has(pst->suppressed_pointer_ids, pst->suppressed_pointer_count, pev.pointer_id)) {
+                        /* Keep suppressed until a new WM_POINTERDOWN reuses this pointer ID (covers delayed WM_POINTERCAPTURECHANGED). */
                         deliver = false;
                     } else {
                         pointer_id_list_remove(pst->active_pointer_ids, &pst->active_pointer_count, pev.pointer_id);
                     }
                 } else if (pev.kind == IM_POINTER_LEAVE) {
-                    pointer_id_list_remove(pst->suppressed_pointer_ids, &pst->suppressed_pointer_count, pev.pointer_id);
                     pointer_id_list_remove(pst->active_pointer_ids, &pst->active_pointer_count, pev.pointer_id);
                 }
             }
@@ -2018,56 +2031,80 @@ bool im_window_cancel_frame(im_window *window) {
 
 bool im_window_cancel_capture(im_window *window) {
     if (!window) return false;
-    if (!window_is_live(window)) {
-        if (window->last_error == IM_WINDOW_OK) window->last_error = IM_WINDOW_ERR_NOT_OPEN;
+    if (!window->state || !window->state->native) {
+        window->last_error = IM_WINDOW_ERR_NOT_OPEN;
         return false;
     }
     im_window_state *st = window->state;
-    uint64_t sid = st->instance_id;
+    if (st->closing || st->close_pending) {
+        if (window->last_error == IM_WINDOW_OK) window->last_error = IM_WINDOW_ERR_NOT_OPEN;
+        return false;
+    }
     HWND handle = st->native;
+    if (GetCurrentThreadId() != g_ui_thread_id) {
+        return false;
+    }
 
-    bool own_sdk_mouse = (st->mouse_captured && g_capture_owner == st);
-    bool own_native = (own_sdk_mouse && GetCapture() == handle);
+    uint64_t sid = st->instance_id;
+    bool own_mouse = (st->mouse_captured && g_capture_owner == st && GetCapture() == handle);
     bool had_pointers = (st->active_pointer_count > 0u);
 
-    if (!own_sdk_mouse && !had_pointers) {
+    if (!own_mouse && !had_pointers) {
         window->last_error = IM_WINDOW_OK;
         return false;
     }
 
-    if (own_native) {
+    st->dispatch_depth++;
+    bool result = false;
+
+    if (own_mouse) {
         st->releasing_capture = true;
         BOOL released = g_test_fail_release_capture ? FALSE : ReleaseCapture();
-        if (window->state != st || st->instance_id != sid) return false;
+        if (window->state != st || st->instance_id != sid) {
+            return false;
+        }
         st->releasing_capture = false;
+        if (st->closing || st->close_pending) {
+            goto done;
+        }
         if (!released && GetCapture() == handle) {
             st->mouse_captured = true;
             g_capture_owner = st;
             window->last_error = IM_WINDOW_ERR_DRAW_FAILED;
-            return false;
-        }
-    }
-
-    if (own_sdk_mouse) {
-        st->mouse_captured = false;
-        if (g_capture_owner == st) g_capture_owner = NULL;
-        st->capture_gen++;
-        /* Drain any stale queued WM_LBUTTONUP posted for the cancelled capture generation. */
-        MSG qmsg;
-        while (PeekMessageW(&qmsg, handle, WM_LBUTTONUP, WM_LBUTTONUP, PM_REMOVE)) {
-            /* discard stale queued release from cancelled drag */
+            goto done;
         }
     }
 
     if (had_pointers) {
-        for (uint8_t i = 0u; i < st->active_pointer_count; i++) {
-            pointer_id_list_add(st->suppressed_pointer_ids, &st->suppressed_pointer_count, st->active_pointer_ids[i]);
+        for (uint16_t i = 0u; i < st->active_pointer_count; i++) {
+            pointer_id_list_add_fifo(st->suppressed_pointer_ids, &st->suppressed_pointer_count, st->active_pointer_ids[i]);
         }
         st->active_pointer_count = 0u;
     }
 
+    if (own_mouse) {
+        st->mouse_captured = false;
+        if (g_capture_owner == st) g_capture_owner = NULL;
+        st->capture_gen++;
+        /* Drain only leading stale WM_LBUTTONUP messages ahead of any subsequent click's WM_LBUTTONDOWN,
+           preserving WM_QUIT and subsequent click ordering. */
+        for (;;) {
+            MSG peek;
+            if (!PeekMessageW(&peek, handle, WM_LBUTTONDOWN, WM_LBUTTONUP, PM_NOREMOVE)) break;
+            if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
+            if (peek.message == WM_QUIT || peek.message != WM_LBUTTONUP) break;
+            MSG drop;
+            if (!PeekMessageW(&drop, handle, WM_LBUTTONUP, WM_LBUTTONUP, PM_REMOVE)) break;
+            if (drop.message == WM_QUIT) {
+                PostQuitMessage((int)drop.wParam);
+                break;
+            }
+            if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
+        }
+    }
+
     /* Reconcile mouse hover/leave tracking after releasing mouse capture. */
-    if (own_sdk_mouse && window->state == st && st->instance_id == sid &&
+    if (own_mouse && window->state == st && st->instance_id == sid &&
         !st->closing && !st->close_pending && !st->mouse_captured &&
         g_capture_owner == NULL && !im_win_popup_any_captured()) {
         st->mouse_leave_armed = false;
@@ -2100,8 +2137,17 @@ bool im_window_cancel_capture(im_window *window) {
         }
     }
 
-    if (window->state == st && st->instance_id == sid) {
+    result = true;
+    if (window->state == st && st->instance_id == sid && !st->closing && !st->close_pending) {
         window->last_error = IM_WINDOW_OK;
     }
-    return true;
+
+done:
+    if (window->state == st && st->instance_id == sid) {
+        if (st->dispatch_depth > 0) st->dispatch_depth--;
+        if (st->dispatch_depth == 0 && st->close_pending) {
+            finish_window_teardown(window);
+        }
+    }
+    return result;
 }
