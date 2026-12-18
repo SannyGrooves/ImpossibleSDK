@@ -16,6 +16,12 @@ typedef struct im_window_state {
     bool mouse_inside;
     bool mouse_leave_armed;
     int drain_mouse_leave_depth;
+    int logical_width;
+    int logical_height;
+    int current_dpi;
+    int dpi_change_depth;
+    uint32_t dpi_fit_gen;
+    bool pending_dpi_fit_on_restore;
     bool registered_open;
     bool opening;
     bool closing;
@@ -111,6 +117,9 @@ void im_win_test_set_after_show_hook(void (*hook)(im_window *window, HWND hwnd, 
 void im_win_test_set_track_mouse_event_hook(BOOL (*hook)(LPTRACKMOUSEEVENT tme, void *user), void *user);
 void im_win_test_set_drain_hook(void (*hook)(HWND hwnd, int phase, void *user), void *user);
 void im_win_test_fail_next_client_rect(int fail_count);
+void im_win_test_set_dpi_override(int dpi);
+void im_win_test_set_dpi_fit_faults(int fail_window_rect, int fail_client_rect,
+                                    int fail_set_window_pos, int frame_delta_pass0);
 bool im_win_test_native_active_for_hwnd(const im_window *window, HWND active_hwnd);
 
 /* Test-only fault-injection hook for multi-format clipboard copy (1=prep, 2=first SetClipboardData, 3=second). */

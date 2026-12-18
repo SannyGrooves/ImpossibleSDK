@@ -1042,6 +1042,37 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 rr = _run_kill_tree([str(mut_exe)], timeout=30)
                 self.assertEqual(rr.returncode, 8, f"mutation {label} must fail test_pointer_leave (exit 8), got {rr.returncode}: {rr.stdout}{rr.stderr}")
 
+            dpi_mutations = [
+                ("dpi_truncate",
+                 "int64_t px = ((int64_t)dip * (int64_t)dpi + 48) / 96;",
+                 "int64_t px = ((int64_t)dip * (int64_t)dpi) / 96;"),
+                ("dpi_raw_suggested_rect",
+                 "if (!fit_client_for_dpi(window, handle, st->logical_width, st->logical_height, dpi, best) &&",
+                 "if (best) SetWindowPos(handle, NULL, best->left, best->top, best->right - best->left, best->bottom - best->top, SWP_NOZORDER | SWP_NOACTIVATE); if (false &&"),
+                ("dpi_single_pass",
+                 "    for (int pass = 0; pass < 2; pass++) {",
+                 "    for (int pass = 0; pass < 1; pass++) {"),
+                ("dpi_px_to_dip_truncate",
+                 "int64_t dip = ((int64_t)px * 96 + (int64_t)(dpi / 2)) / (int64_t)dpi;",
+                 "int64_t dip = ((int64_t)px * 96) / (int64_t)dpi;"),
+            ]
+            for label, old, new in dpi_mutations:
+                mut_text = orig_win.replace(old, new, 1)
+                self.assertNotEqual(orig_win, mut_text, f"mutation {label} did not match src/window.c")
+                mut_c = tmp / f"{label}.c"
+                mut_o = tmp / f"{label}.o"
+                mut_exe = tmp / f"{label}.exe"
+                mut_c.write_text(mut_text, encoding="utf-8")
+                rc = _run_kill_tree([cc, *cflags, "-c", str(mut_c), "-o", str(mut_o)], timeout=60)
+                self.assertEqual(rc.returncode, 0, f"compile {label}: {rc.stderr}{rc.stdout}")
+                rl = _run_kill_tree([
+                    cc, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,windows",
+                    str(mut_o), str(ok_ptr_obj), *base_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(mut_exe),
+                ], timeout=60)
+                self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
+                rr = _run_kill_tree([str(mut_exe)], timeout=30)
+                self.assertEqual(rr.returncode, 9, f"mutation {label} must fail test_dpi_logical_client_size (exit 9), got {rr.returncode}: {rr.stdout}{rr.stderr}")
+
     def test_window_reopen_1000_cycles_no_heap_or_gui_leak(self):
         if not _windows_host_available():
             self.skipTest("needs Windows host")

@@ -34,6 +34,11 @@ static void *g_track_mouse_event_user = NULL;
 static void (*g_drain_hook)(HWND hwnd, int phase, void *user) = NULL;
 static void *g_drain_user = NULL;
 static int g_fail_next_client_rect = 0;
+static int g_dpi_override = 0;
+static int g_dpi_fit_fail_window_rect = 0;
+static int g_dpi_fit_fail_client_rect = 0;
+static int g_dpi_fit_fail_set_window_pos = 0;
+static int g_dpi_fit_frame_delta_pass0 = 0;
 
 void im_win_test_fail_next_create(int fail_flag) {
     g_fail_next_create = fail_flag;
@@ -84,6 +89,131 @@ void im_win_test_set_drain_hook(void (*hook)(HWND hwnd, int phase, void *user), 
 
 void im_win_test_fail_next_client_rect(int fail_count) {
     g_fail_next_client_rect = fail_count;
+}
+
+void im_win_test_set_dpi_override(int dpi) {
+    g_dpi_override = dpi;
+}
+
+void im_win_test_set_dpi_fit_faults(int fail_window_rect, int fail_client_rect,
+                                    int fail_set_window_pos, int frame_delta_pass0) {
+    g_dpi_fit_fail_window_rect = fail_window_rect;
+    g_dpi_fit_fail_client_rect = fail_client_rect;
+    g_dpi_fit_fail_set_window_pos = fail_set_window_pos;
+    g_dpi_fit_frame_delta_pass0 = frame_delta_pass0;
+}
+
+static int effective_window_dpi(const im_window *window, HWND handle) {
+    if (window && window->state && window->state->current_dpi > 0) {
+        return window->state->current_dpi;
+    }
+    if (g_dpi_override > 0) return g_dpi_override;
+    int dpi = handle ? (int)GetDpiForWindow(handle) : 96;
+    return dpi > 0 ? dpi : 96;
+}
+
+static int dip_to_px(int dip, int dpi) {
+    if (dip <= 0) return 0;
+    if (dpi <= 0) dpi = 96;
+    int64_t px = ((int64_t)dip * (int64_t)dpi + 48) / 96;
+    if (px < 1) px = 1;
+    if (px > 32767) px = 32767;
+    return (int)px;
+}
+
+static int px_to_dip(int px, int dpi) {
+    if (px <= 0) return 0;
+    if (dpi <= 0) dpi = 96;
+    int64_t dip = ((int64_t)px * 96 + (int64_t)(dpi / 2)) / (int64_t)dpi;
+    if (dip < 1) dip = 1;
+    if (dip > 32767) dip = 32767;
+    return (int)dip;
+}
+
+static bool fit_client_for_dpi(im_window *window, HWND handle, int logical_w, int logical_h,
+                               int dpi, const RECT *anchor_outer) {
+    if (!window || !handle || !window->state) return false;
+    im_window_state *st = window->state;
+    uint64_t sid = st->instance_id;
+    if (dpi <= 0) dpi = effective_window_dpi(window, handle);
+    int target_cw = dip_to_px(logical_w, dpi);
+    int target_ch = dip_to_px(logical_h, dpi);
+    if (window->min_width > 0) {
+        int min_cw = dip_to_px(window->min_width, dpi);
+        if (target_cw < min_cw) target_cw = min_cw;
+    }
+    if (window->min_height > 0) {
+        int min_ch = dip_to_px(window->min_height, dpi);
+        if (target_ch < min_ch) target_ch = min_ch;
+    }
+    if (target_cw < 1) target_cw = 1;
+    if (target_ch < 1) target_ch = 1;
+
+    uint32_t my_gen = ++st->dpi_fit_gen;
+    bool ok = true;
+    st->dpi_change_depth++;
+    for (int pass = 0; pass < 2; pass++) {
+        if (window->state != st || st->instance_id != sid || st->closing || st->close_pending ||
+            st->dpi_fit_gen != my_gen) {
+            break;
+        }
+        if ((GetWindowLongPtrW(handle, GWL_STYLE) & (WS_MAXIMIZE | WS_MINIMIZE)) != 0) {
+            st->pending_dpi_fit_on_restore = true;
+            break;
+        }
+        RECT outer = {0, 0, 0, 0}, inner = {0, 0, 0, 0};
+        BOOL got_outer = FALSE;
+        if (g_dpi_fit_fail_window_rect > 0) {
+            g_dpi_fit_fail_window_rect--;
+        } else {
+            got_outer = GetWindowRect(handle, &outer);
+        }
+        BOOL got_inner = FALSE;
+        if (got_outer) {
+            if (g_dpi_fit_fail_client_rect > 0) {
+                g_dpi_fit_fail_client_rect--;
+            } else {
+                got_inner = GetClientRect(handle, &inner);
+            }
+        }
+        if (!got_outer || !got_inner) {
+            ok = false;
+            break;
+        }
+        int fw = (outer.right - outer.left) - inner.right;
+        int fh = (outer.bottom - outer.top) - inner.bottom;
+        if (pass == 0 && g_dpi_fit_frame_delta_pass0 != 0) {
+            int delta = g_dpi_fit_frame_delta_pass0;
+            g_dpi_fit_frame_delta_pass0 = 0;
+            fw -= delta;
+            fh -= delta;
+        }
+        if (fw < 0) fw = 0;
+        if (fh < 0) fh = 0;
+        if (pass == 1 && inner.right == target_cw && inner.bottom == target_ch) break;
+        UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        int x = 0, y = 0;
+        if (pass == 0 && anchor_outer) {
+            x = anchor_outer->left;
+            y = anchor_outer->top;
+        } else {
+            flags |= SWP_NOMOVE;
+        }
+        BOOL moved = FALSE;
+        if (g_dpi_fit_fail_set_window_pos > 0) {
+            g_dpi_fit_fail_set_window_pos--;
+        } else {
+            moved = SetWindowPos(handle, NULL, x, y, target_cw + fw, target_ch + fh, flags);
+        }
+        if (!moved) {
+            ok = false;
+            break;
+        }
+    }
+    if (window->state == st && st->instance_id == sid && st->dpi_change_depth > 0) {
+        st->dpi_change_depth--;
+    }
+    return ok;
 }
 
 static bool window_is_live(const im_window *window) {
@@ -725,6 +855,28 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
                 (void)window_invalidate_full(window, handle);
             }
         } else {
+            if (wide == SIZE_RESTORED && !st->opening && st->dpi_change_depth == 0) {
+                if (st->pending_dpi_fit_on_restore &&
+                    (GetWindowLongPtrW(handle, GWL_STYLE) & (WS_MAXIMIZE | WS_MINIMIZE)) == 0) {
+                    st->pending_dpi_fit_on_restore = false;
+                    bool fitted = fit_client_for_dpi(window, handle, st->logical_width, st->logical_height,
+                                                     effective_window_dpi(window, handle), NULL);
+                    if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
+                    if (!fitted) st->pending_dpi_fit_on_restore = true;
+                } else {
+                    int cw = (int)LOWORD(longer);
+                    int ch = (int)HIWORD(longer);
+                    if (cw > 0 && ch > 0) {
+                        int dpi = effective_window_dpi(window, handle);
+                        if (cw != dip_to_px(st->logical_width, dpi)) {
+                            st->logical_width = px_to_dip(cw, dpi);
+                        }
+                        if (ch != dip_to_px(st->logical_height, dpi)) {
+                            st->logical_height = px_to_dip(ch, dpi);
+                        }
+                    }
+                }
+            }
             im_win_popup_dismiss_for_owner(window);
             if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
             int inv_before = st->full_invalidate_count;
@@ -799,8 +951,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mmi = (MINMAXINFO *)longer;
         if (mmi && (window->min_width > 0 || window->min_height > 0)) {
-            int dpi = (int)GetDpiForWindow(handle);
-            if (dpi <= 0) dpi = 96;
+            int dpi = effective_window_dpi(window, handle);
             RECT outer = {0, 0, 0, 0}, inner = {0, 0, 0, 0};
             int fw = 0, fh = 0;
             if (GetWindowRect(handle, &outer) && GetClientRect(handle, &inner) &&
@@ -1065,13 +1216,25 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         break;
     case WM_DPICHANGED: {
         const RECT *best = (const RECT *)longer;
-        if (best) {
-            SetWindowPos(handle, NULL, best->left, best->top, best->right - best->left, best->bottom - best->top,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
-        }
         int dpi = (int)LOWORD(wide);
         if (dpi <= 0) dpi = (int)GetDpiForWindow(handle);
         if (dpi <= 0) dpi = 96;
+        if (window->state == st && st && st->instance_id == sid) {
+            st->current_dpi = dpi;
+            st->dpi_fit_gen++;
+        }
+        DWORD style = (DWORD)GetWindowLongPtrW(handle, GWL_STYLE);
+        if ((style & (WS_MAXIMIZE | WS_MINIMIZE)) != 0) {
+            if (window->state == st && st && st->instance_id == sid) {
+                st->pending_dpi_fit_on_restore = true;
+            }
+        } else if (window->state == st && st && st->instance_id == sid && !st->closing && !st->close_pending) {
+            if (!fit_client_for_dpi(window, handle, st->logical_width, st->logical_height, dpi, best) &&
+                window->state == st && st->instance_id == sid && !st->closing && !st->close_pending) {
+                st->pending_dpi_fit_on_restore = true;
+            }
+        }
+        if (window->state != st || !st || st->instance_id != sid || st->closing || st->close_pending) break;
         window->pending_count = 0;
         window->pending_overflow = true;
         send(window, handle, (im_event){.kind = IM_DPI_CHANGED, .dpi = dpi, .scale = (float)dpi / 96.0f});
@@ -1133,16 +1296,6 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
     }
     im_win_maybe_wake_loop();
     return result;
-}
-
-/* Grows the window until its client area is the asked size at its own DPI. */
-static void fit(HWND handle, int width, int height) {
-    RECT outer, inner;
-    int dpi = (int)GetDpiForWindow(handle);
-    GetWindowRect(handle, &outer);
-    GetClientRect(handle, &inner);
-    SetWindowPos(handle, NULL, 0, 0, width * dpi / 96 + (outer.right - outer.left) - inner.right,
-                 height * dpi / 96 + (outer.bottom - outer.top) - inner.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 typedef HRESULT (WINAPI *dwm_set_attr_fn)(HWND, DWORD, LPCVOID, DWORD);
@@ -1255,6 +1408,8 @@ bool im_window_open(im_window *window, bool activate) {
     if (saved_id == 0u) saved_id = g_next_instance_id++;
     st->instance_id = saved_id;
     st->opening = true;
+    st->logical_width = window->width;
+    st->logical_height = window->height;
     st->cursor = im_win_cursor_for_kind(window->cursor_kind);
     window->state = st;
     HWND handle = NULL;
@@ -1278,7 +1433,8 @@ bool im_window_open(im_window *window, bool activate) {
         (void)im_window_set_backdrop(window, window->backdrop);
     }
     sync_window_palette(window, handle, false);
-    fit(handle, window->width, window->height);
+    st->current_dpi = effective_window_dpi(window, handle);
+    fit_client_for_dpi(window, handle, st->logical_width, st->logical_height, st->current_dpi, NULL);
     ShowWindow(handle, activate ? SW_SHOW : SW_SHOWNOACTIVATE);
     if (g_after_show_hook && window->state == st && st->instance_id == saved_id && !st->closing && !st->close_pending) {
         void (*hook)(im_window *, HWND, void *) = g_after_show_hook;
@@ -1445,8 +1601,7 @@ bool im_window_set_min_size(im_window *window, int min_width_dip, int min_height
     window->last_error = IM_WINDOW_OK;
     if (window->state && window->state->native && (min_width_dip > 0 || min_height_dip > 0)) {
         HWND handle = window->state->native;
-        int dpi = (int)GetDpiForWindow(handle);
-        if (dpi <= 0) dpi = 96;
+        int dpi = effective_window_dpi(window, handle);
         RECT outer, inner;
         if (GetWindowRect(handle, &outer) && GetClientRect(handle, &inner)) {
             int cw = inner.right - inner.left;
