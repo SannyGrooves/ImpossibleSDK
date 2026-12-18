@@ -86,6 +86,14 @@ IM_SA(IM_ACCESS_DENIED == 6, "IM_ACCESS_DENIED");
 IM_SA(IM_NO_MEMORY == 7, "IM_NO_MEMORY");
 IM_SA(IM_BUSY == 8, "IM_BUSY");
 IM_SA(IM_INVALID == 9, "IM_INVALID");
+IM_SA(IM_FILE_FAULT_DISK_FULL == 9, "IM_FILE_FAULT_DISK_FULL");
+IM_SA(IM_FILE_TX_AFTER_STAGE_CREATE == 1, "TX_STAGE_1");
+IM_SA(IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH == 2, "TX_STAGE_2");
+IM_SA(IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE == 3, "TX_STAGE_3");
+IM_SA(IM_FILE_TX_AFTER_PUBLISH_BEFORE_RETURN == 4, "TX_STAGE_4");
+static void probe_obs(im_file_tx_stage stage, const char *target, const char *stage_p, IM_CONTEXT void *user) {
+    (void)stage; (void)target; (void)stage_p; (void)user;
+}
 int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, size_t *rem) {
     im_result r = im_app_data_dir(app, dir);
     if (r == IM_OK) r = im_file_lock_acquire(p, 100u, lk);
@@ -97,9 +105,10 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
         im_file_lock_release(*lk);
     }
     im_file_test_reset();
-    im_file_test_fail_next(IM_FILE_FAULT_FLUSH, 0u);
+    im_file_test_fail_next(IM_FILE_FAULT_DISK_FULL, 0u);
+    im_file_test_set_observer(probe_obs, dir);
     im_file_test_stats st = im_file_test_get_stats();
-    return (int)r + (int)st.flush_calls;
+    return (int)r + (int)st.flush_calls + (int)st.disk_full_partial_bytes;
 }
 """
             cc = str(LLVM / f"x86_64-w64-mingw32-clang{EXE}")
@@ -255,6 +264,23 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
             ])
             self.assertNotEqual(rc_link, 0, "shipping ImpossibleSDK must not export im_file_test_* symbols")
             self.assertIn("im_file_test_", out_link + err_link)
+
+            # Observer-only shipping consumer must fail with unresolved im_file_test_set_observer against ImpossibleSDK.
+            obs_only_c = root / "obs_only.c"
+            obs_only_c.write_text(
+                '#include <impossible/file_test.h>\n'
+                'int im_main(void) { im_file_test_set_observer(NULL, NULL); return 0; }\n',
+                encoding="utf-8",
+            )
+            obs_ship = root / "obs_ship.exe"
+            rc_obs, out_obs, err_obs = run_with_watchdog([
+                cc, "-std=c23", "-nostdlib", "-fno-builtin", "-Wl,-u,impossible_start", "-Wl,-e,impossible_start", "-Wl,--subsystem,console",
+                "-I", str(ROOT / "include"), str(obs_only_c),
+                str(BUILD / "libImpossibleSDK.a"), str(BUILD / "generated" / "libim_win.a"),
+                "-o", str(obs_ship),
+            ])
+            self.assertNotEqual(rc_obs, 0, "shipping ImpossibleSDK must not export im_file_test_set_observer")
+            self.assertIn("im_file_test_set_observer", out_obs + err_obs)
 
 
 @unittest.skipUnless(os.name == "nt", "native Windows storage and multi-process tests require Windows")
@@ -421,6 +447,43 @@ class FileStorageWindows(unittest.TestCase):
             self.assertEqual(len(set(outs)), 1, f"expected identical path from all 4 processes: {outs}")
             self.assertEqual(sentinel_file.read_text(encoding="utf-8"), "do-not-touch")
 
+    def test_observer_crash_kill_at_all_four_boundaries(self):
+        """Kill a child writer at each of the four observer boundaries and verify bytes, crash lock release, and cleanup."""
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        for stage, expected_bytes, expected_cleaned in (
+            (1, "v0-initial", 1),
+            (2, "v0-initial", 1),
+            (3, "v0-initial", 1),
+            (4, "v1-published", 0),
+        ):
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory(prefix=f"fst_obs{stage}_") as td:
+                target = Path(td) / "state.dat"
+                target.write_text("v0-initial", encoding="utf-8")
+                ready = Path(td) / "ready.flag"
+                child = subprocess.Popen(
+                    [str(self.exe), "write-pause", str(target), str(ready), str(stage), "v1-published"],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                    text=True, creationflags=flags,
+                )
+                try:
+                    deadline = time.monotonic() + 10.0
+                    while not ready.is_file() and time.monotonic() < deadline:
+                        self.assertIsNone(child.poll(), f"child exited early at stage {stage}")
+                        time.sleep(0.02)
+                    self.assertTrue(ready.is_file(), f"child never reached observer stage {stage}")
+                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)],
+                                   capture_output=True, timeout=30, check=False)
+                    child.wait(timeout=10)
+                finally:
+                    if child.poll() is None:
+                        subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)],
+                                       capture_output=True, timeout=30, check=False)
+                        child.wait(timeout=10)
+                self.assertEqual(target.read_text(encoding="utf-8"), expected_bytes)
+                rc_cl, out_cl, err_cl = run_with_watchdog([str(self.exe), "clean-abandoned", str(target)])
+                self.assertEqual(rc_cl, 0, f"stage {stage} clean-abandoned failed:\n{out_cl}\n{err_cl}")
+                self.assertIn(f"CLEAN_OK {expected_cleaned}", out_cl)
+
     def test_planted_faults_fail_verification(self):
         """Planted faults in src/file.c must fail self-test with exit 1 and their exact diagnostic, while unmodified control passes."""
         cc = str(LLVM / f"x86_64-w64-mingw32-clang{EXE}")
@@ -442,6 +505,22 @@ class FileStorageWindows(unittest.TestCase):
              "if (DeleteFileW(w_full)) {",
              "if (false && DeleteFileW(w_full)) {",
              "FAIL: second cleanup removes remaining 1"),
+            ("im_move_oom_collapse",
+             "    if (!b) {\n        im_free(a);\n        return IM_NO_MEMORY;\n    }",
+             "    if (!b) {\n        im_free(a);\n        return IM_FAILED;\n    }",
+             "FAIL: im_move OOM on to returns IM_NO_MEMORY without moving"),
+            ("disk_full_skip_prefix",
+             "        } else if (ft_take_fault(IM_FILE_FAULT_DISK_FULL)) {\n            if (part > 1u) {",
+             "        } else if (ft_take_fault(IM_FILE_FAULT_DISK_FULL)) {\n            if (false && part > 1u) {",
+             "FAIL: IM_FILE_FAULT_DISK_FULL wrote 12B partial prefix"),
+            ("observer_skip_flush_stage",
+             "    if (good) {\n        ft_notify(IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE, path, stage_path);\n    }",
+             "    if (false && good) {\n        ft_notify(IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE, path, stage_path);\n    }",
+             "FAIL: observer fired [1,2,3,4] in order"),
+            ("observer_relocate_write_after_flush",
+             "        ft_notify(IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH, path, stage_path);\n        if (!g_ft_in_observer) g_ft_stats.flush_calls++;",
+             "        if (!g_ft_in_observer) g_ft_stats.flush_calls++;\n        ft_notify(IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH, path, stage_path);",
+             "FAIL: observer fired [1,2,3,4] in order"),
         ]
         with tempfile.TemporaryDirectory(prefix="fst_mut_") as td:
             tmp = Path(td)

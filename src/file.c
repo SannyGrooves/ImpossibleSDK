@@ -12,20 +12,41 @@ __attribute__((section(".imtest"), used))
 const char im_file_test_marker[16] = "IMPOSSIBLE_TEST";
 
 static im_file_test_stats g_ft_stats = {0};
-static bool g_ft_armed[9] = {0};
-static uint32_t g_ft_after[9] = {0};
+static bool g_ft_armed[10] = {0};
+static uint32_t g_ft_after[10] = {0};
+static im_file_test_observer g_ft_observer = NULL;
+static void *g_ft_observer_user = NULL;
+static bool g_ft_in_observer = false;
 
 void im_file_test_reset(void) {
     memset(&g_ft_stats, 0, sizeof g_ft_stats);
     memset(g_ft_armed, 0, sizeof g_ft_armed);
     memset(g_ft_after, 0, sizeof g_ft_after);
+    g_ft_observer = NULL;
+    g_ft_observer_user = NULL;
+    g_ft_in_observer = false;
 }
 
 void im_file_test_fail_next(im_file_fault_kind kind, uint32_t after_calls) {
-    if ((unsigned)kind >= 1u && (unsigned)kind <= 8u) {
+    if ((unsigned)kind >= 1u && (unsigned)kind <= 9u) {
         g_ft_armed[kind] = true;
         g_ft_after[kind] = after_calls;
     }
+}
+
+void im_file_test_set_observer(im_file_test_observer observer, IM_CONTEXT void *user) {
+    g_ft_observer = observer;
+    g_ft_observer_user = user;
+}
+
+static void ft_notify(im_file_tx_stage stage, const char *target_path, const char *stage_path) {
+    if (g_ft_in_observer) return;
+    im_file_test_observer obs = g_ft_observer;
+    void *user = g_ft_observer_user;
+    if (!obs) return;
+    g_ft_in_observer = true;
+    obs(stage, target_path, stage_path, user);
+    g_ft_in_observer = false;
 }
 
 im_file_test_stats im_file_test_get_stats(void) {
@@ -33,7 +54,8 @@ im_file_test_stats im_file_test_get_stats(void) {
 }
 
 static bool ft_take_fault(im_file_fault_kind kind) {
-    if ((unsigned)kind < 1u || (unsigned)kind > 8u || !g_ft_armed[kind]) return false;
+    if (g_ft_in_observer) return false;
+    if ((unsigned)kind < 1u || (unsigned)kind > 9u || !g_ft_armed[kind]) return false;
     if (g_ft_after[kind] > 0u) {
         g_ft_after[kind]--;
         return false;
@@ -43,7 +65,7 @@ static bool ft_take_fault(im_file_fault_kind kind) {
 }
 
 IM_MEMORY void *im_file_test_alloc(size_t bytes) {
-    g_ft_stats.read_alloc_calls++;
+    if (!g_ft_in_observer) g_ft_stats.read_alloc_calls++;
     if (ft_take_fault(IM_FILE_FAULT_READ_ALLOC)) return NULL;
     return im_alloc(bytes);
 }
@@ -469,6 +491,9 @@ static im_result write_staged_file(const char *path, const char *stage_path, con
         }
         goto done;
     }
+#ifdef IM_FILE_TEST_HOOKS
+    ft_notify(IM_FILE_TX_AFTER_STAGE_CREATE, path, stage_path);
+#endif
 
     const char *at = (const char *)data;
     bool good = true;
@@ -478,12 +503,22 @@ static im_result write_staged_file(const char *path, const char *stage_path, con
         DWORD wrote = 0;
         bool wr_ok = false;
 #ifdef IM_FILE_TEST_HOOKS
-        g_ft_stats.write_calls++;
+        if (!g_ft_in_observer) g_ft_stats.write_calls++;
         if (ft_take_fault(IM_FILE_FAULT_WRITE)) {
             wr_ok = false;
             wrote = 0u;
         } else if (ft_take_fault(IM_FILE_FAULT_WRITE_ZERO)) {
             wr_ok = true;
+            wrote = 0u;
+        } else if (ft_take_fault(IM_FILE_FAULT_DISK_FULL)) {
+            if (part > 1u) {
+                DWORD prefix = part / 2u;
+                DWORD partial = 0u;
+                if (WriteFile(file, at, prefix, &partial, NULL)) {
+                    g_ft_stats.disk_full_partial_bytes += (uint64_t)partial;
+                }
+            }
+            wr_ok = false;
             wrote = 0u;
         } else {
             DWORD req = (part > 1u && ft_take_fault(IM_FILE_FAULT_WRITE_SHORT)) ? (part / 2u) : part;
@@ -499,7 +534,8 @@ static im_result write_staged_file(const char *path, const char *stage_path, con
 
     if (good) {
 #ifdef IM_FILE_TEST_HOOKS
-        g_ft_stats.flush_calls++;
+        ft_notify(IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH, path, stage_path);
+        if (!g_ft_in_observer) g_ft_stats.flush_calls++;
         if (ft_take_fault(IM_FILE_FAULT_FLUSH)) {
             good = false;
         } else
@@ -516,13 +552,16 @@ static im_result write_staged_file(const char *path, const char *stage_path, con
         good = false;
         result = IM_FAILED;
     }
+    if (good) {
+        ft_notify(IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE, path, stage_path);
+    }
 #endif
 
     if (good) {
         result = IM_FAILED;
         for (wait_for wait = {0};;) {
 #ifdef IM_FILE_TEST_HOOKS
-            g_ft_stats.replace_calls++;
+            if (!g_ft_in_observer) g_ft_stats.replace_calls++;
             if (ft_take_fault(IM_FILE_FAULT_REPLACE)) {
                 result = IM_FAILED;
                 break;
@@ -530,6 +569,9 @@ static im_result write_staged_file(const char *path, const char *stage_path, con
 #endif
             if (MoveFileExW(from, to, MOVEFILE_WRITE_THROUGH | (replace ? MOVEFILE_REPLACE_EXISTING : 0))) {
                 result = IM_OK;
+#ifdef IM_FILE_TEST_HOOKS
+                ft_notify(IM_FILE_TX_AFTER_PUBLISH_BEFORE_RETURN, path, stage_path);
+#endif
                 break;
             }
             DWORD error = GetLastError();
@@ -1105,8 +1147,15 @@ im_result im_make_folder(const char *path) {
 }
 
 im_result im_move(const char *from, const char *to) {
-    wchar_t *a = im_wide(from), *b = im_wide(to);
-    im_result result = a && b && MoveFileExW(a, b, MOVEFILE_WRITE_THROUGH) ? IM_OK : a && b ? why(GetLastError()) : IM_FAILED;
+    if (!from || !to) return IM_INVALID;
+    wchar_t *a = im_wide(from);
+    if (!a) return IM_NO_MEMORY;
+    wchar_t *b = im_wide(to);
+    if (!b) {
+        im_free(a);
+        return IM_NO_MEMORY;
+    }
+    im_result result = MoveFileExW(a, b, MOVEFILE_WRITE_THROUGH) ? IM_OK : why(GetLastError());
     im_free(a);
     im_free(b);
     return result;

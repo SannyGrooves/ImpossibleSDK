@@ -87,7 +87,8 @@ void im_file_lock_release(im_file_lock *lock);
 /* Makes one folder; IM_OK too when it is there. */
 im_result im_make_folder(const char *path);
 
-/* Moves a file or folder within a disk. Never replaces: IM_EXISTS when the new path is taken. */
+/* Moves a file or folder within a disk. Never replaces: IM_EXISTS when the new path is taken, IM_INVALID when either
+   path is NULL, and IM_NO_MEMORY without moving when wide-path allocation fails. */
 im_result im_move(const char *from, const char *to);
 
 /* Deletes a file, not a folder. */

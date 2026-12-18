@@ -622,6 +622,218 @@ static int cmd_clean_abandoned(const char *target) {
     return cr == IM_OK ? 0 : 1;
 }
 
+typedef struct obs_rec {
+    int count;
+    im_file_tx_stage stages[8];
+    uint64_t writes[8];
+    uint64_t flushes[8];
+    uint64_t replaces[8];
+    bool stage_exists_at_1;
+    bool stage_bytes_ok_at_3;
+    bool target_bytes_ok_at_4;
+    bool stage_gone_at_4;
+    bool user_ok;
+    const char *want_payload;
+    size_t want_len;
+    const char *nested_write_path;
+} obs_rec;
+
+static void test_tx_observer(im_file_tx_stage stage, const char *target_path,
+                             const char *stage_path, void *user) {
+    obs_rec *r = (obs_rec *)user;
+    if (!r) return;
+    r->user_ok = (target_path != NULL && stage_path != NULL);
+    if (r->count < 8) {
+        im_file_test_stats st = im_file_test_get_stats();
+        r->stages[r->count] = stage;
+        r->writes[r->count] = st.write_calls;
+        r->flushes[r->count] = st.flush_calls;
+        r->replaces[r->count] = st.replace_calls;
+        r->count++;
+    }
+    if (r->nested_write_path && stage == IM_FILE_TX_AFTER_STAGE_CREATE) {
+        (void)im_write(r->nested_write_path, "sig", 3u, true, "nested");
+    }
+    if (stage == IM_FILE_TX_AFTER_STAGE_CREATE) {
+        r->stage_exists_at_1 = im_exists(stage_path);
+    } else if (stage == IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE && r->want_payload) {
+        r->stage_bytes_ok_at_3 = bytes_eq(stage_path, r->want_payload, r->want_len);
+    } else if (stage == IM_FILE_TX_AFTER_PUBLISH_BEFORE_RETURN && r->want_payload) {
+        r->target_bytes_ok_at_4 = bytes_eq(target_path, r->want_payload, r->want_len);
+        r->stage_gone_at_4 = !im_exists(stage_path);
+    }
+}
+
+static void test_move_oom_disk_full_and_observers(const char *root) {
+    char *dir = join2(root, "s27");
+    check(im_make_folder(dir) == IM_OK, "mkdir s27");
+    char *src = join2(dir, "src.bin");
+    char *dst = join2(dir, "dst.bin");
+    char *occ = join2(dir, "occupied.bin");
+    check(im_write(src, "move-body", 9u, true, "m1") == IM_OK, "seed move src");
+    check(im_write(occ, "keep-occ", 8u, true, "m2") == IM_OK, "seed occupied dst");
+
+    /* NULL validation happens before wide-path allocation even when IM_FILE_FAULT_READ_ALLOC is armed. */
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_READ_ALLOC, 0u);
+    check(im_move(NULL, dst) == IM_INVALID && im_move(src, NULL) == IM_INVALID,
+          "im_move NULL paths return IM_INVALID before allocation");
+    check(im_file_test_get_stats().read_alloc_calls == 0u, "im_move NULL did not consume alloc fault");
+
+    /* im_move OOM on first path (from) leaves source intact and destination absent, then retry succeeds. */
+    check(im_move(src, dst) == IM_NO_MEMORY && im_exists(src) && !im_exists(dst) && bytes_eq(src, "move-body", 9u),
+          "im_move OOM on from returns IM_NO_MEMORY without moving");
+
+    /* im_move OOM on second path (to) leaves source intact and destination absent, then retry succeeds. */
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_READ_ALLOC, 1u);
+    check(im_move(src, dst) == IM_NO_MEMORY && im_exists(src) && !im_exists(dst) && bytes_eq(src, "move-body", 9u),
+          "im_move OOM on to returns IM_NO_MEMORY without moving");
+
+    /* im_move to occupied destination returns IM_EXISTS without replacing. */
+    check(im_move(src, occ) == IM_EXISTS && bytes_eq(src, "move-body", 9u) && bytes_eq(occ, "keep-occ", 8u),
+          "im_move occupied dst returns IM_EXISTS without replacing");
+
+    /* Retry after one-shot OOM succeeds cleanly. */
+    check(im_move(src, dst) == IM_OK && !im_exists(src) && bytes_eq(dst, "move-body", 9u),
+          "im_move retry succeeds after one-shot OOM");
+
+    /* IM_FILE_FAULT_DISK_FULL after partial staging write (normal, 1-byte, and delayed multi-chunk). */
+    char *target = join2(dir, "save.dat");
+    im_file_lock *lk = NULL;
+    check(im_file_lock_acquire(target, 1000u, &lk) == IM_OK, "acquire s27 lock");
+    const char *orig = "committed-v0";
+    check(im_file_lock_write(lk, orig, im_length(orig), true) == IM_OK, "seed committed-v0");
+
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_DISK_FULL, 0u);
+    const char *df_payload = "disk-full-partial-payload"; /* 25 bytes -> 12 byte prefix */
+    check(im_file_lock_write(lk, df_payload, im_length(df_payload), true) == IM_FAILED,
+          "IM_FILE_FAULT_DISK_FULL returns IM_FAILED");
+    im_file_test_stats st = im_file_test_get_stats();
+    size_t cleaned = 99u;
+    check(st.write_calls == 1u && st.flush_calls == 0u && st.replace_calls == 0u &&
+          st.disk_full_partial_bytes == 12u && bytes_eq(target, orig, im_length(orig)) &&
+          im_file_lock_clean_abandoned(lk, &cleaned) == IM_OK && cleaned == 0u,
+          "IM_FILE_FAULT_DISK_FULL wrote 12B partial prefix, skipped flush/replace, preserved target, cleaned stage");
+
+    /* 1-byte disk-full fails cleanly with 0 partial bytes. */
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_DISK_FULL, 0u);
+    check(im_file_lock_write(lk, "x", 1u, true) == IM_FAILED &&
+          im_file_test_get_stats().disk_full_partial_bytes == 0u &&
+          bytes_eq(target, orig, im_length(orig)),
+          "1-byte IM_FILE_FAULT_DISK_FULL failed cleanly");
+
+    /* Delayed multi-chunk disk-full (after_calls=1 on 1150000 bytes -> chunk 1 writes 50712B prefix then fails). */
+    size_t big_len = 1150000u;
+    char *big = im_alloc(big_len);
+    check(big != NULL, "alloc big for disk-full");
+    for (size_t i = 0; i < big_len; i++) big[i] = (char)((i * 7u) & 0xFFu);
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_DISK_FULL, 1u);
+    check(im_file_lock_write(lk, big, big_len, true) == IM_FAILED, "delayed multi-chunk DISK_FULL fails");
+    st = im_file_test_get_stats();
+    cleaned = 99u;
+    check(st.write_calls == 2u && st.flush_calls == 0u && st.replace_calls == 0u &&
+          st.disk_full_partial_bytes == (uint64_t)((big_len - 0x100000u) / 2u) &&
+          bytes_eq(target, orig, im_length(orig)) &&
+          im_file_lock_clean_abandoned(lk, &cleaned) == IM_OK && cleaned == 0u,
+          "delayed multi-chunk DISK_FULL wrote chunk-1 partial prefix and cleaned stage");
+    im_free(big);
+
+    /* Observer ordered firing [1,2,3,4], exact per-stage counters, stage/target bytes, and context identity. */
+    im_file_test_reset();
+    obs_rec obs = {0};
+    const char *obs_v1 = "observer-committed-v1";
+    char *nested_sig = join2(dir, "nested_sig.flag");
+    obs.want_payload = obs_v1;
+    obs.want_len = im_length(obs_v1);
+    obs.nested_write_path = nested_sig;
+    im_file_test_set_observer(test_tx_observer, &obs);
+    check(im_file_lock_write(lk, obs_v1, obs.want_len, true) == IM_OK && im_exists(nested_sig), "observed write with nested im_write succeeds");
+    im_free(nested_sig);
+    check(obs.user_ok && obs.count == 4 &&
+          obs.stages[0] == IM_FILE_TX_AFTER_STAGE_CREATE && obs.writes[0] == 0u && obs.flushes[0] == 0u && obs.replaces[0] == 0u && obs.stage_exists_at_1 &&
+          obs.stages[1] == IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH && obs.writes[1] >= 1u && obs.flushes[1] == 0u && obs.replaces[1] == 0u &&
+          obs.stages[2] == IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE && obs.flushes[2] == 1u && obs.replaces[2] == 0u && obs.stage_bytes_ok_at_3 &&
+          obs.stages[3] == IM_FILE_TX_AFTER_PUBLISH_BEFORE_RETURN && obs.replaces[3] >= 1u && obs.target_bytes_ok_at_4 && obs.stage_gone_at_4,
+          "observer fired [1,2,3,4] in order with exact per-stage counters and file contents");
+
+    /* Failure at flush fires [1,2] only; replace=false (IM_EXISTS) and REPLACE fault fire [1,2,3] only. */
+    obs = (obs_rec){0};
+    im_file_test_fail_next(IM_FILE_FAULT_FLUSH, 0u);
+    check(im_file_lock_write(lk, "no-flush", 8u, true) == IM_FAILED && obs.count == 2 &&
+          obs.stages[0] == IM_FILE_TX_AFTER_STAGE_CREATE && obs.stages[1] == IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH,
+          "flush failure fired only stages 1 and 2");
+
+    obs = (obs_rec){0};
+    check(im_file_lock_write(lk, "no-repl", 7u, false) == IM_EXISTS && obs.count == 3 &&
+          obs.stages[2] == IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE,
+          "IM_EXISTS fired stages 1..3 with no publish stage 4");
+
+    obs = (obs_rec){0};
+    im_file_test_fail_next(IM_FILE_FAULT_REPLACE, 0u);
+    check(im_file_lock_write(lk, "fail-repl", 9u, true) == IM_FAILED && obs.count == 3 &&
+          obs.stages[2] == IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE,
+          "REPLACE fault fired stages 1..3 with no publish stage 4");
+
+    /* Unregistering with NULL and im_file_test_reset prevent stale callbacks. */
+    obs = (obs_rec){0};
+    im_file_test_set_observer(NULL, NULL);
+    check(im_file_lock_write(lk, "silent-1", 8u, true) == IM_OK && obs.count == 0,
+          "NULL observer unregisters cleanly");
+    im_file_test_set_observer(test_tx_observer, &obs);
+    im_file_test_reset();
+    check(im_file_lock_write(lk, "silent-2", 8u, true) == IM_OK && obs.count == 0,
+          "im_file_test_reset clears installed observer");
+
+    im_file_lock_release(lk);
+    im_free(target);
+    im_free(occ);
+    im_free(dst);
+    im_free(src);
+    im_free(dir);
+}
+
+typedef struct pause_ctx {
+    uint32_t pause_stage;
+    const char *ready_flag;
+} pause_ctx;
+
+static void pause_observer(im_file_tx_stage stage, const char *target_path,
+                           const char *stage_path, void *user) {
+    (void)target_path;
+    (void)stage_path;
+    pause_ctx *ctx = (pause_ctx *)user;
+    if (!ctx || (uint32_t)stage != ctx->pause_stage) return;
+    wchar_t *wr = im_wide(ctx->ready_flag);
+    if (wr) {
+        HANDLE f = CreateFileW(wr, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (f != INVALID_HANDLE_VALUE) {
+            DWORD w = 0;
+            WriteFile(f, "READY", 5u, &w, NULL);
+            CloseHandle(f);
+        }
+        im_free(wr);
+    }
+    for (;;) Sleep(500);
+}
+
+static int cmd_write_pause(const char *target, const char *ready_flag, uint32_t pause_stage, const char *payload) {
+    im_file_lock *lk = NULL;
+    if (im_file_lock_acquire(target, 5000u, &lk) != IM_OK) {
+        say("PAUSE_LOCK_FAIL\n");
+        return 2;
+    }
+    pause_ctx ctx = {.pause_stage = pause_stage, .ready_flag = ready_flag};
+    im_file_test_reset();
+    im_file_test_set_observer(pause_observer, &ctx);
+    im_result r = im_file_lock_write(lk, payload, im_length(payload), true);
+    im_file_lock_release(lk);
+    return r == IM_OK ? 0 : 1;
+}
+
 static int cmd_read_input_oom(void) {
     im_file_test_reset();
     im_file_test_fail_next(IM_FILE_FAULT_READ_ALLOC, 0u);
@@ -648,6 +860,7 @@ int im_main(void) {
         test_read_oom_boundaries(argv[2]);
         test_app_data_dir_cases(argv[2]);
         test_lock_and_fault_boundaries(argv[2]);
+        test_move_oom_disk_full_and_observers(argv[2]);
         if (g_fails == 0) {
             say("file-storage-test: ok\n");
             rc = 0;
@@ -667,6 +880,8 @@ int im_main(void) {
         rc = cmd_clean_abandoned(argv[2]);
     } else if (im_equal(argv[1], "read-input-oom")) {
         rc = cmd_read_input_oom();
+    } else if (im_equal(argv[1], "write-pause") && argc == 6) {
+        rc = cmd_write_pause(argv[2], argv[3], parse_u32(argv[4]), argv[5]);
     }
     im_args_free(argv);
     return rc;
