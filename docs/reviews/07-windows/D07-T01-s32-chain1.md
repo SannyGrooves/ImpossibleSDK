@@ -104,3 +104,69 @@ The review is static against the proposed plan and existing consumers. `tools/pr
 
 LENS plan: findings
 HIGHEST: P1
+
+## Plan review: none
+
+- Writer: agy
+- Writer model: gemini-helium-high
+- Run: 2026-12-18T21:37:23Z
+- Candidate: 7dcb4d610677049977120d4f6554d4c7e9be35aa
+- Effort: medium
+- Lenses: plan
+- Skipped: astra (incomplete: no final plan verdict line)
+- Lines: 53
+- Digest: f0c65e1c12e626e6
+
+The revised plan closes several first-pass findings, but six gaps remain. The threat model needs two corrections before acceptance. All SDK-relative references below use `todo/07-windows/TODO-01-windows-services.md` for the section.
+
+1. **P1.** Standalone Windows test launches still bypass isolation.
+
+   Path: A developer runs individual GPU, image, text or file-storage tests directly, or through Linux discovery under WSL.
+
+   Evidence: traced `tests/test_gpu.py:85-100`, `tests/test_parts.py:741`, `tests/test_text.py:95-99`, `tests/test_file_storage.py:364-389`. The wiring inventory at `:892,899,902` omits these direct executable launches.
+
+   Expand the threat model and wiring inventory to cover every Windows test executable, including asynchronous launches. Preserve process-control semantics for tests that deliberately kill a child. Require standalone and suite-level regression coverage.
+
+2. **P1.** Abrupt launcher death can orphan an unassigned suspended child.
+
+   Path: The Windows launcher is terminated between successful `CreateProcessW` and `AssignProcessToJobObject`.
+
+   Evidence: traced `:892,898,901`. Direct termination on assignment failure requires the launcher to remain alive. Neither the EOF watcher nor kill-on-job-close protects a child that has yet to enter the job. Windows provides [PROC_THREAD_ATTRIBUTE_JOB_LIST](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute) for creation-time assignment.
+
+   Require atomic job membership at process creation and a failure-injection test that kills the launcher at the creation boundary. Extend the threat model explicitly to this interval.
+
+3. **P2.** Desktop selection accepts unauthorized display settings and insufficiently validates isolation.
+
+   Path: An operator inherits an invalid `IMPOSSIBLE_DISPLAY` value or an active marker while using a different visible desktop.
+
+   Evidence: traced `:892,894,898` and `tests/test_live.py:114-118`. Live execution accepts exactly `vm` and `desktop`. The revised plan bypasses whenever the variable is set. A non-Default name also does not establish invisibility because Windows permits switching the [input desktop](https://learn.microsoft.com/en-us/windows/win32/winstation/desktops).
+
+   Restrict display authorization to supported values. Verify actual private desktop identity against the input desktop and require rejection or fresh isolation when validation fails. Test conflicting settings, invalid values, stale markers and nested launches.
+
+4. **P2.** Fail-closed setup and stream teardown lack required negative tests.
+
+   Path: Desktop creation fails, an enclosing job refuses membership, process resumption fails, or an output consumer closes its pipe during a test.
+
+   Evidence: traced `:894,898,901,905`. The implementation sequence names several protections, but the acceptance tests omit resource-acquisition failures, resume failure, broken consumers and cleanup after partial initialization.
+
+   Require injected failures at each acquisition and resume boundary. Assert bounded completion, no visible fallback, no remaining processes or handles, and correct error propagation. Exercise simultaneous large binary streams and broken consumers.
+
+5. **P2.** Capture parity can pass without proving the intended rendering environments.
+
+   Path: Both capture invocations inherit the same private desktop, or comparison uses two identically incorrect renders.
+
+   Evidence: traced `:894,899,902,905` and `tests/test_ui.py:3692-3698`. The nonblank requirement and planted mismatch establish comparator sensitivity, but the plan does not specify independent reference provenance, desktop identity for each capture, controlled rendering conditions or dimension equality.
+
+   Require independently established expected pixels, matching dimensions, controlled DPI and theme, and recorded capture desktop identities. Keep any visible reference capture behind existing display authorization.
+
+6. **P2.** Cross-DPI movement can report success without proving logical-size preservation.
+
+   Path: A mixed-DPI workstation moves the window successfully while the SDK drops a DPI event or calculates incorrect client dimensions.
+
+   Evidence: traced `:894,899,902,905`, `tests/fixtures/test_windows.c:3254-3262` and `tests/test_boundary.py:1359-1365`. The revised plan requires bidirectional movement and separate execution reporting, but omits the measurable assertions and evidence required to distinguish successful movement from correct resizing.
+
+   Require destination-monitor identity, actual window DPI, delivered DPI events, independently rounded client dimensions, bounded message processing and zero logical-size drift on return. Allow a skip only after successful enumeration establishes no eligible pair. Require evidence from a mixed-DPI host before completion.
+
+LENS plan: findings
+HIGHEST: P1
+PLAN: revise
