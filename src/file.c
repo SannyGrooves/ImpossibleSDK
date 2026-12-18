@@ -1200,7 +1200,11 @@ static bool ascii_ieq(const char *a, const char *b) {
     return *a == '\0' && *b == '\0';
 }
 
-static im_result remove_staged_dir_safe(const char *stage_dir_u8) {
+static im_result remove_staged_dir_safe(const char *stage_dir_u8, const im_publish_entry *owned_entries, size_t owned_count) {
+    /* Revalidate every ancestor before any enumeration or destructive call. */
+    im_result a_chk = check_ancestors_not_reparse(stage_dir_u8);
+    if (a_chk != IM_OK) return a_chk;
+
     wchar_t *w_dir = im_wide(stage_dir_u8);
     if (!w_dir) return IM_NO_MEMORY;
     /* Refuse to touch anything that was replaced with a reparse point or non-directory. */
@@ -1216,77 +1220,129 @@ static im_result remove_staged_dir_safe(const char *stage_dir_u8) {
         return (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) ? IM_OK : why_stream(err);
     }
 
-    im_text pat = {0};
-    im_add(&pat, stage_dir_u8);
-    im_add(&pat, "\\*");
-    wchar_t *w_pat = pat.failed ? NULL : im_wide(pat.data);
-    im_text_free(&pat);
-    if (!w_pat) {
-        im_free(w_dir);
-        return IM_NO_MEMORY;
-    }
-
     im_result first_err = IM_OK;
-    WIN32_FIND_DATAW found;
-    HANDLE search = FindFirstFileW(w_pat, &found);
-    im_free(w_pat);
-    if (search != INVALID_HANDLE_VALUE) {
-        for (;;) {
-            const wchar_t *fn = found.cFileName;
-            if (!(fn[0] == L'.' && (!fn[1] || (fn[1] == L'.' && !fn[2])))) {
-                if ((found.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0u) {
-                    if (first_err == IM_OK) first_err = IM_ACCESS_DENIED;
-                } else {
-                    char *fn_u8 = im_utf8(fn);
-                    if (!fn_u8) {
-                        if (first_err == IM_OK) first_err = IM_NO_MEMORY;
+    if (owned_entries != NULL) {
+        /* Ordinary rollback: delete ONLY the specific files this invocation created. */
+        for (size_t i = 0u; i < owned_count; i++) {
+            a_chk = check_ancestors_not_reparse(stage_dir_u8);
+            if (a_chk != IM_OK) {
+                im_free(w_dir);
+                return a_chk;
+            }
+            im_text fp = {0};
+            im_add(&fp, stage_dir_u8);
+            im_add(&fp, "\\");
+            im_add(&fp, owned_entries[i].name);
+            wchar_t *w_fp = fp.failed ? NULL : im_wide(fp.data);
+            im_text_free(&fp);
+            if (!w_fp) {
+                if (first_err == IM_OK) first_err = IM_NO_MEMORY;
+                continue;
+            }
+            wait_for dw = {0};
+            for (;;) {
+                im_result dchk = check_not_reparse_w(w_dir, false, true);
+                if (dchk != IM_OK) {
+                    if (first_err == IM_OK) first_err = dchk;
+                    break;
+                }
+                im_result fchk = check_not_reparse_w(w_fp, false, false);
+                if (fchk != IM_OK) {
+                    if (first_err == IM_OK) first_err = fchk;
+                    break;
+                }
+                if (DeleteFileW(w_fp)) break;
+                DWORD derr = GetLastError();
+                if (derr == ERROR_FILE_NOT_FOUND || derr == ERROR_PATH_NOT_FOUND) break;
+                if (!passing(&dw, derr)) {
+                    if (first_err == IM_OK) first_err = why_stream(derr);
+                    break;
+                }
+            }
+            im_free(w_fp);
+        }
+    } else {
+        /* Abandoned-directory recovery: enumerate and delete regular non-reparse files inside stage_dir. */
+        im_text pat = {0};
+        im_add(&pat, stage_dir_u8);
+        im_add(&pat, "\\*");
+        wchar_t *w_pat = pat.failed ? NULL : im_wide(pat.data);
+        im_text_free(&pat);
+        if (!w_pat) {
+            im_free(w_dir);
+            return IM_NO_MEMORY;
+        }
+        WIN32_FIND_DATAW found;
+        HANDLE search = FindFirstFileW(w_pat, &found);
+        im_free(w_pat);
+        if (search != INVALID_HANDLE_VALUE) {
+            for (;;) {
+                const wchar_t *fn = found.cFileName;
+                if (!(fn[0] == L'.' && (!fn[1] || (fn[1] == L'.' && !fn[2])))) {
+                    if ((found.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0u) {
+                        if (first_err == IM_OK) first_err = IM_ACCESS_DENIED;
                     } else {
-                        im_text fp = {0};
-                        im_add(&fp, stage_dir_u8);
-                        im_add(&fp, "\\");
-                        im_add(&fp, fn_u8);
-                        im_free(fn_u8);
-                        wchar_t *w_fp = fp.failed ? NULL : im_wide(fp.data);
-                        im_text_free(&fp);
-                        if (!w_fp) {
+                        char *fn_u8 = im_utf8(fn);
+                        if (!fn_u8) {
                             if (first_err == IM_OK) first_err = IM_NO_MEMORY;
                         } else {
-                            wait_for dw = {0};
-                            for (;;) {
-                                im_result fchk = check_not_reparse_w(w_fp, false, false);
-                                if (fchk != IM_OK) {
-                                    if (first_err == IM_OK) first_err = fchk;
-                                    break;
+                            im_text fp = {0};
+                            im_add(&fp, stage_dir_u8);
+                            im_add(&fp, "\\");
+                            im_add(&fp, fn_u8);
+                            im_free(fn_u8);
+                            wchar_t *w_fp = fp.failed ? NULL : im_wide(fp.data);
+                            im_text_free(&fp);
+                            if (!w_fp) {
+                                if (first_err == IM_OK) first_err = IM_NO_MEMORY;
+                            } else {
+                                wait_for dw = {0};
+                                for (;;) {
+                                    im_result ach = check_ancestors_not_reparse(stage_dir_u8);
+                                    if (ach != IM_OK) {
+                                        if (first_err == IM_OK) first_err = ach;
+                                        break;
+                                    }
+                                    im_result fchk = check_not_reparse_w(w_fp, false, false);
+                                    if (fchk != IM_OK) {
+                                        if (first_err == IM_OK) first_err = fchk;
+                                        break;
+                                    }
+                                    if (DeleteFileW(w_fp)) break;
+                                    DWORD derr = GetLastError();
+                                    if (derr == ERROR_FILE_NOT_FOUND || derr == ERROR_PATH_NOT_FOUND) break;
+                                    if (!passing(&dw, derr)) {
+                                        if (first_err == IM_OK) first_err = why_stream(derr);
+                                        break;
+                                    }
                                 }
-                                if (DeleteFileW(w_fp)) break;
-                                DWORD derr = GetLastError();
-                                if (derr == ERROR_FILE_NOT_FOUND || derr == ERROR_PATH_NOT_FOUND) break;
-                                if (!passing(&dw, derr)) {
-                                    if (first_err == IM_OK) first_err = why_stream(derr);
-                                    break;
-                                }
+                                im_free(w_fp);
                             }
-                            im_free(w_fp);
                         }
                     }
                 }
+                if (!FindNextFileW(search, &found)) {
+                    DWORD err = GetLastError();
+                    if (err != ERROR_NO_MORE_FILES && first_err == IM_OK) first_err = why_stream(err);
+                    break;
+                }
             }
-            if (!FindNextFileW(search, &found)) {
-                DWORD err = GetLastError();
-                if (err != ERROR_NO_MORE_FILES && first_err == IM_OK) first_err = why_stream(err);
-                break;
+            FindClose(search);
+        } else {
+            DWORD err = GetLastError();
+            if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND && first_err == IM_OK) {
+                first_err = why_stream(err);
             }
-        }
-        FindClose(search);
-    } else {
-        DWORD err = GetLastError();
-        if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND && first_err == IM_OK) {
-            first_err = why_stream(err);
         }
     }
 
     wait_for rw = {0};
     for (;;) {
+        im_result ach = check_ancestors_not_reparse(stage_dir_u8);
+        if (ach != IM_OK) {
+            if (first_err == IM_OK) first_err = ach;
+            break;
+        }
         im_result rchk = check_not_reparse_w(w_dir, false, true);
         if (rchk != IM_OK) {
             if (first_err == IM_OK) first_err = rchk;
@@ -1304,8 +1360,29 @@ static im_result remove_staged_dir_safe(const char *stage_dir_u8) {
     return first_err;
 }
 
+static HANDLE acquire_stage_dir_lock(const char *stage_dir_u8, DWORD *out_err) {
+    if (out_err) *out_err = 0u;
+    im_text lk = {0};
+    im_add(&lk, stage_dir_u8);
+    im_add(&lk, ".lock");
+    wchar_t *w_lk = lk.failed ? NULL : im_wide(lk.data);
+    im_text_free(&lk);
+    if (!w_lk) {
+        if (out_err) *out_err = ERROR_NOT_ENOUGH_MEMORY;
+        return INVALID_HANDLE_VALUE;
+    }
+    HANDLE h = CreateFileW(
+        w_lk, GENERIC_WRITE, 0, NULL, OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, NULL
+    );
+    if (h == INVALID_HANDLE_VALUE && out_err) *out_err = GetLastError();
+    im_free(w_lk);
+    return h;
+}
+
 static im_result write_publish_entry(const char *abs_dir, const char *stage_dir_u8,
-                                     const im_publish_entry *entry, size_t output_index) {
+                                     const im_publish_entry *entry, size_t output_index, bool *out_created) {
+    if (out_created) *out_created = false;
     im_text ep = {0};
     im_add(&ep, stage_dir_u8);
     im_add(&ep, "\\");
@@ -1328,6 +1405,7 @@ static im_result write_publish_entry(const char *abs_dir, const char *stage_dir_
         if (err == ERROR_FILE_EXISTS || err == ERROR_ALREADY_EXISTS) return IM_INVALID;
         return why_stream(err);
     }
+    if (out_created) *out_created = true;
 
     im_result r = IM_OK;
     const uint8_t *src = (const uint8_t *)entry->data;
@@ -1521,15 +1599,30 @@ im_result im_publish_dir(const char *dir_path, const im_publish_entry *entries, 
         return IM_FAILED;
     }
 
+    /* Hold exclusive auto-deleting ownership lock on stage_dir so concurrent clean_abandoned skips it. */
+    DWORD lk_err = 0u;
+    HANDLE h_stage_lock = acquire_stage_dir_lock(stage_dir.data, &lk_err);
+    if (h_stage_lock == INVALID_HANDLE_VALUE) {
+        (void)remove_staged_dir_safe(stage_dir.data, entries, 0u);
+        im_free(w_stage);
+        im_text_free(&stage_dir);
+        im_free(w_dest);
+        im_free(abs_dir);
+        return why_stream(lk_err);
+    }
+
 #ifdef IM_FILE_TEST_HOOKS
     ft_notify(IM_FILE_TX_AFTER_STAGE_CREATE, abs_dir, stage_dir.data);
 #endif
 
+    size_t created_count = 0u;
     for (size_t i = 0u; i < count; i++) {
         r = check_ancestors_not_reparse(abs_dir);
         if (r == IM_OK) r = check_not_reparse_w(w_stage, true, true);
         if (r != IM_OK) break;
-        r = write_publish_entry(abs_dir, stage_dir.data, &entries[i], i);
+        bool created_this = false;
+        r = write_publish_entry(abs_dir, stage_dir.data, &entries[i], i, &created_this);
+        if (created_this) created_count = i + 1u;
         if (r != IM_OK) break;
     }
 
@@ -1586,9 +1679,10 @@ im_result im_publish_dir(const char *dir_path, const im_publish_entry *entries, 
         ft_notify(IM_FILE_TX_AFTER_PUBLISH_BEFORE_RETURN, abs_dir, stage_dir.data);
 #endif
     } else if (!abandon_only) {
-        (void)remove_staged_dir_safe(stage_dir.data);
+        (void)remove_staged_dir_safe(stage_dir.data, entries, created_count);
     }
 
+    CloseHandle(h_stage_lock);
     im_free(w_stage);
     im_text_free(&stage_dir);
     im_free(w_dest);
@@ -1663,14 +1757,24 @@ im_result im_publish_dir_clean_abandoned(const char *dir_path, size_t *removed_c
                 if (full.failed) {
                     if (first_err == IM_OK) first_err = IM_NO_MEMORY;
                 } else {
-                    im_result rr = remove_staged_dir_safe(full.data);
-                    if (rr == IM_OK) {
-                        removed++;
+                    DWORD lk_err = 0u;
+                    HANDLE h_lk = acquire_stage_dir_lock(full.data, &lk_err);
+                    if (h_lk == INVALID_HANDLE_VALUE) {
+                        /* Live publisher holds <stage_dir>.lock: skip without touching active staging dir. */
+                        if (lk_err != ERROR_SHARING_VIOLATION && first_err == IM_OK) {
+                            first_err = why_stream(lk_err);
+                        }
+                    } else {
+                        im_result rr = remove_staged_dir_safe(full.data, NULL, 0u);
+                        CloseHandle(h_lk);
+                        if (rr == IM_OK) {
+                            removed++;
 #ifdef IM_FILE_TEST_HOOKS
-                        g_ft_stats.abandoned_cleaned++;
+                            g_ft_stats.abandoned_cleaned++;
 #endif
-                    } else if (first_err == IM_OK) {
-                        first_err = rr;
+                        } else if (first_err == IM_OK) {
+                            first_err = rr;
+                        }
                     }
                 }
                 im_text_free(&full);

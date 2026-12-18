@@ -241,6 +241,33 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
             ship_bytes = ship_exe.read_bytes()
             self.assertFalse(check_imports.is_test_build(ship_bytes), "shipping binary must not carry .imtest")
 
+            # Also compile and link a C++23 shipping consumer calling im_publish_dir + im_publish_dir_clean_abandoned.
+            cxx = str(LLVM / f"x86_64-w64-mingw32-clang++{EXE}")
+            ship_cpp = src_dir / "ship_cpp.cpp"
+            ship_cpp.write_text(
+                '#include <impossible/file.h>\n'
+                'extern "C" int im_main(void) {\n'
+                '    im_publish_entry pe[1] = {{"a.bin", "x", 1u}};\n'
+                '    (void)im_publish_dir("nonexistent_dir\\\\pub_cpp", pe, 1u);\n'
+                '    size_t cleaned = 0u;\n'
+                '    (void)im_publish_dir_clean_abandoned("nonexistent_dir\\\\pub_cpp", &cleaned);\n'
+                '    return 0;\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            ship_cpp_exe = build_dir / "ship_cpp.exe"
+            rc_cpp, out_cpp, err_cpp = run_with_watchdog([
+                cxx, "-std=c++23", "-O2", "-nostdlib", "-fno-builtin", "-fno-exceptions", "-fno-rtti",
+                "-I", str(ROOT / "include"),
+                "-Wl,-u,impossible_start", "-Wl,-e,impossible_start", "-Wl,--subsystem,console",
+                str(ship_cpp), str(BUILD / "libImpossibleSDK.a"), str(BUILD / "generated" / "libim_win.a"),
+                "-lkernel32", "-o", str(ship_cpp_exe),
+            ])
+            self.assertEqual(rc_cpp, 0, f"C++23 shipping consumer failed to link:\n{out_cpp}\n{err_cpp}")
+            cpp_bytes = ship_cpp_exe.read_bytes()
+            self.assertFalse(check_imports.is_test_build(cpp_bytes), "C++23 shipping binary must not carry .imtest")
+            self.assertEqual(check_imports.problems(cpp_bytes, 0), [])
+
             # External test harness linked with --gc-sections MUST retain .imtest and be refused by BOTH check_imports and app_build.
             harness_bytes = harness_exe.read_bytes()
             self.assertTrue(check_imports.is_test_build(harness_bytes),
@@ -604,19 +631,27 @@ class FileStorageWindows(unittest.TestCase):
              "            if (ascii_ieq(en, entries[j].name)) return IM_INVALID;\n"
              "        }",
              "        for (size_t j = 0u; j < i; j++) { (void)j; }",
-             "FAIL: publish case-insensitive duplicate refused"),
+             "FAIL: duplicate check did not stage"),
             ("publish_skip_rollback_cleanup",
              "    } else if (!abandon_only) {\n"
-             "        (void)remove_staged_dir_safe(stage_dir.data);\n"
+             "        (void)remove_staged_dir_safe(stage_dir.data, entries, created_count);\n"
              "    }",
              "    } else if (!abandon_only) {\n"
              "        /* planted fault: skip staging cleanup */\n"
              "    }",
              "FAIL: no dest or leftover staging after output 1 DISK_FULL"),
-            ("publish_allow_replace_existing",
-             "            if (MoveFileExW(w_stage, w_dest, MOVEFILE_WRITE_THROUGH)) {",
-             "            if (MoveFileExW(w_stage, w_dest, MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING)) {",
-             "FAIL: TOCTOU foreign replacement sentinel untouched"),
+            ("publish_skip_occupied_check",
+             "    if (dest_attr != INVALID_FILE_ATTRIBUTES) {\n"
+             "        im_free(w_dest);\n"
+             "        im_free(abs_dir);\n"
+             "        return (dest_attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0u ? IM_ACCESS_DENIED : IM_EXISTS;\n"
+             "    }",
+             "    if (false && dest_attr != INVALID_FILE_ATTRIBUTES) {\n"
+             "        im_free(w_dest);\n"
+             "        im_free(abs_dir);\n"
+             "        return IM_EXISTS;\n"
+             "    }",
+             "FAIL: occupied dir did not stage"),
         ]
         with tempfile.TemporaryDirectory(prefix="fst_mut_") as td:
             tmp = Path(td)

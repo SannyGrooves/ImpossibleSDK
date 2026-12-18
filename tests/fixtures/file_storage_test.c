@@ -858,6 +858,10 @@ typedef struct pub_obs_ctx {
     const char *toctou_sentinel_file;
     HANDLE hold_handle;
     bool hold_first_write;
+    char *captured_stage_dir;
+    bool run_clean_during_active;
+    size_t active_cleaned;
+    im_result active_clean_rc;
 } pub_obs_ctx;
 
 static void publish_test_observer(im_file_tx_stage stage, const char *target_path,
@@ -873,9 +877,18 @@ static void publish_test_observer(im_file_tx_stage stage, const char *target_pat
     } else if (stage == IM_FILE_TX_AFTER_PUBLISH_BEFORE_RETURN) {
         if (im_exists(target_path)) ctx->dest_present_postcommit = true;
     }
+    if (stage == IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE && ctx->run_clean_during_active) {
+        ctx->run_clean_during_active = false;
+        ctx->active_cleaned = 99u;
+        ctx->active_clean_rc = im_publish_dir_clean_abandoned(target_path, &ctx->active_cleaned);
+    }
     if (stage == IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE && ctx->hold_first_write &&
         ctx->hold_handle == INVALID_HANDLE_VALUE && stage_path) {
         ctx->hold_first_write = false;
+        im_text sd = {0};
+        im_add(&sd, stage_path);
+        ctx->captured_stage_dir = sd.failed ? NULL : sd.data;
+        if (sd.failed) im_text_free(&sd);
         char *first_f = join2(stage_path, "capture.png");
         wchar_t *ws = im_wide(first_f);
         im_free(first_f);
@@ -937,7 +950,12 @@ static void test_publish_dir_and_faults(const char *root) {
         {.name = "Layout.json", .data = "a", .length = 1u},
         {.name = "layout.json", .data = "b", .length = 1u},
     };
+    pub_obs_ctx dup_obs = {.dest_absent_precommit = true, .hold_handle = INVALID_HANDLE_VALUE};
+    im_file_test_reset();
+    im_file_test_set_observer(publish_test_observer, &dup_obs);
     check(im_publish_dir(bad_dest, dup_pair, 2u) == IM_INVALID, "publish case-insensitive duplicate refused");
+    im_file_test_reset();
+    check(dup_obs.count == 0, "duplicate check did not stage");
     char *reserved_dest = join2(dir, "cap.imtx-01234567-0123456789abcdef-01234567.dir");
     check(im_publish_dir(reserved_dest, valid_pair, 2u) == IM_INVALID, "publish reserved .dir dest refused");
     im_free(reserved_dest);
@@ -953,11 +971,25 @@ static void test_publish_dir_and_faults(const char *root) {
         {.name = "layout.json", .data = valid_pair[1].data, .length = valid_pair[1].length},
         {.name = "empty.bin", .data = NULL, .length = 0u},
     };
-    pub_obs_ctx obs = {.dest_absent_precommit = true, .hold_handle = INVALID_HANDLE_VALUE};
+    pub_obs_ctx obs = {
+        .dest_absent_precommit = true,
+        .hold_handle = INVALID_HANDLE_VALUE,
+        .run_clean_during_active = true,
+    };
     im_file_test_reset();
     im_file_test_set_observer(publish_test_observer, &obs);
     check(im_publish_dir(ok_dest, trio, 3u) == IM_OK, "im_publish_dir trio succeeds");
     im_file_test_reset();
+    check(obs.active_clean_rc == IM_OK && obs.active_cleaned == 0u,
+          "clean_abandoned during active publication skipped live staging dir");
+    check(obs.count == 6 &&
+          obs.stages[0] == IM_FILE_TX_AFTER_STAGE_CREATE &&
+          obs.stages[1] == IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH &&
+          obs.stages[2] == IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH &&
+          obs.stages[3] == IM_FILE_TX_AFTER_WRITE_BEFORE_FLUSH &&
+          obs.stages[4] == IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE &&
+          obs.stages[5] == IM_FILE_TX_AFTER_PUBLISH_BEFORE_RETURN,
+          "trio publish fired exact stage sequence [1,2,2,2,3,4]");
     check(obs.dest_absent_precommit && obs.dest_present_postcommit,
           "dest absent at every precommit observer stage and present at stage 4");
     check(count_dir_entries(dir) == before_n + 1u, "only published directory exists in parent");
@@ -974,11 +1006,16 @@ static void test_publish_dir_and_faults(const char *root) {
     im_free(rd); rd = NULL;
     im_free(p_png); im_free(p_json); im_free(p_empty);
 
-    /* 3. Occupied directory & occupied file refusal leaving foreign sentinels untouched. */
+    /* 3. Occupied directory & occupied file refusal leaving foreign sentinels untouched without staging. */
     char *occ_dir = join2(dir, "occ_dir");
     char *occ_sent = join2(occ_dir, "keep.txt");
     check(im_make_folder(occ_dir) == IM_OK && im_write(occ_sent, "KEEP-DIR", 8u, true, "k1") == IM_OK, "seed occupied dir");
+    pub_obs_ctx occ_obs = {.dest_absent_precommit = true, .hold_handle = INVALID_HANDLE_VALUE};
+    im_file_test_reset();
+    im_file_test_set_observer(publish_test_observer, &occ_obs);
     check(im_publish_dir(occ_dir, valid_pair, 2u) == IM_EXISTS, "occupied dir returns IM_EXISTS");
+    im_file_test_reset();
+    check(occ_obs.count == 0, "occupied dir did not stage");
     check(im_read(occ_sent, 4096u, &rd, &rl) == IM_OK && rl == 8u && memcmp(rd, "KEEP-DIR", 8u) == 0, "occupied dir sentinel intact");
     im_free(rd); rd = NULL;
     char *occ_file = join2(dir, "occ_file");
@@ -1025,14 +1062,25 @@ static void test_publish_dir_and_faults(const char *root) {
         check(im_publish_dir(fault_dest, big_pair, 2u) == IM_FAILED, "DISK_FULL on output 1 after multi-chunk output 0 fails");
         check(!im_exists(fault_dest) && count_dir_entries(dir) == base_cnt, "no dest or leftover staging after output 1 DISK_FULL");
 
-        /* Fault output 0 with DISK_FULL, WRITE, FLUSH; output 1 with WRITE, WRITE_ZERO, FLUSH; commit with REPLACE. */
-        im_file_fault_kind kinds0[3] = {IM_FILE_FAULT_DISK_FULL, IM_FILE_FAULT_WRITE, IM_FILE_FAULT_FLUSH};
-        for (int k = 0; k < 3; k++) {
+        /* Fault output 0 with DISK_FULL, WRITE, WRITE_ZERO, FLUSH; output 1 with WRITE, WRITE_ZERO, FLUSH; commit with REPLACE. */
+        im_file_fault_kind kinds0[4] = {IM_FILE_FAULT_DISK_FULL, IM_FILE_FAULT_WRITE, IM_FILE_FAULT_WRITE_ZERO, IM_FILE_FAULT_FLUSH};
+        for (int k = 0; k < 4; k++) {
             im_file_test_reset();
             im_file_test_fail_next_output(kinds0[k], 0u, 0u);
             check(im_publish_dir(fault_dest, valid_pair, 2u) == IM_FAILED, "output 0 fault fails");
             check(!im_exists(fault_dest) && count_dir_entries(dir) == base_cnt, "output 0 fault leaves clean parent");
         }
+        /* Output 1 WRITE_SHORT alone succeeds and writes exact bytes. */
+        char *short_dest = join2(dir, "short_ok");
+        im_file_test_reset();
+        im_file_test_fail_next_output(IM_FILE_FAULT_WRITE_SHORT, 1u, 0u);
+        check(im_publish_dir(short_dest, valid_pair, 2u) == IM_OK, "output 1 WRITE_SHORT recovers to IM_OK");
+        check(im_file_test_get_stats().write_calls >= 3u, "output 1 WRITE_SHORT looped extra write call");
+        char *sj = join2(short_dest, "layout.json");
+        check(im_read(sj, 4096u, &rd, &rl) == IM_OK && rl == 11u && memcmp(rd, valid_pair[1].data, 11u) == 0,
+              "output 1 WRITE_SHORT bytes intact");
+        im_free(rd); rd = NULL; im_free(sj); im_free(short_dest);
+        base_cnt = count_dir_entries(dir);
         im_file_fault_kind kinds1[3] = {IM_FILE_FAULT_WRITE, IM_FILE_FAULT_WRITE_ZERO, IM_FILE_FAULT_FLUSH};
         for (int k = 0; k < 3; k++) {
             im_file_test_reset();
@@ -1074,6 +1122,13 @@ static void test_publish_dir_and_faults(const char *root) {
               "held output 0 + failing commit fails without publishing");
         im_file_test_reset();
         check(hold_obs.hold_handle != INVALID_HANDLE_VALUE, "observer held staged output 0 handle");
+        if (hold_obs.captured_stage_dir) {
+            char *held_second = join2(hold_obs.captured_stage_dir, "layout.json");
+            check(!im_exists(held_second), "rollback deleted unlocked output 1 while output 0 stayed held");
+            im_free(held_second);
+            im_free(hold_obs.captured_stage_dir);
+            hold_obs.captured_stage_dir = NULL;
+        }
         if (hold_obs.hold_handle != INVALID_HANDLE_VALUE) {
             CloseHandle(hold_obs.hold_handle);
             hold_obs.hold_handle = INVALID_HANDLE_VALUE;
