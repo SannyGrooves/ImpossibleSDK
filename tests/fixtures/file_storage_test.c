@@ -240,11 +240,13 @@ static void test_app_data_dir_cases(const char *work) {
     im_free(mid_appdata);
     im_free(env_file_mid);
 
-    /* 7. Long env path (> 200 chars) via dynamic sizing. */
+    /* 7. Long env path (>= 190 chars, < 235 chars) independent of TEMP length via dynamic sizing. */
     im_text long_root = {0};
     im_add(&long_root, env_primary);
-    im_add(&long_root, "\\longroot_0123456789_0123456789_0123456789\\seg2_0123456789_0123456789_0123456789\\seg3_0123456789_0123456789_0123456789_0123456789");
-    check(long_root.length > 180u, "long_root exceeds 180 chars");
+    while (!long_root.failed && long_root.length < 190u) {
+        im_add(&long_root, "\\seg_0123456789_0123456789");
+    }
+    check(long_root.length >= 190u && long_root.length < 235u, "long_root length in [190, 235)");
     wchar_t *w_lroot = im_wide(long_root.data);
     SetEnvironmentVariableW(L"LOCALAPPDATA", w_lroot);
     char *lout = NULL;
@@ -297,6 +299,8 @@ static void test_lock_and_fault_boundaries(const char *work) {
     char *p_plain = join2(dir_a, "settings");
     check(im_write(p_plain, "x", 1u, true, "backup.imtx-01234567-0123456789abcdef-01234567") == IM_INVALID,
           "im_write rejects reserved constructed temp name");
+    check(im_write(p_plain, "x", 1u, true, "imtx-manual") == IM_INVALID, "im_write rejects imtx- prefix");
+    check(im_write(p_plain, "x", 1u, true, "IMTX-manual") == IM_INVALID, "im_write rejects IMTX- prefix");
     im_free(p_plain);
     im_free(p_dot); im_free(p_spc); im_free(p_83); im_free(p_lck); im_free(p_tx); im_free(p_par);
 

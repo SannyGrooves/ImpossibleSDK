@@ -41,7 +41,7 @@ So that a huge or endless file cannot take all the memory. It returns `IM_TOO_LA
 
 ## How is a write safe?
 
-`im_write` writes a temporary file beside the real one and renames it over. A program that is stopped in the middle leaves the old file whole. The last argument is part of the temporary name, so two writers at once need different ones. Check `im_is_link` when a tool must refuse symbolic links, junctions or mount points at a destination or ancestor path.
+`im_write` writes a temporary file beside the real one and renames it over. A program that is stopped in the middle leaves the old file whole. The last argument is part of the temporary name, so two writers at once need different ones (and must not start with `imtx-` or collide with the guarded transaction namespace). Check `im_is_link` when a tool must refuse symbolic links, junctions or mount points at a destination or ancestor path.
 
 > [!TIP]
 > With `replace` false, only one of several writers makes the file; the others get `IM_EXISTS`. That is a create-only race guard; for read-modify-write transactions, version checks, damaged-file quarantine and recovery after abandoned writes, use `im_file_lock_acquire` instead.

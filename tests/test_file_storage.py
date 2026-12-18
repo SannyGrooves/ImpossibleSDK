@@ -138,13 +138,30 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
             (src_dir / "harness.c").write_text(
                 '#include <impossible/file.h>\n'
                 '#include <impossible/file_test.h>\n'
+                '#include <impossible/text.h>\n'
                 'int im_main(void) {\n'
+                '    int argc = 0; char **argv = im_args(&argc);\n'
+                '    if (!argv || argc != 2) { im_args_free(argv); return 10; }\n'
+                '    const char *target = argv[1];\n'
                 '    im_file_test_reset();\n'
                 '    im_file_test_fail_next(IM_FILE_FAULT_READ_ALLOC, 0u);\n'
                 '    char *d = NULL; size_t n = 0;\n'
-                '    if (im_read("any_path.bin", 1024u, &d, &n) != IM_NO_MEMORY) return 1;\n'
-                '    im_file_test_stats s = im_file_test_get_stats();\n'
-                '    return s.read_alloc_calls >= 1u ? 0 : 2;\n'
+                '    if (im_read(target, 1024u, &d, &n) != IM_NO_MEMORY) { im_args_free(argv); return 1; }\n'
+                '    im_file_lock *lk = NULL;\n'
+                '    if (im_file_lock_acquire(target, 0u, &lk) != IM_OK) { im_args_free(argv); return 2; }\n'
+                '    if (im_file_lock_write(lk, "v1", 2u, true) != IM_OK) { im_file_lock_release(lk); im_args_free(argv); return 3; }\n'
+                '    im_file_test_reset(); im_file_test_fail_next(IM_FILE_FAULT_WRITE, 0u);\n'
+                '    if (im_file_lock_write(lk, "v2", 2u, true) != IM_FAILED || im_file_test_get_stats().flush_calls != 0u) { im_file_lock_release(lk); im_args_free(argv); return 4; }\n'
+                '    im_file_test_reset(); im_file_test_fail_next(IM_FILE_FAULT_FLUSH, 0u);\n'
+                '    if (im_file_lock_write(lk, "v2", 2u, true) != IM_FAILED || im_file_test_get_stats().replace_calls != 0u) { im_file_lock_release(lk); im_args_free(argv); return 5; }\n'
+                '    im_file_test_reset(); im_file_test_fail_next(IM_FILE_FAULT_REPLACE, 0u);\n'
+                '    if (im_file_lock_write(lk, "v2", 2u, true) != IM_FAILED || im_file_test_get_stats().replace_calls != 1u) { im_file_lock_release(lk); im_args_free(argv); return 6; }\n'
+                '    im_file_test_reset(); im_file_test_fail_next(IM_FILE_FAULT_ABANDON_BEFORE_REPLACE, 0u);\n'
+                '    if (im_file_lock_write(lk, "v2", 2u, true) != IM_FAILED) { im_file_lock_release(lk); im_args_free(argv); return 7; }\n'
+                '    size_t rem = 0;\n'
+                '    if (im_file_lock_clean_abandoned(lk, &rem) != IM_OK || rem != 1u) { im_file_lock_release(lk); im_args_free(argv); return 8; }\n'
+                '    if (im_read(target, 64u, &d, &n) != IM_OK || n != 2u || d[0] != \'v\' || d[1] != \'1\') { im_free(d); im_file_lock_release(lk); im_args_free(argv); return 9; }\n'
+                '    im_free(d); im_file_lock_release(lk); im_args_free(argv); return 0;\n'
                 '}\n',
                 encoding="utf-8",
             )
@@ -184,8 +201,10 @@ int check_api(const char *app, char **dir, const char *p, im_file_lock **lk, siz
             self.assertTrue(check_imports.is_test_build(harness_bytes),
                             "external harness linked with ImpossibleFileTest + --gc-sections must retain .imtest")
             if os.name == "nt":
-                rc_run, out_run, err_run = run_with_watchdog([str(harness_exe)])
-                self.assertEqual(rc_run, 0, f"external harness execution failed:\n{out_run}\n{err_run}")
+                ext_target = root / "ext_save.bin"
+                rc_run, out_run, err_run = run_with_watchdog([str(harness_exe), str(ext_target)])
+                self.assertEqual(rc_run, 0, f"external harness execution failed (rc={rc_run}):\n{out_run}\n{err_run}")
+                self.assertEqual(ext_target.read_text(encoding="utf-8"), "v1")
             rc_ci, out_ci, err_ci = run_with_watchdog([
                 sys.executable, "-B", str(ROOT / "tools" / "check_imports.py"),
                 str(harness_exe), "--tier", "0",
@@ -370,18 +389,48 @@ class FileStorageWindows(unittest.TestCase):
             self.assertEqual(sentinel_file.read_text(encoding="utf-8"), "do-not-touch")
 
     def test_planted_faults_fail_verification(self):
-        """Planted faults in src/file.c (OOM->IM_FAILED, bypassed write/flush/replace fault hooks) must fail self-test."""
+        """Planted faults in src/file.c must fail self-test with exit 1 and their exact diagnostic, while unmodified control passes."""
         cc = str(LLVM / f"x86_64-w64-mingw32-clang{EXE}")
         src_orig = (ROOT / "src" / "file.c").read_text(encoding="utf-8")
         mutations = [
-            ("oom_collapse", "return oom_is_no_memory ? IM_NO_MEMORY : IM_FAILED;", "return IM_FAILED;"),
-            ("bypass_flush", "if (ft_take_fault(IM_FILE_FAULT_FLUSH)) {", "if (false && ft_take_fault(IM_FILE_FAULT_FLUSH)) {"),
-            ("bypass_replace", "if (ft_take_fault(IM_FILE_FAULT_REPLACE)) {", "if (false && ft_take_fault(IM_FILE_FAULT_REPLACE)) {"),
-            ("bypass_write", "if (ft_take_fault(IM_FILE_FAULT_WRITE)) {", "if (false && ft_take_fault(IM_FILE_FAULT_WRITE)) {"),
+            ("oom_collapse", "return oom_is_no_memory ? IM_NO_MEMORY : IM_FAILED;", "return IM_FAILED;",
+             "FAIL: im_read OOM boundary 2 (initial buffer)"),
+            ("bypass_write", "if (ft_take_fault(IM_FILE_FAULT_WRITE)) {", "if (false && ft_take_fault(IM_FILE_FAULT_WRITE)) {",
+             "FAIL: IM_FILE_FAULT_WRITE fails"),
+            ("bypass_flush", "if (ft_take_fault(IM_FILE_FAULT_FLUSH)) {", "if (false && ft_take_fault(IM_FILE_FAULT_FLUSH)) {",
+             "FAIL: IM_FILE_FAULT_FLUSH fails"),
+            ("bypass_replace", "if (ft_take_fault(IM_FILE_FAULT_REPLACE)) {", "if (false && ft_take_fault(IM_FILE_FAULT_REPLACE)) {",
+             "FAIL: IM_FILE_FAULT_REPLACE fails"),
+            ("drop_serialization",
+             "handle = CreateFileW(w_lock, GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);",
+             "handle = CreateFileW(w_lock, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);",
+             "FAIL: timeout 0 -> IM_BUSY"),
+            ("drop_abandoned_cleanup",
+             "if (DeleteFileW(w_full)) {",
+             "if (false && DeleteFileW(w_full)) {",
+             "FAIL: second cleanup removes remaining 1"),
         ]
         with tempfile.TemporaryDirectory(prefix="fst_mut_") as td:
             tmp = Path(td)
-            for name, old, new in mutations:
+            # First prove the unmodified control compiled identically passes self-test.
+            ctrl_exe = tmp / "ctrl.exe"
+            rc_ctrl_c, out_cc, err_cc = run_with_watchdog([
+                cc, "-std=c23", "-O2", "-nostdlib", "-fno-builtin", "-DIM_FILE_TEST_HOOKS=1",
+                "-include", str(BUILD / "generated" / "im_private.h"),
+                "-I", str(ROOT / "include"),
+                "-Wl,-u,impossible_start", "-Wl,-e,impossible_start", "-Wl,--subsystem,console",
+                str(ROOT / "tests" / "fixtures" / "file_storage_test.c"),
+                str(ROOT / "src" / "file.c"), str(ROOT / "src" / "text.c"),
+                str(BUILD / "libImpossibleSDK.a"), str(BUILD / "generated" / "libim_win.a"),
+                "-lkernel32", "-o", str(ctrl_exe),
+            ])
+            self.assertEqual(rc_ctrl_c, 0, f"control failed to compile:\n{out_cc}\n{err_cc}")
+            ctrl_work = tmp / "work_ctrl"
+            ctrl_work.mkdir()
+            rc_ctrl_r, out_cr, err_cr = run_with_watchdog([str(ctrl_exe), "self-test", str(ctrl_work)])
+            self.assertEqual(rc_ctrl_r, 0, f"unmodified control failed:\n{out_cr}\n{err_cr}")
+
+            for name, old, new, expected_diag in mutations:
                 self.assertIn(old, src_orig, f"mutation anchor missing: {name}")
                 mut_c = tmp / f"file_{name}.c"
                 mut_c.write_text(src_orig.replace(old, new, 1), encoding="utf-8")
@@ -400,7 +449,8 @@ class FileStorageWindows(unittest.TestCase):
                 work = tmp / f"work_{name}"
                 work.mkdir()
                 rc_r, out_r, _ = run_with_watchdog([str(mut_exe), "self-test", str(work)])
-                self.assertNotEqual(rc_r, 0, f"planted fault {name} unexpectedly passed self-test:\n{out_r}")
+                self.assertEqual(rc_r, 1, f"planted fault {name} expected exit 1, got {rc_r}:\n{out_r}")
+                self.assertIn(expected_diag, out_r, f"planted fault {name} missed expected diagnostic:\n{out_r}")
 
 
 if __name__ == "__main__":

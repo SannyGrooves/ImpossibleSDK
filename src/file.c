@@ -548,6 +548,10 @@ done:
 
 im_result im_write(const char *path, const void *data, size_t length, bool replace, const char *unique) {
     if (!path || !*path || !unique || !*unique || (length && !data)) return IM_INVALID;
+    if (im_length(unique) >= 5u && ascii_lower(unique[0]) == 'i' && ascii_lower(unique[1]) == 'm' &&
+        ascii_lower(unique[2]) == 't' && ascii_lower(unique[3]) == 'x' && unique[4] == '-') {
+        return IM_INVALID;
+    }
     size_t target_blen = 0;
     const char *target_base = path_basename(path, &target_blen);
     if (is_reserved_tx_basename(target_base, target_blen) || is_lock_basename(target_base, target_blen)) {
