@@ -60,6 +60,8 @@ title: "TODO-01 -- Windows Services"
 | 26 | §26 | Window client pointer-leave event | §1 | [x] |
 | 27 | §27 | File test observers, disk-full and im_move OOM | §23 | [x] |
 | 28 | §28 | Cancellable user window close callback | §1 | [x] |
+| 29 | §29 | Native capture cancellation for open windows | §1, §26 | [ ] |
+| 30 | §30 | Atomic multi-file and directory publication | §23, §27 | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -809,6 +811,49 @@ Add an optional `on_close` callback to `im_window` (`include/impossible/window.h
 
 > **Verified:** 2026-12-18 | §28 | 2e46be1e759d4c758bbc7200a02f575e3b5fb11f
 > **Review:** `docs/reviews/d07-t01-s28.json`
+
+## 29. Native capture cancellation for open windows
+
+> **Started:** 2026-12-18T20:36Z
+
+Expose `bool im_window_cancel_capture(im_window *window);` in `include/impossible/window.h` and implement it in `src/window.c` (with Tier 1 `GetCapture` in `abi/tiers.json`) so an application can release only this window's active capture on page or mode transitions, coordinating `capture_gen`, queued releases, callbacks, and leave tracking without ever stealing another window's or pop-up's capture.
+
+**Requested-by:** impossible/calculator 1797625883834032-969b0c
+**Phase:** 3
+**Needs:** windows-host, display-session
+**Surface:** no
+**Threat model:** Windows 10/11 x64 (`user32.dll` Tier 1 with `GetCapture` added to `abi/tiers.json`, preserving `im_window` ABI and all existing x64 offsets) with C23/C++23 callers; `NULL`, closed, or closing/close_pending windows returning `false` without mutating global capture state; uncaptured windows returning `false` with `IM_WINDOW_OK` without calling `ReleaseCapture()` and without stealing a second top-level window's or owned pop-up's active Win32 capture (`GetCapture() != handle`); active capture on `window` released synchronously with `capture_gen++` so any queued `WM_LBUTTONUP` from the cancelled generation never releases a later re-acquired capture; `releasing_capture` suppressing spurious `WM_CAPTURECHANGED` `IM_POINTER_CANCEL` callbacks during explicit cancellation while preserving `IM_POINTER_CANCEL` for external capture loss; stale `WM_MOUSELEAVE` drained and hover/leave tracking reconciled (`arm_mouse_leave` when cursor is inside interactive client, `IM_POINTER_LEAVE` when cursor is outside and `mouse_inside` was true, respecting liveness guards if a callback closes or re-captures the window).
+
+**Build order:**
+
+1. Declare `bool im_window_cancel_capture(im_window *window);` in `include/impossible/window.h` (zero new `abi/tiers.json` imports, preserving `im_window` ABI) and implement it in `src/window.c` and `src/pointer.c`: release only this window's mouse/pen/touch capture, advance `capture_gen` so queued `WM_LBUTTONUP` releases from the cancelled generation do not release a later capture, call `ReleaseCapture()` only when `GetCapture() == handle` (never stealing another window's capture), reconcile leave/hover tracking cleanly, and update `docs/guide/first-window.md`. Done when: `tools/header_check.py`, `tools/check_parts.py`, `tools/check_imports.py`, and `tools/site/build.py --check` pass.
+2. Add native Windows regression tests in `tests/fixtures/test_windows.c` and planted-fault mutations in `tests/test_boundary.py` proving real Win32 capture release on `window`, non-interference with a second window's active capture, `capture_gen` protection against stale queued releases, pen/touch capture cancellation, hover/leave reconciliation, and NULL/closed/uncaptured no-op behavior. Done when: tests pass on Windows and fail on planted faults.
+
+- [ ] Declare and implement `im_window_cancel_capture` in `include/impossible/window.h`, `src/window.c`, and `src/pointer.c` releasing only this window's mouse/pen/touch capture, coordinating `capture_gen`, queued releases, and leave tracking without stealing another window's capture. Done when: real Win32 capture on this window is released cleanly while another window's capture stays intact. Cheaper substitute: calling `ReleaseCapture()` unconditionally.
+- [ ] Add regression tests in `tests/fixtures/test_windows.c` and `tests/test_boundary.py` and update `docs/guide/first-window.md`. Done when: targeted tests and four-shard CI pass and planted faults fail. Cheaper substitute: mock-only test.
+- [ ] Commit: `win: add im_window_cancel_capture for safe per-window capture release`
+
+**Test checkpoint:** Targeted Windows window/boundary tests pass, planted faults fail, and four-shard `build.yml` CI passes.
+
+## 30. Atomic multi-file and directory publication
+
+Add a guarded multi-file / atomic directory publication API in `include/impossible/file.h`, `src/file.c`, and `include/impossible/file_test.h` so callers can publish related files (such as PNG + `layout.json`) together, exclusively, into a fresh empty or nonexistent destination directory without deleting foreign replacements or leaving a partial pair on short write, full disk, occupied, or locked files, with `ImpossibleFileTest` stage faults on each output.
+
+**Requested-by:** impossible/calculator 1797625883834032-969b0c
+**Phase:** 3
+**Needs:** windows-host
+**Surface:** no
+
+**Build order:**
+
+1. Declare the atomic directory publication API in `include/impossible/file.h` (e.g. `im_publish_entry` and `im_publish_dir` staging all entries into a private sibling directory, flushing each file, and publishing atomically to a fresh nonexistent or exclusively locked empty destination without deleting foreign replacements or leaving partial output on any failure), wire `ImpossibleFileTest` stage faults on each output in `include/impossible/file_test.h` and `src/file.c`, and update `docs/guide/text-and-files.md`. Done when: `tools/header_check.py`, `tools/check_parts.py`, `tools/check_imports.py`, and `tools/site/build.py --check` pass.
+2. Add native Windows regression tests in `tests/fixtures/file_storage_test.c` and `tests/test_file_storage.py` covering multi-file atomic publication (PNG + JSON pair), short write, `IM_FILE_FAULT_DISK_FULL` on either output, occupied/foreign destination refusal without deleting foreign files, locked file refusal, stage-fault injection on each output, and shipping refusal. Done when: tests pass on Windows and fail on planted faults.
+
+- [ ] Declare and implement atomic multi-file / directory publication in `include/impossible/file.h` and `src/file.c` with `ImpossibleFileTest` per-output stage faults in `include/impossible/file_test.h`. Done when: a multi-file pair publishes all-or-nothing without deleting foreign replacements or leaving partial files on disk-full, short write, or locked/occupied destinations. Cheaper substitute: sequential unguarded writes.
+- [ ] Add regression tests in `tests/fixtures/file_storage_test.c` and `tests/test_file_storage.py` and update `docs/guide/text-and-files.md`. Done when: targeted file storage tests and four-shard CI pass and planted faults fail. Cheaper substitute: single-file test only.
+- [ ] Commit: `base: add atomic multi-file directory publication with per-output test faults`
+
+**Test checkpoint:** Targeted file storage tests pass, planted faults fail, and four-shard `build.yml` CI passes.
 
 ## Verification
 
