@@ -5100,6 +5100,7 @@ class Drawing(unittest.TestCase):
                 'HCURSOR im_win_cursor_for_kind(int k) { (void)k; return NULL; }\n'
                 'void im_win_popup_dismiss_for_owner(im_window *o) { (void)o; }\n'
                 'bool im_win_popup_is_owned_hwnd(const im_window *o, HWND h) { (void)o; (void)h; return false; }\n'
+                'bool im_win_popup_any_captured(void) { return false; }\n'
                 'bool im_win_pointer_decode_message(void *h, uint32_t m, uintptr_t w, intptr_t l, uint32_t mo, im_event *e) {\n'
                 '    (void)h; (void)m; (void)w; (void)l; (void)mo; (void)e; return false;\n'
                 '}\n'
