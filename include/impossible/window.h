@@ -168,6 +168,12 @@ typedef struct im_window {
 /* Return true while window is open and either window or one of its owned pop-ups is the active window (false when NULL or closed). */
 bool im_window_is_active(const im_window *window);
 
+/* Release only this window's active mouse, pen, or touch capture (for example on a page or mode transition).
+   Coordinates capture generation, drains stale queued releases, suppresses spurious IM_POINTER_CANCEL callbacks
+   for the explicit release, and reconciles hover/leave tracking without stealing another window's or pop-up's capture.
+   Returns true when this window owned capture and released it; false when NULL, not open, uncaptured, or on release failure. */
+bool im_window_cancel_capture(im_window *window);
+
 /* Return a stable ASCII name for an im_window_error code (never NULL). */
 const char *im_window_error_name(im_window_error error);
 

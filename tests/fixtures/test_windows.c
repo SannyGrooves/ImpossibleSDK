@@ -3688,6 +3688,324 @@ static int test_on_close_callback(void) {
     return 0;
 }
 
+typedef struct cc_rec {
+    int down_calls;
+    int up_calls;
+    int move_calls;
+    int cancel_calls;
+    int leave_calls;
+    int pen_move_calls;
+    int pen_up_calls;
+    int touch_move_calls;
+    int touch_up_calls;
+    int touch_down_calls;
+} cc_rec;
+
+static void cc_paint(im_window *w, im_canvas *c) {
+    (void)w; (void)c;
+}
+
+static bool cc_event(im_window *w, const im_event *ev) {
+    cc_rec *r = (cc_rec *)w->user;
+    if (!r || !ev) return false;
+    if (ev->kind == IM_POINTER_DOWN) {
+        r->down_calls++;
+    } else if (ev->kind == IM_TOUCH_DOWN) {
+        r->touch_down_calls++;
+    } else if (ev->kind == IM_POINTER_UP) {
+        r->up_calls++;
+        if (ev->pointer_kind == IM_POINTER_KIND_PEN) r->pen_up_calls++;
+    } else if (ev->kind == IM_TOUCH_UP) {
+        r->touch_up_calls++;
+    } else if (ev->kind == IM_POINTER_MOVE) {
+        r->move_calls++;
+        if (ev->pointer_kind == IM_POINTER_KIND_PEN) r->pen_move_calls++;
+    } else if (ev->kind == IM_TOUCH_MOVE) {
+        r->touch_move_calls++;
+    } else if (ev->kind == IM_POINTER_CANCEL) {
+        r->cancel_calls++;
+    } else if (ev->kind == IM_POINTER_LEAVE) {
+        r->leave_calls++;
+    }
+    return false;
+}
+
+typedef struct cc_fake_ptr_state {
+    im_pointer_kind kind;
+    int32_t x, y;
+} cc_fake_ptr_state;
+
+static bool cc_fake_query_pointer(IM_CONTEXT void *user, uint32_t id, im_win_pointer_sample *out) {
+    cc_fake_ptr_state *s = (cc_fake_ptr_state *)user;
+    for (size_t i = 0; i < sizeof(*out); i++) ((uint8_t *)out)[i] = 0;
+    out->kind = s->kind;
+    out->pointer_id = id;
+    out->screen_x = s->x;
+    out->screen_y = s->y;
+    out->timestamp_ms = 100u;
+    out->pressure = 512u;
+    out->in_contact = true;
+    return true;
+}
+
+static bool cc_fake_screen_to_client(IM_CONTEXT void *user, IM_CONTEXT void *hwnd, int32_t *x, int32_t *y) {
+    (void)user; (void)hwnd; (void)x; (void)y;
+    return true;
+}
+
+static LRESULT cc_send_ptr(HWND h, UINT m, WPARAM w, LPARAM l) {
+    /* Invoke the window's WNDPROC directly so win32k never drops synthetic WM_POINTER* IDs. */
+    WNDPROC wp = (WNDPROC)GetWindowLongPtrW(h, GWLP_WNDPROC);
+    return wp ? wp(h, m, w, l) : 0;
+}
+
+static int test_cancel_capture(void) {
+    /* 1. NULL and unopened windows return false cleanly. */
+    if (im_window_cancel_capture(NULL)) {
+        write_str("cancel_capture: NULL returned true\n");
+        return 1;
+    }
+    im_window unopened = {.title = L"Unopened", .width = 240, .height = 180, .paint = cc_paint};
+    if (im_window_cancel_capture(&unopened) || unopened.last_error != IM_WINDOW_ERR_NOT_OPEN) {
+        write_str("cancel_capture: unopened window failed contract\n");
+        return 1;
+    }
+
+    cc_rec r1 = {0}, r2 = {0};
+    im_window w1 = {.title = L"CancelCap1", .width = 260, .height = 200, .user = &r1, .paint = cc_paint, .event = cc_event};
+    im_window w2 = {.title = L"CancelCap2", .width = 260, .height = 200, .user = &r2, .paint = cc_paint, .event = cc_event};
+    if (!im_window_open(&w1, true) || !im_window_open(&w2, false)) {
+        write_str("cancel_capture: open failed\n");
+        im_window_close(&w2);
+        im_window_close(&w1);
+        return 1;
+    }
+    HWND h1 = w1.state->native;
+    HWND h2 = w2.state->native;
+    pl_pump(h1);
+    pl_pump(h2);
+
+    /* 2. Uncaptured window returns false with IM_WINDOW_OK. */
+    if (im_window_cancel_capture(&w1) || w1.last_error != IM_WINDOW_OK) {
+        write_str("cancel_capture: uncaptured window failed\n");
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+
+    /* 3. Real Win32 capture on w1: explicit cancel releases capture with zero spurious IM_POINTER_CANCEL. */
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(40, 40));
+    if (GetCapture() != h1 || !w1.state->mouse_captured) {
+        write_str("cancel_capture: w1 did not acquire native capture\n");
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    r1.cancel_calls = 0;
+    if (!im_window_cancel_capture(&w1) || w1.last_error != IM_WINDOW_OK ||
+        GetCapture() != NULL || w1.state->mouse_captured || r1.cancel_calls != 0) {
+        write_str("cancel_capture: explicit release failed or emitted spurious IM_POINTER_CANCEL\n");
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+
+    /* 4. Subsequent external capture loss still emits exactly one IM_POINTER_CANCEL. */
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(40, 40));
+    r1.cancel_calls = 0;
+    ReleaseCapture();
+    pl_pump(h1);
+    if (r1.cancel_calls != 1) {
+        write_str("cancel_capture: external capture loss did not emit 1 IM_POINTER_CANCEL\n");
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+
+    /* 5. Ownership isolation: sibling window w2 holds capture -> cancel on w1 must NOT steal it. */
+    SendMessageW(h2, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(30, 30));
+    if (GetCapture() != h2) {
+        write_str("cancel_capture: w2 did not acquire capture\n");
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    if (im_window_cancel_capture(&w1) || GetCapture() != h2 || !w2.state->mouse_captured) {
+        write_str("cancel_capture: w1 stole sibling w2 capture\n");
+        ReleaseCapture();
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    SendMessageW(h2, WM_LBUTTONUP, 0, MAKELPARAM(30, 30));
+
+    /* 6. Ownership isolation: owned pop-up holds capture -> cancel on owner w1 must NOT steal it. */
+    im_popup_config pcfg = {
+        .anchor = {10, 10, 80, 40}, .width_dip = 120, .height_dip = 60,
+        .placement = IM_POPUP_EDGE_BELOW, .anchor_is_client_dip = true
+    };
+    im_popup_handle pop = im_popup_open(&w1, &pcfg);
+    if (!pop) {
+        write_str("cancel_capture: popup open failed\n");
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    HWND hpop = im_win_popup_hwnd(pop);
+    SendMessageW(hpop, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(10, 10));
+    if (GetCapture() != hpop) {
+        write_str("cancel_capture: popup did not acquire capture\n");
+        im_popup_close(pop); im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    if (im_window_cancel_capture(&w1) || GetCapture() != hpop) {
+        write_str("cancel_capture: owner w1 stole owned popup capture\n");
+        ReleaseCapture();
+        im_popup_close(pop); im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    SendMessageW(hpop, WM_LBUTTONUP, 0, MAKELPARAM(10, 10));
+    im_popup_close(pop);
+
+    /* 7. Ownership isolation: independently acquired raw SetCapture(h1) without SDK mouse_captured -> not touched. */
+    SetCapture(h1);
+    if (GetCapture() == h1) {
+        if (im_window_cancel_capture(&w1) || GetCapture() != h1) {
+            write_str("cancel_capture: touched independently acquired raw capture\n");
+            ReleaseCapture();
+            im_window_close(&w2); im_window_close(&w1);
+            return 1;
+        }
+        ReleaseCapture();
+    }
+
+    /* 8. Queued stale WM_LBUTTONUP protection: post old up, cancel, re-acquire synchronously, pump queue. */
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(40, 40));
+    PostMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(40, 40));
+    if (!im_window_cancel_capture(&w1)) {
+        write_str("cancel_capture: queued-up cancel failed\n");
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    r1.up_calls = 0;
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(45, 45));
+    pl_pump(h1);
+    if (GetCapture() != h1 || !w1.state->mouse_captured || r1.up_calls != 0) {
+        write_str("cancel_capture: stale queued WM_LBUTTONUP released re-acquired capture\n");
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(45, 45));
+    if (GetCapture() != NULL || w1.state->mouse_captured || r1.up_calls != 1) {
+        write_str("cancel_capture: genuine release after re-acquire failed\n");
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+
+    /* 9. ReleaseCapture failure rollback preserves SDK and native ownership and sets IM_WINDOW_ERR_DRAW_FAILED. */
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(40, 40));
+    im_win_test_set_cancel_capture_faults(true, false);
+    if (im_window_cancel_capture(&w1) || w1.last_error != IM_WINDOW_ERR_DRAW_FAILED ||
+        GetCapture() != h1 || !w1.state->mouse_captured) {
+        write_str("cancel_capture: ReleaseCapture failure rollback broken\n");
+        im_win_test_set_cancel_capture_faults(false, false);
+        ReleaseCapture();
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    im_win_test_set_cancel_capture_faults(false, false);
+    if (!im_window_cancel_capture(&w1) || GetCapture() != NULL || w1.state->mouse_captured) {
+        write_str("cancel_capture: recovery after ReleaseCapture fault failed\n");
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+
+    /* 10. Cursor-query failure when mouse_inside was true emits IM_POINTER_LEAVE once (not stuck). */
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(40, 40));
+    w1.state->mouse_inside = true;
+    r1.leave_calls = 0;
+    im_win_test_set_cancel_capture_faults(false, true);
+    if (!im_window_cancel_capture(&w1) || r1.leave_calls != 1 || w1.state->mouse_inside) {
+        write_str("cancel_capture: cursor-query failure leave reconciliation broken\n");
+        im_win_test_set_cancel_capture_faults(false, false);
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    im_win_test_set_cancel_capture_faults(false, false);
+
+    /* 11. Pen and multi-touch active contact cancellation suppresses stale moves/ups until new contact down. */
+    cc_fake_ptr_state fptr = {.kind = IM_POINTER_KIND_PEN, .x = 50, .y = 50};
+    im_win_pointer_ops fops = {
+        .query_pointer = cc_fake_query_pointer,
+        .screen_to_client = cc_fake_screen_to_client,
+        .user = &fptr
+    };
+    im_win_set_pointer_ops(&fops);
+    r1.pen_move_calls = 0; r1.pen_up_calls = 0;
+    cc_send_ptr(h1, 0x0246u /* WM_POINTERDOWN */, MAKEWPARAM(77u, 0), 0);
+    if (w1.state->active_pointer_count != 1u) {
+        write_str("cancel_capture: WM_POINTERDOWN did not record active pointer\n");
+        im_win_set_pointer_ops(NULL);
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    if (!im_window_cancel_capture(&w1) || w1.last_error != IM_WINDOW_OK) {
+        write_str("cancel_capture: pen active contact cancel failed\n");
+        im_win_set_pointer_ops(NULL);
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    cc_send_ptr(h1, 0x0245u /* WM_POINTERUPDATE */, MAKEWPARAM(77u, 0), 0);
+    cc_send_ptr(h1, 0x0247u /* WM_POINTERUP */, MAKEWPARAM(77u, 0), 0);
+    if (r1.pen_move_calls != 0 || r1.pen_up_calls != 0) {
+        write_str("cancel_capture: stale pen update/up was not suppressed\n");
+        im_win_set_pointer_ops(NULL);
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    fptr.kind = IM_POINTER_KIND_TOUCH;
+    r1.touch_down_calls = 0; r1.touch_move_calls = 0; r1.touch_up_calls = 0;
+    cc_send_ptr(h1, 0x0246u, MAKEWPARAM(101u, 0), 0);
+    cc_send_ptr(h1, 0x0246u, MAKEWPARAM(102u, 0), 0);
+    if (r1.touch_down_calls != 2 || !im_window_cancel_capture(&w1)) {
+        write_str("cancel_capture: concurrent touch cancel failed\n");
+        im_win_set_pointer_ops(NULL);
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    cc_send_ptr(h1, 0x0245u, MAKEWPARAM(101u, 0), 0);
+    cc_send_ptr(h1, 0x0247u, MAKEWPARAM(101u, 0), 0);
+    cc_send_ptr(h1, 0x0245u, MAKEWPARAM(102u, 0), 0);
+    cc_send_ptr(h1, 0x0247u, MAKEWPARAM(102u, 0), 0);
+    if (r1.touch_move_calls != 0 || r1.touch_up_calls != 0) {
+        write_str("cancel_capture: stale concurrent touch updates/ups were not suppressed\n");
+        im_win_set_pointer_ops(NULL);
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    cc_send_ptr(h1, 0x0246u, MAKEWPARAM(101u, 0), 0);
+    cc_send_ptr(h1, 0x0247u, MAKEWPARAM(101u, 0), 0);
+    if (r1.touch_down_calls != 3 || r1.touch_up_calls != 1) {
+        write_str("cancel_capture: subsequent touch contact after cancel failed\n");
+        im_win_set_pointer_ops(NULL);
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    im_win_set_pointer_ops(NULL);
+
+    /* 12. Closing / close_pending window preserves prior fatal error and returns false. */
+    w1.last_error = IM_WINDOW_ERR_DRAW_FAILED;
+    w1.state->close_pending = true;
+    if (im_window_cancel_capture(&w1) || w1.last_error != IM_WINDOW_ERR_DRAW_FAILED) {
+        write_str("cancel_capture: close_pending did not preserve prior fatal error\n");
+        w1.state->close_pending = false;
+        im_window_close(&w2); im_window_close(&w1);
+        return 1;
+    }
+    w1.state->close_pending = false;
+
+    im_window_close(&w2);
+    im_window_close(&w1);
+    if (im_window_cancel_capture(&w1) || w1.last_error != IM_WINDOW_ERR_NOT_OPEN) {
+        write_str("cancel_capture: closed window failed contract\n");
+        return 1;
+    }
+    return 0;
+}
+
 int im_main(void) {
     const wchar_t *cmdline = GetCommandLineW();
     if (wcs_contains(cmdline, L"--minimized-startup")) return run_minimized_startup_mode();
@@ -3705,6 +4023,7 @@ int im_main(void) {
     if (test_dpi_logical_client_size() != 0) return 9;
     if (test_live_client_resize() != 0) return 10;
     if (test_on_close_callback() != 0) return 11;
+    if (test_cancel_capture() != 0) return 12;
     write_str("test-windows OK\n");
     return 0;
 }

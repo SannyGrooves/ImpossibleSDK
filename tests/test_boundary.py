@@ -1149,6 +1149,45 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 rr = _run_kill_tree([str(mut_exe)], timeout=30)
                 self.assertEqual(rr.returncode, 11, f"mutation {label} must fail test_on_close_callback (exit 11), got {rr.returncode}: {rr.stdout}{rr.stderr}")
 
+            cancel_capture_mutations = [
+                ("cancel_capture_steal_other",
+                 "    bool own_sdk_mouse = (st->mouse_captured && g_capture_owner == st);\n"
+                 "    bool own_native = (own_sdk_mouse && GetCapture() == handle);",
+                 "    bool own_sdk_mouse = true;\n"
+                 "    bool own_native = (GetCapture() != NULL);"),
+                ("cancel_capture_skip_queue_drain",
+                 "        while (PeekMessageW(&qmsg, handle, WM_LBUTTONUP, WM_LBUTTONUP, PM_REMOVE)) {",
+                 "        while (0 && PeekMessageW(&qmsg, handle, WM_LBUTTONUP, WM_LBUTTONUP, PM_REMOVE)) {"),
+                ("cancel_capture_emit_spurious_cancel",
+                 "    if (own_native) {\n        st->releasing_capture = true;",
+                 "    if (own_native) {\n        st->releasing_capture = false;"),
+                ("cancel_capture_skip_pointer_suppress",
+                 "    if (had_pointers) {\n"
+                 "        for (uint8_t i = 0u; i < st->active_pointer_count; i++) {\n"
+                 "            pointer_id_list_add(st->suppressed_pointer_ids, &st->suppressed_pointer_count, st->active_pointer_ids[i]);\n"
+                 "        }",
+                 "    if (had_pointers) {\n"
+                 "        for (uint8_t i = 0u; i < 0u; i++) {\n"
+                 "            pointer_id_list_add(st->suppressed_pointer_ids, &st->suppressed_pointer_count, st->active_pointer_ids[i]);\n"
+                 "        }"),
+            ]
+            for label, old, new in cancel_capture_mutations:
+                mut_text = orig_win.replace(old, new, 1)
+                self.assertNotEqual(orig_win, mut_text, f"mutation {label} did not match src/window.c")
+                mut_c = tmp / f"{label}.c"
+                mut_o = tmp / f"{label}.o"
+                mut_exe = tmp / f"{label}.exe"
+                mut_c.write_text(mut_text, encoding="utf-8")
+                rc = _run_kill_tree([cc, *cflags, "-c", str(mut_c), "-o", str(mut_o)], timeout=60)
+                self.assertEqual(rc.returncode, 0, f"compile {label}: {rc.stderr}{rc.stdout}")
+                rl = _run_kill_tree([
+                    cc, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,windows",
+                    str(mut_o), str(ok_ptr_obj), *base_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(mut_exe),
+                ], timeout=60)
+                self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
+                rr = _run_kill_tree([str(mut_exe)], timeout=30)
+                self.assertEqual(rr.returncode, 12, f"mutation {label} must fail test_cancel_capture (exit 12), got {rr.returncode}: {rr.stdout}{rr.stderr}")
+
     def test_window_reopen_1000_cycles_no_heap_or_gui_leak(self):
         if not _windows_host_available():
             self.skipTest("needs Windows host")

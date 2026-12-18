@@ -39,6 +39,42 @@ static int g_dpi_fit_fail_window_rect = 0;
 static int g_dpi_fit_fail_client_rect = 0;
 static int g_dpi_fit_fail_set_window_pos = 0;
 static int g_dpi_fit_frame_delta_pass0 = 0;
+static bool g_test_fail_release_capture = false;
+static bool g_test_fail_cursor_pos = false;
+
+void im_win_test_set_cancel_capture_faults(bool fail_release, bool fail_cursor) {
+    g_test_fail_release_capture = fail_release;
+    g_test_fail_cursor_pos = fail_cursor;
+}
+
+static bool pointer_id_list_has(const uint32_t *ids, uint8_t count, uint32_t id) {
+    for (uint8_t i = 0u; i < count; i++) {
+        if (ids[i] == id) return true;
+    }
+    return false;
+}
+
+static void pointer_id_list_add(uint32_t *ids, uint8_t *count, uint32_t id) {
+    if (id == 0u || pointer_id_list_has(ids, *count, id)) return;
+    if (*count < 16u) {
+        ids[*count] = id;
+        (*count)++;
+    } else {
+        for (uint8_t i = 1u; i < 16u; i++) ids[i - 1u] = ids[i];
+        ids[15u] = id;
+    }
+}
+
+static bool pointer_id_list_remove(uint32_t *ids, uint8_t *count, uint32_t id) {
+    for (uint8_t i = 0u; i < *count; i++) {
+        if (ids[i] == id) {
+            for (uint8_t j = (uint8_t)(i + 1u); j < *count; j++) ids[j - 1u] = ids[j];
+            (*count)--;
+            return true;
+        }
+    }
+    return false;
+}
 
 void im_win_test_fail_next_create(int fail_flag) {
     g_fail_next_create = fail_flag;
@@ -1160,7 +1196,30 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
     case 0x024F: /* WM_POINTERHWHEEL */ {
         im_event pev;
         if (im_win_pointer_decode_message(handle, message, (uintptr_t)wide, (intptr_t)longer, current_mods(), &pev)) {
-            send(window, handle, pev);
+            bool deliver = true;
+            if (window_is_live(window) && pev.pointer_id != 0u &&
+                (pev.pointer_kind == IM_POINTER_KIND_TOUCH || pev.pointer_kind == IM_POINTER_KIND_PEN)) {
+                im_window_state *pst = window->state;
+                if (pev.kind == IM_POINTER_DOWN || pev.kind == IM_TOUCH_DOWN) {
+                    pointer_id_list_remove(pst->suppressed_pointer_ids, &pst->suppressed_pointer_count, pev.pointer_id);
+                    pointer_id_list_add(pst->active_pointer_ids, &pst->active_pointer_count, pev.pointer_id);
+                } else if (pev.kind == IM_POINTER_MOVE || pev.kind == IM_TOUCH_MOVE) {
+                    if (pointer_id_list_has(pst->suppressed_pointer_ids, pst->suppressed_pointer_count, pev.pointer_id)) {
+                        deliver = false;
+                    }
+                } else if (pev.kind == IM_POINTER_UP || pev.kind == IM_POINTER_CANCEL ||
+                           pev.kind == IM_TOUCH_UP || pev.kind == IM_TOUCH_CANCEL) {
+                    if (pointer_id_list_remove(pst->suppressed_pointer_ids, &pst->suppressed_pointer_count, pev.pointer_id)) {
+                        deliver = false;
+                    } else {
+                        pointer_id_list_remove(pst->active_pointer_ids, &pst->active_pointer_count, pev.pointer_id);
+                    }
+                } else if (pev.kind == IM_POINTER_LEAVE) {
+                    pointer_id_list_remove(pst->suppressed_pointer_ids, &pst->suppressed_pointer_count, pev.pointer_id);
+                    pointer_id_list_remove(pst->active_pointer_ids, &pst->active_pointer_count, pev.pointer_id);
+                }
+            }
+            if (deliver) send(window, handle, pev);
         }
         result = 0;
         break;
@@ -1954,5 +2013,95 @@ bool im_window_cancel_frame(im_window *window) {
     next_frame_token(window);
     window->frame_timer_active = false;
     window->frame_timer_is_posted = false;
+    return true;
+}
+
+bool im_window_cancel_capture(im_window *window) {
+    if (!window) return false;
+    if (!window_is_live(window)) {
+        if (window->last_error == IM_WINDOW_OK) window->last_error = IM_WINDOW_ERR_NOT_OPEN;
+        return false;
+    }
+    im_window_state *st = window->state;
+    uint64_t sid = st->instance_id;
+    HWND handle = st->native;
+
+    bool own_sdk_mouse = (st->mouse_captured && g_capture_owner == st);
+    bool own_native = (own_sdk_mouse && GetCapture() == handle);
+    bool had_pointers = (st->active_pointer_count > 0u);
+
+    if (!own_sdk_mouse && !had_pointers) {
+        window->last_error = IM_WINDOW_OK;
+        return false;
+    }
+
+    if (own_native) {
+        st->releasing_capture = true;
+        BOOL released = g_test_fail_release_capture ? FALSE : ReleaseCapture();
+        if (window->state != st || st->instance_id != sid) return false;
+        st->releasing_capture = false;
+        if (!released && GetCapture() == handle) {
+            st->mouse_captured = true;
+            g_capture_owner = st;
+            window->last_error = IM_WINDOW_ERR_DRAW_FAILED;
+            return false;
+        }
+    }
+
+    if (own_sdk_mouse) {
+        st->mouse_captured = false;
+        if (g_capture_owner == st) g_capture_owner = NULL;
+        st->capture_gen++;
+        /* Drain any stale queued WM_LBUTTONUP posted for the cancelled capture generation. */
+        MSG qmsg;
+        while (PeekMessageW(&qmsg, handle, WM_LBUTTONUP, WM_LBUTTONUP, PM_REMOVE)) {
+            /* discard stale queued release from cancelled drag */
+        }
+    }
+
+    if (had_pointers) {
+        for (uint8_t i = 0u; i < st->active_pointer_count; i++) {
+            pointer_id_list_add(st->suppressed_pointer_ids, &st->suppressed_pointer_count, st->active_pointer_ids[i]);
+        }
+        st->active_pointer_count = 0u;
+    }
+
+    /* Reconcile mouse hover/leave tracking after releasing mouse capture. */
+    if (own_sdk_mouse && window->state == st && st->instance_id == sid &&
+        !st->closing && !st->close_pending && !st->mouse_captured &&
+        g_capture_owner == NULL && !im_win_popup_any_captured()) {
+        st->mouse_leave_armed = false;
+        st->drain_mouse_leave_depth++;
+        drain_stale_mouse_leave(handle);
+        if (window->state == st && st->instance_id == sid && st->drain_mouse_leave_depth > 0) {
+            st->drain_mouse_leave_depth--;
+        }
+        if (window->state == st && st->instance_id == sid &&
+            !st->closing && !st->close_pending && !st->mouse_captured &&
+            g_capture_owner == NULL && !im_win_popup_any_captured()) {
+            POINT pt;
+            bool have_cursor = !g_test_fail_cursor_pos && GetCursorPos(&pt) && ScreenToClient(handle, &pt);
+            bool inside = have_cursor && point_in_interactive_client(window, handle, pt.x, pt.y);
+            if (inside) {
+                st->mouse_inside = true;
+                arm_mouse_leave(window, handle);
+            } else if (st->mouse_inside) {
+                st->mouse_inside = false;
+                send(window, handle, (im_event){
+                    .kind = IM_POINTER_LEAVE,
+                    .x = have_cursor ? pt.x : 0,
+                    .y = have_cursor ? pt.y : 0,
+                    .pointer_id = 0u,
+                    .mods = current_mods(),
+                    .timestamp_ms = win_event_now_ms(),
+                    .pointer_kind = IM_POINTER_KIND_MOUSE
+                });
+            }
+        }
+    }
+
+    if (window->state == st && st->instance_id == sid) {
+        window->last_error = IM_WINDOW_OK;
+    }
     return true;
 }

@@ -89,6 +89,7 @@
           "EndPaint",
           "EnumDisplayMonitors",
           "GetActiveWindow",
+          "GetCapture",
           "GetCaretBlinkTime",
           "GetClientRect",
           "GetCursorPos",
