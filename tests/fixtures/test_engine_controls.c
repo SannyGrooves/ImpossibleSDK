@@ -163,6 +163,16 @@ static bool px_region_equal(const uint32_t *a, const uint32_t *b, int stride, in
     return true;
 }
 
+static int px_region_changed(const uint32_t *a, uint32_t bg, int stride, int x0, int y0, int x1, int y1) {
+    int c = 0;
+    for (int y = y0; y < y1; y++) {
+        for (int x = x0; x < x1; x++) {
+            if (a[y * stride + x] != bg) c++;
+        }
+    }
+    return c;
+}
+
 /* ---------- 1. Storage validation and NULL/invalid boundary checks ---------- */
 static void test_storage_and_null_guards(void) {
     check(im_engine_state_validate(IM_ENGINE_STATE_BYTES, IM_ENGINE_STATE_ALIGN), "valid state storage passes");
@@ -376,6 +386,8 @@ static void test_toggle_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, con
     im_toggle_set_on(&tg, false, 1260u);
     im_toggle_draw(&tg, &s_off, b, alloc, 1260u);
     check(px_changed(px_on, 0x00181818u, 140 * 64) > 200, "tg draws visible pixels");
+    check(px_region_changed(px_on, 0x00181818u, 140, 54, 10, 130, 44) > 20, "tg On content label paints visible pixels");
+    check(px_region_changed(px_off, 0x00181818u, 140, 54, 10, 130, 44) > 20, "tg Off content label paints visible pixels");
     check(!px_region_equal(px_on, px_off, 140, 54, 10, 130, 44), "tg On vs Off content label region differs visually");
     im_toggle_destroy(&tg);
 }
@@ -499,7 +511,7 @@ static void test_textbox_on_engine(im_eng_test_ctx *ectx, test_heap *th, im_allo
 
 /* ---------- 5. ListView: virtualization (100k rows), selection modes, disabled/placeholder, scroll, focus ---------- */
 static bool lv_provider(IM_CONTEXT void *ctx, uint32_t idx, im_list_item *out) {
-    (void)ctx;
+    const bool *row3_placeholder = (const bool *)ctx;
     if (idx == 2u) {
         out->text = "Disabled";
         out->text_len = 8u;
@@ -511,7 +523,7 @@ static bool lv_provider(IM_CONTEXT void *ctx, uint32_t idx, im_list_item *out) {
         out->text = NULL;
         out->text_len = 0u;
         out->disabled = false;
-        out->is_placeholder = true;
+        out->is_placeholder = (row3_placeholder && *row3_placeholder);
         return true;
     }
     out->text = "Row";
@@ -526,11 +538,12 @@ static void test_listview_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, c
     im_node *node = im_eng_test_create_node(ectx, NULL, b);
     im_focus_manager *fm = im_eng_test_focus(ectx);
 
+    bool row3_is_placeholder = true;
     im_listview lv;
     check(im_listview_init(&lv, alloc, dark), "lv init");
     im_listview_attach_node(&lv, node, dark);
     im_listview_set_font(&lv, font);
-    im_listview_set_items(&lv, 100000u, lv_provider, NULL);
+    im_listview_set_items(&lv, 100000u, lv_provider, &row3_is_placeholder);
 
     /* Verify MultiSelectEnabled / DataPlaceholder engine state transitions directly. */
     im_engine_state probe_sm;
@@ -595,24 +608,25 @@ static void test_listview_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, c
     im_listview_draw(&lv, &su, b, 50u);
     check(!px_equal(px_foc, px_unfoc, 200 * 160), "lv row focus visual visibly paints ring");
 
-    /* Multi-select visuals differ from single-select visuals, and placeholder row 3 differs from normal row 0. */
-    uint32_t px_single[200 * 160];
-    fill_px(px_single, 200 * 160, 0x00181818u);
-    im_surface ss = { px_single, 200, 160, 200, *dark, IM_ONE, NULL, NULL, NULL };
+    /* Multi-select visuals differ from single-select visuals; compare the SAME empty row 3
+       with is_placeholder=true vs is_placeholder=false to prove placeholder painting directly. */
+    uint32_t px_single_ph[200 * 160], px_single_empty[200 * 160];
+    fill_px(px_single_ph, 200 * 160, 0x00181818u);
+    fill_px(px_single_empty, 200 * 160, 0x00181818u);
+    im_surface ss_ph = { px_single_ph, 200, 160, 200, *dark, IM_ONE, NULL, NULL, NULL };
+    im_surface ss_empty = { px_single_empty, 200, 160, 200, *dark, IM_ONE, NULL, NULL, NULL };
     im_listview_set_selection_mode(&lv, IM_LIST_SELECT_SINGLE);
-    im_listview_draw(&lv, &ss, b, 55u);
-    check(!px_equal(px_unfoc, px_single, 200 * 160), "lv MULTIPLE vs SINGLE renders distinct multi-select visuals");
-    /* Row 0 (y=0..40) has text "Row"; row 3 (y=120..160) is placeholder -> pixels must differ. */
-    bool ph_differs = false;
-    for (int y = 0; y < 40 && !ph_differs; y++) {
-        for (int x = 0; x < 200; x++) {
-            if (px_single[y * 200 + x] != px_single[(120 + y) * 200 + x]) {
-                ph_differs = true;
-                break;
-            }
-        }
-    }
-    check(ph_differs, "lv placeholder row 3 renders distinctly from normal row 0");
+    row3_is_placeholder = true;
+    im_listview_draw(&lv, &ss_ph, b, 55u);
+    row3_is_placeholder = false;
+    im_listview_draw(&lv, &ss_empty, b, 55u);
+    check(!px_equal(px_unfoc, px_single_ph, 200 * 160), "lv MULTIPLE vs SINGLE renders distinct multi-select visuals");
+    int ph_px = px_region_changed(px_single_ph, 0x00181818u, 200, 0, 120, 200, 160);
+    int empty_px = px_region_changed(px_single_empty, 0x00181818u, 200, 0, 120, 200, 160);
+    check(empty_px == 0, "lv non-placeholder empty row 3 paints 0 pixels");
+    check(ph_px > 200, "lv placeholder row 3 paints visible placeholder bar (>200 pixels)");
+    check(!px_region_equal(px_single_ph, px_single_empty, 200, 0, 120, 200, 160),
+          "lv same empty row 3 differs visually with vs without is_placeholder");
 
     /* Wheel scroll down advances scroll_y. */
     e = ev_wheel(40, 40, -120, 60u);
