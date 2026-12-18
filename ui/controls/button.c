@@ -5,7 +5,6 @@
    - dxaml/xcp/dxaml/lib/ButtonBase_Partial.cpp
    - dxaml/xcp/dxaml/lib/RepeatButton_Partial.cpp */
 #include "controls/button.h"
-#include "resources.h"
 #include "text.h"
 
 static im_fixed btn_scaled(im_fixed value, im_fixed scale) {
@@ -17,12 +16,12 @@ static im_fixed btn_whole(im_fixed value) {
     return (value + IM_ONE / 2) & ~(IM_ONE - 1);
 }
 
-static im_template_id style_to_template(im_button_style style) {
+static im_engine_template_id style_to_template(im_button_style style) {
     switch (style) {
-    case IM_BUTTON_ACCENT: return IM_TEMPLATE_BUTTON_ACCENT;
-    case IM_BUTTON_SUBTLE: return IM_TEMPLATE_BUTTON_SUBTLE;
+    case IM_BUTTON_ACCENT: return IM_ENGINE_TEMPLATE_BUTTON_ACCENT;
+    case IM_BUTTON_SUBTLE: return IM_ENGINE_TEMPLATE_BUTTON_SUBTLE;
     case IM_BUTTON:
-    default:               return IM_TEMPLATE_BUTTON;
+    default:               return IM_ENGINE_TEMPLATE_BUTTON;
     }
 }
 
@@ -65,7 +64,7 @@ void im_button_border_edges_for_node(const im_surface *surface, const struct im_
     if (!surface || !out_edges) return;
     im_fixed bthick[4];
     const im_palette *wp = window_palette ? window_palette : &surface->palette;
-    im_resources_resolve_value(node, wp, IM_VALUE_ButtonBorderThemeThickness, bthick);
+    im_engine_resources_resolve_value(node, wp, IM_VALUE_ButtonBorderThemeThickness, bthick);
     for (int i = 0; i < 4; i++) {
         out_edges[i] = btn_whole(btn_scaled(bthick[i], surface->scale));
         if (out_edges[i] < 0) out_edges[i] = 0;
@@ -76,7 +75,7 @@ void im_button_geometry_for_node(const im_surface *surface, const struct im_node
     im_rect bounds, bool under_border, im_rect *fill_rect, im_radii *fill_radii, im_radii *stroke_radii, im_fixed *thickness) {
     im_fixed corner[4], edges[4];
     const im_palette *wp = window_palette ? window_palette : &surface->palette;
-    im_resources_resolve_value(node, wp, IM_VALUE_ControlCornerRadius, corner);
+    im_engine_resources_resolve_value(node, wp, IM_VALUE_ControlCornerRadius, corner);
     im_button_border_edges_for_node(surface, node, wp, edges);
     im_fixed thick = edges[0];
     im_radii corners = {
@@ -99,29 +98,29 @@ void im_button_geometry_for_node(const im_surface *surface, const struct im_node
 /* Draw a settled button through the compiled WinUI template state machine (no duplicate brush table). */
 void im_draw_button(im_surface *surface, im_rect bounds, im_button_style style, im_button_state state) {
     if (!surface) return;
-    im_state_machine sm;
-    im_states_init(&sm, style_to_template(style), &surface->palette);
-    im_states_set_reduced_motion(&sm, true, 0u);
-    (void)im_states_go_to(&sm, state_to_name(state), 0u);
-    im_states_draw_button(&sm, surface, bounds, 0u);
+    im_engine_state sm;
+    im_engine_states_init(&sm, style_to_template(style), &surface->palette);
+    im_engine_states_set_reduced_motion(&sm, true, 0u);
+    (void)im_engine_states_go_to(&sm, state_to_name(state), 0u);
+    im_engine_states_draw_button(&sm, surface, bounds, 0u);
 }
 
 void im_draw_button_for_node(im_surface *surface, const struct im_node *node, const im_palette *window_palette,
     im_rect bounds, im_button_style style, im_button_state state) {
     if (!surface) return;
     const im_palette *wp = window_palette ? window_palette : &surface->palette;
-    im_state_machine sm;
-    im_states_init(&sm, style_to_template(style), wp);
+    im_engine_state sm;
+    im_engine_states_init(&sm, style_to_template(style), wp);
     if (node || window_palette) {
-        im_states_set_resource_context(&sm, node, wp);
+        im_engine_states_set_resource_context(&sm, node, wp);
     }
-    im_states_set_reduced_motion(&sm, true, 0u);
-    (void)im_states_go_to(&sm, state_to_name(state), 0u);
-    im_states_draw_button(&sm, surface, bounds, 0u);
+    im_engine_states_set_reduced_motion(&sm, true, 0u);
+    (void)im_engine_states_go_to(&sm, state_to_name(state), 0u);
+    im_engine_states_draw_button(&sm, surface, bounds, 0u);
 }
 
 static bool sync_visual_state(im_button *btn, uint32_t now_ms) {
-    return im_states_go_to(&btn->sm, state_to_name(im_button_visual_state(btn)), now_ms);
+    return im_engine_states_go_to(&btn->sm, state_to_name(im_button_visual_state(btn)), now_ms);
 }
 
 static void cancel_interaction(im_button *btn, uint32_t now_ms, bool *out_repaint) {
@@ -158,8 +157,8 @@ void im_button_init(im_button *btn, im_button_style style, const im_palette *pal
     btn->is_enabled = true;
     btn->repeat_delay_ms = IM_BUTTON_DEFAULT_REPEAT_DELAY_MS;
     btn->repeat_interval_ms = IM_BUTTON_DEFAULT_REPEAT_INTERVAL_MS;
-    im_states_init(&btn->sm, style_to_template(style), palette);
-    (void)im_states_go_to(&btn->sm, "Normal", 0u);
+    im_engine_states_init(&btn->sm, style_to_template(style), palette);
+    (void)im_engine_states_go_to(&btn->sm, "Normal", 0u);
 }
 
 void im_button_destroy(im_button *btn) {
@@ -182,10 +181,9 @@ void im_button_attach_node(im_button *btn, im_node *node, const im_palette *wind
     if (!btn) return;
     btn->node = node;
     if (node) {
-        node->is_tab_stop = true;
-        node->use_system_focus_visuals = true;
+        im_engine_node_configure_focusable(node, true, true);
     }
-    im_states_set_resource_context(&btn->sm, node, window_palette);
+    im_engine_states_set_resource_context(&btn->sm, node, window_palette);
 }
 
 void im_button_set_label(im_button *btn, const im_font *font, const char *utf8, size_t len) {
@@ -199,7 +197,7 @@ void im_button_set_enabled(im_button *btn, bool enabled, uint32_t now_ms) {
     if (!btn) return;
     btn->is_enabled = enabled;
     if (btn->node) {
-        btn->node->is_enabled = enabled;
+        im_engine_node_set_enabled(btn->node, enabled);
     }
     if (!enabled) {
         btn->pointer_over = false;
@@ -227,7 +225,7 @@ void im_button_set_click_mode(im_button *btn, im_button_click_mode mode) {
 
 bool im_button_refresh_theme(im_button *btn, const im_palette *window_palette, uint32_t now_ms) {
     if (!btn) return false;
-    return im_states_refresh_theme(&btn->sm, window_palette, now_ms);
+    return im_engine_states_refresh_theme(&btn->sm, window_palette, now_ms);
 }
 
 void im_button_on_focus_lost(im_button *btn, uint32_t now_ms) {
@@ -244,7 +242,7 @@ bool im_button_set_hover(im_button *btn, bool hovered, uint32_t now_ms) {
 
 im_button_state im_button_visual_state(const im_button *btn) {
     if (!btn) return IM_REST;
-    if (!btn->is_enabled || (btn->node && !im_node_is_effectively_enabled(btn->node))) {
+    if (!btn->is_enabled || (btn->node && !im_engine_node_is_effectively_enabled(btn->node))) {
         return IM_DISABLED;
     }
     if (btn->space_pressed || (btn->pointer_pressed && btn->pointer_inside_press)) {
@@ -284,7 +282,7 @@ bool im_button_handle_event(im_button *btn, const im_input_event *ev, im_rect bo
         return was_pressed;
     }
 
-    if (!btn->is_enabled || (btn->node && !im_node_is_effectively_enabled(btn->node))) {
+    if (!btn->is_enabled || (btn->node && !im_engine_node_is_effectively_enabled(btn->node))) {
         return false;
     }
 
@@ -327,7 +325,7 @@ bool im_button_handle_event(im_button *btn, const im_input_event *ev, im_rect bo
             bool destroyed = false;
             bool *prev = btn->in_callback_destroyed;
             btn->in_callback_destroyed = &destroyed;
-            (void)im_focus_set(focus, btn->node, IM_FOCUS_POINTER);
+            (void)im_engine_focus_set(focus, btn->node, IM_FOCUS_POINTER);
             if (destroyed) {
                 if (prev) *prev = true;
                 return true;
@@ -447,7 +445,7 @@ bool im_button_next_delay_ms(const im_button *btn, uint32_t now_ms, uint32_t *ou
         best = diff > 0 ? (uint32_t)diff : 0u;
         has = true;
     }
-    if (im_states_is_animating(&btn->sm, now_ms)) {
+    if (im_engine_states_is_animating(&btn->sm, now_ms)) {
         if (!has || 16u < best) best = 16u;
         has = true;
     }
@@ -458,10 +456,10 @@ bool im_button_next_delay_ms(const im_button *btn, uint32_t now_ms, uint32_t *ou
 void im_button_draw(const im_button *btn, im_surface *surface, im_rect bounds,
                     im_allocator alloc, uint32_t now_ms) {
     if (!btn || !surface) return;
-    im_states_draw_button(&btn->sm, surface, bounds, now_ms);
+    im_engine_states_draw_button(&btn->sm, surface, bounds, now_ms);
 
     if (btn->font && btn->label && btn->label_len > 0u) {
-        uint32_t fg = im_states_sample_color(&btn->sm, "ContentPresenter", "Foreground", now_ms,
+        uint32_t fg = im_engine_states_sample_color(&btn->sm, "ContentPresenter", "Foreground", now_ms,
                                              im_brush_over(&surface->palette, IM_BRUSH_ButtonForeground, 0, IM_ONE, surface->scale));
         im_fixed font_size = im_value(&surface->palette, IM_VALUE_ControlContentThemeFontSize)[0];
         if (font_size <= 0) font_size = 14 * IM_ONE;
@@ -487,7 +485,7 @@ void im_button_draw(const im_button *btn, im_surface *surface, im_rect bounds,
         }
     }
 
-    if (btn->node && btn->node->focus_state == IM_FOCUS_KEYBOARD && btn->node->use_system_focus_visuals) {
-        (void)im_input_draw_focus_visual(surface, btn->node);
+    if (im_engine_node_shows_focus_visual(btn->node)) {
+        (void)im_engine_input_draw_focus_visual(surface, btn->node);
     }
 }

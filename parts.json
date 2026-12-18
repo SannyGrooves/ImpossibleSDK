@@ -32,6 +32,7 @@
         "ui/controls/toggle.c",
         "ui/dirty.c",
         "ui/draw.c",
+        "ui/engine_kit.c",
         "ui/focus.c",
         "ui/font.c",
         "ui/fontset.c",

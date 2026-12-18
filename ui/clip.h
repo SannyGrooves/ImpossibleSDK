@@ -4,7 +4,6 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "draw.h"
-#include "tree.h"
 
 #ifdef __cplusplus
 extern "C" {

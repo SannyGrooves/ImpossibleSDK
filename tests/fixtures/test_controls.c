@@ -7,6 +7,7 @@
 #include "controls/toggle.h"
 #include "draw.h"
 #include "focus.h"
+#include "frame.h"
 #include "host.h"
 #include "input.h"
 #include "theme.h"

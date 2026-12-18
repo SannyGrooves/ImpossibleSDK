@@ -3,7 +3,6 @@
    - controls/dev/CommonStyles/ToggleSwitch_themeresources.xaml
    - dxaml/xcp/dxaml/lib/ToggleSwitch_Partial.cpp */
 #include "controls/toggle.h"
-#include "resources.h"
 #include "text.h"
 
 static im_fixed tg_scaled(im_fixed value, im_fixed scale) {
@@ -25,18 +24,15 @@ static bool tg_rect_contains(im_rect r, im_fixed x, im_fixed y) {
 
 static bool tg_is_rtl(const im_toggle *t) {
     if (t->rtl) return true;
-    return t->node && t->node->flow_direction == IM_FLOW_RTL;
+    return im_engine_node_is_rtl(t->node);
 }
 
 static bool tg_is_enabled(const im_toggle *t) {
-    return t->is_enabled && (!t->node || im_node_is_effectively_enabled(t->node));
+    return t->is_enabled && (!t->node || im_engine_node_is_effectively_enabled(t->node));
 }
 
-static void tg_set_binding_fixed(im_state_machine *sm, const char *name, im_fixed val) {
-    im_template_value v = {0};
-    v.kind = IM_TVAL_FIXED;
-    v.a = val;
-    (void)im_states_set_binding(sm, name, v);
+static void tg_set_binding_fixed(im_engine_state *sm, const char *name, im_fixed val) {
+    (void)im_engine_states_set_binding_fixed(sm, name, val);
 }
 
 static void tg_sync_bindings(im_toggle *t) {
@@ -60,18 +56,18 @@ static bool tg_sync_common(im_toggle *t, uint32_t now_ms) {
     } else if (t->pointer_over) {
         st = "PointerOver";
     }
-    return im_states_go_to(&t->sm, st, now_ms);
+    return im_engine_states_go_to(&t->sm, st, now_ms);
 }
 
 static bool tg_sync_toggle_and_content(im_toggle *t, uint32_t now_ms) {
     bool changed = false;
     tg_sync_bindings(t);
     if (t->dragging) {
-        changed |= im_states_go_to(&t->sm, "Dragging", now_ms);
+        changed |= im_engine_states_go_to(&t->sm, "Dragging", now_ms);
     } else {
-        changed |= im_states_go_to(&t->sm, t->is_on ? "On" : "Off", now_ms);
+        changed |= im_engine_states_go_to(&t->sm, t->is_on ? "On" : "Off", now_ms);
     }
-    changed |= im_states_go_to(&t->sm, t->is_on ? "OnContent" : "OffContent", now_ms);
+    changed |= im_engine_states_go_to(&t->sm, t->is_on ? "OnContent" : "OffContent", now_ms);
     return changed;
 }
 
@@ -108,11 +104,11 @@ void im_toggle_init(im_toggle *t, const im_palette *palette) {
     t->on_content_len = 2u;
     t->off_content = "Off";
     t->off_content_len = 3u;
-    im_states_init(&t->sm, IM_TEMPLATE_TOGGLE_SWITCH, palette);
+    im_engine_states_init(&t->sm, IM_ENGINE_TEMPLATE_TOGGLE_SWITCH, palette);
     tg_sync_bindings(t);
-    (void)im_states_go_to(&t->sm, "Normal", 0u);
-    (void)im_states_go_to(&t->sm, "Off", 0u);
-    (void)im_states_go_to(&t->sm, "OffContent", 0u);
+    (void)im_engine_states_go_to(&t->sm, "Normal", 0u);
+    (void)im_engine_states_go_to(&t->sm, "Off", 0u);
+    (void)im_engine_states_go_to(&t->sm, "OffContent", 0u);
 }
 
 void im_toggle_destroy(im_toggle *t) {
@@ -133,10 +129,9 @@ void im_toggle_attach_node(im_toggle *t, im_node *node, const im_palette *window
     if (!t) return;
     t->node = node;
     if (node) {
-        node->is_tab_stop = true;
-        node->use_system_focus_visuals = true;
+        im_engine_node_configure_focusable(node, true, true);
     }
-    im_states_set_resource_context(&t->sm, node, window_palette);
+    im_engine_states_set_resource_context(&t->sm, node, window_palette);
 }
 
 void im_toggle_set_labels(im_toggle *t, const im_font *font,
@@ -164,7 +159,7 @@ void im_toggle_set_on(im_toggle *t, bool is_on, uint32_t now_ms) {
 void im_toggle_set_enabled(im_toggle *t, bool enabled, uint32_t now_ms) {
     if (!t) return;
     t->is_enabled = enabled;
-    if (t->node) t->node->is_enabled = enabled;
+    if (t->node) im_engine_node_set_enabled(t->node, enabled);
     if (!enabled) {
         t->pointer_over = false;
         tg_cancel_interaction(t, now_ms, NULL);
@@ -180,7 +175,7 @@ void im_toggle_set_rtl(im_toggle *t, bool rtl) {
 
 bool im_toggle_refresh_theme(im_toggle *t, const im_palette *window_palette, uint32_t now_ms) {
     if (!t) return false;
-    return im_states_refresh_theme(&t->sm, window_palette, now_ms);
+    return im_engine_states_refresh_theme(&t->sm, window_palette, now_ms);
 }
 
 void im_toggle_on_focus_lost(im_toggle *t, uint32_t now_ms) {
@@ -257,7 +252,7 @@ bool im_toggle_handle_event(im_toggle *t, const im_input_event *ev, im_rect boun
             bool destroyed = false;
             bool *prev = t->in_callback_destroyed;
             t->in_callback_destroyed = &destroyed;
-            (void)im_focus_set(focus, t->node, IM_FOCUS_POINTER);
+            (void)im_engine_focus_set(focus, t->node, IM_FOCUS_POINTER);
             if (destroyed) {
                 if (prev) *prev = true;
                 return true;
@@ -340,7 +335,7 @@ bool im_toggle_handle_event(im_toggle *t, const im_input_event *ev, im_rect boun
 
 bool im_toggle_next_delay_ms(const im_toggle *t, uint32_t now_ms, uint32_t *out_delay_ms) {
     if (!t || !out_delay_ms) return false;
-    if (im_states_is_animating(&t->sm, now_ms)) {
+    if (im_engine_states_is_animating(&t->sm, now_ms)) {
         *out_delay_ms = 16u;
         return true;
     }
@@ -350,9 +345,9 @@ bool im_toggle_next_delay_ms(const im_toggle *t, uint32_t now_ms, uint32_t *out_
 im_fixed im_toggle_knob_offset(const im_toggle *t, uint32_t now_ms) {
     if (!t) return 0;
     if (t->dragging) return t->drag_offset;
-    im_fixed tx = im_states_sample_fixed(&t->sm, "KnobTranslateTransform", "X", now_ms,
-                                         t->is_on ? (IM_TOGGLE_KNOB_TRAVEL_DIP * IM_ONE) : 0);
-    im_fixed rx = im_states_sample_fixed(&t->sm, "SwitchKnob", "RepositionX", now_ms, 0);
+    im_fixed tx = im_engine_states_sample_fixed(&t->sm, "KnobTranslateTransform", "X", now_ms,
+                                                t->is_on ? (IM_TOGGLE_KNOB_TRAVEL_DIP * IM_ONE) : 0);
+    im_fixed rx = im_engine_states_sample_fixed(&t->sm, "SwitchKnob", "RepositionX", now_ms, 0);
     im_fixed off = tx + rx;
     if (off < 0) off = 0;
     if (off > IM_TOGGLE_KNOB_TRAVEL_DIP * IM_ONE) off = IM_TOGGLE_KNOB_TRAVEL_DIP * IM_ONE;
@@ -381,19 +376,19 @@ void im_toggle_draw(const im_toggle *t, im_surface *surface, im_rect bounds,
 
     /* Resolve track fill, track stroke, and knob fill from the compiled ToggleSwitch state machine. */
     if (show_on) {
-        uint32_t fill_on = im_states_sample_color(&t->sm, "SwitchKnobBounds", "Fill", now_ms,
-                                                  im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchFillOn, 0, IM_ONE, s));
-        uint32_t stroke_on = im_states_sample_color(&t->sm, "SwitchKnobBounds", "Stroke", now_ms,
-                                                    im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchStrokeOn, 0, IM_ONE, s));
+        uint32_t fill_on = im_engine_states_sample_color(&t->sm, "SwitchKnobBounds", "Fill", now_ms,
+                                                         im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchFillOn, 0, IM_ONE, s));
+        uint32_t stroke_on = im_engine_states_sample_color(&t->sm, "SwitchKnobBounds", "Stroke", now_ms,
+                                                           im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchStrokeOn, 0, IM_ONE, s));
         im_fill_argb(surface, pill, track_radii, fill_on);
         if ((stroke_on >> 24) > 0u) {
             im_stroke_argb(surface, pill, track_radii, border_thick, stroke_on);
         }
     } else {
-        uint32_t fill_off = im_states_sample_color(&t->sm, "OuterBorder", "Fill", now_ms,
-                                                   im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchFillOff, 0, IM_ONE, s));
-        uint32_t stroke_off = im_states_sample_color(&t->sm, "OuterBorder", "Stroke", now_ms,
-                                                     im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchStrokeOff, 0, IM_ONE, s));
+        uint32_t fill_off = im_engine_states_sample_color(&t->sm, "OuterBorder", "Fill", now_ms,
+                                                          im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchFillOff, 0, IM_ONE, s));
+        uint32_t stroke_off = im_engine_states_sample_color(&t->sm, "OuterBorder", "Stroke", now_ms,
+                                                            im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchStrokeOff, 0, IM_ONE, s));
         im_rect inner = im_inset(pill, border_thick);
         im_radii inner_r = im_grow(track_radii, -border_thick / 2);
         im_fill_argb(surface, inner, inner_r, fill_off);
@@ -431,17 +426,17 @@ void im_toggle_draw(const im_toggle *t, im_surface *surface, im_rect bounds,
     im_fixed kr = kh / 2;
     im_radii knob_radii = { kr, kr, kr, kr };
     uint32_t knob_col = show_on
-        ? im_states_sample_color(&t->sm, "SwitchKnobOn", "Background", now_ms,
-                                 im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchKnobFillOn, 0, IM_ONE, s))
-        : im_states_sample_color(&t->sm, "SwitchKnobOff", "Fill", now_ms,
-                                 im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchKnobFillOff, 0, IM_ONE, s));
+        ? im_engine_states_sample_color(&t->sm, "SwitchKnobOn", "Background", now_ms,
+                                        im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchKnobFillOn, 0, IM_ONE, s))
+        : im_engine_states_sample_color(&t->sm, "SwitchKnobOff", "Fill", now_ms,
+                                        im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchKnobFillOff, 0, IM_ONE, s));
     im_fill_argb(surface, knob, knob_radii, knob_col);
 
     /* Draw On/Off content label beside the pill. */
     const char *txt = t->is_on ? t->on_content : t->off_content;
     size_t txt_len = t->is_on ? t->on_content_len : t->off_content_len;
     if (t->font && txt && txt_len > 0u) {
-        uint32_t fg = im_states_sample_color(&t->sm, t->is_on ? "OnContentPresenter" : "OffContentPresenter",
+        uint32_t fg = im_engine_states_sample_color(&t->sm, t->is_on ? "OnContentPresenter" : "OffContentPresenter",
                                              "Foreground", now_ms,
                                              im_brush_over(&surface->palette, IM_BRUSH_ToggleSwitchContentForeground, 0, IM_ONE, s));
         im_fixed fs = tg_scaled(14 * IM_ONE, s);
@@ -468,7 +463,7 @@ void im_toggle_draw(const im_toggle *t, im_surface *surface, im_rect bounds,
         }
     }
 
-    if (t->node && t->node->focus_state == IM_FOCUS_KEYBOARD && t->node->use_system_focus_visuals) {
-        (void)im_input_draw_focus_visual(surface, t->node);
+    if (im_engine_node_shows_focus_visual(t->node)) {
+        (void)im_engine_input_draw_focus_visual(surface, t->node);
     }
 }

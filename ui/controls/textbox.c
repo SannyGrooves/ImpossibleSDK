@@ -7,18 +7,10 @@
 #include "controls/textbox.h"
 #include "icon.h"
 #include "layer.h"
-#include "resources.h"
 #include "text.h"
 
-static bool tb_streq(const char *a, const char *b) {
-    if (!a || !b) return false;
-    while (*a && *b) {
-        if (*a != *b) return false;
-        a++;
-        b++;
-    }
-    return *a == *b;
-}
+/* Bound clipboard paste allocations so a faulty or untrusted engine length cannot overflow need + 1u. */
+#define IM_TEXTBOX_MAX_CLIPBOARD_BYTES (16u * 1024u * 1024u)
 
 static void tb_memcpy(void *dst, const void *src, size_t n) {
     uint8_t *d = (uint8_t *)dst;
@@ -44,7 +36,7 @@ static bool tb_rect_contains(im_rect r, im_fixed x, im_fixed y) {
 }
 
 static bool tb_is_enabled(const im_textbox *tb) {
-    return tb->is_enabled && (!tb->node || im_node_is_effectively_enabled(tb->node));
+    return tb->is_enabled && (!tb->node || im_engine_node_is_effectively_enabled(tb->node));
 }
 
 /* Decode one UTF-8 scalar at s[pos..len]; returns byte length (1..4) or 0 on malformed sequence. */
@@ -163,22 +155,14 @@ uint32_t im_textbox_utf16_to_utf8(const char *utf8, size_t len, uint32_t utf16_i
     return (uint32_t)pos;
 }
 
-/* Resolve DeleteButton's nested DeleteButtonStyle from IM_TEMPLATE_TEXT_BOX via prop_start/prop_count. */
+/* Resolve DeleteButton's nested DeleteButtonStyle from IM_ENGINE_TEMPLATE_TEXT_BOX via the engine boundary. */
 static bool tb_resolve_delete_button_template(uint32_t *out_idx) {
-    const im_template *tmpl = &im_templates[IM_TEMPLATE_TEXT_BOX];
-    for (uint32_t i = 0u; i < tmpl->elem_count; i++) {
-        const im_template_element *el = &im_template_elements[tmpl->elem_start + i];
-        if (!tb_streq(el->name, "DeleteButton")) continue;
-        for (uint32_t p = 0u; p < el->prop_count; p++) {
-            const im_template_prop *pr = &im_template_props[el->prop_start + p];
-            if (!tb_streq(pr->name, "Style")) continue;
-            if (pr->value.kind != IM_TVAL_NESTED_TEMPLATE) return false;
-            if (pr->value.a < 0 || pr->value.a >= (int32_t)IM_TEMPLATE_COUNT) return false;
-            if (out_idx) *out_idx = (uint32_t)pr->value.a;
-            return true;
-        }
+    im_engine_template_id nested = IM_ENGINE_TEMPLATE_BUTTON;
+    if (!im_engine_template_resolve_nested(IM_ENGINE_TEMPLATE_TEXT_BOX, "DeleteButton", "Style", &nested)) {
+        return false;
     }
-    return false;
+    if (out_idx) *out_idx = (uint32_t)nested;
+    return true;
 }
 
 static void tb_free_snapshot(im_textbox *tb, im_textbox_snapshot *s) {
@@ -248,7 +232,7 @@ static void tb_sync_states(im_textbox *tb, uint32_t now_ms) {
     } else if (tb->pointer_over) {
         common = "PointerOver";
     }
-    (void)im_states_go_to(&tb->sm, common, now_ms);
+    (void)im_engine_states_go_to(&tb->sm, common, now_ms);
 
     bool show_del = tb_is_enabled(tb) && tb->focused && !tb->is_read_only &&
                     !tb->accepts_return && tb->text_len > 0u;
@@ -257,13 +241,13 @@ static void tb_sync_states(im_textbox *tb, uint32_t now_ms) {
         tb->delete_btn_over = false;
         tb->delete_btn_pressed = false;
     }
-    (void)im_states_go_to(&tb->sm, show_del ? "ButtonVisible" : "ButtonCollapsed", now_ms);
+    (void)im_engine_states_go_to(&tb->sm, show_del ? "ButtonVisible" : "ButtonCollapsed", now_ms);
     if (tb->has_delete_btn_template) {
         const char *del_st = "Normal";
         if (!tb_is_enabled(tb)) del_st = "Disabled";
         else if (tb->delete_btn_pressed) del_st = "Pressed";
         else if (tb->delete_btn_over) del_st = "PointerOver";
-        (void)im_states_go_to(&tb->delete_btn_sm, del_st, now_ms);
+        (void)im_engine_states_go_to(&tb->delete_btn_sm, del_st, now_ms);
     }
 }
 
@@ -520,7 +504,7 @@ static bool tb_do_copy(const im_textbox *tb) {
     uint32_t s = tb_sel_start(tb);
     uint32_t e = tb_sel_end(tb);
     if (e <= s) return false;
-    return im_host_clipboard_set_utf8(tb->host, tb->text + s, (size_t)(e - s)) == IM_HOST_OK;
+    return im_engine_host_clipboard_set_utf8(tb->host, tb->text + s, (size_t)(e - s)) == IM_HOST_OK;
 }
 
 /* Atomic Cut: prepare undo snapshot and write clipboard BEFORE deleting selection. */
@@ -534,7 +518,7 @@ static bool tb_do_cut(im_textbox *tb, uint32_t now_ms) {
     if (!tb_prepare_snapshot(tb, IM_TB_EDIT_CUT, &snap)) {
         return false;
     }
-    im_host_result hr = im_host_clipboard_set_utf8(tb->host, tb->text + s, (size_t)(e - s));
+    im_host_result hr = im_engine_host_clipboard_set_utf8(tb->host, tb->text + s, (size_t)(e - s));
     if (hr != IM_HOST_OK) {
         tb_free_snapshot(tb, &snap);
         return false;
@@ -567,16 +551,16 @@ static bool tb_do_paste(im_textbox *tb, uint32_t now_ms) {
 
     for (int attempt = 0; attempt < 3; attempt++) {
         size_t need = 0u;
-        im_host_result r1 = im_host_clipboard_get_utf8(tb->host, NULL, 0u, &need);
+        im_host_result r1 = im_engine_host_clipboard_get_utf8(tb->host, NULL, 0u, &need);
         if (r1 != IM_HOST_OK) return false;
-        if (need == 0u) {
-            /* Empty clipboard: native WinUI no-op (preserves selection, text, and undo). */
+        if (need == 0u || need > IM_TEXTBOX_MAX_CLIPBOARD_BYTES) {
+            /* Empty clipboard or out-of-bounds engine length: no-op preserving selection, text, and undo. */
             return false;
         }
         char *buf = (char *)tb->alloc.alloc(tb->alloc.ctx, need + 1u);
         if (!buf) return false;
         size_t actual = 0u;
-        im_host_result r2 = im_host_clipboard_get_utf8(tb->host, buf, need + 1u, &actual);
+        im_host_result r2 = im_engine_host_clipboard_get_utf8(tb->host, buf, need + 1u, &actual);
         if (r2 != IM_HOST_OK) {
             tb->alloc.free(tb->alloc.ctx, buf, need + 1u);
             return false;
@@ -727,7 +711,7 @@ static void tb_move_fallback(im_textbox *tb, im_caret_move_kind kind, bool exten
 
 static void tb_move(im_textbox *tb, im_caret_move_kind kind, bool extend, im_rect bounds, im_fixed scale, uint32_t now_ms) {
     tb->coalescing_active = false;
-    const im_fixed *pad = im_value(&tb->sm.palette, IM_VALUE_TextControlThemePadding);
+    const im_fixed *pad = im_value(im_engine_states_palette(&tb->sm), IM_VALUE_TextControlThemePadding);
     im_fixed pad_l = tb_scaled(pad[0], scale);
     im_fixed pad_r = tb->delete_btn_visible ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[2], scale);
     im_fixed inner_w = tb_scaled(bounds.right - bounds.left, scale) - pad_l - pad_r;
@@ -757,13 +741,13 @@ bool im_textbox_init(im_textbox *tb, im_allocator alloc, const im_host *host, co
     tb->text_len = 0u;
     tb->text_cap = 1u;
 
-    im_states_init(&tb->sm, IM_TEMPLATE_TEXT_BOX, palette);
+    im_engine_states_init(&tb->sm, IM_ENGINE_TEMPLATE_TEXT_BOX, palette);
     uint32_t del_idx = 0u;
     if (tb_resolve_delete_button_template(&del_idx)) {
         tb->has_delete_btn_template = true;
         tb->delete_btn_template_idx = del_idx;
-        im_states_init(&tb->delete_btn_sm, (im_template_id)del_idx, palette);
-        (void)im_states_go_to(&tb->delete_btn_sm, "Normal", 0u);
+        im_engine_states_init(&tb->delete_btn_sm, (im_engine_template_id)del_idx, palette);
+        (void)im_engine_states_go_to(&tb->delete_btn_sm, "Normal", 0u);
     }
     im_caret_nav_init(&tb->nav, (im_caret_pos){ 0u, IM_CARET_LEADING });
     im_caret_blink_init(&tb->blink, host, 0u);
@@ -793,12 +777,11 @@ void im_textbox_attach_node(im_textbox *tb, im_node *node, const im_palette *win
     if (!tb) return;
     tb->node = node;
     if (node) {
-        node->is_tab_stop = true;
-        node->use_system_focus_visuals = true;
+        im_engine_node_configure_focusable(node, true, true);
     }
-    im_states_set_resource_context(&tb->sm, node, window_palette);
+    im_engine_states_set_resource_context(&tb->sm, node, window_palette);
     if (tb->has_delete_btn_template) {
-        im_states_set_resource_context(&tb->delete_btn_sm, node, window_palette);
+        im_engine_states_set_resource_context(&tb->delete_btn_sm, node, window_palette);
     }
 }
 
@@ -871,7 +854,7 @@ void im_textbox_set_selection_utf8(im_textbox *tb, uint32_t anchor, uint32_t act
 void im_textbox_set_enabled(im_textbox *tb, bool enabled, uint32_t now_ms) {
     if (!tb) return;
     tb->is_enabled = enabled;
-    if (tb->node) tb->node->is_enabled = enabled;
+    if (tb->node) im_engine_node_set_enabled(tb->node, enabled);
     if (!enabled) {
         tb->pointer_over = false;
         tb->pointer_selecting = false;
@@ -916,9 +899,9 @@ void im_textbox_set_focus(im_textbox *tb, bool focused, uint32_t now_ms) {
 
 bool im_textbox_refresh_theme(im_textbox *tb, const im_palette *window_palette, uint32_t now_ms) {
     if (!tb) return false;
-    bool ch = im_states_refresh_theme(&tb->sm, window_palette, now_ms);
+    bool ch = im_engine_states_refresh_theme(&tb->sm, window_palette, now_ms);
     if (tb->has_delete_btn_template) {
-        ch |= im_states_refresh_theme(&tb->delete_btn_sm, window_palette, now_ms);
+        ch |= im_engine_states_refresh_theme(&tb->delete_btn_sm, window_palette, now_ms);
     }
     im_caret_blink_refresh_rate(&tb->blink, tb->host, now_ms);
     return ch;
@@ -945,7 +928,7 @@ im_rect im_textbox_delete_button_rect(const im_textbox *tb, im_rect bounds) {
 
 static uint32_t tb_hit_pos(im_textbox *tb, im_rect bounds, im_fixed scale, im_fixed lx, im_fixed ly) {
     if (scale <= 0) scale = IM_ONE;
-    const im_fixed *pad = im_value(&tb->sm.palette, IM_VALUE_TextControlThemePadding);
+    const im_fixed *pad = im_value(im_engine_states_palette(&tb->sm), IM_VALUE_TextControlThemePadding);
     im_fixed pad_l = tb_scaled(pad[0], scale);
     im_fixed pad_t = tb_scaled(pad[1], scale);
     im_fixed pad_r = tb->delete_btn_visible ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[2], scale);
@@ -1028,7 +1011,7 @@ bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect b
             bool destroyed = false;
             bool *prev = tb->in_callback_destroyed;
             tb->in_callback_destroyed = &destroyed;
-            (void)im_focus_set(focus, tb->node, IM_FOCUS_POINTER);
+            (void)im_engine_focus_set(focus, tb->node, IM_FOCUS_POINTER);
             if (destroyed) {
                 if (prev) *prev = true;
                 return true;
@@ -1249,7 +1232,7 @@ bool im_textbox_next_delay_ms(const im_textbox *tb, uint32_t now_ms, uint32_t *o
         best = blink_ms;
         has = true;
     }
-    if (im_states_is_animating(&tb->sm, now_ms)) {
+    if (im_engine_states_is_animating(&tb->sm, now_ms)) {
         if (!has || 16u < best) best = 16u;
         has = true;
     }
@@ -1268,9 +1251,9 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
     im_fixed bthick = tb_whole(tb_scaled(IM_ONE, s));
     if (bthick < IM_ONE) bthick = IM_ONE;
 
-    uint32_t bg = im_states_sample_color(&tb->sm, "BorderElement", "Background", now_ms,
-                                         im_brush_over(&surface->palette, IM_BRUSH_TextControlBackground, 0, IM_ONE, s));
-    uint32_t bd = im_states_sample_color(&tb->sm, "BorderElement", "BorderBrush", now_ms,
+    uint32_t bg = im_engine_states_sample_color(&tb->sm, "BorderElement", "Background", now_ms,
+                                                im_brush_over(&surface->palette, IM_BRUSH_TextControlBackground, 0, IM_ONE, s));
+    uint32_t bd = im_engine_states_sample_color(&tb->sm, "BorderElement", "BorderBrush", now_ms,
                                          im_brush_over(&surface->palette, IM_BRUSH_TextControlBorderBrush, 0, IM_ONE, s));
     im_rect inner = im_inset(bounds, bthick);
     im_radii inner_r = im_grow(radii, -bthick / 2);
@@ -1311,7 +1294,7 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
 
     if (tb->font) {
         if (tb->text_len == 0u && tb->placeholder && tb->placeholder_len > 0u) {
-            uint32_t ph_col = im_states_sample_color(&tb->sm, "PlaceholderTextContentPresenter", "Foreground", now_ms,
+            uint32_t ph_col = im_engine_states_sample_color(&tb->sm, "PlaceholderTextContentPresenter", "Foreground", now_ms,
                                                      im_brush_over(&surface->palette, IM_BRUSH_TextControlPlaceholderForeground, 0, IM_ONE, s));
             im_fixed fs = tb_scaled(tb->font_size > 0 ? tb->font_size : 14 * IM_ONE, s);
             im_text_style tst = {
@@ -1331,7 +1314,7 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
             }
         }
         if (tb->text_len > 0u) {
-            uint32_t fg = im_states_sample_color(&tb->sm, "ContentElement", "Foreground", now_ms,
+            uint32_t fg = im_engine_states_sample_color(&tb->sm, "ContentElement", "Foreground", now_ms,
                                                  im_brush_over(&surface->palette, IM_BRUSH_TextControlForeground, 0, IM_ONE, s));
             tb_rebuild_paragraph(tb, text_w, s, fg);
             if (tb->para_valid) {
@@ -1387,11 +1370,11 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
             tb_scaled(dr_log.left, s), tb_scaled(dr_log.top, s),
             tb_scaled(dr_log.right, s), tb_scaled(dr_log.bottom, s)
         };
-        uint32_t dbg = im_states_sample_color(&tb->delete_btn_sm, "ButtonLayoutGrid", "Background", now_ms, 0u);
+        uint32_t dbg = im_engine_states_sample_color(&tb->delete_btn_sm, "ButtonLayoutGrid", "Background", now_ms, 0u);
         if ((dbg >> 24) > 0u) {
             im_fill_argb(surface, dr, radii, dbg);
         }
-        uint32_t dfg = im_states_sample_color(&tb->delete_btn_sm, "GlyphElement", "Foreground", now_ms,
+        uint32_t dfg = im_engine_states_sample_color(&tb->delete_btn_sm, "GlyphElement", "Foreground", now_ms,
                                               im_brush_over(&surface->palette, IM_BRUSH_TextControlButtonForeground, 0, IM_ONE, s));
         im_fixed icon_sz = tb_scaled(12 * IM_ONE, s);
         im_rect ir = {
@@ -1403,7 +1386,7 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
         (void)im_icon_draw(surface, tb->alloc, IM_ICON_CANCEL, IM_ICON_REGULAR, ir, dfg, dfg, false);
     }
 
-    if (tb->node && tb->node->focus_state == IM_FOCUS_KEYBOARD && tb->node->use_system_focus_visuals) {
-        (void)im_input_draw_focus_visual(surface, tb->node);
+    if (im_engine_node_shows_focus_visual(tb->node)) {
+        (void)im_engine_input_draw_focus_visual(surface, tb->node);
     }
 }

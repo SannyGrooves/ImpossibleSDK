@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "caret.h"
+#include "frame.h"
+#include "host.h"
 
 static void *raw_alloc(size_t n) { return HeapAlloc(GetProcessHeap(), 0, n ? n : 1u); }
 static void raw_free(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }

@@ -2,7 +2,6 @@
 #include "text.h"
 #include "paragraph.h"
 #include "theme.h"
-#include "tree.h"
 
 static void zero_bytes(void *p, size_t n) {
     uint8_t *b = (uint8_t *)p;
@@ -244,47 +243,4 @@ im_text_style im_text_style_scaled(const im_text_style *base, uint32_t text_scal
     return out;
 }
 
-im_text_style im_text_style_for_node(const im_text_style *base, const struct im_node *node) {
-    im_text_style out = {0};
-    if (!base) return out;
-    out = *base;
-    if (!node) return out;
-    im_fixed eff = im_node_effective_font_size(node);
-    if (eff > 0) {
-        if (base->line_height > 0 && node->font_size > 0 && eff != node->font_size) {
-            int64_t lh = ((int64_t)base->line_height * (int64_t)eff + (int64_t)node->font_size / 2) / (int64_t)node->font_size;
-            if (lh > INT32_MAX) lh = INT32_MAX;
-            if (lh < 1) lh = 1;
-            out.line_height = (im_fixed)lh;
-        }
-        out.font_size = eff;
-    }
-    return out;
-}
 
-static bool text_node_measure(im_allocator alloc, const struct im_node *node, im_fixed max_width,
-                              bool wrap, im_fixed *out_width, im_fixed *out_height) {
-    if (!node || !node->text_font || !node->text_utf8 || node->text_len == 0u) return false;
-    im_text_style base_ts = {
-        .font = node->text_font,
-        .font_size = (node->font_size > 0) ? node->font_size : (14 * IM_ONE),
-        .line_height = 0,
-        .max_width = wrap ? max_width : 0,
-        .align = IM_TEXT_ALIGN_LEFT,
-        .wrap = wrap ? IM_TEXT_WRAP : IM_TEXT_NO_WRAP,
-        .color = 0xFFFFFFFFu,
-        .kerning = true,
-    };
-    im_text_style ts = im_text_style_for_node(&base_ts, node);
-    return im_text_layout_measure(alloc, node->text_utf8, node->text_len, &ts, out_width, out_height);
-}
-
-void im_node_set_text(struct im_node *node, const im_font *font, const char *utf8, size_t len) {
-    if (!node) return;
-    node->text_font = font;
-    node->text_utf8 = utf8;
-    node->text_len = len;
-    node->text_measure = (font && utf8 && len > 0u) ? text_node_measure : NULL;
-    im_tree_invalidate_measure(node);
-    im_tree_invalidate_paint(node);
-}

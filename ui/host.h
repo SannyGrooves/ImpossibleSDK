@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "draw.h"
+#include "engine.h"
 #include "input.h"
 #include "material.h"
 #include "popup.h"
@@ -15,18 +16,6 @@ extern "C" {
 
 /* Current host callback table ABI version (v1: memory + time; v2: 10-domain table; v3: backdrop materials; v4: pop-ups; v5: appearance). */
 #define IM_HOST_VERSION 5u
-
-/* Default WinUI/Windows caret blink period in milliseconds when host does not supply caret_blink_ms. */
-#define IM_HOST_DEFAULT_CARET_BLINK_MS 530u
-
-/* Result status returned by host callback wrappers and im_host_require. */
-typedef enum im_host_result {
-    IM_HOST_OK = 0,
-    IM_HOST_UNSUPPORTED,
-    IM_HOST_INVALID,
-    IM_HOST_FAILED,
-    IM_HOST_CANCELLED
-} im_host_result;
 
 /* Standard pointer cursor shapes requested by portable controls. */
 typedef enum im_cursor {
@@ -73,7 +62,7 @@ typedef struct im_host_popup_desc {
 /* Versioned and sized host callback table filled by Windows (src/host.c) or Impossible OS.
    Caller owns output buffers passed to clipboard_get_utf8 and file_pick; host borrows input
    UTF-8 strings (clipboard_set_utf8, open_url, announce) only for the duration of the call. */
-typedef struct im_host {
+struct im_host {
     uint32_t version;
     uint32_t size;
     IM_CONTEXT void *ctx;
@@ -109,7 +98,7 @@ typedef struct im_host {
 
     /* v5 additions: complete system appearance and user settings snapshot. */
     im_host_result (*appearance)(IM_CONTEXT void *ctx, im_appearance *out);
-} im_host;
+};
 
 /* Minimum readable table prefix (header: version, size, ctx). */
 #define IM_HOST_MIN_SIZE ((uint32_t)(offsetof(im_host, ctx) + sizeof(((im_host *)0)->ctx)))

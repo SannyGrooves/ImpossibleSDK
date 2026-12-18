@@ -7,7 +7,6 @@
 #include "controls/textbox.h"
 #include "icon.h"
 #include "layer.h"
-#include "resources.h"
 #include "text.h"
 
 static im_fixed lv_scaled(im_fixed value, im_fixed scale) {
@@ -28,7 +27,7 @@ static bool lv_rect_contains(im_rect r, im_fixed x, im_fixed y) {
 }
 
 static bool lv_is_enabled(const im_listview *lv) {
-    return lv->is_enabled && (!lv->node || im_node_is_effectively_enabled(lv->node));
+    return lv->is_enabled && (!lv->node || im_engine_node_is_effectively_enabled(lv->node));
 }
 
 static int64_t lv_max_scroll(const im_listview *lv, im_fixed viewport_h) {
@@ -159,8 +158,7 @@ void im_listview_attach_node(im_listview *lv, im_node *node, const im_palette *w
     if (!lv) return;
     lv->node = node;
     if (node) {
-        node->is_tab_stop = true;
-        node->use_system_focus_visuals = true;
+        im_engine_node_configure_focusable(node, true, true);
     }
     if (window_palette) lv->palette = *window_palette;
 }
@@ -241,7 +239,7 @@ void im_listview_set_selection_mode(im_listview *lv, im_list_selection_mode mode
 void im_listview_set_enabled(im_listview *lv, bool enabled) {
     if (!lv) return;
     lv->is_enabled = enabled;
-    if (lv->node) lv->node->is_enabled = enabled;
+    if (lv->node) im_engine_node_set_enabled(lv->node, enabled);
     if (!enabled) {
         lv->pointer_pressed = false;
         lv->touch_dragging = false;
@@ -495,7 +493,7 @@ bool im_listview_handle_event(im_listview *lv, const im_input_event *ev, im_rect
             bool destroyed = false;
             bool *prev = lv->in_callback_destroyed;
             lv->in_callback_destroyed = &destroyed;
-            (void)im_focus_set(focus, lv->node, IM_FOCUS_POINTER);
+            (void)im_engine_focus_set(focus, lv->node, IM_FOCUS_POINTER);
             if (destroyed) {
                 if (prev) *prev = true;
                 return true;
@@ -651,11 +649,11 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
         }
     }
 
-    im_state_machine item_sm;
-    im_states_init(&item_sm, IM_TEMPLATE_LIST_VIEW_ITEM_EXPANDED, &surface->palette);
-    im_states_set_reduced_motion(&item_sm, true, now_ms);
+    im_engine_state item_sm;
+    im_engine_states_init(&item_sm, IM_ENGINE_TEMPLATE_LIST_VIEW_ITEM_EXPANDED, &surface->palette);
+    im_engine_states_set_reduced_motion(&item_sm, true, now_ms);
     if (lv->node) {
-        im_states_set_resource_context(&item_sm, lv->node, &surface->palette);
+        im_engine_states_set_resource_context(&item_sm, lv->node, &surface->palette);
     }
 
     for (uint32_t i = 0u; i < vis_count; i++) {
@@ -679,10 +677,10 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
         else if (prs) common = "Pressed";
         else if (hov) common = "PointerOver";
 
-        (void)im_states_go_to(&item_sm, common, now_ms);
-        (void)im_states_go_to(&item_sm, row_en ? "Enabled" : "Disabled", now_ms);
-        (void)im_states_go_to(&item_sm, multi ? "MultiSelectEnabled" : "MultiSelectDisabled", now_ms);
-        (void)im_states_go_to(&item_sm, is_ph ? "DataPlaceholder" : "DataAvailable", now_ms);
+        (void)im_engine_states_go_to(&item_sm, common, now_ms);
+        (void)im_engine_states_go_to(&item_sm, row_en ? "Enabled" : "Disabled", now_ms);
+        (void)im_engine_states_go_to(&item_sm, multi ? "MultiSelectEnabled" : "MultiSelectDisabled", now_ms);
+        (void)im_engine_states_go_to(&item_sm, is_ph ? "DataPlaceholder" : "DataAvailable", now_ms);
 
         int64_t row_y_log = (int64_t)idx * (int64_t)lv->row_height - lv->scroll_y;
         im_fixed ry0 = bounds.top + lv_scaled((im_fixed)row_y_log, s);
@@ -692,8 +690,8 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
         im_rect item_r = { bounds.left + pad_x, ry0 + pad_y, bounds.right - pad_x, ry1 - pad_y };
         if (item_r.right <= item_r.left || item_r.bottom <= item_r.top) continue;
 
-        uint32_t bg = im_states_sample_color(&item_sm, "BorderBackground", "Fill", now_ms, 0u);
-        im_fixed bg_op = im_states_sample_fixed(&item_sm, "BorderBackground", "Opacity", now_ms, (sel || hov || prs) ? IM_ONE : 0);
+        uint32_t bg = im_engine_states_sample_color(&item_sm, "BorderBackground", "Fill", now_ms, 0u);
+        im_fixed bg_op = im_engine_states_sample_fixed(&item_sm, "BorderBackground", "Opacity", now_ms, (sel || hov || prs) ? IM_ONE : 0);
         if (bg_op < 0) bg_op = 0;
         if (bg_op > IM_ONE) bg_op = IM_ONE;
         uint32_t bg_a = ((bg >> 24) * (uint32_t)bg_op + (uint32_t)(IM_ONE / 2)) >> 16;
@@ -744,7 +742,7 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
             }
         } else if (lv->font && item.text && item.text_len > 0u) {
             uint32_t fg = row_en
-                ? im_states_sample_color(&item_sm, "ContentPresenter", "Foreground", now_ms,
+                ? im_engine_states_sample_color(&item_sm, "ContentPresenter", "Foreground", now_ms,
                                          im_brush_over(&surface->palette, IM_BRUSH_ListViewItemForeground, 0, IM_ONE, s))
                 : im_brush_over(&surface->palette, IM_BRUSH_TextFillColorDisabledBrush, 0, IM_ONE, s);
             im_fixed fs = lv_scaled(14 * IM_ONE, s);
@@ -770,16 +768,12 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
         }
 
         /* Keyboard focus visual on the focused row. */
-        if (lv->focused && idx == lv->focused_index && lv->node &&
-            lv->node->focus_state == IM_FOCUS_KEYBOARD && lv->node->use_system_focus_visuals) {
-            im_node row_node = *lv->node;
-            row_node.absolute_rect = (im_rect){
+        if (lv->focused && idx == lv->focused_index && im_engine_node_shows_focus_visual(lv->node)) {
+            im_rect row_logical = {
                 lv_dev_to_logical(item_r.left, s), lv_dev_to_logical(item_r.top, s),
                 lv_dev_to_logical(item_r.right, s), lv_dev_to_logical(item_r.bottom, s)
             };
-            row_node.parent = NULL;
-            row_node.has_render_transform = false;
-            (void)im_input_draw_focus_visual(surface, &row_node);
+            (void)im_engine_input_draw_focus_visual_rect(surface, lv->node, row_logical);
         }
 
         lv->last_drawn_rows++;

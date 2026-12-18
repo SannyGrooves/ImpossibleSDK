@@ -5,7 +5,6 @@
 #include "draw.h"
 #include "icon_data.h"
 #include "path.h"
-#include "tree.h"
 
 #ifdef __cplusplus
 extern "C" {

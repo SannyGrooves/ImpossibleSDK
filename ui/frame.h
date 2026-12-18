@@ -4,17 +4,11 @@
 #include <stdint.h>
 #include "animate.h"
 #include "dirty.h"
+#include "engine.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* Host callback invoked when a frame must be scheduled (delay_ms == 0 means immediate).
-   Returns true if the host accepted the wake-up request, or false on failure. */
-typedef bool (*im_frame_request_fn)(IM_CONTEXT void *ctx, uint32_t delay_ms);
-
-/* Host callback invoked when an idle window cancels any previously armed frame timer. */
-typedef void (*im_frame_cancel_fn)(IM_CONTEXT void *ctx);
 
 /* Demand-driven frame scheduler: wakes the host only while damage or animation is pending. */
 typedef struct im_frame_scheduler {

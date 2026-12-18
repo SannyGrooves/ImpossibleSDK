@@ -8,11 +8,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "focus.h"
+#include "engine.h"
 #include "font.h"
-#include "input.h"
-#include "states.h"
-#include "tree.h"
 
 #ifdef __cplusplus
 extern "C" {

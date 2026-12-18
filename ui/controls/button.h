@@ -9,11 +9,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "../button.h"
-#include "focus.h"
+#include "engine.h"
 #include "font.h"
-#include "input.h"
-#include "states.h"
-#include "tree.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,7 +36,7 @@ typedef struct im_button {
     uint32_t repeat_delay_ms;
     uint32_t repeat_interval_ms;
 
-    im_state_machine sm;
+    im_engine_state sm;
     im_node *node;
     const im_font *font;
     const char *label;

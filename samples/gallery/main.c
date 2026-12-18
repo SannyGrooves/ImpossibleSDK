@@ -178,9 +178,9 @@ static void gallery_frame_cancel(IM_CONTEXT void *ctx) {
 }
 
 static void gallery_schedule_timers(gallery_state *st, uint32_t now_ms) {
-    bool animating = im_states_is_animating(&st->button.sm, now_ms) ||
-                     im_states_is_animating(&st->toggle.sm, now_ms) ||
-                     im_states_is_animating(&st->textbox.sm, now_ms);
+    bool animating = im_engine_states_is_animating(&st->button.sm, now_ms) ||
+                     im_engine_states_is_animating(&st->toggle.sm, now_ms) ||
+                     im_engine_states_is_animating(&st->textbox.sm, now_ms);
     uint32_t btn_delay = 0u;
     bool has_btn = im_button_next_delay_ms(&st->button, now_ms, &btn_delay);
     bool blink_dirty = false;
@@ -443,9 +443,9 @@ static void gallery_tick(im_window *window) {
     bool rep = false, r1 = false, r2 = false;
     (void)im_button_step_repeat(&st->button, now_ms, &r1);
     (void)im_textbox_step_timers(&st->textbox, now_ms, &r2);
-    rep = r1 || r2 || im_states_is_animating(&st->button.sm, now_ms) ||
-          im_states_is_animating(&st->toggle.sm, now_ms) ||
-          im_states_is_animating(&st->textbox.sm, now_ms);
+    rep = r1 || r2 || im_engine_states_is_animating(&st->button.sm, now_ms) ||
+          im_engine_states_is_animating(&st->toggle.sm, now_ms) ||
+          im_engine_states_is_animating(&st->textbox.sm, now_ms);
     if (rep && !st->use_virtual_clock) {
         (void)im_window_invalidate(window, 0, 0, 4096, 4096);
     } else {
@@ -590,7 +590,7 @@ static int run_gallery_walk(bool native_clipboard) {
     dispatch_win(&st, (im_event){ .kind = IM_POINTER_UP, .x = 40, .y = 88, .timestamp_ms = st.virtual_now_ms + 5u });
     st.virtual_now_ms += 5u;
     (void)pump_gallery_ticks(&st, &window, 600u, 80u);
-    walk_check(&fail, !im_states_is_animating(&st.toggle.sm, st.virtual_now_ms), "toggle animation completed");
+    walk_check(&fail, !im_engine_states_is_animating(&st.toggle.sm, st.virtual_now_ms), "toggle animation completed");
 
     /* D. Click-to-focus on ListView -> End jumps to row 99,999 -> Space selects it. */
     uint32_t lv_ts = st.virtual_now_ms + 10u;

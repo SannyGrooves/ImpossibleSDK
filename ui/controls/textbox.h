@@ -10,13 +10,9 @@
 #include <stdint.h>
 #include "breaks.h"
 #include "caret.h"
-#include "focus.h"
+#include "engine.h"
 #include "font.h"
-#include "host.h"
-#include "input.h"
 #include "paragraph.h"
-#include "states.h"
-#include "tree.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -58,8 +54,8 @@ typedef struct im_textbox_snapshot {
 typedef struct im_textbox {
     im_allocator alloc;
     const im_host *host;
-    im_state_machine sm;
-    im_state_machine delete_btn_sm;
+    im_engine_state sm;
+    im_engine_state delete_btn_sm;
     bool has_delete_btn_template;
     uint32_t delete_btn_template_idx;
     im_node *node;

@@ -8731,5 +8731,283 @@ class FirstFourControls(unittest.TestCase):
         self.assertEqual(gof.returncode, 0, gof.stdout + gof.stderr)
 
 
+class HostEngineInterface(unittest.TestCase):
+    """D06 T01 s1: standalone ui/engine.h, abi/engine.json contract, zero transitive engine headers in controls, and two-engine proof."""
+
+    @staticmethod
+    def _can_run_win_exe():
+        if os.name == "nt":
+            return True
+        try:
+            return "microsoft" in Path("/proc/version").read_text(encoding="utf-8", errors="ignore").lower()
+        except OSError:
+            return False
+
+    @staticmethod
+    def _clang():
+        return next(c for c in (LLVM / f"x86_64-w64-mingw32-clang{EXE}", LLVM / f"clang{EXE}") if c.is_file())
+
+    @staticmethod
+    def _clangxx():
+        return next(c for c in (LLVM / f"x86_64-w64-mingw32-clang++{EXE}", LLVM / f"clang++{EXE}") if c.is_file())
+
+    @staticmethod
+    def _nm():
+        return next(c for c in (LLVM / f"llvm-nm{EXE}", LLVM / f"x86_64-w64-mingw32-nm{EXE}") if c.is_file())
+
+    @staticmethod
+    def _defined_engine_symbols(nm_tool: Path, obj: Path) -> set[str]:
+        r = subprocess.run([str(nm_tool), "--defined-only", "--extern-only", str(obj)], capture_output=True, text=True, check=True, timeout=30)
+        out = set()
+        for line in r.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 3 and parts[1] in ("T", "D", "R"):
+                sym = parts[2]
+                if sym.startswith("im_engine_"):
+                    out.add(sym)
+        return out
+
+    @staticmethod
+    def _parse_header_engine_signatures(cc: Path, header_path: Path) -> dict[str, tuple[str, list[str]]]:
+        r = subprocess.run(
+            [str(cc), "-std=gnu23", "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"),
+             "-Xclang", "-ast-dump=json", "-fsyntax-only", "-x", "c", str(header_path)],
+            capture_output=True, text=True, check=True, timeout=60,
+        )
+        ast = json.loads(r.stdout)
+        sigs: dict[str, tuple[str, list[str]]] = {}
+        for node in ast.get("inner", []):
+            if node.get("kind") != "FunctionDecl":
+                continue
+            name = node.get("name", "")
+            if not name.startswith("im_engine_"):
+                continue
+            qt = node.get("type", {}).get("qualType", "")
+            # Split "<ret> (<params>)" cleanly.
+            lp = qt.find("(")
+            rp = qt.rfind(")")
+            ret = qt[:lp].strip()
+            pstr = qt[lp + 1:rp].strip()
+            params = [] if (not pstr or pstr == "void") else [p.strip() for p in pstr.split(",")]
+            sigs[name] = (ret, params)
+        return sigs
+
+    def test_engine_json_header_and_provider_contract(self):
+        cc = self._clang()
+        nm = self._nm()
+        spec = json.loads((ROOT / "abi" / "engine.json").read_text(encoding="utf-8"))
+        self.assertEqual(spec["header"], "ui/engine.h")
+        self.assertEqual(spec["state_storage"]["bytes"], 7680)
+        self.assertEqual(spec["state_storage"]["align"], 8)
+        self.assertEqual(spec["state_storage"]["words"], 960)
+
+        # Validate non-empty OS-beyond inventory.
+        beyond = {item["subsystem"]: item for item in spec.get("os_beyond", [])}
+        for req in ("element_tree", "layout", "input_and_focus", "frame_and_animation", "automation", "host_services"):
+            self.assertIn(req, beyond, f"abi/engine.json os_beyond missing subsystem {req}")
+            self.assertTrue(beyond[req].get("description"), f"os_beyond.{req} missing description")
+
+        # 1. Exact agreement (names + signatures) between ui/engine.h and abi/engine.json.
+        header_sigs = self._parse_header_engine_signatures(cc, ROOT / "ui" / "engine.h")
+        json_sigs = {f["name"]: (f["return_type"], list(f["params"])) for f in spec["functions"]}
+        self.assertEqual(header_sigs, json_sigs, "ui/engine.h signatures must match abi/engine.json exactly")
+        declared_names = set(json_sigs.keys())
+
+        # 2. Compiler-derived transitive include check on all 4 controls: zero forbidden engine headers.
+        forbidden = set(spec["forbidden_control_headers"])
+        controls = [
+            ROOT / "ui" / "controls" / "button.c",
+            ROOT / "ui" / "controls" / "toggle.c",
+            ROOT / "ui" / "controls" / "textbox.c",
+            ROOT / "ui" / "controls" / "listview.c",
+        ]
+        def deps_of(src_path: Path, extra_inc=()):
+            cmd = [str(cc), "-MM", "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"), "-I", str(ROOT / "parts" / "unicode")]
+            for inc in extra_inc:
+                cmd += ["-I", str(inc)]
+            cmd.append(str(src_path))
+            mr = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=30)
+            toks = mr.stdout.replace("\\\n", " ").split()
+            return {Path(t).name for t in toks[1:]}
+
+        for ctrl in controls:
+            found_bad = deps_of(ctrl) & forbidden
+            self.assertEqual(found_bad, set(), f"{ctrl.name} transitively includes forbidden engine headers: {found_bad}")
+
+        with tempfile.TemporaryDirectory(prefix="eng_contract_") as td:
+            tdp = Path(td)
+
+            # Planted-fault 1: indirect include of a forbidden engine header must be caught by clang -MM.
+            (tdp / "sneaky_helper.h").write_text('#include "tree.h"\n', encoding="utf-8")
+            bad_ctrl = tdp / "bad_ctrl.c"
+            bad_ctrl.write_text('#include "sneaky_helper.h"\n', encoding="utf-8")
+            self.assertTrue(bool(deps_of(bad_ctrl, extra_inc=(tdp,)) & forbidden), "planted indirect include must be caught")
+
+            # 3. Compile both providers (engine_kit.c and portable engine_alt.c) and verify exact exported im_engine_* set.
+            kit_obj = tdp / "engine_kit.o"
+            alt_obj = tdp / "engine_alt.o"
+            c_flags = [
+                "-std=gnu23", "-ffreestanding", "-O2", "-Wall", "-Wextra", "-Werror",
+                "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"), "-I", str(ROOT / "tests" / "fixtures"),
+            ]
+            rk = subprocess.run([str(cc), *c_flags, "-c", str(ROOT / "ui" / "engine_kit.c"), "-o", str(kit_obj)],
+                                capture_output=True, text=True, timeout=30)
+            self.assertEqual(rk.returncode, 0, rk.stdout + rk.stderr)
+            ra = subprocess.run([str(cc), *c_flags, "-msoft-float", "-mno-sse", "-mno-sse2",
+                                 "-c", str(ROOT / "tests" / "fixtures" / "engine_alt.c"), "-o", str(alt_obj)],
+                                capture_output=True, text=True, timeout=30)
+            self.assertEqual(ra.returncode, 0, ra.stdout + ra.stderr)
+
+            self.assertEqual(self._defined_engine_symbols(nm, kit_obj), declared_names, "engine_kit.c exports must match abi/engine.json")
+            self.assertEqual(self._defined_engine_symbols(nm, alt_obj), declared_names, "engine_alt.c exports must match abi/engine.json")
+
+            # Planted-fault 2 (missing export) and 3 (extra undeclared export) on engine_alt.c.
+            alt_text = (ROOT / "tests" / "fixtures" / "engine_alt.c").read_text(encoding="utf-8")
+            missing_src = tdp / "alt_missing.c"
+            missing_src.write_text(
+                alt_text.replace("bool im_engine_node_is_rtl(const im_node *node)", "static bool im_engine_node_is_rtl_hidden(const im_node *node)"),
+                encoding="utf-8",
+            )
+            missing_obj = tdp / "alt_missing.o"
+            subprocess.run([str(cc), *c_flags, "-Wno-unused-function", "-c", str(missing_src), "-o", str(missing_obj)],
+                           capture_output=True, text=True, check=True, timeout=30)
+            self.assertNotEqual(self._defined_engine_symbols(nm, missing_obj), declared_names, "missing export must be detected")
+
+            extra_src = tdp / "alt_extra.c"
+            extra_src.write_text(alt_text + "\nvoid im_engine_undeclared_extra(void) {}\n", encoding="utf-8")
+            extra_obj = tdp / "alt_extra.o"
+            subprocess.run([str(cc), *c_flags, "-c", str(extra_src), "-o", str(extra_obj)],
+                           capture_output=True, text=True, check=True, timeout=30)
+            self.assertNotEqual(self._defined_engine_symbols(nm, extra_obj), declared_names, "extra undeclared export must be detected")
+
+            # Planted-fault 4 (signature mismatch) must fail compilation against ui/engine.h.
+            bad_sig_src = tdp / "alt_bad_sig.c"
+            bad_sig_src.write_text('#include "engine.h"\nint im_engine_states_go_to(im_engine_state *sm, int wrong) { (void)sm; return wrong; }\n', encoding="utf-8")
+            rbs = subprocess.run([str(cc), *c_flags, "-c", str(bad_sig_src), "-o", str(tdp / "alt_bad_sig.o")],
+                                 capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(rbs.returncode, 0, "signature mismatch against ui/engine.h must fail compilation")
+
+    @unittest.skipUnless(os.name == "nt" or "microsoft" in platform.release().lower(), "needs Windows, directly or through WSL")
+    def test_controls_run_on_both_kit_and_alternate_engine_and_cxx23(self):
+        cc = self._clang()
+        cxx = self._clangxx()
+        c_flags = [
+            "-std=gnu23", "-O2", "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"),
+            "-I", str(ROOT / "parts" / "unicode"), "-I", str(ROOT / "tests" / "fixtures"),
+        ]
+        # Non-engine portable UI translation units (ZERO kit engine files: no tree/layout/states/resources/focus/input/host/frame/dirty/animate/transition/engine_kit).
+        non_engine_ui = [
+            "accent.c", "breaks.c", "caret.c", "clip.c", "draw.c", "font.c", "fontset.c",
+            "glyphs.c", "gradient.c", "gsub.c", "icon.c", "icon_data.c", "layer.c",
+            "paragraph.c", "path.c", "text.c", "theme.c", "theme_data.c", "transform.c",
+        ]
+        control_srcs = [
+            ROOT / "ui" / "controls" / "button.c",
+            ROOT / "ui" / "controls" / "toggle.c",
+            ROOT / "ui" / "controls" / "textbox.c",
+            ROOT / "ui" / "controls" / "listview.c",
+        ]
+
+        with tempfile.TemporaryDirectory(prefix="eng_two_") as td:
+            tdp = Path(td)
+            # Compile controls and shared test suite ONCE into object files.
+            ctrl_objs = []
+            for src in control_srcs:
+                obj = tdp / (src.stem + ".o")
+                r = subprocess.run([str(cc), *c_flags, "-c", str(src), "-o", str(obj)], capture_output=True, text=True, timeout=30)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                ctrl_objs.append(str(obj))
+            suite_obj = tdp / "test_engine_controls.o"
+            rs = subprocess.run([str(cc), *c_flags, "-c", str(ROOT / "tests" / "fixtures" / "test_engine_controls.c"), "-o", str(suite_obj)],
+                                capture_output=True, text=True, timeout=30)
+            self.assertEqual(rs.returncode, 0, rs.stdout + rs.stderr)
+
+            # 1. Link and run on the KIT engine.
+            kit_exe = tdp / "controls_on_kit.exe"
+            rk = subprocess.run(
+                [str(cc), *c_flags, str(suite_obj), *ctrl_objs,
+                 str(ROOT / "tests" / "fixtures" / "engine_kit_test.c"),
+                 str(BUILD / "libImpossibleUI.a"), str(BUILD / "libImpossibleParts.a"),
+                 "-o", str(kit_exe)],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(rk.returncode, 0, rk.stdout + rk.stderr)
+            run_kit = subprocess.run([str(kit_exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            self.assertEqual(run_kit.returncode, 0, run_kit.stdout + run_kit.stderr)
+            self.assertIn("test-engine-controls: ok", run_kit.stdout)
+
+            # 2. Link and run the EXACT SAME control object files on the INDEPENDENT SECOND engine (zero kit engine objects!).
+            non_eng_objs = []
+            for rel in non_engine_ui:
+                obj = tdp / (Path(rel).stem + "_ne.o")
+                r = subprocess.run([str(cc), *c_flags, "-c", str(ROOT / "ui" / rel), "-o", str(obj)], capture_output=True, text=True, timeout=30)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                non_eng_objs.append(str(obj))
+
+            alt_exe = tdp / "controls_on_alt.exe"
+            ra = subprocess.run(
+                [str(cc), *c_flags, str(suite_obj), *ctrl_objs,
+                 str(ROOT / "tests" / "fixtures" / "engine_alt.c"), *non_eng_objs,
+                 str(BUILD / "libImpossibleParts.a"),
+                 "-o", str(alt_exe)],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(ra.returncode, 0, ra.stdout + ra.stderr)
+            run_alt = subprocess.run([str(alt_exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            self.assertEqual(run_alt.returncode, 0, run_alt.stdout + run_alt.stderr)
+            self.assertIn("test-engine-controls: ok", run_alt.stdout)
+
+            # 3. Planted behavioural mutation: all symbols present with exact signatures, but focus visual suppressed -> must FAIL.
+            bad_alt_exe = tdp / "controls_on_alt_bad.exe"
+            rb = subprocess.run(
+                [str(cc), *c_flags, "-DALT_ENGINE_PLANT_BAD_STATE", str(suite_obj), *ctrl_objs,
+                 str(ROOT / "tests" / "fixtures" / "engine_alt.c"), *non_eng_objs,
+                 str(BUILD / "libImpossibleParts.a"),
+                 "-o", str(bad_alt_exe)],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(rb.returncode, 0, rb.stdout + rb.stderr)
+            run_bad = subprocess.run([str(bad_alt_exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            self.assertNotEqual(run_bad.returncode, 0, "behavioural mutation in second engine must fail four-control suite")
+
+            # 4. Standalone C++23 consumer linked against BOTH kit engine and alternate engine.
+            cxx_src = tdp / "engine_cxx23.cpp"
+            cxx_src.write_text(
+                '#include <cstddef>\n'
+                '#include "engine.h"\n'
+                '#include "controls/button.h"\n'
+                'static_assert(sizeof(im_engine_state) == IM_ENGINE_STATE_BYTES);\n'
+                'static_assert(alignof(im_engine_state) == IM_ENGINE_STATE_ALIGN);\n'
+                'int main() {\n'
+                '    if (!im_engine_state_validate(sizeof(im_engine_state), alignof(im_engine_state))) return 1;\n'
+                '    if (im_engine_state_validate(16u, alignof(im_engine_state))) return 2;\n'
+                '    im_palette pal{}; pal.theme = IM_DARK;\n'
+                '    im_button btn{};\n'
+                '    im_button_init(&btn, IM_BUTTON, &pal);\n'
+                '    im_button_destroy(&btn);\n'
+                '    return 0;\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            cxx_kit = tdp / "engine_cxx23_kit.exe"
+            rck = subprocess.run(
+                [str(cxx), "-std=c++23", "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"),
+                 str(cxx_src), str(BUILD / "libImpossibleUI.a"), str(BUILD / "libImpossibleParts.a"), "-o", str(cxx_kit)],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(rck.returncode, 0, rck.stdout + rck.stderr)
+            self.assertEqual(subprocess.run([str(cxx_kit)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30).returncode, 0)
+
+            cxx_alt = tdp / "engine_cxx23_alt.exe"
+            rca = subprocess.run(
+                [str(cxx), "-std=c++23", "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"),
+                 str(cxx_src), ctrl_objs[0], str(ROOT / "tests" / "fixtures" / "engine_alt.c"), *non_eng_objs,
+                 str(BUILD / "libImpossibleParts.a"), "-o", str(cxx_alt)],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(rca.returncode, 0, rca.stdout + rca.stderr)
+            self.assertEqual(subprocess.run([str(cxx_alt)], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30).returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

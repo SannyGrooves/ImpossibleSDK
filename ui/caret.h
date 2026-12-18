@@ -4,8 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "breaks.h"
-#include "frame.h"
-#include "host.h"
+#include "engine.h"
 #include "paragraph.h"
 
 #ifdef __cplusplus
@@ -160,8 +159,8 @@ bool im_caret_blink_step(im_caret_blink *blink, uint32_t now_ms, bool *out_dirty
 /* Cooperatively advance both a window's im_frame_scheduler and im_caret_blink on one shared window timer:
    merges min(frame_delay, caret_delay) so earliest deadline wins, never cancels a pending repaint when the
    caret loses focus, and cancels the shared timer only when both frame and caret are idle. */
-bool im_caret_blink_step_with_frame(im_caret_blink *blink, im_frame_scheduler *sched,
-                                    const im_dirty_list *dirty, bool animating,
+bool im_caret_blink_step_with_frame(im_caret_blink *blink, struct im_frame_scheduler *sched,
+                                    const struct im_dirty_list *dirty, bool animating,
                                     uint32_t now_ms, bool *out_caret_dirty,
                                     im_frame_request_fn request_fn, im_frame_cancel_fn cancel_fn,
                                     IM_CONTEXT void *ctx);

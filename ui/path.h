@@ -5,11 +5,32 @@
 #include <stdint.h>
 #include "draw.h"
 #include "transform.h"
-#include "tree.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Vector path segment command kind shared by compiled template tables and runtime paths. */
+typedef enum im_path_cmd {
+    IM_PATH_MOVE = 0,
+    IM_PATH_LINE = 1,
+    IM_PATH_QUAD = 2,
+    IM_PATH_CUBIC = 3,
+    IM_PATH_ARC = 4,
+    IM_PATH_CLOSE = 5
+} im_path_cmd;
+
+/* One fixed-point vector path segment shared by im_path_data and im_template_path_segs
+   so static compiled template paths render with zero per-draw allocation or copying. */
+typedef struct im_path_seg {
+    im_path_cmd cmd;
+    im_fixed x1, y1;
+    im_fixed x2, y2;
+    im_fixed x3, y3;
+    im_fixed angle_deg;
+    bool large_arc;
+    bool sweep;
+} im_path_seg;
 
 /* Path interior fill rule matching WinUI FillRule. */
 typedef enum im_fill_rule {
@@ -108,9 +129,12 @@ bool im_path_close(im_path *path);
 /* Compute the local axis-aligned bounding box of path. Returns false if path is empty. */
 bool im_path_bounds(const im_path_data *path, im_rect *out_bounds);
 
+/* Forward declaration of an element tree node for path intrinsic bounds updates. */
+struct im_node;
+
 /* Update a Path node's intrinsic_width and intrinsic_height from compiled path segments (including
    stroke thickness extent when stroked), invalidating measure when the natural extent changes. */
-void im_node_set_path_intrinsic_bounds(im_node *node, const im_template_path_seg *segs,
+void im_node_set_path_intrinsic_bounds(struct im_node *node, const im_path_seg *segs,
                                        uint32_t start, uint32_t count);
 
 /* Return the SDK-owned geometric checkmark path (normalized to [0, 16] x [0, 16]). */

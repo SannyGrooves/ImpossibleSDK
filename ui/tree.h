@@ -4,22 +4,13 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "draw.h"
+#include "engine.h"
 #include "template.h"
 #include "theme.h"
 #include "transform.h"
 
 #ifdef __cplusplus
 extern "C" {
-#endif
-
-/* Marks an untyped pointer to bytes the program owns or asked for; expands to nothing in C and C++. */
-#ifndef IM_MEMORY
-#define IM_MEMORY
-#endif
-
-/* Marks an untyped context pointer the caller or SDK passes back to itself; expands to nothing in C and C++. */
-#ifndef IM_CONTEXT
-#define IM_CONTEXT
 #endif
 
 /* Forward declaration for the optional visual state machine bound to a node (defined in states.h). */
@@ -30,19 +21,6 @@ struct im_state_machine;
 
 /* Sentinel for an unbounded dimension (max width/height or infinite available measure size). */
 #define IM_FIXED_INF ((im_fixed)INT32_MAX)
-
-/* Caller-supplied allocator callbacks used by im_tree for all dynamic storage. */
-typedef IM_MEMORY void *(*im_alloc_fn)(IM_CONTEXT void *ctx, size_t size);
-typedef IM_MEMORY void *(*im_realloc_fn)(IM_CONTEXT void *ctx, IM_MEMORY void *ptr, size_t old_size, size_t new_size);
-typedef void (*im_free_fn)(IM_CONTEXT void *ctx, IM_MEMORY void *ptr, size_t size);
-
-/* Allocator table passed to im_tree_init. Every callback must be non-NULL. */
-typedef struct im_allocator {
-    im_alloc_fn alloc;
-    im_realloc_fn realloc;
-    im_free_fn free;
-    IM_CONTEXT void *ctx;
-} im_allocator;
 
 /* Two-dimensional size in 16.16 fixed-point logical units. */
 typedef struct im_size {
@@ -214,7 +192,7 @@ typedef enum im_state_prop_bit {
 } im_state_prop_bit;
 
 /* One element in the portable UI tree. */
-typedef struct im_node {
+struct im_node {
     im_element_kind kind;
     const char *name;
     struct im_node *parent;
@@ -500,15 +478,7 @@ typedef struct im_node {
     enum im_brush_id focus_primary_brush;
     bool has_focus_secondary_brush;
     enum im_brush_id focus_secondary_brush;
-} im_node;
-
-/* Focus acquisition source matching WinUI FocusState. */
-typedef enum im_focus_state {
-    IM_FOCUS_UNFOCUSED = 0,
-    IM_FOCUS_POINTER = 1,
-    IM_FOCUS_PROGRAMMATIC = 2,
-    IM_FOCUS_KEYBOARD = 3
-} im_focus_state;
+};
 
 /* Container Tab traversal mode matching WinUI KeyboardNavigationMode. */
 typedef enum im_tab_navigation {

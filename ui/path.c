@@ -929,37 +929,6 @@ bool im_path_bounds(const im_path_data *path, im_rect *out_bounds) {
     return true;
 }
 
-void im_node_set_path_intrinsic_bounds(im_node *node, const im_template_path_seg *segs,
-                                       uint32_t start, uint32_t count) {
-    if (!node) return;
-    im_fixed nw = 0, nh = 0;
-    if (segs && count > 0u) {
-        im_path_data pd = { segs + start, count, (im_fill_rule)node->path_fill_rule };
-        im_rect pb;
-        if (im_path_bounds(&pd, &pb)) {
-            int64_t half_st = (node->path_eff_has_stroke && node->path_eff_stroke_thickness > 0)
-                ? ((int64_t)node->path_eff_stroke_thickness / 2) : 0;
-            int64_t dw = 0, dh = 0;
-            if (node->path_stretch == 0) {
-                /* Pinned WinUI CShape::ApplyContentStretch (shape.cpp:1295):
-                   Stretch=None measures natural right + stroke/2 by bottom + stroke/2. */
-                dw = (int64_t)pb.right + half_st;
-                dh = (int64_t)pb.bottom + half_st;
-            } else {
-                dw = ((int64_t)pb.right - (int64_t)pb.left) + half_st * 2;
-                dh = ((int64_t)pb.bottom - (int64_t)pb.top) + half_st * 2;
-            }
-            if (dw > 0) nw = (dw > INT32_MAX) ? INT32_MAX : (im_fixed)dw;
-            if (dh > 0) nh = (dh > INT32_MAX) ? INT32_MAX : (im_fixed)dh;
-        }
-    }
-    if (node->intrinsic_width != nw || node->intrinsic_height != nh) {
-        node->intrinsic_width = nw;
-        node->intrinsic_height = nh;
-        im_tree_invalidate_measure(node);
-    }
-}
-
 /* ---------- 16-Subscanline Analytic Horizontal Coverage Rasterizer ---------- */
 
 typedef struct scan_edge {

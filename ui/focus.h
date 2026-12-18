@@ -20,7 +20,7 @@ typedef enum im_focus_dir {
 } im_focus_dir;
 
 /* Focus manager attached to one im_tree via automatic tree observer hooks. */
-typedef struct im_focus_manager {
+struct im_focus_manager {
     im_tree *tree;
     im_node *focused;
     im_focus_state state;
@@ -36,7 +36,7 @@ typedef struct im_focus_manager {
     /* Optional change callback fired after focus moves (old_node -> new_node). */
     void (*on_focus_changed)(im_node *old_node, im_node *new_node, im_focus_state new_state, IM_CONTEXT void *ctx);
     IM_CONTEXT void *on_focus_ctx;
-} im_focus_manager;
+};
 
 /* Initialize a focus manager and register its automatic detach/destroy/disable observer on tree. */
 bool im_focus_init(im_focus_manager *fm, im_tree *tree);

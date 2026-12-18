@@ -6,11 +6,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "focus.h"
+#include "engine.h"
 #include "font.h"
-#include "input.h"
-#include "states.h"
-#include "tree.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -29,7 +26,7 @@ typedef struct im_toggle {
     bool is_enabled;
     bool rtl;
 
-    im_state_machine sm;
+    im_engine_state sm;
     im_node *node;
     const im_font *font;
     const char *header;

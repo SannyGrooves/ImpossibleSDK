@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "theme.h"
 #include "icon_data.h"
+#include "path.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -137,28 +138,6 @@ typedef struct im_template_value {
     const char *text;
     const char *fallback;
 } im_template_value;
-
-/* Vector path segment command kind shared by compiled template tables and runtime paths. */
-typedef enum im_path_cmd {
-    IM_PATH_MOVE = 0,
-    IM_PATH_LINE = 1,
-    IM_PATH_QUAD = 2,
-    IM_PATH_CUBIC = 3,
-    IM_PATH_ARC = 4,
-    IM_PATH_CLOSE = 5
-} im_path_cmd;
-
-/* One fixed-point vector path segment shared by im_path_data and im_template_path_segs
-   so static compiled template paths render with zero per-draw allocation or copying. */
-typedef struct im_path_seg {
-    im_path_cmd cmd;
-    im_fixed x1, y1;
-    im_fixed x2, y2;
-    im_fixed x3, y3;
-    im_fixed angle_deg;
-    bool large_arc;
-    bool sweep;
-} im_path_seg;
 
 /* Compiled template path segment alias sharing exact layout with im_path_seg. */
 typedef im_path_seg im_template_path_seg;

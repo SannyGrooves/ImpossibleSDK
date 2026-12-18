@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "draw.h"
+#include "engine.h"
 #include "focus.h"
 #include "transform.h"
 #include "tree.h"
@@ -13,83 +14,6 @@ extern "C" {
 
 /* Maximum number of simultaneous active pointer/touch contacts tracked by im_input_router. */
 #define IM_INPUT_MAX_CONTACTS 16
-
-/* Keyboard modifier bitmask for portable input events. */
-#define IM_INPUT_MOD_SHIFT  0x01u
-#define IM_INPUT_MOD_CTRL   0x02u
-#define IM_INPUT_MOD_ALT    0x04u
-#define IM_INPUT_MOD_TURKIC 0x08u
-
-/* Portable virtual key constants matching Windows VK_* codes for core navigation keys. */
-#define IM_VK_TAB    0x09
-#define IM_VK_RETURN 0x0D
-#define IM_VK_MENU   0x12
-#define IM_VK_ESCAPE 0x1B
-#define IM_VK_SPACE  0x20
-#define IM_VK_LEFT   0x25
-#define IM_VK_UP     0x26
-#define IM_VK_RIGHT  0x27
-#define IM_VK_DOWN   0x28
-
-/* Portable pointer device kind. */
-typedef enum im_pointer_device {
-    IM_DEVICE_MOUSE = 0,
-    IM_DEVICE_TOUCH = 1,
-    IM_DEVICE_PEN   = 2
-} im_pointer_device;
-
-/* Field validity bitmask carried on im_input_event.pointer_valid_mask and im_event.pointer_valid_mask. */
-#ifndef IM_POINTER_HAS_PRESSURE
-#define IM_POINTER_HAS_PRESSURE  0x01u
-#define IM_POINTER_HAS_TILT_X    0x02u
-#define IM_POINTER_HAS_TILT_Y    0x04u
-#define IM_POINTER_HAS_PEN_FLAGS 0x08u
-#endif
-
-/* Pen state flags carried on im_input_event.pen_flags and im_event.pen_flags. */
-#ifndef IM_PEN_FLAG_BARREL
-#define IM_PEN_FLAG_BARREL     0x01u
-#define IM_PEN_FLAG_INVERTED   0x02u
-#define IM_PEN_FLAG_ERASER     0x04u
-#define IM_PEN_FLAG_IN_CONTACT 0x08u
-#endif
-
-/* Portable input event kind routed through im_input_router. */
-typedef enum im_input_event_kind {
-    IM_INPUT_POINTER_MOVE = 0,
-    IM_INPUT_POINTER_DOWN,
-    IM_INPUT_POINTER_UP,
-    IM_INPUT_POINTER_CANCEL,
-    IM_INPUT_POINTER_WHEEL,
-    IM_INPUT_KEY_DOWN,
-    IM_INPUT_KEY_UP,
-    IM_INPUT_TEXT,
-    IM_INPUT_DPI_CHANGED,
-    IM_INPUT_APPEARANCE_CHANGED,
-    IM_INPUT_FOCUS_LOST
-} im_input_event_kind;
-
-/* Portable input event delivered to im_input_route. */
-typedef struct im_input_event {
-    im_input_event_kind kind;
-    im_pointer_device device;
-    uint32_t pointer_id;  /* 0 for mouse, Windows pointerId for touch */
-    im_fixed dev_x;       /* device pixels in 16.16 fixed point */
-    im_fixed dev_y;       /* device pixels in 16.16 fixed point */
-    int32_t wheel_dx;     /* signed horizontal wheel delta (120 per detent) */
-    int32_t wheel_dy;     /* signed vertical wheel delta (120 per detent) */
-    int32_t key;          /* virtual key code for KEY_DOWN / KEY_UP */
-    uint32_t codepoint;   /* Unicode scalar for IM_INPUT_TEXT */
-    uint32_t mods;        /* IM_INPUT_MOD_* bitmask */
-    im_fixed new_scale;   /* new DPI scale in 16.16 for IM_INPUT_DPI_CHANGED */
-    uint32_t timestamp_ms; /* monotonic event timestamp in ms for double-click detection (0 = unset) */
-    uint32_t pointer_valid_mask; /* IM_POINTER_HAS_* validity bits for pressure, tilt, and pen_flags */
-    uint32_t pressure;           /* 0..1024 normalized pressure when IM_POINTER_HAS_PRESSURE is set */
-    int32_t tilt_x;              /* -90..90 degrees X tilt when IM_POINTER_HAS_TILT_X is set */
-    int32_t tilt_y;              /* -90..90 degrees Y tilt when IM_POINTER_HAS_TILT_Y is set */
-    uint32_t pen_flags;          /* IM_PEN_FLAG_* bitmask when IM_POINTER_HAS_PEN_FLAGS is set */
-    bool wheel_is_precise;       /* true for high-resolution wheel or precision touchpad sub-detent deltas */
-} im_input_event;
 
 /* High-level outcome reported by im_input_route for deterministic testing and control wiring. */
 typedef enum im_input_outcome {
