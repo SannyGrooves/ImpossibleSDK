@@ -26,16 +26,52 @@ def _is_sdk_root(path):
     )
 
 
+# Measured Windows CI module durations (seconds, Build 50273068736) for LPT shard balancing.
+# Any newly added test_*.py module not listed here receives _DEFAULT_MODULE_WEIGHT and is still
+# assigned to exactly one shard.
+_DEFAULT_MODULE_WEIGHT = 10
+_MODULE_WEIGHTS = {
+    "test_apps": 2114,
+    "test_site": 1493,
+    "test_parts": 1205,
+    "test_seed": 648,
+    "test_ui": 167,
+    "test_shaders": 75,
+    "test_text": 32,
+    "test_boundary": 29,
+    "test_file_storage": 23,
+    "test_windows_host": 16,
+    "test_bootstrap": 9,
+    "test_file_reader": 2,
+    "test_thread": 2,
+    "test_winvm": 1,
+    "test_new_app": 1,
+    "test_icons": 1,
+    "test_gpu": 1,
+    "test_contribute": 1,
+    "test_prove": 1,
+    "test_brand": 1,
+    "test_live": 1,
+}
+
+
 def _shard_modules(tests_dir, shard):
-    """Return sorted test module names belonging to 1-based shard 'K/N'."""
+    """Return sorted test module names belonging to 1-based shard 'K/N', balanced by measured time."""
     parts = shard.split("/")
     if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
-        raise ValueError(f"invalid --shard {shard!r}; expected K/N (e.g. 1/2)")
+        raise ValueError(f"invalid --shard {shard!r}; expected K/N (e.g. 1/4)")
     idx, total = int(parts[0]), int(parts[1])
     if total < 1 or idx < 1 or idx > total:
         raise ValueError(f"invalid --shard {shard!r}; K must be in 1..N")
     modules = sorted(p.stem for p in Path(tests_dir).glob("test_*.py"))
-    return [m for i, m in enumerate(modules) if (i % total) == (idx - 1)]
+    ordered = sorted(modules, key=lambda m: (-_MODULE_WEIGHTS.get(m, _DEFAULT_MODULE_WEIGHT), m))
+    bins = [[] for _ in range(total)]
+    loads = [0] * total
+    for mod in ordered:
+        target = min(range(total), key=lambda i: (loads[i], len(bins[i]), i))
+        bins[target].append(mod)
+        loads[target] += _MODULE_WEIGHTS.get(mod, _DEFAULT_MODULE_WEIGHT)
+    return sorted(bins[idx - 1])
 
 
 def build(source, out, test=True, definitions=None, check_headers=None, shard=None, visual_dump=False):

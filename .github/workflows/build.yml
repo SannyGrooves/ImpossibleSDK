@@ -20,10 +20,16 @@ jobs:
         include:
           - os: windows-latest
             tools: ~\AppData\Local\ImpossibleSDK
-            shard: "1/2"
+            shard: "1/4"
           - os: windows-latest
             tools: ~\AppData\Local\ImpossibleSDK
-            shard: "2/2"
+            shard: "2/4"
+          - os: windows-latest
+            tools: ~\AppData\Local\ImpossibleSDK
+            shard: "3/4"
+          - os: windows-latest
+            tools: ~\AppData\Local\ImpossibleSDK
+            shard: "4/4"
           - os: ubuntu-latest
             tools: ~/.cache/impossible-sdk
             shard: "1/2"
