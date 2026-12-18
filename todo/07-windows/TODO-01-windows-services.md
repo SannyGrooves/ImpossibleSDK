@@ -54,7 +54,7 @@ title: "TODO-01 -- Windows Services"
 | 20 | §20 | Streaming file reader with sharing-violation status | -- | [x] |
 | 21 | §21 | Clipboard fixture P3 polish | §2 | [ ] |
 | 22 | §22 | Window activation state and redraw on changes | §1 | [x] |
-| 23 | §23 | Per-user storage, file guard and read OOM | -- | [ ] |
+| 23 | §23 | Per-user storage, file guard and read OOM | -- | [x] |
 | 24 | §24 | Retain logical client size across monitor DPI moves | §1 | [ ] |
 | 25 | §25 | Live logical client resize for open top-level windows | §1 | [ ] |
 | 26 | §26 | Window client pointer-leave event | §1 | [ ] |
@@ -649,6 +649,9 @@ Provide per-user local application data folder resolution/creation, a cross-proc
 - [x] Commit: `base: per-user storage, exclusive file transaction guard and read OOM status`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and each planted fault (OOM collapsing to `IM_FAILED`, dropped lock serialization, unrecovered abandoned write, or bypassed flush/replace fault boundary) fails its test.
+
+> **Verified:** 2026-12-18 | §23 | 702bdfc174e99462732bfc458746c2bfa4c687fd
+> **Review:** `docs/reviews/d07-t01-s23.json`
 
 ## 24. Retain logical client size across monitor DPI moves
 

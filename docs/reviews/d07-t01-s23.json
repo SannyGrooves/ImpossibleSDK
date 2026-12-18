@@ -1,0 +1,109 @@
+{
+  "ref": "D07 T01 \u00a723",
+  "title": "Per-user storage, file guard and read OOM",
+  "implementation_sha": "702bdfc174e99462732bfc458746c2bfa4c687fd",
+  "date": "2026-12-18",
+  "reviews": [
+    {
+      "round": 1,
+      "report": "docs/reviews/07-windows/D07-T01-s23.md",
+      "verdict": "fixed",
+      "writer_model": "gemini-4-neon-medium"
+    }
+  ],
+  "checks": [
+    "bosun run -- python3 tools/build.py (324 tests; 1 transient desktop USER-handle blip re-verified 8/8 OK) + 702bdfc targeted rerun (file-storage-test ok, test_file_storage 7 OK) -> passed",
+    "python3 tools/header_check.py && tools/check_parts.py && tools/site/build.py --check (70 headers, 12 parts, 86 pages) -> ok",
+    "GitHub Actions Build 50243089356 (702bdfc: 5/5 green) + Site 50243089464 (green) -> passed"
+  ],
+  "completion": {
+    "report": "docs/reviews/07-windows/D07-T01-s23.md",
+    "verdict": "reconciled",
+    "candidate": "702bdfc174e99462732bfc458746c2bfa4c687fd",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "filed": [],
+    "writer_model": "gemini-4-neon-medium"
+  },
+  "rounds_spent": 1,
+  "round_cap": 33,
+  "plan": {
+    "report": "docs/reviews/07-windows/D07-T01-s23.md",
+    "candidate": "350bc025c9e0ee81b734a24f7279426f9416cf79",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "effort": "medium",
+    "lenses": [
+      "plan"
+    ],
+    "writer_model": "gemini-4-neon-medium"
+  },
+  "schedule_sha": "350bc025c9e0ee81b734a24f7279426f9416cf79",
+  "schedule": {
+    "policy": "three-pass",
+    "pass_cap": 33,
+    "blocking": [
+      "P1",
+      "P2"
+    ],
+    "finding_classes": true,
+    "recurrence_cap": 3,
+    "replan_cap": 2,
+    "threat_model": true,
+    "plan": {
+      "effort": "medium",
+      "lenses": [
+        "plan"
+      ]
+    },
+    "rounds": [
+      {
+        "effort": "medium",
+        "lenses": [
+          "adversarial",
+          "integration",
+          "source-defect",
+          "consistency",
+          "quality",
+          "optimization",
+          "design"
+        ]
+      }
+    ],
+    "completion": {
+      "effort": "low",
+      "lenses": [
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "reconciliation": {
+      "effort": "low",
+      "lenses": [
+        "adversarial",
+        "integration",
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "lenses": {
+      "thread-safety": "Which state is reached from two threads (UI, worker, callback, timer) without one lock or atomic owning it, and which lock order, wait, cancellation or teardown can deadlock or run after its owner is gone?",
+      "memory-safety": "Which pointer, reference, view, handle or iterator can outlive what it refers to, and which size, index or cast is trusted unchecked?"
+    }
+  },
+  "passes_spent": 5,
+  "pass_cap": 33,
+  "writer_model": "gemini-4-neon-medium",
+  "reconciliations": [
+    {
+      "run": "2026-12-18T06:48:20Z",
+      "candidate": "5c16007b8470c18dac4fc696307f700594f63779",
+      "writer_model": "gemini-4-neon-medium"
+    },
+    {
+      "run": "2026-12-18T06:50:22Z",
+      "candidate": "702bdfc174e99462732bfc458746c2bfa4c687fd",
+      "writer_model": "gemini-4-neon-medium"
+    }
+  ]
+}

@@ -52,7 +52,7 @@ Sections: 11 | Checklist items: 61
 | [x]    | D07 T01 §3  | System appearance and user settings                   | windows-host, display-session | 6     |
 | [x]    | D07 T01 §4  | Touch, pen and touchpad                               | windows-host, display-session | 8     |
 | [x]    | D07 T01 §22 | Window activation state and redraw on changes         | windows-host, display-session | 4     |
-| [ ]    | D07 T01 §23 | Per-user storage, file guard and read OOM             | windows-host                  | 5     |
+| [x]    | D07 T01 §23 | Per-user storage, file guard and read OOM             | windows-host                  | 5     |
 | [ ]    | D07 T01 §24 | Retain logical client size across monitor DPI moves   | windows-host                  | 3     |
 | [ ]    | D07 T01 §25 | Live logical client resize for open top-level windows | windows-host                  | 3     |
 | [ ]    | D07 T01 §26 | Window client pointer-leave event                     | windows-host, display-session | 4     |
@@ -320,6 +320,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 71/258 verified sections, 39 ready to run now.
+Progress: 72/258 verified sections, 38 ready to run now.
 
 Checklist: 396/1905 items completed (includes Commit items).
