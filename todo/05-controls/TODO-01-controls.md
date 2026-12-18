@@ -90,16 +90,19 @@ title: "TODO-01 -- Controls"
 
 ## 1. Inventory, coverage and authoring contract
 
+> **Started:** 2026-12-18T20:01Z
+
 One contract for every control, one list that names where each WinUI control is carried, and the OS's Windows 11 inventory beside WinUI's source as the reference.
 
 **Phase:** 3
 **Needs:** none
 **Surface:** no
+**Threat model:** Untrusted or drifted upstream inventory copies, silent byte edits to pinned `docs/inventory/` files, missing or unmapped WinUI `controls/dev/` folders or `generic.xaml` templates introduced by a `tools/winui/pin.json` update, unapproved exclusion categories hiding missing controls, controls missing required authoring-contract points (template, visual states, keyboard/pointer/touch/pen, automation peer + inventory id, RTL mirroring, compact density, light/dark/contrast themes, 100-300% text scaling, gallery page, state matrix row) or using hardcoded hex colour literals, scaffolded controls passing tests before implementation, and unmapped or unanswered items in `docs/os-roadmap/`. All checks run offline in CI on Linux and Windows without depending on an Impossible OS checkout.
 
 **Build order:**
 
-1. Write `tools/inventory.py` with its first item. Done when: the first item below passes.
-2. Cover it in `tests/test_ui.py`. Done when: the checks fail on a planted fault.
+1. Write `tools/inventory.py` to copy `docs/design/controls.md`, `docs/design/tokens.json`, `docs/design/inventory/controls/baseline.json`, `docs/design/inventory/classic-controls/baseline.json`, `docs/design/inventory/dialogs/common.json`, and `docs/design/inventory/window/chrome.json` from the pinned Impossible OS commit (`84f797e6da96725effa4b79d5d2a0a795f37ae54`) into `docs/inventory/`, derive `docs/inventory/states-metrics-motions.json`, and record SHA-256 digests, byte sizes, record counts, and complete record-to-section mappings (plus explicit non-control reasons) in `inventory.json`, with `--check` verifying every byte and count offline in CI. Done when: `python3 tools/inventory.py --check` exits 0 and refuses any changed byte or dropped record.
+2. Write `docs/control-contract.md` (with the reference-package fallback rule to compiled templates and all 13 contract points naming their checks), `tools/check_control.py` (verifying all 13 mechanical points, raw hex colour literal rejection, `inventory.json` id validation, and `--winui-coverage` against `docs/winui-coverage.json` + pinned WinUI checkout via `bootstrap.tools_root() / "winui"`), `tools/new_control.py` (scaffolding a control that passes `check_control.py` 13/13 and fails its red-first test stub), `docs/winui-coverage.json` (all 77 `controls/dev/` folders and 71 `generic.xaml` templates with explicit `MapControl`, `WebView2`, and `Charts` exclusions), `docs/os-roadmap-answers.md`, and `tools/check_roadmap.py` (mapping all 391 items in `docs/os-roadmap/` and answering all 21 items of `TODO-19` §1/§3 and `TODO-05` §7/§8). Done when: all CLI checks exit 0 and `ControlsContractTests` in `tests/test_ui.py` passes and fails on every planted fault.
 
 - [ ] Copy the inventory's control records, states, metrics and motions, `controls.md` and `tokens.json` at the commit in `inventory.json` with `tools/inventory.py`. Done when: a changed byte is refused. Cheaper substitute: a copy by hand.
 - [ ] Write `docs/control-contract.md`, with the rule that a control the reference package lacks is checked against its compiled template, and: template, states, keyboard, pointer, touch, pen, automation, mirroring, density, themes, text size, gallery page, matrix row. Done when: each point names its check. Cheaper substitute: a list.
