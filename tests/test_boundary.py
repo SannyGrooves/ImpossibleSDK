@@ -881,26 +881,29 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 'static_assert(IM_DPI_CHANGED == 13);\n'
                 'static_assert(IM_WINDOW_FOCUS_LOST == 14);\n'
                 'static_assert(IM_WINDOW_ACTIVE_CHANGED == 15);\n'
+                'static_assert(IM_POINTER_LEAVE == 16);\n'
                 'static_assert(offsetof(im_event, kind) == 0);\n'
-                'static_assert(offsetof(im_event, x) > offsetof(im_event, kind));\n'
-                'static_assert(offsetof(im_event, y) > offsetof(im_event, x));\n'
-                'static_assert(offsetof(im_event, key) > offsetof(im_event, y));\n'
-                'static_assert(offsetof(im_event, dx) > offsetof(im_event, key));\n'
-                'static_assert(offsetof(im_event, dy) > offsetof(im_event, dx));\n'
-                'static_assert(offsetof(im_event, codepoint) > offsetof(im_event, dy));\n'
-                'static_assert(offsetof(im_event, pointer_id) > offsetof(im_event, codepoint));\n'
-                'static_assert(offsetof(im_event, mods) > offsetof(im_event, pointer_id));\n'
-                'static_assert(offsetof(im_event, dpi) > offsetof(im_event, mods));\n'
-                'static_assert(offsetof(im_event, scale) > offsetof(im_event, dpi));\n'
-                'static_assert(offsetof(im_event, timestamp_ms) > offsetof(im_event, scale));\n'
-                'static_assert(offsetof(im_event, pointer_kind) > offsetof(im_event, timestamp_ms));\n'
-                'static_assert(offsetof(im_event, pointer_valid_mask) > offsetof(im_event, pointer_kind));\n'
-                'static_assert(offsetof(im_event, pressure) > offsetof(im_event, pointer_valid_mask));\n'
-                'static_assert(offsetof(im_event, tilt_x) > offsetof(im_event, pressure));\n'
-                'static_assert(offsetof(im_event, tilt_y) > offsetof(im_event, tilt_x));\n'
-                'static_assert(offsetof(im_event, pen_flags) > offsetof(im_event, tilt_y));\n'
-                'static_assert(offsetof(im_event, wheel_is_precise) > offsetof(im_event, pen_flags));\n'
-                'static_assert(offsetof(im_event, active) > offsetof(im_event, wheel_is_precise));\n'
+                'static_assert(offsetof(im_event, x) == 4);\n'
+                'static_assert(offsetof(im_event, y) == 8);\n'
+                'static_assert(offsetof(im_event, key) == 12);\n'
+                'static_assert(offsetof(im_event, dx) == 16);\n'
+                'static_assert(offsetof(im_event, dy) == 20);\n'
+                'static_assert(offsetof(im_event, codepoint) == 24);\n'
+                'static_assert(offsetof(im_event, pointer_id) == 28);\n'
+                'static_assert(offsetof(im_event, mods) == 32);\n'
+                'static_assert(offsetof(im_event, dpi) == 36);\n'
+                'static_assert(offsetof(im_event, scale) == 40);\n'
+                'static_assert(offsetof(im_event, timestamp_ms) == 44);\n'
+                'static_assert(offsetof(im_event, pointer_kind) == 48);\n'
+                'static_assert(offsetof(im_event, pointer_valid_mask) == 52);\n'
+                'static_assert(offsetof(im_event, pressure) == 56);\n'
+                'static_assert(offsetof(im_event, tilt_x) == 60);\n'
+                'static_assert(offsetof(im_event, tilt_y) == 64);\n'
+                'static_assert(offsetof(im_event, pen_flags) == 68);\n'
+                'static_assert(offsetof(im_event, wheel_is_precise) == 72);\n'
+                'static_assert(offsetof(im_event, active) == 73);\n'
+                'static_assert(sizeof(im_event) == 76);\n'
+                'static_assert(alignof(im_event) == 4);\n'
                 'static_assert(offsetof(im_window, title) == 0);\n'
                 'static_assert(offsetof(im_window, last_error) > offsetof(im_window, title_bar_height));\n'
                 'static_assert(offsetof(im_window, active) > offsetof(im_window, last_error));\n'
@@ -924,6 +927,107 @@ class OpaqueWindowBoundary(unittest.TestCase):
             if _windows_host_available():
                 r_run = _run_kill_tree([str(cpp_exe)], timeout=30)
                 self.assertEqual(r_run.returncode, 0, r_run.stderr + r_run.stdout)
+
+    def test_pointer_leave_planted_faults(self):
+        """Planted faults in pointer-leave tracking, pen decode, and ABI layout must fail cleanly."""
+        cc = str(_pinned_cc())
+        cxx = str(Path(cc).with_name(Path(cc).name.replace("clang", "clang++")))
+        with tempfile.TemporaryDirectory(prefix="im_pl_mut_") as tmp_str:
+            tmp = Path(tmp_str)
+            # 1. ABI layout drift mutation: inserting a field before `active` preserves order but breaks exact offsetof/sizeof.
+            mut_inc = tmp / "inc" / "impossible"
+            mut_inc.mkdir(parents=True)
+            for hdr in (ROOT / "include/impossible").glob("*.h"):
+                shutil.copy2(hdr, mut_inc / hdr.name)
+            win_h = (mut_inc / "window.h").read_text(encoding="utf-8")
+            mut_h = win_h.replace("    bool active;", "    int drift_pad;\n    bool active;", 1)
+            self.assertNotEqual(win_h, mut_h)
+            (mut_inc / "window.h").write_text(mut_h, encoding="utf-8")
+            abi_cpp = tmp / "abi_check.cpp"
+            abi_cpp.write_text(
+                '#include <impossible/window.h>\n'
+                '#include <cstddef>\n'
+                'static_assert(offsetof(im_event, active) == 73);\n'
+                'static_assert(sizeof(im_event) == 76);\n',
+                encoding="utf-8",
+            )
+            r_abi = _run_kill_tree([cxx, "-std=c++23", f"-I{tmp / 'inc'}", "-fsyntax-only", str(abi_cpp)], timeout=30)
+            self.assertNotEqual(r_abi.returncode, 0, "ABI layout drift mutation must fail static_assert")
+
+            if not _windows_host_available():
+                return
+
+            # Build shared unmodified objects once for fast Windows mutation link+run.
+            cflags = ["-std=c23", "-O2", "-fno-builtin", "-DWIN32_LEAN_AND_MEAN", "-D_WIN32_WINNT=0x0A00", "-DNTDDI_VERSION=0x0A000002",
+                      f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'ui'}"]
+            base_srcs = [
+                ("appearance", ROOT / "src/appearance.c"),
+                ("popup", ROOT / "src/popup.c"),
+                ("ui_popup", ROOT / "ui/popup.c"),
+                ("host", ROOT / "src/host.c"),
+                ("accent", ROOT / "ui/accent.c"),
+                ("theme", ROOT / "ui/theme.c"),
+                ("theme_data", ROOT / "ui/theme_data.c"),
+                ("start", ROOT / "src/start.c"),
+                ("mem", ROOT / "src/mem.c"),
+                ("chkstk", ROOT / "src/chkstk.S"),
+                ("file", ROOT / "src/file.c"),
+                ("text", ROOT / "src/text.c"),
+                ("fixture", ROOT / "tests/fixtures/test_windows.c"),
+            ]
+            base_objs = []
+            for name, src in base_srcs:
+                obj = tmp / f"{name}.o"
+                rc = _run_kill_tree([cc, *cflags, "-c", str(src), "-o", str(obj)], timeout=60)
+                self.assertEqual(rc.returncode, 0, f"compile {name}: {rc.stderr}{rc.stdout}")
+                base_objs.append(str(obj))
+
+            orig_win = (ROOT / "src/window.c").read_text(encoding="utf-8")
+            orig_ptr = (ROOT / "src/pointer.c").read_text(encoding="utf-8")
+            ok_win_obj = tmp / "window_ok.o"
+            ok_ptr_obj = tmp / "pointer_ok.o"
+            for src_path, out_obj in ((ROOT / "src/window.c", ok_win_obj), (ROOT / "src/pointer.c", ok_ptr_obj)):
+                rc = _run_kill_tree([cc, *cflags, "-c", str(src_path), "-o", str(out_obj)], timeout=60)
+                self.assertEqual(rc.returncode, 0, rc.stderr + rc.stdout)
+
+            mutations = [
+                ("suppress_mouseleave", "win",
+                 "if (window_is_live(window) && !window->state->mouse_captured && window->state->mouse_inside)",
+                 "if (0 && window_is_live(window))"),
+                ("no_rearm_reset", "win",
+                 "case WM_MOUSELEAVE:\n        if (window->state) window->state->mouse_leave_armed = false;",
+                 "case WM_MOUSELEAVE:\n        /* mutant: omit mouse_leave_armed reset */"),
+                ("emit_while_captured", "win",
+                 "if (window_is_live(window) && !window->state->mouse_captured && window->state->mouse_inside)",
+                 "if (window_is_live(window) && window->state->mouse_inside)"),
+                ("ignore_tme_fail", "win",
+                 "if (call_track_mouse_event(&tme) && window_is_live(window)) {\n        window->state->mouse_leave_armed = true;",
+                 "(void)call_track_mouse_event(&tme);\n    if (window_is_live(window)) {\n        window->state->mouse_leave_armed = true;"),
+                ("contact_before_cancel", "ptr",
+                 "        if (canceled) {",
+                 "        if (in_contact) return false;\n        if (canceled) {"),
+                ("duplicate_mouse_pointerleave", "ptr",
+                 "        if (in_contact || !have || sample.kind != IM_POINTER_KIND_PEN) {",
+                 "        if (in_contact || !have || sample.kind == IM_POINTER_KIND_TOUCH) {"),
+            ]
+            for label, which, old, new in mutations:
+                src_text = orig_win if which == "win" else orig_ptr
+                mut_text = src_text.replace(old, new, 1)
+                self.assertNotEqual(src_text, mut_text, f"mutation {label} did not match source")
+                mut_c = tmp / f"{label}.c"
+                mut_o = tmp / f"{label}.o"
+                mut_exe = tmp / f"{label}.exe"
+                mut_c.write_text(mut_text, encoding="utf-8")
+                rc = _run_kill_tree([cc, *cflags, "-c", str(mut_c), "-o", str(mut_o)], timeout=60)
+                self.assertEqual(rc.returncode, 0, f"compile {label}: {rc.stderr}{rc.stdout}")
+                pair = [str(mut_o), str(ok_ptr_obj)] if which == "win" else [str(ok_win_obj), str(mut_o)]
+                rl = _run_kill_tree([
+                    cc, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,windows",
+                    *pair, *base_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(mut_exe),
+                ], timeout=60)
+                self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
+                rr = _run_kill_tree([str(mut_exe)], timeout=30)
+                self.assertEqual(rr.returncode, 8, f"mutation {label} must fail test_pointer_leave (exit 8), got {rr.returncode}: {rr.stdout}{rr.stderr}")
 
     def test_window_reopen_1000_cycles_no_heap_or_gui_leak(self):
         if not _windows_host_available():

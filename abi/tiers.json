@@ -125,6 +125,7 @@
           "SetWindowTextW",
           "ShowWindow",
           "SystemParametersInfoW",
+          "TrackMouseEvent",
           "TranslateMessage"
         ],
         "gdi32.dll": [

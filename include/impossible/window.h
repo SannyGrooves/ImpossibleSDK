@@ -71,7 +71,8 @@ typedef enum im_event_kind {
     IM_TEXT_INPUT,
     IM_DPI_CHANGED,
     IM_WINDOW_FOCUS_LOST,
-    IM_WINDOW_ACTIVE_CHANGED
+    IM_WINDOW_ACTIVE_CHANGED,
+    IM_POINTER_LEAVE /* client-area mouse exit or pen proximity exit (never cancels held drag capture) */
 } im_event_kind;
 
 /* One thing the user did, where, or with which key or text scalar.

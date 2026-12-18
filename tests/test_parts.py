@@ -3749,6 +3749,7 @@ class CxxLifecycle(unittest.TestCase):
             ("user32.dll", "KillTimer"),
             ("user32.dll", "LoadCursorW"),
             ("user32.dll", "MonitorFromWindow"),
+            ("user32.dll", "PeekMessageW"),
             ("user32.dll", "PostMessageW"),
             ("user32.dll", "RegisterClassExW"),
             ("user32.dll", "ReleaseCapture"),
@@ -3759,6 +3760,7 @@ class CxxLifecycle(unittest.TestCase):
             ("user32.dll", "SetWindowPos"),
             ("user32.dll", "ShowWindow"),
             ("user32.dll", "SystemParametersInfoW"),
+            ("user32.dll", "TrackMouseEvent"),
             ("user32.dll", "TranslateMessage"),
         ]
         self.assertEqual(hc_imps, want_hc)

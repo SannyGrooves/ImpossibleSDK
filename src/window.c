@@ -28,6 +28,8 @@ static int g_fail_next_invalidate = 0;
 static int g_fail_next_post = 0;
 static void (*g_after_show_hook)(im_window *window, HWND hwnd, void *user) = NULL;
 static void *g_after_show_user = NULL;
+static BOOL (*g_track_mouse_event_hook)(LPTRACKMOUSEEVENT tme, void *user) = NULL;
+static void *g_track_mouse_event_user = NULL;
 
 void im_win_test_fail_next_create(int fail_flag) {
     g_fail_next_create = fail_flag;
@@ -66,9 +68,64 @@ void im_win_test_set_after_show_hook(void (*hook)(im_window *window, HWND hwnd, 
     g_after_show_user = user;
 }
 
+void im_win_test_set_track_mouse_event_hook(BOOL (*hook)(LPTRACKMOUSEEVENT tme, void *user), void *user) {
+    g_track_mouse_event_hook = hook;
+    g_track_mouse_event_user = user;
+}
+
 static bool window_is_live(const im_window *window) {
     return window && window->state && window->state->native &&
            !window->state->closing && !window->state->close_pending;
+}
+
+static BOOL call_track_mouse_event(LPTRACKMOUSEEVENT tme) {
+    if (g_track_mouse_event_hook) return g_track_mouse_event_hook(tme, g_track_mouse_event_user);
+    return TrackMouseEvent(tme);
+}
+
+static void drain_stale_mouse_leave(HWND handle) {
+    MSG stale;
+    while (PeekMessageW(&stale, handle, WM_MOUSELEAVE, WM_MOUSELEAVE, PM_REMOVE)) {
+    }
+}
+
+static void arm_mouse_leave(im_window *window, HWND handle) {
+    if (!window_is_live(window) || window->state->mouse_leave_armed || window->state->mouse_captured) return;
+    TRACKMOUSEEVENT tme = {
+        .cbSize = sizeof(tme),
+        .dwFlags = TME_LEAVE,
+        .hwndTrack = handle,
+        .dwHoverTime = 0
+    };
+    if (call_track_mouse_event(&tme) && window_is_live(window)) {
+        window->state->mouse_leave_armed = true;
+    }
+}
+
+static void cancel_mouse_leave(im_window *window, HWND handle) {
+    if (!window_is_live(window) || !window->state->mouse_leave_armed) return;
+    TRACKMOUSEEVENT tme = {
+        .cbSize = sizeof(tme),
+        .dwFlags = TME_LEAVE | TME_CANCEL,
+        .hwndTrack = handle,
+        .dwHoverTime = 0
+    };
+    (void)call_track_mouse_event(&tme);
+    if (window_is_live(window)) {
+        window->state->mouse_leave_armed = false;
+    }
+}
+
+static bool point_in_interactive_client(const im_window *window, HWND handle, int x, int y) {
+    RECT rc = {0};
+    if (!GetClientRect(handle, &rc) || rc.right <= 0 || rc.bottom <= 0) return false;
+    int caption_h = 0;
+    if (window->title_bar_height > 0) {
+        int dpi = (int)GetDpiForWindow(handle);
+        if (dpi <= 0) dpi = 96;
+        caption_h = (window->title_bar_height * dpi + 48) / 96;
+    }
+    return x >= 0 && x < rc.right && y >= caption_h && y < rc.bottom;
 }
 
 static bool native_is_active_for_hwnd(const im_window *window, HWND handle, HWND active_hwnd) {
@@ -785,35 +842,86 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         }
         break;
     case WM_MOUSEMOVE:
+        if (window_is_live(window) && !window->state->mouse_captured) {
+            if (!window->state->mouse_inside) {
+                drain_stale_mouse_leave(handle);
+                window->state->mouse_inside = true;
+            }
+            arm_mouse_leave(window, handle);
+        }
         event.kind = IM_POINTER_MOVE;
         event.mods = current_mods();
+        event.timestamp_ms = win_event_now_ms();
         send(window, handle, event);
         break;
+    case WM_MOUSELEAVE:
+        if (window->state) window->state->mouse_leave_armed = false;
+        if (window_is_live(window) && !window->state->mouse_captured && window->state->mouse_inside) {
+            window->state->mouse_inside = false;
+            send(window, handle, (im_event){
+                .kind = IM_POINTER_LEAVE,
+                .x = 0,
+                .y = 0,
+                .pointer_id = 0u,
+                .mods = current_mods(),
+                .timestamp_ms = win_event_now_ms(),
+                .pointer_kind = IM_POINTER_KIND_MOUSE
+            });
+        }
+        break;
     case WM_LBUTTONDOWN:
-        if (window->state) window->state->mouse_captured = true;
+        if (window_is_live(window)) {
+            cancel_mouse_leave(window, handle);
+            window->state->mouse_captured = true;
+        }
         SetCapture(handle);
         event.kind = IM_POINTER_DOWN;
         event.mods = current_mods();
         event.timestamp_ms = win_event_now_ms();
         send(window, handle, event);
         break;
-    case WM_LBUTTONUP:
+    case WM_LBUTTONUP: {
+        bool had_capture = (window->state == st && st && st->instance_id == sid && st->mouse_captured);
         event.kind = IM_POINTER_UP;
         event.mods = current_mods();
         event.timestamp_ms = win_event_now_ms();
         send(window, handle, event);
-        if (window->state && !window->state->close_pending) {
-            window->state->releasing_capture = true;
-            window->state->mouse_captured = false;
+        if (had_capture && window->state == st && st && st->instance_id == sid &&
+            !st->closing && !st->close_pending && st->mouse_captured) {
+            st->releasing_capture = true;
+            st->mouse_captured = false;
             ReleaseCapture();
-            if (window->state) window->state->releasing_capture = false;
-        } else {
-            ReleaseCapture();
+            if (window->state == st && st->instance_id == sid) {
+                st->releasing_capture = false;
+            }
+            if (window->state == st && st->instance_id == sid &&
+                !st->closing && !st->close_pending && !st->mouse_captured) {
+                st->mouse_leave_armed = false;
+                if (point_in_interactive_client(window, handle, event.x, event.y)) {
+                    drain_stale_mouse_leave(handle);
+                    st->mouse_inside = true;
+                    arm_mouse_leave(window, handle);
+                } else {
+                    drain_stale_mouse_leave(handle);
+                    st->mouse_inside = false;
+                    send(window, handle, (im_event){
+                        .kind = IM_POINTER_LEAVE,
+                        .x = event.x,
+                        .y = event.y,
+                        .pointer_id = 0u,
+                        .mods = current_mods(),
+                        .timestamp_ms = win_event_now_ms(),
+                        .pointer_kind = IM_POINTER_KIND_MOUSE
+                    });
+                }
+            }
         }
         break;
+    }
     case WM_CAPTURECHANGED:
         if (window->state && window->state->mouse_captured && !window->state->releasing_capture) {
             window->state->mouse_captured = false;
+            window->state->mouse_leave_armed = false;
             send(window, handle, (im_event){.kind = IM_POINTER_CANCEL, .mods = current_mods()});
         }
         break;
@@ -822,6 +930,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
     case 0x0245: /* WM_POINTERUPDATE */
     case 0x0246: /* WM_POINTERDOWN */
     case 0x0247: /* WM_POINTERUP */
+    case 0x024A: /* WM_POINTERLEAVE */
     case 0x024C: /* WM_POINTERCAPTURECHANGED */
     case 0x024E: /* WM_POINTERWHEEL */
     case 0x024F: /* WM_POINTERHWHEEL */ {

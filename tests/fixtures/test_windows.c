@@ -1,9 +1,11 @@
 /* D07 T01 s1: multi-window lifecycle, callback-reentrant close, isolated draw failure,
    owned non-activating pop-ups, multi-monitor mixed-DPI placement, named errors, frame controls, and icons. */
 #include <impossible/base.h>
+#include <impossible/pointer.h>
 #include <impossible/window.h>
 #include <impossible/win_host.h>
 #include "../../src/window_state.h"
+#include "../../ui/engine.h"
 #include "../../ui/popup.h"
 #include <stddef.h>
 #include <windows.h>
@@ -25,26 +27,29 @@ _Static_assert(IM_TEXT_INPUT == 12, "IM_TEXT_INPUT == 12");
 _Static_assert(IM_DPI_CHANGED == 13, "IM_DPI_CHANGED == 13");
 _Static_assert(IM_WINDOW_FOCUS_LOST == 14, "IM_WINDOW_FOCUS_LOST == 14");
 _Static_assert(IM_WINDOW_ACTIVE_CHANGED == 15, "IM_WINDOW_ACTIVE_CHANGED == 15");
+_Static_assert(IM_POINTER_LEAVE == 16, "IM_POINTER_LEAVE == 16");
 _Static_assert(offsetof(im_event, kind) == 0, "im_event.kind == 0");
-_Static_assert(offsetof(im_event, x) > offsetof(im_event, kind), "im_event.x");
-_Static_assert(offsetof(im_event, y) > offsetof(im_event, x), "im_event.y");
-_Static_assert(offsetof(im_event, key) > offsetof(im_event, y), "im_event.key");
-_Static_assert(offsetof(im_event, dx) > offsetof(im_event, key), "im_event.dx");
-_Static_assert(offsetof(im_event, dy) > offsetof(im_event, dx), "im_event.dy");
-_Static_assert(offsetof(im_event, codepoint) > offsetof(im_event, dy), "im_event.codepoint");
-_Static_assert(offsetof(im_event, pointer_id) > offsetof(im_event, codepoint), "im_event.pointer_id");
-_Static_assert(offsetof(im_event, mods) > offsetof(im_event, pointer_id), "im_event.mods");
-_Static_assert(offsetof(im_event, dpi) > offsetof(im_event, mods), "im_event.dpi");
-_Static_assert(offsetof(im_event, scale) > offsetof(im_event, dpi), "im_event.scale");
-_Static_assert(offsetof(im_event, timestamp_ms) > offsetof(im_event, scale), "im_event.timestamp_ms");
-_Static_assert(offsetof(im_event, pointer_kind) > offsetof(im_event, timestamp_ms), "im_event.pointer_kind");
-_Static_assert(offsetof(im_event, pointer_valid_mask) > offsetof(im_event, pointer_kind), "im_event.pointer_valid_mask");
-_Static_assert(offsetof(im_event, pressure) > offsetof(im_event, pointer_valid_mask), "im_event.pressure");
-_Static_assert(offsetof(im_event, tilt_x) > offsetof(im_event, pressure), "im_event.tilt_x");
-_Static_assert(offsetof(im_event, tilt_y) > offsetof(im_event, tilt_x), "im_event.tilt_y");
-_Static_assert(offsetof(im_event, pen_flags) > offsetof(im_event, tilt_y), "im_event.pen_flags");
-_Static_assert(offsetof(im_event, wheel_is_precise) > offsetof(im_event, pen_flags), "im_event.wheel_is_precise");
-_Static_assert(offsetof(im_event, active) > offsetof(im_event, wheel_is_precise), "im_event.active appended");
+_Static_assert(offsetof(im_event, x) == 4, "im_event.x == 4");
+_Static_assert(offsetof(im_event, y) == 8, "im_event.y == 8");
+_Static_assert(offsetof(im_event, key) == 12, "im_event.key == 12");
+_Static_assert(offsetof(im_event, dx) == 16, "im_event.dx == 16");
+_Static_assert(offsetof(im_event, dy) == 20, "im_event.dy == 20");
+_Static_assert(offsetof(im_event, codepoint) == 24, "im_event.codepoint == 24");
+_Static_assert(offsetof(im_event, pointer_id) == 28, "im_event.pointer_id == 28");
+_Static_assert(offsetof(im_event, mods) == 32, "im_event.mods == 32");
+_Static_assert(offsetof(im_event, dpi) == 36, "im_event.dpi == 36");
+_Static_assert(offsetof(im_event, scale) == 40, "im_event.scale == 40");
+_Static_assert(offsetof(im_event, timestamp_ms) == 44, "im_event.timestamp_ms == 44");
+_Static_assert(offsetof(im_event, pointer_kind) == 48, "im_event.pointer_kind == 48");
+_Static_assert(offsetof(im_event, pointer_valid_mask) == 52, "im_event.pointer_valid_mask == 52");
+_Static_assert(offsetof(im_event, pressure) == 56, "im_event.pressure == 56");
+_Static_assert(offsetof(im_event, tilt_x) == 60, "im_event.tilt_x == 60");
+_Static_assert(offsetof(im_event, tilt_y) == 64, "im_event.tilt_y == 64");
+_Static_assert(offsetof(im_event, pen_flags) == 68, "im_event.pen_flags == 68");
+_Static_assert(offsetof(im_event, wheel_is_precise) == 72, "im_event.wheel_is_precise == 72");
+_Static_assert(offsetof(im_event, active) == 73, "im_event.active == 73");
+_Static_assert(sizeof(im_event) == 76, "sizeof(im_event) == 76");
+_Static_assert(_Alignof(im_event) == 4, "alignof(im_event) == 4");
 _Static_assert(offsetof(im_window, title) == 0, "im_window.title == 0");
 _Static_assert(offsetof(im_window, last_error) > offsetof(im_window, title_bar_height), "im_window.last_error");
 _Static_assert(offsetof(im_window, active) > offsetof(im_window, last_error), "im_window.active appended");
@@ -2394,6 +2399,385 @@ static int test_activation_and_redraw(void) {
     return 0;
 }
 
+typedef struct tme_spy {
+    int arm_calls;
+    int cancel_calls;
+    int fail_next_arms;
+    DWORD last_cb_size;
+    DWORD last_flags;
+    HWND last_hwnd;
+} tme_spy;
+
+static BOOL tme_spy_hook(LPTRACKMOUSEEVENT tme, void *user) {
+    tme_spy *s = (tme_spy *)user;
+    if (!tme) return FALSE;
+    s->last_cb_size = tme->cbSize;
+    s->last_flags = tme->dwFlags;
+    s->last_hwnd = tme->hwndTrack;
+    if ((tme->dwFlags & TME_CANCEL) != 0u) {
+        s->cancel_calls++;
+        return TRUE;
+    }
+    s->arm_calls++;
+    if (s->fail_next_arms > 0) {
+        s->fail_next_arms--;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+typedef struct pl_ptr_fake {
+    bool ok;
+    im_win_pointer_sample sample;
+    int32_t offset_x;
+    int32_t offset_y;
+} pl_ptr_fake;
+
+static bool pl_fake_query(void *user, uint32_t pid, im_win_pointer_sample *out) {
+    pl_ptr_fake *f = (pl_ptr_fake *)user;
+    if (!f->ok) return false;
+    *out = f->sample;
+    out->pointer_id = pid;
+    return true;
+}
+
+static bool pl_fake_s2c(void *user, void *hwnd, int32_t *x, int32_t *y) {
+    pl_ptr_fake *f = (pl_ptr_fake *)user;
+    (void)hwnd;
+    *x -= f->offset_x;
+    *y -= f->offset_y;
+    return true;
+}
+
+static uint32_t pl_fake_now(void *user) {
+    (void)user;
+    return 7777u;
+}
+
+typedef struct pl_rec {
+    int move_count;
+    int down_count;
+    int up_count;
+    int cancel_count;
+    int touch_cancel_count;
+    int leave_count;
+    int paint_count;
+    im_event last_leave;
+    bool return_true_on_leave;
+    bool close_on_leave;
+    bool close_on_up;
+    HWND transfer_capture_on_up;
+} pl_rec;
+
+static void pl_paint(im_window *w, im_canvas *c) {
+    pl_rec *r = (pl_rec *)w->user;
+    if (r) r->paint_count++;
+    if (c && c->pixels && c->width > 0 && c->height > 0) {
+        c->pixels[0] = 0x00224466u;
+    }
+}
+
+static bool pl_event(im_window *w, const im_event *ev) {
+    pl_rec *r = (pl_rec *)w->user;
+    if (!r || !ev) return false;
+    if (ev->kind == IM_POINTER_MOVE) { r->move_count++; return false; }
+    if (ev->kind == IM_POINTER_DOWN) { r->down_count++; return false; }
+    if (ev->kind == IM_POINTER_UP) {
+        r->up_count++;
+        if (r->transfer_capture_on_up) {
+            SendMessageW(r->transfer_capture_on_up, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(15, 15));
+        }
+        if (r->close_on_up) {
+            im_window_close(w);
+        }
+        return false;
+    }
+    if (ev->kind == IM_POINTER_CANCEL) { r->cancel_count++; return false; }
+    if (ev->kind == IM_TOUCH_CANCEL) { r->touch_cancel_count++; return false; }
+    if (ev->kind == IM_POINTER_LEAVE) {
+        r->leave_count++;
+        r->last_leave = *ev;
+        if (r->close_on_leave) {
+            im_window_close(w);
+            return false;
+        }
+        return r->return_true_on_leave;
+    }
+    return false;
+}
+
+static void pl_pump(HWND h) {
+    MSG m = {0};
+    for (int i = 0; i < 64 && PeekMessageW(&m, h, 0, 0, PM_REMOVE); i++) {
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+}
+
+static bool pl_popup_event(im_popup_handle handle, void *user, const im_event *ev) {
+    (void)handle;
+    int *cancels = (int *)user;
+    if (cancels && ev && ev->kind == IM_POINTER_CANCEL) (*cancels)++;
+    return false;
+}
+
+static int test_pointer_leave(void) {
+    tme_spy spy = {0};
+    im_win_test_set_track_mouse_event_hook(tme_spy_hook, &spy);
+
+    /* Case A & B: one-shot arming, WM_MOUSELEAVE payload, repaint on true, re-arming, duplicate suppression. */
+    pl_rec r1 = {.return_true_on_leave = true};
+    im_window w1 = {.title = L"PL1", .width = 200, .height = 140, .user = &r1, .paint = pl_paint, .event = pl_event};
+    CHECK(im_window_open(&w1, true), "open PL1");
+    HWND h1 = w1.state->native;
+    pl_pump(h1);
+    int paints_before = r1.paint_count;
+
+    SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(20, 20));
+    CHECK(spy.arm_calls == 1 && spy.last_cb_size == sizeof(TRACKMOUSEEVENT) &&
+          spy.last_flags == TME_LEAVE && spy.last_hwnd == h1,
+          "first WM_MOUSEMOVE armed TrackMouseEvent with exact TME_LEAVE fields");
+    SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(24, 24));
+    CHECK(spy.arm_calls == 1, "second WM_MOUSEMOVE did not redundantly re-arm while already armed");
+
+    SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
+    pl_pump(h1);
+    CHECK(r1.leave_count == 1 && r1.last_leave.kind == IM_POINTER_LEAVE &&
+          r1.last_leave.x == 0 && r1.last_leave.y == 0 &&
+          r1.last_leave.pointer_id == 0u && r1.last_leave.pointer_kind == IM_POINTER_KIND_MOUSE &&
+          r1.last_leave.timestamp_ms != 0u && r1.last_leave.active == w1.active &&
+          r1.paint_count > paints_before,
+          "WM_MOUSELEAVE delivered IM_POINTER_LEAVE with exact mouse payload and triggered repaint");
+
+    /* Duplicate WM_MOUSELEAVE while already outside is suppressed. */
+    SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
+    CHECK(r1.leave_count == 1, "duplicate WM_MOUSELEAVE while outside was suppressed");
+
+    /* Re-entry re-arms TrackMouseEvent and second leave fires. */
+    SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(30, 30));
+    CHECK(spy.arm_calls == 2, "re-entry WM_MOUSEMOVE re-armed TrackMouseEvent");
+    SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
+    CHECK(r1.leave_count == 2, "second WM_MOUSELEAVE delivered second IM_POINTER_LEAVE");
+
+    /* Case C: TrackMouseEvent failure leaves unarmed and retries on next WM_MOUSEMOVE. */
+    spy.fail_next_arms = 1;
+    SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(32, 32));
+    CHECK(spy.arm_calls == 3 && !w1.state->mouse_leave_armed, "failed TrackMouseEvent left mouse_leave_armed false");
+    SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(34, 34));
+    CHECK(spy.arm_calls == 4 && w1.state->mouse_leave_armed, "next WM_MOUSEMOVE retried TrackMouseEvent and armed");
+    SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
+    CHECK(r1.leave_count == 3, "WM_MOUSELEAVE after retry delivered IM_POINTER_LEAVE");
+
+    /* Case D: delayed queued WM_MOUSELEAVE drained on re-entry. */
+    PostMessageW(h1, WM_MOUSELEAVE, 0, 0);
+    SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(40, 40));
+    pl_pump(h1);
+    CHECK(r1.leave_count == 3 && w1.state->mouse_leave_armed,
+          "re-entry WM_MOUSEMOVE drained stale queued WM_MOUSELEAVE without false leave");
+    SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
+    CHECK(r1.leave_count == 4, "fresh WM_MOUSELEAVE after stale drain delivered IM_POINTER_LEAVE");
+
+    /* Case E: held-pointer drag, outside move, synthetic WM_MOUSELEAVE while captured, re-entry, inside release. */
+    SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(45, 45));
+    int cancels_before = spy.cancel_calls;
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(45, 45));
+    CHECK(spy.cancel_calls == cancels_before + 1 && w1.state->mouse_captured && !w1.state->mouse_leave_armed,
+          "WM_LBUTTONDOWN cancelled TME_LEAVE and acquired capture");
+    SendMessageW(h1, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(-20, -20));
+    SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
+    CHECK(r1.leave_count == 4 && r1.cancel_count == 0 && w1.state->mouse_captured,
+          "WM_MOUSELEAVE while captured was suppressed and preserved held drag capture");
+    SendMessageW(h1, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(50, 50));
+    PostMessageW(h1, WM_MOUSELEAVE, 0, 0); /* stale delayed leave before inside release */
+    int arms_before_up = spy.arm_calls;
+    SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(50, 50));
+    pl_pump(h1);
+    CHECK(r1.up_count == 1 && !w1.state->mouse_captured && spy.arm_calls == arms_before_up + 1 &&
+          w1.state->mouse_leave_armed && r1.leave_count == 4,
+          "inside WM_LBUTTONUP released capture, drained stale leave, and re-armed tracking");
+    SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
+    CHECK(r1.leave_count == 5, "WM_MOUSELEAVE after inside drag release delivered IM_POINTER_LEAVE");
+
+    /* Case F: held-pointer drag released OUTSIDE client (negative, exact right, exact bottom, HTCAPTION strip). */
+    RECT rc1 = {0};
+    CHECK(GetClientRect(h1, &rc1) && rc1.right > 0 && rc1.bottom > 0, "GetClientRect PL1");
+    CHECK(im_window_set_title_bar_height(&w1, 32), "set title_bar_height 32");
+    int out_pts[4][2] = {
+        {-5, 50},
+        {(int)rc1.right, 50},
+        {50, (int)rc1.bottom},
+        {50, 4} /* inside 32-DIP HTCAPTION strip */
+    };
+    for (int oi = 0; oi < 4; oi++) {
+        int prev_leaves = r1.leave_count;
+        SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(60, 60));
+        SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(60, 60));
+        PostMessageW(h1, WM_MOUSELEAVE, 0, 0);
+        SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM((short)out_pts[oi][0], (short)out_pts[oi][1]));
+        pl_pump(h1);
+        CHECK(r1.leave_count == prev_leaves + 1 && r1.cancel_count == 0 &&
+              r1.last_leave.x == out_pts[oi][0] && r1.last_leave.y == out_pts[oi][1] &&
+              r1.last_leave.pointer_id == 0u && r1.last_leave.pointer_kind == IM_POINTER_KIND_MOUSE &&
+              r1.last_leave.timestamp_ms != 0u,
+              "outside/boundary/HTCAPTION WM_LBUTTONUP emitted single IM_POINTER_LEAVE with release coords");
+        SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
+        CHECK(r1.leave_count == prev_leaves + 1, "trailing WM_MOUSELEAVE after outside release suppressed");
+    }
+    CHECK(im_window_set_title_bar_height(&w1, 0), "clear title_bar_height");
+
+    /* Case G: unmatched WM_LBUTTONUP and callback-driven capture transfer / close. */
+    pl_rec r2 = {0};
+    im_window w2 = {.title = L"PL2", .width = 160, .height = 120, .user = &r2, .paint = pl_paint, .event = pl_event};
+    CHECK(im_window_open(&w2, false), "open PL2");
+    HWND h2 = w2.state->native;
+    SendMessageW(h2, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
+    CHECK(w2.state->mouse_captured && r2.cancel_count == 0, "PL2 acquired capture");
+    int leaves_unmatched = r1.leave_count;
+    SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(-10, -10));
+    CHECK(w2.state->mouse_captured && r2.cancel_count == 0 && r1.leave_count == leaves_unmatched,
+          "unmatched WM_LBUTTONUP preserved sibling capture and emitted zero IM_POINTER_LEAVE");
+    SendMessageW(h2, WM_LBUTTONUP, 0, MAKELPARAM(20, 20));
+
+    /* Capture transfer inside IM_POINTER_UP callback. */
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(40, 40));
+    r1.transfer_capture_on_up = h2;
+    int leaves_xfer = r1.leave_count;
+    SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(-10, -10));
+    r1.transfer_capture_on_up = NULL;
+    CHECK(w2.state->mouse_captured && r2.cancel_count == 0 && r1.leave_count == leaves_xfer && !w1.state->mouse_captured,
+          "capture transfer during IM_POINTER_UP preserved new capture owner and emitted zero IM_POINTER_LEAVE");
+    SendMessageW(h2, WM_LBUTTONUP, 0, MAKELPARAM(15, 15));
+
+    /* Secondary buttons (right/middle) move + leave preserve existing semantics. */
+    int leaves_sec = r1.leave_count;
+    SendMessageW(h1, WM_MOUSEMOVE, MK_RBUTTON | MK_MBUTTON, MAKELPARAM(40, 40));
+    SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
+    CHECK(r1.leave_count == leaves_sec + 1 && !w1.state->mouse_captured,
+          "secondary buttons move + leave emitted IM_POINTER_LEAVE without altering capture");
+
+    /* Focus loss / deactivation do not break subsequent move + leave. */
+    SendMessageW(h1, WM_KILLFOCUS, 0, 0);
+    SendMessageW(h1, WM_ACTIVATE, WA_INACTIVE, (LPARAM)h2);
+    SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(42, 42));
+    SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
+    CHECK(r1.leave_count == leaves_sec + 2 && !r1.last_leave.active,
+          "WM_MOUSELEAVE after deactivation delivered IM_POINTER_LEAVE with active=false");
+    SendMessageW(h1, WM_ACTIVATE, WA_ACTIVE, 0);
+
+    /* Case I: entering owned popup clears owner hover without disturbing popup capture. */
+    int pop_cancels = 0;
+    im_popup_config pcfg = {
+        .anchor = {10, 10, 40, 40},
+        .width_dip = 80,
+        .height_dip = 60,
+        .placement = IM_POPUP_EDGE_BELOW,
+        .anchor_is_client_dip = true,
+        .user = &pop_cancels,
+        .paint = NULL,
+        .event = pl_popup_event
+    };
+    im_popup_handle ph = im_popup_open(&w1, &pcfg);
+    CHECK(ph != 0u, "open owned popup for PL1");
+    HWND phwnd = im_win_popup_hwnd(ph);
+    CHECK(phwnd != NULL, "popup hwnd valid");
+    SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(44, 44));
+    SendMessageW(phwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 5));
+    int leaves_pop = r1.leave_count;
+    SendMessageW(h1, WM_MOUSELEAVE, 0, 0);
+    CHECK(r1.leave_count == leaves_pop + 1 && im_popup_is_open(ph) && pop_cancels == 0,
+          "owner WM_MOUSELEAVE cleared owner hover without disturbing owned popup or its capture");
+    SendMessageW(phwnd, WM_LBUTTONUP, 0, MAKELPARAM(5, 5));
+    CHECK(im_popup_close(ph), "close owned popup");
+
+    /* Case H: WM_POINTERLEAVE (0x024A) pen proximity, in-contact, cancel precedence, touch/mouse/failed-query suppression. */
+    pl_ptr_fake fake = {.ok = true, .offset_x = 100, .offset_y = 200};
+    im_win_pointer_ops pops = {
+        .query_pointer = pl_fake_query,
+        .screen_to_client = pl_fake_s2c,
+        .now_ms = pl_fake_now,
+        .user = &fake
+    };
+    im_win_set_pointer_ops(&pops);
+    SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(46, 46));
+    CHECK(w1.state->mouse_leave_armed, "mouse tracking armed before pen proximity tests");
+
+    /* Hovering pen 41 leaves proximity -> IM_POINTER_LEAVE (IM_POINTER_KIND_PEN) + metadata. */
+    fake.ok = true;
+    fake.sample = (im_win_pointer_sample){
+        .kind = IM_POINTER_KIND_PEN, .screen_x = 155, .screen_y = 266, .timestamp_ms = 9001u,
+        .valid_mask = IM_POINTER_HAS_PRESSURE | IM_POINTER_HAS_TILT_X | IM_POINTER_HAS_TILT_Y | IM_POINTER_HAS_PEN_FLAGS,
+        .pressure = 0u, .tilt_x = 15, .tilt_y = -20, .pen_flags = IM_PEN_FLAG_BARREL,
+        .canceled = false, .in_contact = false
+    };
+    int leaves_pen = r1.leave_count;
+    SendMessageW(h1, 0x024Au /* WM_POINTERLEAVE */, MAKEWPARAM(41, 0), MAKELPARAM(155, 266));
+    CHECK(r1.leave_count == leaves_pen + 1 && r1.last_leave.pointer_kind == IM_POINTER_KIND_PEN &&
+          r1.last_leave.pointer_id == 41u && r1.last_leave.x == 55 && r1.last_leave.y == 66 &&
+          r1.last_leave.tilt_x == 15 && r1.last_leave.tilt_y == -20 &&
+          r1.last_leave.pen_flags == IM_PEN_FLAG_BARREL && r1.last_leave.timestamp_ms == 9001u &&
+          w1.state->mouse_leave_armed,
+          "hovering pen WM_POINTERLEAVE delivered IM_POINTER_LEAVE with pen metadata and left mouse armed");
+
+    /* Independent pen 42 leaves proximity. */
+    SendMessageW(h1, 0x024Au, MAKEWPARAM(42, 0), MAKELPARAM(160, 270));
+    CHECK(r1.leave_count == leaves_pen + 2 && r1.last_leave.pointer_id == 42u,
+          "second independent pen pointer_id delivered its own IM_POINTER_LEAVE");
+
+    /* In-contact pen (via sample.in_contact and via wParam flag) suppressed. */
+    fake.sample.in_contact = true;
+    SendMessageW(h1, 0x024Au, MAKEWPARAM(41, 0), MAKELPARAM(155, 266));
+    fake.sample.in_contact = false;
+    SendMessageW(h1, 0x024Au, MAKEWPARAM(41, 0x0004u /* POINTER_MESSAGE_FLAG_INCONTACT */), MAKELPARAM(155, 266));
+    CHECK(r1.leave_count == leaves_pen + 2 && r1.touch_cancel_count == 0,
+          "in-contact WM_POINTERLEAVE from either sample or wParam suppressed");
+
+    /* Canceled + in-contact -> IM_TOUCH_CANCEL (cancellation beats contact and leave). */
+    fake.sample.in_contact = true;
+    fake.sample.canceled = true;
+    SendMessageW(h1, 0x024Au, MAKEWPARAM(41, 0x0004u), MAKELPARAM(155, 266));
+    CHECK(r1.touch_cancel_count == 1 && r1.leave_count == leaves_pen + 2,
+          "canceled+in-contact WM_POINTERLEAVE emitted IM_TOUCH_CANCEL");
+    fake.sample.in_contact = false;
+    fake.sample.canceled = false;
+
+    /* Touch termination and mouse-originated WM_POINTERLEAVE suppressed. */
+    fake.sample.kind = IM_POINTER_KIND_TOUCH;
+    SendMessageW(h1, 0x024Au, MAKEWPARAM(51, 0), MAKELPARAM(155, 266));
+    fake.sample.kind = IM_POINTER_KIND_MOUSE;
+    SendMessageW(h1, 0x024Au, MAKEWPARAM(1, 0), MAKELPARAM(155, 266));
+    CHECK(r1.leave_count == leaves_pen + 2,
+          "touch-termination and mouse-originated WM_POINTERLEAVE did not emit IM_POINTER_LEAVE");
+
+    /* Failed pointer query (invalid ID) suppressed and does not disturb mouse hover. */
+    fake.ok = false;
+    SendMessageW(h1, 0x024Au, MAKEWPARAM(999, 0), MAKELPARAM(155, 266));
+    CHECK(r1.leave_count == leaves_pen + 2 && w1.state->mouse_leave_armed,
+          "failed pointer query on WM_POINTERLEAVE was suppressed");
+    im_win_set_pointer_ops(NULL);
+
+    /* Portable input translator returns false for IM_POINTER_LEAVE (scoped to top-level im_window). */
+    im_input_event translated = {0};
+    im_event leave_ev = {.kind = IM_POINTER_LEAVE, .pointer_kind = IM_POINTER_KIND_MOUSE};
+    CHECK(!im_win_event_to_input(&leave_ev, &translated),
+          "im_win_event_to_input returns false for IM_POINTER_LEAVE");
+
+    /* Re-entrant im_window_close inside IM_POINTER_UP and IM_POINTER_LEAVE. */
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(40, 40));
+    r1.close_on_up = true;
+    SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(-10, -10));
+    CHECK(w1.state == NULL && im_window_open_count() == 1,
+          "re-entrant im_window_close in IM_POINTER_UP tore down cleanly");
+
+    SendMessageW(h2, WM_MOUSEMOVE, 0, MAKELPARAM(20, 20));
+    r2.close_on_leave = true;
+    SendMessageW(h2, WM_MOUSELEAVE, 0, 0);
+    CHECK(w2.state == NULL && r2.leave_count == 1 && im_window_open_count() == 0,
+          "re-entrant im_window_close in IM_POINTER_LEAVE tore down cleanly with zero follow-up events");
+
+    im_win_test_set_track_mouse_event_hook(NULL, NULL);
+    return 0;
+}
+
 int im_main(void) {
     const wchar_t *cmdline = GetCommandLineW();
     if (wcs_contains(cmdline, L"--minimized-startup")) return run_minimized_startup_mode();
@@ -2407,6 +2791,7 @@ int im_main(void) {
     if (test_native_popups() != 0) return 3;
     if (test_frame_and_icons() != 0) return 4;
     if (test_activation_and_redraw() != 0) return 7;
+    if (test_pointer_leave() != 0) return 8;
     write_str("test-windows OK\n");
     return 0;
 }

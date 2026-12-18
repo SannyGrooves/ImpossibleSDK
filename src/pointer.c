@@ -13,6 +13,7 @@
 #define WM_POINTERUPDATE         0x0245u
 #define WM_POINTERDOWN           0x0246u
 #define WM_POINTERUP             0x0247u
+#define WM_POINTERLEAVE          0x024Au
 #define WM_POINTERCAPTURECHANGED 0x024Cu
 #define WM_POINTERWHEEL          0x024Eu
 #define WM_POINTERHWHEEL         0x024Fu
@@ -99,13 +100,12 @@ static void pointer_screen_to_client(void *hwnd, int32_t *x, int32_t *y) {
 static bool query_windows_pointer(uint32_t pointer_id, im_win_pointer_sample *out) {
 #ifdef _WIN32
     if (!out) return false;
-    *out = (im_win_pointer_sample){ 0 };
-    out->pointer_id = pointer_id;
-
     POINTER_INPUT_TYPE ptype = PT_POINTER;
     if (!GetPointerType((UINT32)pointer_id, &ptype)) {
         return false;
     }
+    *out = (im_win_pointer_sample){ 0 };
+    out->pointer_id = pointer_id;
 
     if (ptype == PT_PEN) {
         out->kind = IM_POINTER_KIND_PEN;
@@ -239,6 +239,56 @@ bool im_win_pointer_decode_message(void *hwnd, uint32_t message, uintptr_t wpara
         out_event->pointer_kind = sample.kind;
         out_event->mods = mods;
         out_event->timestamp_ms = (have && sample.timestamp_ms != 0u) ? sample.timestamp_ms : pointer_now_ms();
+        return true;
+    }
+
+    if (message == WM_POINTERLEAVE) {
+        uint32_t pid = (uint32_t)(wparam & 0xFFFFu);
+        uint32_t wflags = (uint32_t)((wparam >> 16) & 0xFFFFu);
+        im_win_pointer_sample sample = { .kind = IM_POINTER_KIND_TOUCH };
+        bool have = (g_pointer_ops && g_pointer_ops->query_pointer)
+                    ? g_pointer_ops->query_pointer(g_pointer_ops->user, pid, &sample)
+                    : query_windows_pointer(pid, &sample);
+        bool canceled = ((wflags & POINTER_MESSAGE_FLAG_CANCELED) != 0u) || (have && sample.canceled);
+        bool in_contact = ((wflags & POINTER_MESSAGE_FLAG_INCONTACT) != 0u) || (have && sample.in_contact);
+        if (canceled) {
+            int32_t x = have ? sample.screen_x : (int32_t)decode_s16_lo(lparam);
+            int32_t y = have ? sample.screen_y : (int32_t)decode_s16_hi(lparam);
+            pointer_screen_to_client(hwnd, &x, &y);
+            out_event->kind = IM_TOUCH_CANCEL;
+            out_event->x = (int)x;
+            out_event->y = (int)y;
+            out_event->pointer_id = pid;
+            out_event->pointer_kind = sample.kind;
+            out_event->mods = mods;
+            out_event->timestamp_ms = (have && sample.timestamp_ms != 0u) ? sample.timestamp_ms : pointer_now_ms();
+            if (have) {
+                out_event->pointer_valid_mask = sample.valid_mask;
+                out_event->pressure = (sample.valid_mask & IM_POINTER_HAS_PRESSURE) ? sample.pressure : 0u;
+                out_event->tilt_x = (sample.valid_mask & IM_POINTER_HAS_TILT_X) ? sample.tilt_x : 0;
+                out_event->tilt_y = (sample.valid_mask & IM_POINTER_HAS_TILT_Y) ? sample.tilt_y : 0;
+                out_event->pen_flags = (sample.valid_mask & IM_POINTER_HAS_PEN_FLAGS) ? sample.pen_flags : 0u;
+            }
+            return true;
+        }
+        if (in_contact || !have || sample.kind != IM_POINTER_KIND_PEN) {
+            return false;
+        }
+        int32_t x = sample.screen_x;
+        int32_t y = sample.screen_y;
+        pointer_screen_to_client(hwnd, &x, &y);
+        out_event->kind = IM_POINTER_LEAVE;
+        out_event->x = (int)x;
+        out_event->y = (int)y;
+        out_event->pointer_id = pid;
+        out_event->pointer_kind = IM_POINTER_KIND_PEN;
+        out_event->mods = mods;
+        out_event->timestamp_ms = (sample.timestamp_ms != 0u) ? sample.timestamp_ms : pointer_now_ms();
+        out_event->pointer_valid_mask = sample.valid_mask;
+        out_event->pressure = (sample.valid_mask & IM_POINTER_HAS_PRESSURE) ? sample.pressure : 0u;
+        out_event->tilt_x = (sample.valid_mask & IM_POINTER_HAS_TILT_X) ? sample.tilt_x : 0;
+        out_event->tilt_y = (sample.valid_mask & IM_POINTER_HAS_TILT_Y) ? sample.tilt_y : 0;
+        out_event->pen_flags = (sample.valid_mask & IM_POINTER_HAS_PEN_FLAGS) ? sample.pen_flags : 0u;
         return true;
     }
 
