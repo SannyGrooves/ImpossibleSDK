@@ -129,34 +129,47 @@ def has_raw_color_literal(c_source: str) -> list[str]:
     return bad
 
 
-def find_c_func_body(c_clean: str, pattern: str) -> str | None:
-    m = re.search(rf"\b(?:{pattern})\s*\([^)]*\)\s*\{{", c_clean, re.S)
-    if not m:
-        return None
-    start = m.end()
-    depth = 1
-    i = start
+def find_all_c_func_bodies(c_clean: str, pattern: str) -> list[str]:
+    bodies: list[str] = []
     n = len(c_clean)
-    in_str: str | None = None
-    while i < n and depth > 0:
-        ch = c_clean[i]
-        if in_str is not None:
-            if ch == "\\" and i + 1 < n:
-                i += 2
-                continue
-            if ch == in_str:
-                in_str = None
+    pos = 0
+    rx = re.compile(rf"\b(?:{pattern})\s*\([^)]*\)\s*\{{", re.S)
+    while pos < n:
+        m = rx.search(c_clean, pos)
+        if not m:
+            break
+        start = m.end()
+        depth = 1
+        i = start
+        in_str: str | None = None
+        while i < n and depth > 0:
+            ch = c_clean[i]
+            if in_str is not None:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == in_str:
+                    in_str = None
+            else:
+                if ch in ('"', "'"):
+                    in_str = ch
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        bodies.append(c_clean[start:i])
+                        pos = i + 1
+                        break
+            i += 1
         else:
-            if ch in ('"', "'"):
-                in_str = ch
-            elif ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    return c_clean[start:i]
-        i += 1
-    return None
+            break
+    return bodies
+
+
+def find_c_func_body(c_clean: str, pattern: str) -> str | None:
+    bodies = find_all_c_func_bodies(c_clean, pattern)
+    return bodies[0] if bodies else None
 
 
 def _is_nonempty_body(body: str | None) -> bool:
@@ -275,12 +288,12 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     if not c_path.is_file() or not h_path.is_file():
         failures.append(("template", f"missing ui/controls/{name}.h or ui/controls/{name}.c"))
     else:
-        tpl_body = find_c_func_body(c_clean, r"im_template_[A-Za-z0-9_]+")
-        # Extract every quoted string literal returned or referenced inside im_template_<name>()
-        # (handles parenthesized returns, ternary branches, and multiple return statements).
-        tpl_keys = re.findall(r'"([^"\\]*(?:\\.[^"\\]*)*)"', tpl_body) if tpl_body else []
+        tpl_bodies = find_all_c_func_bodies(c_clean, r"im_template_[A-Za-z0-9_]+")
+        # Extract every quoted string literal returned or referenced across all im_template_* functions
+        # (handles preceding helpers, parenthesized returns, ternary branches, and nested blocks).
+        tpl_keys = [k for body in tpl_bodies for k in re.findall(r'"([^"\\]*(?:\\.[^"\\]*)*)"', body)]
         direct_ids = re.findall(r"\bIM_(?:ENGINE_)?TEMPLATE_[A-Z0-9_]+\b", c_clean)
-        has_tpl = (_is_nonempty_body(tpl_body) and bool(tpl_keys)) or bool(direct_ids)
+        has_tpl = (any(_is_nonempty_body(b) for b in tpl_bodies) and bool(tpl_keys)) or bool(direct_ids)
         raw_lits = has_raw_color_literal(c_text)
         if not has_tpl:
             failures.append(("template", f"ui/controls/{name}.c does not bind a compiled template"))
