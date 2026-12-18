@@ -251,9 +251,11 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
         failures.append(("template", f"missing ui/controls/{name}.h or ui/controls/{name}.c"))
     else:
         tpl_body = find_c_func_body(c_clean, r"im_template_[A-Za-z0-9_]+")
-        tpl_key_m = re.search(r'return\s+"([^"]+)"', tpl_body) if tpl_body else None
+        # Extract every quoted string literal returned or referenced inside im_template_<name>()
+        # (handles parenthesized returns, ternary branches, and multiple return statements).
+        tpl_keys = re.findall(r'"([^"\\]*(?:\\.[^"\\]*)*)"', tpl_body) if tpl_body else []
         direct_ids = re.findall(r"\bIM_(?:ENGINE_)?TEMPLATE_[A-Z0-9_]+\b", c_clean)
-        has_tpl = (_is_nonempty_body(tpl_body) and tpl_key_m is not None) or bool(direct_ids)
+        has_tpl = (_is_nonempty_body(tpl_body) and bool(tpl_keys)) or bool(direct_ids)
         raw_lits = has_raw_color_literal(c_text)
         if not has_tpl:
             failures.append(("template", f"ui/controls/{name}.c does not bind a compiled template"))
@@ -267,11 +269,12 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
                     ("template", f"ui/controls/{name}.c references non-registry template identifier(s): {invalid_direct[:5]}")
                 )
             elif ref_mode == "compiled_template":
-                if tpl_key_m is not None and not _compiled_template_exists(root, tpl_key_m.group(1)):
+                invalid_keys = [k for k in tpl_keys if not _compiled_template_exists(root, k)]
+                if invalid_keys:
                     failures.append(
-                        ("template", f"compiled_template mode references unknown template {tpl_key_m.group(1)!r}")
+                        ("template", f"compiled_template mode references unknown template key(s): {invalid_keys[:5]}")
                     )
-                elif tpl_key_m is None and not direct_ids:
+                elif not tpl_keys and not direct_ids:
                     failures.append(
                         ("template", "compiled_template mode references unknown template '<none>'")
                     )

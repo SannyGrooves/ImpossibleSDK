@@ -9857,20 +9857,27 @@ class ControlsContractTests(unittest.TestCase):
                 capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(r_dir_ok.returncode, 0, r_dir_ok.stdout + r_dir_ok.stderr)
-            # Mixed reference: a valid direct identifier must NOT mask an invalid quoted template key.
-            tpl_c_path.write_text(
-                tpl_c_orig.replace('return "Button";', 'return "AppBar";').replace(
-                    "(void)im_template_tpl_only_widget();",
-                    "(void)im_template_tpl_only_widget(); (void)IM_ENGINE_TEMPLATE_BUTTON;",
-                ),
-                encoding="utf-8",
-            )
-            r_mix_bad = subprocess.run(
-                [sys.executable, str(ROOT / "tools" / "check_control.py"), "tpl_only_widget", "--root", str(tr)],
-                capture_output=True, text=True, timeout=30,
-            )
-            self.assertNotEqual(r_mix_bad.returncode, 0, "valid direct identifier must not mask invalid quoted template key")
-            self.assertIn("[template]", r_mix_bad.stderr)
+            # Mixed reference class: a valid direct identifier must NOT mask any invalid quoted template key
+            # (plain return, parenthesized return, second return after valid key, or ternary branch).
+            for mixed_label, mixed_ret in (
+                ("plain", 'return "AppBar";'),
+                ("parenthesized", 'return ("AppBar");'),
+                ("second_return", 'if (0) return "Button"; return "AppBar";'),
+                ("ternary", 'return (1 ? "Button" : "AppBar");'),
+            ):
+                tpl_c_path.write_text(
+                    tpl_c_orig.replace('return "Button";', mixed_ret).replace(
+                        "(void)im_template_tpl_only_widget();",
+                        "(void)im_template_tpl_only_widget(); (void)IM_ENGINE_TEMPLATE_BUTTON;",
+                    ),
+                    encoding="utf-8",
+                )
+                r_mix_bad = subprocess.run(
+                    [sys.executable, str(ROOT / "tools" / "check_control.py"), "tpl_only_widget", "--root", str(tr)],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertNotEqual(r_mix_bad.returncode, 0, f"mixed reference ({mixed_label}) must fail [template]")
+                self.assertIn("[template]", r_mix_bad.stderr)
             tpl_c_path.write_text(tpl_c_orig, encoding="utf-8")
 
             # Generated C-executing test lives on normal unittest discovery path (tests/test_control_*.py):
