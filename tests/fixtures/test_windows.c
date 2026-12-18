@@ -2524,7 +2524,7 @@ static void pl_pump(HWND h) {
 }
 
 typedef struct pl_drain_ctx {
-    int mode; /* 1=swap leave->quit between peeks, 2=transfer capture on phase 1, 3=close window on phase 1, 4=sync WM_MOUSELEAVE on phase 1 */
+    int mode; /* 1=swap leave->quit between peeks, 2=transfer capture on phase 1, 3=close window on phase 1, 4=sync WM_MOUSELEAVE on phase 1, 5=nested WM_MOUSEMOVE then sync WM_MOUSELEAVE on phase 1 */
     int quit_code;
     bool fired;
     im_window *close_target;
@@ -2547,6 +2547,10 @@ static void pl_drain_hook_fn(HWND hwnd, int phase, void *user) {
         im_window_close(c->close_target);
     } else if (c->mode == 4 && phase == 1) {
         c->fired = true;
+        SendMessageW(hwnd, WM_MOUSELEAVE, 0, 0);
+    } else if (c->mode == 5 && phase == 1) {
+        c->fired = true;
+        SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(44, 44));
         SendMessageW(hwnd, WM_MOUSELEAVE, 0, 0);
     }
 }
@@ -2819,6 +2823,26 @@ static int test_pointer_leave(void) {
         im_win_test_set_drain_hook(NULL, NULL);
         CHECK(dsync_out.fired && r1.leave_count == leaves_so + 1 && !w1.state->mouse_leave_armed,
               "synchronous WM_MOUSELEAVE during outside release drain produced exactly one IM_POINTER_LEAVE");
+
+        /* Nested WM_MOUSEMOVE + synchronous WM_MOUSELEAVE inside outer release drain preserves suppression for both inside and outside release. */
+        int leaves_ni = r1.leave_count;
+        SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(44, 44));
+        SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(44, 44));
+        pl_drain_ctx dnest_in = {.mode = 5};
+        im_win_test_set_drain_hook(pl_drain_hook_fn, &dnest_in);
+        SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(44, 44));
+        im_win_test_set_drain_hook(NULL, NULL);
+        CHECK(dnest_in.fired && r1.leave_count == leaves_ni && w1.state->mouse_leave_armed,
+              "nested WM_MOUSEMOVE + WM_MOUSELEAVE during inside release drain kept outer suppression");
+
+        int leaves_no = r1.leave_count;
+        SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(44, 44));
+        pl_drain_ctx dnest_out = {.mode = 5};
+        im_win_test_set_drain_hook(pl_drain_hook_fn, &dnest_out);
+        SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(-12, 44));
+        im_win_test_set_drain_hook(NULL, NULL);
+        CHECK(dnest_out.fired && r1.leave_count == leaves_no + 1 && !w1.state->mouse_leave_armed,
+              "nested WM_MOUSEMOVE + WM_MOUSELEAVE during outside release drain emitted exactly one IM_POINTER_LEAVE");
     }
 
     /* Case H: WM_POINTERLEAVE (0x024A) pen proximity, in-contact, cancel precedence, touch/mouse/failed-query suppression. */

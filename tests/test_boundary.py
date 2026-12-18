@@ -1002,14 +1002,14 @@ class OpaqueWindowBoundary(unittest.TestCase):
 
             mutations = [
                 ("suppress_mouseleave", "win",
-                 "if (window_is_live(window) && !window->state->mouse_captured &&\n            !window->state->draining_mouse_leave && window->state->mouse_inside)",
+                 "if (window_is_live(window) && !window->state->mouse_captured &&\n            window->state->drain_mouse_leave_depth == 0 && window->state->mouse_inside)",
                  "if (0 && window_is_live(window))"),
                 ("no_rearm_reset", "win",
                  "case WM_MOUSELEAVE:\n        if (window->state) window->state->mouse_leave_armed = false;",
                  "case WM_MOUSELEAVE:\n        /* mutant: omit mouse_leave_armed reset */"),
                 ("emit_while_captured", "win",
-                 "if (window_is_live(window) && !window->state->mouse_captured &&\n            !window->state->draining_mouse_leave && window->state->mouse_inside)",
-                 "if (window_is_live(window) && !window->state->draining_mouse_leave && window->state->mouse_inside)"),
+                 "if (window_is_live(window) && !window->state->mouse_captured &&\n            window->state->drain_mouse_leave_depth == 0 && window->state->mouse_inside)",
+                 "if (window_is_live(window) && window->state->drain_mouse_leave_depth == 0 && window->state->mouse_inside)"),
                 ("ignore_tme_fail", "win",
                  "if (call_track_mouse_event(&tme) && window_is_live(window)) {\n        window->state->mouse_leave_armed = true;",
                  "(void)call_track_mouse_event(&tme);\n    if (window_is_live(window)) {\n        window->state->mouse_leave_armed = true;"),

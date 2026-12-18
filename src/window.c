@@ -874,10 +874,10 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         if (window->state == st && st && st->instance_id == sid &&
             !st->closing && !st->close_pending && !st->mouse_captured &&
             g_capture_owner == NULL && !im_win_popup_any_captured()) {
-            st->draining_mouse_leave = true;
+            st->drain_mouse_leave_depth++;
             bool drained = drain_stale_mouse_leave(handle);
-            if (window->state == st && st->instance_id == sid) {
-                st->draining_mouse_leave = false;
+            if (window->state == st && st->instance_id == sid && st->drain_mouse_leave_depth > 0) {
+                st->drain_mouse_leave_depth--;
             }
             if (window->state == st && st->instance_id == sid &&
                 !st->closing && !st->close_pending && !st->mouse_captured &&
@@ -897,7 +897,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
     case WM_MOUSELEAVE:
         if (window->state) window->state->mouse_leave_armed = false;
         if (window_is_live(window) && !window->state->mouse_captured &&
-            !window->state->draining_mouse_leave && window->state->mouse_inside) {
+            window->state->drain_mouse_leave_depth == 0 && window->state->mouse_inside) {
             window->state->mouse_inside = false;
             send(window, handle, (im_event){
                 .kind = IM_POINTER_LEAVE,
@@ -942,10 +942,10 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
                 g_capture_owner == NULL && !im_win_popup_any_captured()) {
                 st->mouse_leave_armed = false;
                 bool inside = point_in_interactive_client(window, handle, event.x, event.y);
-                st->draining_mouse_leave = true;
+                st->drain_mouse_leave_depth++;
                 drain_stale_mouse_leave(handle);
-                if (window->state == st && st->instance_id == sid) {
-                    st->draining_mouse_leave = false;
+                if (window->state == st && st->instance_id == sid && st->drain_mouse_leave_depth > 0) {
+                    st->drain_mouse_leave_depth--;
                 }
                 if (window->state == st && st->instance_id == sid &&
                     !st->closing && !st->close_pending && !st->mouse_captured &&

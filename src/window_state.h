@@ -14,7 +14,7 @@ typedef struct im_window_state {
     bool releasing_capture;
     bool mouse_inside;
     bool mouse_leave_armed;
-    bool draining_mouse_leave;
+    int drain_mouse_leave_depth;
     bool registered_open;
     bool opening;
     bool closing;
