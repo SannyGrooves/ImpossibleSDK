@@ -41,7 +41,7 @@ Sections: 26 | Checklist items: 142
 
 ### Phase 2: First controls
 
-Sections: 10 | Checklist items: 57
+Sections: 11 | Checklist items: 61
 
 | Status | Reference   | Deliverable                                           | Needs                         | Items |
 | ------ | ----------- | ----------------------------------------------------- | ----------------------------- | ----- |
@@ -55,6 +55,7 @@ Sections: 10 | Checklist items: 57
 | [ ]    | D07 T01 §23 | Per-user storage, file guard and read OOM             | windows-host                  | 5     |
 | [ ]    | D07 T01 §24 | Retain logical client size across monitor DPI moves   | windows-host                  | 3     |
 | [ ]    | D07 T01 §25 | Live logical client resize for open top-level windows | windows-host                  | 3     |
+| [ ]    | D07 T01 §26 | Window client pointer-leave event                     | windows-host, display-session | 4     |
 
 ### Phase 3: All controls
 
@@ -319,6 +320,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 70/257 verified sections, 38 ready to run now.
+Progress: 70/258 verified sections, 39 ready to run now.
 
-Checklist: 391/1901 items completed (includes Commit items).
+Checklist: 391/1905 items completed (includes Commit items).

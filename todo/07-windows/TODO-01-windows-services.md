@@ -57,6 +57,7 @@ title: "TODO-01 -- Windows Services"
 | 23 | §23 | Per-user storage, file guard and read OOM | -- | [ ] |
 | 24 | §24 | Retain logical client size across monitor DPI moves | §1 | [ ] |
 | 25 | §25 | Live logical client resize for open top-level windows | §1 | [ ] |
+| 26 | §26 | Window client pointer-leave event | §1 | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -683,6 +684,27 @@ Add `im_window_set_client_size` (logical DIPs) to `include/impossible/window.h` 
 - [ ] Commit: `win: add im_window_set_client_size for live logical client resize`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the resize test fails when client sizing ignores DPI, skips redraw, or mutates the window on refusal.
+
+## 26. Window client pointer-leave event
+
+Expose `IM_POINTER_LEAVE` in `include/impossible/window.h` and implement Windows client-area leave tracking (`TrackMouseEvent`, `WM_MOUSELEAVE`, re-arming, held-pointer drag/re-entry preservation, and pen proximity) in `src/window.c` and `abi/tiers.json` so programs can clear hover state reliably on fast pointer departures without calling Windows directly.
+
+**Requested-by:** impossible/minesweeper 1797560308415050-7d3f96
+**Phase:** 2
+**Needs:** windows-host, display-session
+**Surface:** no
+
+**Build order:**
+
+1. Add `TrackMouseEvent` to `abi/tiers.json` Tier 1 (`user32.dll`), declare `IM_POINTER_LEAVE` in `include/impossible/window.h` (preserving all existing `im_event_kind` values and `im_event` field offsets), and implement client-area leave tracking, re-arming on re-entry, held-pointer drag/re-entry preservation, and pen proximity handling in `src/window.c` (plus `docs/guide/first-window.md` update). Done when: `tools/header_check.py`, `tools/check_parts.py`, `tools/check_imports.py`, and `tools/site/build.py --check` pass.
+2. Add native Windows tests in `tests/fixtures/test_windows.c` and `tests/test_boundary.py` proving client-exit `IM_POINTER_LEAVE` delivery, re-arming after re-entry, held-pointer preservation during drag and re-entry, pen proximity behaviour, Tier 1 import enforcement, and C23/C++23 layout assertions. Done when: tests pass on Windows and fail on planted faults.
+
+- [ ] Add `TrackMouseEvent` to `abi/tiers.json` Tier 1 and declare `IM_POINTER_LEAVE` in `include/impossible/window.h` preserving all existing enum values and struct layouts. Done when: `tools/header_check.py`, `tools/check_imports.py`, and C23/C++23 layout assertions pass. Cheaper substitute: omitting `abi/tiers.json` or reusing `IM_POINTER_CANCEL`.
+- [ ] Implement client-area leave tracking (`TrackMouseEvent` / `WM_MOUSELEAVE`), re-arming on subsequent moves, held-pointer preservation for drag and re-entry, and pen proximity leave handling in `src/window.c`, updating `docs/guide/first-window.md`. Done when: fast pointer departures emit `IM_POINTER_LEAVE`, re-entry re-arms tracking, held drags keep capture/buttons intact, and `tools/site/build.py --check` passes. Cheaper substitute: one-shot tracking without re-arming or clearing held drags on leave.
+- [ ] Add native Windows regression tests in `tests/fixtures/test_windows.c` and `tests/test_boundary.py` covering client exit, re-entry re-arming, held-pointer drag/re-entry, pen proximity, and Tier 1 import checks. Done when: `python3 tools/build.py` exits 0 and suppressing `WM_MOUSELEAVE` or re-arming fails the test. Cheaper substitute: compile-only check.
+- [ ] Commit: `win: add IM_POINTER_LEAVE client exit tracking`
+
+**Test checkpoint:** `python3 tools/build.py` exits 0 and the pointer-leave test in `tests/fixtures/test_windows.c` fails when leave tracking or re-arming is suppressed.
 
 ## Verification
 
