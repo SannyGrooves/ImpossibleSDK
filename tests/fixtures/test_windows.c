@@ -3068,9 +3068,9 @@ static int test_dpi_logical_client_size(void) {
     }
     im_win_test_set_dpi_fit_faults(0, 0, 0, 0);
 
-    /* 1. Odd logical DIP size (Minesweeper 427x541) opened at 144 DPI rounds to 641x812 (not truncated 640x811). */
+    /* 1. Odd logical DIP size (427x441, odd on both axes and fits 1024x768 CI at 144 DPI) rounds to 641x662 (not truncated 640x661). */
     dpi_rec r = {0};
-    im_window w = {.title = L"DpiSize", .width = 427, .height = 541, .user = &r, .paint = dpi_paint, .event = dpi_event_cb};
+    im_window w = {.title = L"DpiSize", .width = 427, .height = 441, .user = &r, .paint = dpi_paint, .event = dpi_event_cb};
     im_win_test_set_dpi_override(144);
     CHECK(im_window_open(&w, false), "open DpiSize at 144 DPI");
     im_win_test_set_dpi_override(0);
@@ -3080,52 +3080,52 @@ static int test_dpi_logical_client_size(void) {
     CHECK(r.paint_count > 0, "DpiSize painted cleanly with dpi_paint");
     RECT rc = {0};
     RECT outer = {0};
-    CHECK(GetClientRect(h, &rc) && rc.right == 641 && rc.bottom == 812,
-          "initial 144-DPI client size rounded 427x541 -> 641x812");
+    CHECK(GetClientRect(h, &rc) && rc.right == 641 && rc.bottom == 662,
+          "initial 144-DPI client size rounded 427x441 -> 641x662");
 
-    /* 2. Move 144 -> 96 -> 144 DPI with a deliberately shrunk suggested outer rect (simulating Windows' 425x539 drift),
+    /* 2. Move 144 -> 96 -> 144 DPI with a deliberately shrunk suggested outer rect (simulating Windows' 425x439 drift),
           pass-0 frame thickness shift (8 px), and top-left anchor verification. */
-    RECT shrunk_96 = {120, 120, 120 + 425, 120 + 539};
+    RECT shrunk_96 = {120, 60, 120 + 425, 60 + 439};
     im_win_test_set_dpi_fit_faults(0, 0, 0, 8);
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(96, 96), (LPARAM)&shrunk_96);
-    CHECK(GetClientRect(h, &rc) && rc.right == 427 && rc.bottom == 541 &&
+    CHECK(GetClientRect(h, &rc) && rc.right == 427 && rc.bottom == 441 &&
           GetWindowRect(h, &outer) && outer.left == shrunk_96.left && outer.top == shrunk_96.top &&
           r.dpi_events == 1 && r.last_dpi == 96,
-          "144 -> 96 DPI preserved exact 427x541 client size, top-left anchor, and two-pass frame correction");
+          "144 -> 96 DPI preserved exact 427x441 client size, top-left anchor, and two-pass frame correction");
 
-    RECT shrunk_144 = {140, 140, 140 + 640, 140 + 811};
+    RECT shrunk_144 = {140, 40, 140 + 640, 40 + 661};
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(144, 144), (LPARAM)&shrunk_144);
-    CHECK(GetClientRect(h, &rc) && rc.right == 641 && rc.bottom == 812 &&
+    CHECK(GetClientRect(h, &rc) && rc.right == 641 && rc.bottom == 662 &&
           GetWindowRect(h, &outer) && outer.left == shrunk_144.left && outer.top == shrunk_144.top &&
           r.dpi_events == 2 && r.last_dpi == 144,
-          "96 -> 144 DPI restored exact 641x812 client size and top-left anchor with zero drift");
+          "96 -> 144 DPI restored exact 641x662 client size and top-left anchor with zero drift");
 
-    /* 2b. Maximized at 144 DPI -> move to 96 DPI -> restore must land at exact 427x541 (never overwritten by 641x812 restore pixels). */
+    /* 2b. Maximized at 144 DPI -> move to 96 DPI -> restore must land at exact 427x441 (never overwritten by 641x662 restore pixels). */
     CHECK(im_window_set_state(&w, IM_WINDOW_MAXIMIZED), "maximize DpiSize at 144 DPI");
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(96, 96), (LPARAM)&shrunk_96);
     CHECK(im_window_get_state(&w) == IM_WINDOW_MAXIMIZED, "maximized DpiSize stayed maximized across 144 -> 96 DPI");
     CHECK(im_window_set_state(&w, IM_WINDOW_NORMAL), "restore DpiSize at 96 DPI");
     CHECK(im_window_get_state(&w) == IM_WINDOW_NORMAL && GetClientRect(h, &rc) &&
-          rc.right == 427 && rc.bottom == 541,
-          "restored window after maximized 144 -> 96 DPI move landed at exact 427x541");
+          rc.right == 427 && rc.bottom == 441,
+          "restored window after maximized 144 -> 96 DPI move landed at exact 427x441");
 
     /* 3. Physical user resizes at 144 DPI distinguish inverse px_to_dip rounding from truncation:
-          503x617 px @ 144 DPI -> 335x411 DIP; 505x619 px @ 144 DPI -> 337x413 DIP (truncation would give 336x412). */
+          503x417 px @ 144 DPI -> 335x278 DIP; 505x421 px @ 144 DPI -> 337x281 DIP (truncation would give 336x280). */
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(144, 144), (LPARAM)&shrunk_144);
     CHECK(GetWindowRect(h, &outer) && GetClientRect(h, &rc), "rect before 144-DPI user resize");
     int fw = (outer.right - outer.left) - rc.right;
     int fh = (outer.bottom - outer.top) - rc.bottom;
-    SetWindowPos(h, NULL, 0, 0, 503 + fw, 617 + fh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    CHECK(GetClientRect(h, &rc) && rc.right == 503 && rc.bottom == 617, "144-DPI user resize landed at 503x617 px");
+    SetWindowPos(h, NULL, 0, 0, 503 + fw, 417 + fh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    CHECK(GetClientRect(h, &rc) && rc.right == 503 && rc.bottom == 417, "144-DPI user resize landed at 503x417 px");
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(96, 96), (LPARAM)&shrunk_96);
-    CHECK(GetClientRect(h, &rc) && rc.right == 335 && rc.bottom == 411,
-          "503x617 px @ 144 DPI rounded to 335x411 DIP at 96 DPI");
+    CHECK(GetClientRect(h, &rc) && rc.right == 335 && rc.bottom == 278,
+          "503x417 px @ 144 DPI rounded to 335x278 DIP at 96 DPI");
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(144, 144), (LPARAM)&shrunk_144);
-    SetWindowPos(h, NULL, 0, 0, 505 + fw, 619 + fh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    CHECK(GetClientRect(h, &rc) && rc.right == 505 && rc.bottom == 619, "144-DPI user resize landed at 505x619 px");
+    SetWindowPos(h, NULL, 0, 0, 505 + fw, 421 + fh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    CHECK(GetClientRect(h, &rc) && rc.right == 505 && rc.bottom == 421, "144-DPI user resize landed at 505x421 px");
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(96, 96), (LPARAM)&shrunk_96);
-    CHECK(GetClientRect(h, &rc) && rc.right == 337 && rc.bottom == 413,
-          "505x619 px @ 144 DPI rounded half-up to 337x413 DIP at 96 DPI");
+    CHECK(GetClientRect(h, &rc) && rc.right == 337 && rc.bottom == 281,
+          "505x421 px @ 144 DPI rounded half-up to 337x281 DIP at 96 DPI");
 
     /* 4. Compound state transitions: maximized -> minimized -> DPI1(144) -> maximized -> DPI2(96) -> restore -> user resize. */
     CHECK(im_window_set_state(&w, IM_WINDOW_MAXIMIZED), "compound: maximize");
@@ -3137,11 +3137,11 @@ static int test_dpi_logical_client_size(void) {
     CHECK(im_window_get_state(&w) == IM_WINDOW_MAXIMIZED, "compound: stayed maximized on DPI2");
     CHECK(im_window_set_state(&w, IM_WINDOW_NORMAL), "compound: restore to normal at 96 DPI");
     CHECK(im_window_get_state(&w) == IM_WINDOW_NORMAL && GetClientRect(h, &rc) &&
-          rc.right == 337 && rc.bottom == 413 && !w.state->pending_dpi_fit_on_restore,
-          "compound: restore consumed latest DPI once and landed at exact 337x413");
-    SetWindowPos(h, NULL, 0, 0, 503 + fw, 617 + fh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    CHECK(GetClientRect(h, &rc) && rc.right == 503 && rc.bottom == 617 &&
-          w.state->logical_width == 503 && w.state->logical_height == 617,
+          rc.right == 337 && rc.bottom == 281 && !w.state->pending_dpi_fit_on_restore,
+          "compound: restore consumed latest DPI once and landed at exact 337x281");
+    SetWindowPos(h, NULL, 0, 0, 403 + fw, 417 + fh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    CHECK(GetClientRect(h, &rc) && rc.right == 403 && rc.bottom == 417 &&
+          w.state->logical_width == 403 && w.state->logical_height == 417,
           "compound: next genuine user resize replaced saved logical extent");
 
     /* 4a. Direct minimized -> WM_DPICHANGED(144) -> normal restore (distinct DPI from minimized state). */
@@ -3151,57 +3151,57 @@ static int test_dpi_logical_client_size(void) {
           "direct minimize stayed minimized with pending fit on 96 -> 144 DPI");
     CHECK(im_window_set_state(&w, IM_WINDOW_NORMAL), "direct restore from minimized at 144 DPI");
     CHECK(im_window_get_state(&w) == IM_WINDOW_NORMAL && GetClientRect(h, &rc) &&
-          rc.right == 755 && rc.bottom == 926 &&
-          w.state->logical_width == 503 && w.state->logical_height == 617 && !w.state->pending_dpi_fit_on_restore,
-          "direct minimized->normal at 144 DPI landed at exact 755x926, kept 503x617 logical, and cleared pending flag");
+          rc.right == 605 && rc.bottom == 626 &&
+          w.state->logical_width == 403 && w.state->logical_height == 417 && !w.state->pending_dpi_fit_on_restore,
+          "direct minimized->normal at 144 DPI landed at exact 605x626, kept 403x417 logical, and cleared pending flag");
 
     /* 4b. Destination-DPI minimum size (single constrained axis + WM_GETMINMAXINFO + restore below minimum + normal-window setter at 144 DPI). */
     CHECK(im_window_set_state(&w, IM_WINDOW_MAXIMIZED), "maximize before min-size DPI move");
-    CHECK(im_window_set_min_size(&w, 550, 0), "set single-axis min_width=550 DIP while maximized");
+    CHECK(im_window_set_min_size(&w, 450, 0), "set single-axis min_width=450 DIP while maximized");
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(144, 144), (LPARAM)&shrunk_144);
     MINMAXINFO mmi = {0};
     SendMessageW(h, WM_GETMINMAXINFO, 0, (LPARAM)&mmi);
     CHECK(GetWindowRect(h, &outer) && GetClientRect(h, &rc), "rect for mmi check");
     int cur_fw = (outer.right - outer.left) - rc.right;
-    CHECK(mmi.ptMinTrackSize.x == 825 + cur_fw && mmi.ptMinTrackSize.y == 0,
+    CHECK(mmi.ptMinTrackSize.x == 675 + cur_fw && mmi.ptMinTrackSize.y == 0,
           "WM_GETMINMAXINFO observed destination 144 DPI with single constrained axis and frame overhead");
     CHECK(im_window_set_state(&w, IM_WINDOW_NORMAL), "restore below min_width at 144 DPI");
-    CHECK(GetClientRect(h, &rc) && rc.right == 825 && rc.bottom == 926,
-          "restore at 144 DPI enforced min_width=825 while preserving unconstrained height=926");
-    CHECK(im_window_set_min_size(&w, 560, 0), "raise min_width to 560 DIP on normal window at 144 DPI");
-    CHECK(GetClientRect(h, &rc) && rc.right == 840 && rc.bottom == 926,
-          "im_window_set_min_size observed destination 144 DPI immediately on normal window (560 -> 840)");
+    CHECK(GetClientRect(h, &rc) && rc.right == 675 && rc.bottom == 626,
+          "restore at 144 DPI enforced min_width=675 while preserving unconstrained height=626");
+    CHECK(im_window_set_min_size(&w, 460, 0), "raise min_width to 460 DIP on normal window at 144 DPI");
+    CHECK(GetClientRect(h, &rc) && rc.right == 690 && rc.bottom == 626,
+          "im_window_set_min_size observed destination 144 DPI immediately on normal window (460 -> 690)");
     CHECK(im_window_set_min_size(&w, 0, 0), "clear min size");
-    /* Restore logical size back to 503x617 at 96 DPI for 4c. */
+    /* Restore logical size back to 403x417 at 96 DPI for 4c. */
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(96, 96), (LPARAM)&shrunk_96);
-    SetWindowPos(h, NULL, 0, 0, 503 + fw, 617 + fh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    CHECK(w.state->logical_width == 503 && w.state->logical_height == 617, "reset logical size to 503x617");
+    SetWindowPos(h, NULL, 0, 0, 403 + fw, 417 + fh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    CHECK(w.state->logical_width == 403 && w.state->logical_height == 417, "reset logical size to 403x417");
 
     /* 4c. Failed GetWindowRect / GetClientRect / SetWindowPos preserve logical size, unwind depth guard, retain pending retry, and recover. */
     int events_before_fail = r.dpi_events;
     im_win_test_set_dpi_fit_faults(1, 0, 0, 0);
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(96, 96), (LPARAM)&shrunk_96);
-    CHECK(w.state->dpi_change_depth == 0 && w.state->logical_width == 503 && w.state->logical_height == 617 &&
+    CHECK(w.state->dpi_change_depth == 0 && w.state->logical_width == 403 && w.state->logical_height == 417 &&
           w.state->pending_dpi_fit_on_restore && r.dpi_events == events_before_fail + 1,
           "GetWindowRect failure unwound depth guard, preserved logical size, kept pending retry, and delivered IM_DPI_CHANGED");
     im_win_test_set_dpi_fit_faults(0, 1, 0, 0);
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(96, 96), (LPARAM)&shrunk_96);
-    CHECK(w.state->dpi_change_depth == 0 && w.state->logical_width == 503 && w.state->logical_height == 617 &&
+    CHECK(w.state->dpi_change_depth == 0 && w.state->logical_width == 403 && w.state->logical_height == 417 &&
           w.state->pending_dpi_fit_on_restore,
           "GetClientRect failure unwound depth guard, preserved logical size, and kept pending retry");
     im_win_test_set_dpi_fit_faults(0, 0, 1, 0);
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(96, 96), (LPARAM)&shrunk_96);
-    CHECK(w.state->dpi_change_depth == 0 && w.state->logical_width == 503 && w.state->logical_height == 617 &&
+    CHECK(w.state->dpi_change_depth == 0 && w.state->logical_width == 403 && w.state->logical_height == 417 &&
           w.state->pending_dpi_fit_on_restore,
           "SetWindowPos failure unwound depth guard, preserved logical size, and kept pending retry");
-    /* Recovery on next clean WM_DPICHANGED lands at exact 503x617, clears pending_dpi_fit_on_restore, and next user resize sticks. */
+    /* Recovery on next clean WM_DPICHANGED lands at exact 403x417, clears pending_dpi_fit_on_restore, and next user resize sticks. */
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(96, 96), (LPARAM)&shrunk_96);
-    CHECK(GetClientRect(h, &rc) && rc.right == 503 && rc.bottom == 617 &&
+    CHECK(GetClientRect(h, &rc) && rc.right == 403 && rc.bottom == 417 &&
           w.state->dpi_change_depth == 0 && !w.state->pending_dpi_fit_on_restore,
-          "recovery after injected fit failures landed at exact 503x617 and cleared pending retry flag");
-    SetWindowPos(h, NULL, 0, 0, 460 + fw, 580 + fh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    CHECK(GetClientRect(h, &rc) && rc.right == 460 && rc.bottom == 580 &&
-          w.state->logical_width == 460 && w.state->logical_height == 580,
+          "recovery after injected fit failures landed at exact 403x417 and cleared pending retry flag");
+    SetWindowPos(h, NULL, 0, 0, 460 + fw, 480 + fh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    CHECK(GetClientRect(h, &rc) && rc.right == 460 && rc.bottom == 480 &&
+          w.state->logical_width == 460 && w.state->logical_height == 480,
           "genuine user resize after recovery was not reversed by stale pending flag");
 
     /* 5. Re-entrant close inside IM_DPI_CHANGED tears down cleanly. */
@@ -3211,7 +3211,7 @@ static int test_dpi_logical_client_size(void) {
 
     /* 6. Re-entrant close via owned pop-up on_dismiss during WM_DPICHANGED resize tears down cleanly. */
     dpi_rec r2 = {0};
-    im_window w2 = {.title = L"DpiPopupClose", .width = 427, .height = 541, .user = &r2, .paint = dpi_paint, .event = dpi_event_cb};
+    im_window w2 = {.title = L"DpiPopupClose", .width = 427, .height = 441, .user = &r2, .paint = dpi_paint, .event = dpi_event_cb};
     CHECK(im_window_open(&w2, false), "open DpiPopupClose");
     im_popup_config pop_cfg = {
         .anchor = {10, 10, 40, 30}, .width_dip = 120, .height_dip = 80,
@@ -3225,7 +3225,7 @@ static int test_dpi_logical_client_size(void) {
 
     /* 6b. Re-entrant maximize via owned pop-up on_dismiss during pass 0 stops pass 1 and preserves logical size on restore. */
     dpi_rec r3 = {0};
-    im_window w3 = {.title = L"DpiPopupMax", .width = 427, .height = 541, .user = &r3, .paint = dpi_paint, .event = dpi_event_cb};
+    im_window w3 = {.title = L"DpiPopupMax", .width = 427, .height = 441, .user = &r3, .paint = dpi_paint, .event = dpi_event_cb};
     CHECK(im_window_open(&w3, false), "open DpiPopupMax");
     im_popup_config max_cfg = {
         .anchor = {10, 10, 40, 30}, .width_dip = 120, .height_dip = 80,
@@ -3238,8 +3238,8 @@ static int test_dpi_logical_client_size(void) {
     CHECK(im_window_get_state(&w3) == IM_WINDOW_MAXIMIZED && w3.state->pending_dpi_fit_on_restore,
           "popup on_dismiss maximizing owner stopped pass 1 and preserved maximized state with pending restore fit");
     CHECK(im_window_set_state(&w3, IM_WINDOW_NORMAL), "restore DpiPopupMax at 144 DPI");
-    CHECK(GetClientRect(h3, &rc) && rc.right == 641 && rc.bottom == 812,
-          "restored DpiPopupMax landed at exact preserved 641x812");
+    CHECK(GetClientRect(h3, &rc) && rc.right == 641 && rc.bottom == 662,
+          "restored DpiPopupMax landed at exact preserved 641x662");
     CHECK(im_window_close(&w3) && im_window_open_count() == 0, "close DpiPopupMax");
 
     /* 6c. Re-entrant superseding WM_DPICHANGED(192) during WM_DPICHANGED(144) suppresses obsolete 144 notification. */
@@ -3337,40 +3337,43 @@ static int test_live_client_resize(void) {
     CHECK(r.paint_count > paints_before_same && r.last_full_redraw && r.last_w == 360 && r.last_h == 382,
           "same-size call triggered fresh full-client repaint");
 
-    /* 4. DPI-aware resizing at 144 DPI (with top-left position, full-client paint, and public width/height assertions) and 192 DPI. */
-    RECT sug_144 = {120, 120, 120 + 500, 120 + 500};
+    /* 4. DPI-aware resizing at 144 DPI (with top-left position, full-client paint, and public width/height assertions) and 192 DPI
+          using heights that stay within a 1024x768 CI virtual display's SM_CYMAXTRACK (~740 px client). */
+    RECT sug_144 = {120, 40, 120 + 500, 40 + 500};
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(144, 144), (LPARAM)&sug_144);
-    CHECK(im_window_set_client_size(&w, 320, 481) && GetClientRect(h, &rc) && rc.right == 480 && rc.bottom == 722 &&
-          w.width == 320 && w.height == 481,
-          "144 DPI Standard 320x481 -> 480x722");
+    CHECK(im_window_set_client_size(&w, 320, 441) && GetClientRect(h, &rc) && rc.right == 480 && rc.bottom == 662 &&
+          w.width == 320 && w.height == 441,
+          "144 DPI 320x441 -> 480x662");
     pl_pump(h);
     RECT outer0_144 = {0}, outer1_144 = {0};
     CHECK(GetWindowRect(h, &outer0_144), "144 DPI outer rect before Scientific");
     int paints_144 = r.paint_count;
     r.last_full_redraw = false;
-    CHECK(im_window_set_client_size(&w, 474, 528) && GetClientRect(h, &rc) && rc.right == 711 && rc.bottom == 792 &&
-          w.width == 474 && w.height == 528,
-          "144 DPI Scientific 474x528 -> 711x792");
+    CHECK(im_window_set_client_size(&w, 474, 428) && GetClientRect(h, &rc) && rc.right == 711 && rc.bottom == 642 &&
+          w.width == 474 && w.height == 428,
+          "144 DPI 474x428 -> 711x642");
     pl_pump(h);
     CHECK(GetWindowRect(h, &outer1_144) && outer1_144.left == outer0_144.left && outer1_144.top == outer0_144.top &&
-          r.paint_count > paints_144 && r.last_full_redraw && r.last_w == 711 && r.last_h == 792,
+          r.paint_count > paints_144 && r.last_full_redraw && r.last_w == 711 && r.last_h == 642,
           "144 DPI Scientific preserved top-left position and delivered full-client paint");
-    CHECK(im_window_set_client_size(&w, 320, 481) && GetClientRect(h, &rc) && rc.right == 480 && rc.bottom == 722 &&
-          w.width == 320 && w.height == 481,
-          "144 DPI Scientific -> Standard 320x481 -> 480x722");
+    CHECK(im_window_set_client_size(&w, 320, 441) && GetClientRect(h, &rc) && rc.right == 480 && rc.bottom == 662 &&
+          w.width == 320 && w.height == 441,
+          "144 DPI return 320x441 -> 480x662");
     CHECK(im_window_set_client_size(&w, 360, 352) && GetClientRect(h, &rc) && rc.right == 540 && rc.bottom == 528,
           "144 DPI Date 360x352 -> 540x528");
     CHECK(im_window_set_client_size(&w, 360, 382) && GetClientRect(h, &rc) && rc.right == 540 && rc.bottom == 573,
           "144 DPI Date 360x382 -> 540x573");
 
-    RECT sug_192 = {120, 120, 120 + 600, 120 + 600};
+    RECT sug_192 = {120, 40, 120 + 600, 40 + 600};
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(192, 192), (LPARAM)&sug_192);
-    CHECK(im_window_set_client_size(&w, 320, 481) && GetClientRect(h, &rc) && rc.right == 640 && rc.bottom == 962,
-          "192 DPI Standard 320x481 -> 640x962");
-    RECT sug_96 = {120, 120, 120 + 300, 120 + 400};
+    CHECK(im_window_set_client_size(&w, 320, 301) && GetClientRect(h, &rc) && rc.right == 640 && rc.bottom == 602,
+          "192 DPI 320x301 -> 640x602");
+    RECT sug_96 = {120, 40, 120 + 300, 40 + 400};
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(96, 96), (LPARAM)&sug_96);
-    CHECK(GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481,
-          "post-resize WM_DPICHANGED 192 -> 96 preserved logical 320x481");
+    CHECK(GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 301,
+          "post-resize WM_DPICHANGED 192 -> 96 preserved logical 320x301");
+    CHECK(im_window_set_client_size(&w, 320, 481) && GetClientRect(h, &rc) && rc.right == 320 && rc.bottom == 481,
+          "return to 320x481 at 96 DPI");
 
     /* 5. Refusals leave client rect, logical size, and invalidation count completely unchanged. */
     int inv_ref = w.state->full_invalidate_count;
@@ -3478,6 +3481,7 @@ static int test_live_client_resize(void) {
           w.state->logical_width == 360 && w.state->logical_height == 382,
           "superseding nested resize (360x382) preserved over outer resize (474x528)");
 
+    CHECK(im_window_set_client_size(&w, 300, 280), "shrink to 300x280 so 192 DPI (600x560) fits 1024x768 CI");
     im_popup_config sup_dpi_cfg = {
         .anchor = {10, 10, 40, 30}, .width_dip = 100, .height_dip = 60,
         .placement = IM_POPUP_EDGE_BELOW, .anchor_is_client_dip = true,
@@ -3485,8 +3489,8 @@ static int test_live_client_resize(void) {
     };
     CHECK(im_popup_open(&w, &sup_dpi_cfg) != 0, "open popup for superseding DPI");
     CHECK(!im_window_set_client_size(&w, 474, 528) &&
-          w.state->current_dpi == 192 && w.state->logical_width == 360 && w.state->logical_height == 382 &&
-          GetClientRect(h, &rc) && rc.right == 720 && rc.bottom == 764,
+          w.state->current_dpi == 192 && w.state->logical_width == 300 && w.state->logical_height == 280 &&
+          GetClientRect(h, &rc) && rc.right == 600 && rc.bottom == 560,
           "superseding WM_DPICHANGED(192) preserved over outer resize");
     SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(96, 96), (LPARAM)&sug_96);
 
@@ -3498,10 +3502,10 @@ static int test_live_client_resize(void) {
     CHECK(im_popup_open(&w, &max_cfg) != 0, "open popup for re-entrant maximize");
     CHECK(!im_window_set_client_size(&w, 474, 528) &&
           im_window_get_state(&w) == IM_WINDOW_MAXIMIZED &&
-          w.state->logical_width == 360 && w.state->logical_height == 382,
+          w.state->logical_width == 300 && w.state->logical_height == 280,
           "re-entrant maximize preserved maximized state and prior logical size");
-    CHECK(im_window_set_state(&w, IM_WINDOW_NORMAL) && GetClientRect(h, &rc) && rc.right == 360 && rc.bottom == 382,
-          "restore after re-entrant maximize landed at 360x382");
+    CHECK(im_window_set_state(&w, IM_WINDOW_NORMAL) && GetClientRect(h, &rc) && rc.right == 300 && rc.bottom == 280,
+          "restore after re-entrant maximize landed at 300x280");
 
     im_popup_config close_cfg = {
         .anchor = {10, 10, 40, 30}, .width_dip = 100, .height_dip = 60,
