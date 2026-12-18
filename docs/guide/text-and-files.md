@@ -1,4 +1,4 @@
-<!-- page: group="Guide" order=3 sources=include/impossible/text.h,include/impossible/file.h,include/impossible/clipboard.h,src/file.c,src/text.c,src/clipboard.c reviewed=2026-12-17 -->
+<!-- page: group="Guide" order=3 sources=include/impossible/text.h,include/impossible/file.h,include/impossible/file_test.h,include/impossible/clipboard.h,src/file.c,src/text.c,src/clipboard.c reviewed=2026-12-18 -->
 # Text and files
 
 How do you read, build and save text? Paths and text are UTF-8 everywhere, `im_read` reads a whole file into memory, `im_file_reader` streams a file in bounded chunks, and a file you write is there complete or not at all.
@@ -44,7 +44,15 @@ So that a huge or endless file cannot take all the memory. It returns `IM_TOO_LA
 `im_write` writes a temporary file beside the real one and renames it over. A program that is stopped in the middle leaves the old file whole. The last argument is part of the temporary name, so two writers at once need different ones. Check `im_is_link` when a tool must refuse symbolic links, junctions or mount points at a destination or ancestor path.
 
 > [!TIP]
-> With `replace` false, only one of several writers makes the file; the others get `IM_EXISTS`. That is a simple lock between programs.
+> With `replace` false, only one of several writers makes the file; the others get `IM_EXISTS`. That is a create-only race guard; for read-modify-write transactions, version checks, damaged-file quarantine and recovery after abandoned writes, use `im_file_lock_acquire` instead.
+
+## How do programs store per-user data and coordinate safe saves?
+
+Call `im_app_data_dir(app_name, &dir)` to resolve and create an isolated per-user local application folder (`<LOCALAPPDATA>\<app_name>`, falling back to `<USERPROFILE>\AppData\Local\<app_name>` when `LOCALAPPDATA` is unset or empty, never falling back to the current directory; free `*dir` with `im_free`). It rejects invalid, reserved-device, short-name (`~N`), malformed-UTF-8 or traversal names with `IM_INVALID`, and refuses reparse points or ordinary files along the path.
+
+Wrap multi-step save and recovery sequences in `im_file_lock_acquire(path, timeout_ms, &lock)` and `im_file_lock_release(lock)`. The guard opens a non-inheritable exclusive sidecar (`<resolved>.lock`) that Windows releases automatically if the holder crashes or is killed, resolves relative paths against the working directory at acquisition time (exposed via `im_file_lock_path(lock)` for `im_read` and `im_move`), refuses path aliases, reserved names (`*.lock`, `*.imtx-*.part`) and ancestor/target/sidecar reparse points, and retries only sharing violations up to `timeout_ms` (`IM_BUSY` on expiry; permanent errors return immediately). Inside the lock, call `im_file_lock_clean_abandoned(lock, &removed)` to remove exact leftover `<basename>.imtx-<8hex>-<16hex>-<8hex>.part` staging files from crashed writers without touching overlapping basenames or unrelated files, and call `im_file_lock_write(lock, data, length, replace)` to stage, flush and replace atomically with unique per-process names.
+
+For Windows test harnesses that need to verify failed read allocations, writes, flushes, replacements or abandoned staging files independently, include [file_test.h](site:api-file_test.html) and link `ImpossibleFileTest` (available in `cmake/ImpossibleSDK.cmake` with `EXCLUDE_FROM_ALL`) in a separate test executable. `ImpossibleFileTest` embeds and forces the `.imtest` section so `tools/check_imports.py` and `tools/app_build.py` refuse to ship any binary linked with test hooks, while shipping `ImpossibleSDK` omits the hook symbols completely.
 
 ## How do I stream a large or live file?
 
@@ -95,9 +103,12 @@ An indexer, an antivirus or a rename in progress can hold a file for a moment, o
 | `IM_EXISTS` | There is one already |
 | `IM_MISSING` | The file or its folder is not there |
 | `IM_TOO_LARGE` | More than the limit you gave |
-| `IM_FAILED` | Windows refused, or there was no memory |
+| `IM_FAILED` | Windows refused, or `im_read_input` ran out of memory |
 | `IM_SHARING_VIOLATION` | Another program holds the file without sharing |
-| `IM_ACCESS_DENIED` | Permission was refused |
+| `IM_ACCESS_DENIED` | Permission was refused, or a reparse point blocked isolation |
+| `IM_NO_MEMORY` | Allocation failed (such as `im_read` path or buffer allocation) |
+| `IM_BUSY` | Exclusive file transaction guard stayed held past `timeout_ms` |
+| `IM_INVALID` | Invalid argument, reserved/alias filename, or relative app-data root |
 
 ## How do texts grow?
 

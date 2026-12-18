@@ -10,6 +10,7 @@ impossible_add_test_program(held-file CONSOLE TIER 0 SOURCES tests/fixtures/held
 impossible_add_test_program(file-wait CONSOLE TIER 0 SOURCES tests/fixtures/file_wait.c)
 impossible_add_test_program(file-reader-test CONSOLE TIER 0 SOURCES tests/fixtures/file_reader_test.c)
 impossible_add_test_program(file-reader-wait CONSOLE TIER 0 SOURCES tests/fixtures/file_reader_wait.c)
+impossible_add_test_program(file-storage-test CONSOLE UNCHECKED FILE_TEST SOURCES tests/fixtures/file_storage_test.c)
 impossible_add_program(reopen WINDOW TIER 1 SOURCES tests/fixtures/reopen.c)
 impossible_add_program(ui-tests CONSOLE TIER 0 SOURCES tests/fixtures/ui_tests.c)
 impossible_add_test_program(test-host CONSOLE TIER 1 SOURCES tests/fixtures/test_host.c)

@@ -1,0 +1,589 @@
+/* Native Windows test fixture for D07 T01 §23 (per-user storage, exclusive file transaction guard,
+   read OOM status, and test-only fault boundaries via ImpossibleFileTest). */
+#include <impossible/base.h>
+#include <impossible/file.h>
+#include <impossible/file_test.h>
+#include <impossible/text.h>
+#include <windows.h>
+
+_Static_assert(IM_OK == 0, "IM_OK");
+_Static_assert(IM_EXISTS == 1, "IM_EXISTS");
+_Static_assert(IM_MISSING == 2, "IM_MISSING");
+_Static_assert(IM_TOO_LARGE == 3, "IM_TOO_LARGE");
+_Static_assert(IM_FAILED == 4, "IM_FAILED");
+_Static_assert(IM_SHARING_VIOLATION == 5, "IM_SHARING_VIOLATION");
+_Static_assert(IM_ACCESS_DENIED == 6, "IM_ACCESS_DENIED");
+_Static_assert(IM_NO_MEMORY == 7, "IM_NO_MEMORY");
+_Static_assert(IM_BUSY == 8, "IM_BUSY");
+_Static_assert(IM_INVALID == 9, "IM_INVALID");
+
+static int g_fails = 0;
+
+static void say(const char *s) {
+    im_print(s);
+}
+
+static void fail_msg(const char *msg) {
+    say("FAIL: ");
+    say(msg);
+    say("\n");
+    g_fails++;
+}
+
+static void check(bool cond, const char *msg) {
+    if (!cond) fail_msg(msg);
+}
+
+static uint32_t parse_u32(const char *s) {
+    uint32_t v = 0;
+    for (; s && *s >= '0' && *s <= '9'; s++) v = v * 10u + (uint32_t)(*s - '0');
+    return v;
+}
+
+static char *join2(const char *a, const char *b) {
+    im_text t = {0};
+    im_add(&t, a);
+    im_add(&t, "\\");
+    im_add(&t, b);
+    if (t.failed) {
+        im_text_free(&t);
+        return NULL;
+    }
+    return t.data;
+}
+
+static bool bytes_eq(const char *path, const void *want, size_t want_len) {
+    char *got = NULL;
+    size_t glen = 0;
+    im_result r = im_read(path, want_len + 1024u, &got, &glen);
+    bool ok = (r == IM_OK && glen == want_len && (want_len == 0u || memcmp(got, want, want_len) == 0));
+    im_free(got);
+    return ok;
+}
+
+static void test_read_oom_boundaries(const char *work) {
+    char *small_p = join2(work, "oom_small.bin");
+    char *large_p = join2(work, "oom_large.bin");
+    char *empty_p = join2(work, "oom_empty.bin");
+    check(small_p && large_p && empty_p, "oom paths");
+
+    const char *small_data = "hello-oom-small";
+    size_t small_len = im_length(small_data);
+    check(im_write(small_p, small_data, small_len, true, "init1") == IM_OK, "write small");
+
+    /* 12 KiB file forces initial buffer alloc (256+) AND subsequent growth realloc in im_add_bytes. */
+    size_t large_len = 12288u;
+    char *large_buf = im_alloc(large_len);
+    check(large_buf != NULL, "alloc large_buf");
+    for (size_t i = 0; i < large_len; i++) large_buf[i] = (char)('A' + (i % 26u));
+    check(im_write(large_p, large_buf, large_len, true, "init2") == IM_OK, "write large");
+    check(im_write(empty_p, "", 0u, true, "init3") == IM_OK, "write empty");
+
+    char *out = (char *)1;
+    size_t olen = 999u;
+
+    /* Invalid args -> IM_INVALID and cleared outputs. */
+    check(im_read(NULL, 1024u, &out, &olen) == IM_INVALID, "im_read NULL path -> IM_INVALID");
+    check(out == NULL && olen == 0u, "im_read clears outputs on invalid");
+    check(im_read(small_p, 4u, &out, &olen) == IM_TOO_LARGE && out == NULL && olen == 0u, "im_read IM_TOO_LARGE");
+
+    char *missing_p = join2(work, "does_not_exist.bin");
+    check(im_read(missing_p, 1024u, &out, &olen) == IM_MISSING && out == NULL && olen == 0u, "im_read IM_MISSING");
+    im_free(missing_p);
+
+    /* Boundary 1: path allocation (im_wide, call 0). */
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_READ_ALLOC, 0u);
+    out = (char *)1; olen = 77u;
+    check(im_read(small_p, 1024u, &out, &olen) == IM_NO_MEMORY, "im_read OOM boundary 1 (path)");
+    check(out == NULL && olen == 0u, "OOM 1 cleared outputs");
+
+    /* Boundary 2: initial buffer allocation (im_wide = call 0, first im_add_bytes = call 1). */
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_READ_ALLOC, 1u);
+    out = (char *)1; olen = 77u;
+    check(im_read(small_p, 1024u, &out, &olen) == IM_NO_MEMORY, "im_read OOM boundary 2 (initial buffer)");
+    check(out == NULL && olen == 0u, "OOM 2 cleared outputs");
+
+    /* Boundary 3: buffer growth after successful initial read on 12 KiB file (call 0=im_wide, 1=first 4K, 2=growth). */
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_READ_ALLOC, 2u);
+    out = (char *)1; olen = 77u;
+    check(im_read(large_p, 65536u, &out, &olen) == IM_NO_MEMORY, "im_read OOM boundary 3 (growth)");
+    check(out == NULL && olen == 0u, "OOM 3 cleared outputs");
+    /* Verify handle was closed by opening exclusively right away. */
+    wchar_t *w_large = im_wide(large_p);
+    HANDLE excl = CreateFileW(w_large, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    im_free(w_large);
+    check(excl != INVALID_HANDLE_VALUE, "OOM 3 closed file handle");
+    if (excl != INVALID_HANDLE_VALUE) CloseHandle(excl);
+
+    /* Boundary 4: empty-file NUL allocation (call 0=im_wide, call 1=empty im_add_bytes). */
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_READ_ALLOC, 1u);
+    out = (char *)1; olen = 77u;
+    check(im_read(empty_p, 1024u, &out, &olen) == IM_NO_MEMORY, "im_read OOM boundary 4 (empty file)");
+    check(out == NULL && olen == 0u, "OOM 4 cleared outputs");
+
+    /* Clean subsequent reads succeed. */
+    im_file_test_reset();
+    check(bytes_eq(small_p, small_data, small_len), "subsequent small read ok");
+    check(bytes_eq(large_p, large_buf, large_len), "subsequent large read ok");
+    check(bytes_eq(empty_p, "", 0u), "subsequent empty read ok");
+
+    im_free(large_buf);
+    im_free(small_p);
+    im_free(large_p);
+    im_free(empty_p);
+}
+
+static void test_app_data_dir_cases(const char *work) {
+    char *env_primary = join2(work, "env_localappdata");
+    char *env_user = join2(work, "env_userprofile");
+    im_make_folder(env_primary);
+    im_make_folder(env_user);
+
+    wchar_t *w_prim = im_wide(env_primary);
+    wchar_t *w_user = im_wide(env_user);
+
+    /* 1. LOCALAPPDATA precedence + distinct apps + positive 128-byte name. */
+    SetEnvironmentVariableW(L"LOCALAPPDATA", w_prim);
+    SetEnvironmentVariableW(L"USERPROFILE", w_user);
+    char *p1 = NULL, *p2 = NULL, *p128 = NULL;
+    check(im_app_data_dir("AlphaApp", &p1) == IM_OK && p1 != NULL && im_exists(p1), "app_data AlphaApp");
+    check(im_app_data_dir("BetaApp", &p2) == IM_OK && p2 != NULL && im_exists(p2), "app_data BetaApp");
+    check(p1 && p2 && !im_equal(p1, p2), "two apps resolve distinct folders");
+    /* Re-calling existing folder succeeds. */
+    char *p1_again = NULL;
+    check(im_app_data_dir("AlphaApp", &p1_again) == IM_OK && p1 && p1_again && im_equal(p1, p1_again), "existing app folder ok");
+    im_free(p1_again);
+
+    char name128[129];
+    for (int i = 0; i < 128; i++) name128[i] = 'a';
+    name128[128] = '\0';
+    check(im_app_data_dir(name128, &p128) == IM_OK && p128 != NULL && im_exists(p128), "128-byte app_name ok");
+    im_free(p1);
+    im_free(p2);
+    im_free(p128);
+
+    /* 2. Invalid app_name matrix. */
+    char name129[130];
+    for (int i = 0; i < 129; i++) name129[i] = 'b';
+    name129[129] = '\0';
+    const char *bad_names[] = {
+        "", ".", "..", "a/b", "a\\b", "a:b", " lead", "trail ", "dot.",
+        "ctrl\x01x", "CON", "con.txt", "PRN", "AUX", "NUL", "nul.log",
+        "COM0", "COM1", "COM9.txt", "LPT1", "LPT9.dat",
+        "COM\xC2\xB9", "LPT\xC2\xB2.log", "COM\xC2\xB3",
+        "LONGAP~1", "short~12.txt", "a<b", "a>b", "a\"b", "a|b", "a?b", "a*b",
+        "\xFF", "\xC0\xAF", "\xED\xA0\x80", name129
+    };
+    for (size_t i = 0; i < sizeof(bad_names) / sizeof(bad_names[0]); i++) {
+        char *bad_out = (char *)1;
+        im_result r = im_app_data_dir(bad_names[i], &bad_out);
+        check(r == IM_INVALID && bad_out == NULL, "invalid app_name rejected");
+    }
+    char *null_out = (char *)1;
+    check(im_app_data_dir(NULL, &null_out) == IM_INVALID && null_out == NULL, "NULL app_name rejected");
+    check(im_app_data_dir("Valid", NULL) == IM_INVALID, "NULL out_path rejected");
+
+    /* 3. USERPROFILE fallback when LOCALAPPDATA is unset or empty. */
+    SetEnvironmentVariableW(L"LOCALAPPDATA", NULL);
+    char *fb1 = NULL;
+    check(im_app_data_dir("FallbackApp", &fb1) == IM_OK && fb1 != NULL && im_exists(fb1), "USERPROFILE fallback (unset)");
+    im_free(fb1);
+    SetEnvironmentVariableW(L"LOCALAPPDATA", L"");
+    char *fb2 = NULL;
+    check(im_app_data_dir("FallbackEmpty", &fb2) == IM_OK && fb2 != NULL && im_exists(fb2), "USERPROFILE fallback (empty)");
+    im_free(fb2);
+
+    /* 4. Both missing -> IM_MISSING (no CWD fallback). */
+    SetEnvironmentVariableW(L"LOCALAPPDATA", NULL);
+    SetEnvironmentVariableW(L"USERPROFILE", NULL);
+    char *miss_out = (char *)1;
+    check(im_app_data_dir("NoRootApp", &miss_out) == IM_MISSING && miss_out == NULL, "both env vars missing -> IM_MISSING");
+
+    /* 5. Relative root -> IM_INVALID. */
+    SetEnvironmentVariableW(L"LOCALAPPDATA", L"relative\\appdata");
+    char *rel_out = (char *)1;
+    check(im_app_data_dir("RelRootApp", &rel_out) == IM_INVALID && rel_out == NULL, "relative root -> IM_INVALID");
+
+    /* 6. Non-directory file at target or intermediate -> IM_FAILED. */
+    SetEnvironmentVariableW(L"LOCALAPPDATA", w_prim);
+    char *blocker = join2(env_primary, "FileBlocker");
+    check(im_write(blocker, "x", 1u, true, "blk") == IM_OK, "create file blocker");
+    char *blk_out = (char *)1;
+    check(im_app_data_dir("FileBlocker", &blk_out) == IM_FAILED && blk_out == NULL, "file at app target -> IM_FAILED");
+    im_free(blocker);
+
+    char *env_file_mid = join2(work, "env_file_mid");
+    im_make_folder(env_file_mid);
+    char *mid_appdata = join2(env_file_mid, "AppData");
+    check(im_write(mid_appdata, "x", 1u, true, "mid") == IM_OK, "create intermediate AppData file");
+    wchar_t *w_mid = im_wide(env_file_mid);
+    SetEnvironmentVariableW(L"LOCALAPPDATA", NULL);
+    SetEnvironmentVariableW(L"USERPROFILE", w_mid);
+    char *mid_out = (char *)1;
+    check(im_app_data_dir("MidFail", &mid_out) == IM_FAILED && mid_out == NULL, "file at intermediate AppData -> IM_FAILED");
+    im_free(w_mid);
+    im_free(mid_appdata);
+    im_free(env_file_mid);
+
+    /* 7. Long env path (> 200 chars) via dynamic sizing. */
+    im_text long_root = {0};
+    im_add(&long_root, env_primary);
+    im_add(&long_root, "\\longroot_0123456789_0123456789_0123456789_0123456789_0123456789_0123456789");
+    wchar_t *w_lroot = im_wide(long_root.data);
+    SetEnvironmentVariableW(L"LOCALAPPDATA", w_lroot);
+    char *lout = NULL;
+    check(im_app_data_dir("LongEnvApp", &lout) == IM_OK && lout != NULL && im_exists(lout), "long env root ok");
+    im_free(lout);
+    im_free(w_lroot);
+    im_text_free(&long_root);
+
+    im_free(w_prim);
+    im_free(w_user);
+    im_free(env_primary);
+    im_free(env_user);
+}
+
+static void test_lock_and_fault_boundaries(const char *work) {
+    char *dir_a = join2(work, "tx_dir_a");
+    char *dir_b = join2(work, "tx_dir_b");
+    im_make_folder(dir_a);
+    im_make_folder(dir_b);
+
+    /* 1. Invalid lock targets & aliases & reserved namespaces. */
+    im_file_lock *bad = (im_file_lock *)1;
+    check(im_file_lock_acquire(NULL, 0u, &bad) == IM_INVALID && bad == NULL, "lock NULL path");
+    check(im_file_lock_acquire("", 0u, &bad) == IM_INVALID && bad == NULL, "lock empty path");
+    char *p_dot = join2(dir_a, "save.");
+    char *p_spc = join2(dir_a, "save ");
+    char *p_83 = join2(dir_a, "SETTIN~1.BIN");
+    char *p_lck = join2(dir_a, "save.lock");
+    char *p_tx = join2(dir_a, "save.imtx-01234567-0123456789abcdef-01234567.part");
+    char *p_par = join2(dir_a, "..\\escape.bin");
+    check(im_file_lock_acquire(p_dot, 0u, &bad) == IM_INVALID && bad == NULL, "lock trailing dot");
+    check(im_file_lock_acquire(p_spc, 0u, &bad) == IM_INVALID && bad == NULL, "lock trailing space");
+    check(im_file_lock_acquire(p_83, 0u, &bad) == IM_INVALID && bad == NULL, "lock 8.3 short name");
+    check(im_file_lock_acquire(p_lck, 0u, &bad) == IM_INVALID && bad == NULL, "lock .lock target");
+    check(im_file_lock_acquire(p_tx, 0u, &bad) == IM_INVALID && bad == NULL, "lock .imtx target");
+    check(im_file_lock_acquire(p_par, 0u, &bad) == IM_INVALID && bad == NULL, "lock .. path");
+
+    /* Ordinary im_write also rejects reserved destination and reserved constructed temp name. */
+    check(im_write(p_tx, "x", 1u, true, "u1") == IM_INVALID, "im_write rejects reserved target");
+    check(im_write(p_lck, "x", 1u, true, "u1") == IM_INVALID, "im_write rejects .lock target");
+    char *p_plain = join2(dir_a, "settings");
+    check(im_write(p_plain, "x", 1u, true, "backup.imtx-01234567-0123456789abcdef-01234567") == IM_INVALID,
+          "im_write rejects reserved constructed temp name");
+    im_free(p_plain);
+    im_free(p_dot); im_free(p_spc); im_free(p_83); im_free(p_lck); im_free(p_tx); im_free(p_par);
+
+    /* Missing parent folder returns IM_MISSING immediately (no busy wait). */
+    char *p_missing_dir = join2(work, "no_such_parent_dir\\save.bin");
+    LARGE_INTEGER t0, t1, freq;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&t0);
+    check(im_file_lock_acquire(p_missing_dir, 500u, &bad) == IM_MISSING && bad == NULL, "missing parent -> IM_MISSING");
+    QueryPerformanceCounter(&t1);
+    uint64_t elapsed_ms = (uint64_t)(t1.QuadPart - t0.QuadPart) * 1000u / (uint64_t)freq.QuadPart;
+    check(elapsed_ms < 250u, "missing parent does not spin for timeout_ms");
+    im_free(p_missing_dir);
+
+    /* 2. Same-process SetCurrentDirectoryW survival via im_file_lock_path. */
+    wchar_t saved_cwd[MAX_PATH * 2];
+    DWORD saved_len = GetCurrentDirectoryW(MAX_PATH * 2, saved_cwd);
+    check(saved_len > 0u, "save cwd");
+    wchar_t *w_dir_a = im_wide(dir_a);
+    wchar_t *w_dir_b = im_wide(dir_b);
+    check(SetCurrentDirectoryW(w_dir_a) != 0, "chdir dir_a");
+    im_file_lock *rel_lock = NULL;
+    check(im_file_lock_acquire("rel_save.bin", 0u, &rel_lock) == IM_OK && rel_lock != NULL, "acquire relative lock");
+    check(SetCurrentDirectoryW(w_dir_b) != 0, "chdir dir_b while holding lock");
+    const char *v1 = "dir-a-version-1";
+    check(im_file_lock_write(rel_lock, v1, im_length(v1), true) == IM_OK, "write relative lock after chdir");
+    char *in_a = join2(dir_a, "rel_save.bin");
+    char *in_b = join2(dir_b, "rel_save.bin");
+    check(bytes_eq(im_file_lock_path(rel_lock), v1, im_length(v1)), "read via im_file_lock_path after chdir");
+    check(bytes_eq(in_a, v1, im_length(v1)) && !im_exists(in_b), "dir_a updated and dir_b untouched");
+    /* Quarantine via im_file_lock_path after chdir. */
+    char *quar = join2(dir_a, "rel_save.bin.corrupt");
+    check(im_move(im_file_lock_path(rel_lock), quar) == IM_OK && bytes_eq(quar, v1, im_length(v1)) && !im_exists(in_a),
+          "quarantine via im_file_lock_path after chdir");
+    im_file_lock_release(rel_lock);
+    SetCurrentDirectoryW(saved_cwd);
+    im_free(quar); im_free(in_a); im_free(in_b); im_free(w_dir_a); im_free(w_dir_b);
+
+    /* 3. Lock contention in-process (timeout=0 and bounded timeout) + replace=false + empty + multi-chunk. */
+    char *target = join2(dir_a, "settings");
+    im_file_lock *lk = NULL;
+    check(im_file_lock_acquire(target, 0u, &lk) == IM_OK && lk != NULL, "acquire settings lock");
+    im_file_lock *lk2 = (im_file_lock *)1;
+    check(im_file_lock_acquire(target, 0u, &lk2) == IM_BUSY && lk2 == NULL, "timeout 0 -> IM_BUSY");
+    QueryPerformanceCounter(&t0);
+    check(im_file_lock_acquire(target, 60u, &lk2) == IM_BUSY && lk2 == NULL, "bounded timeout -> IM_BUSY");
+    QueryPerformanceCounter(&t1);
+    elapsed_ms = (uint64_t)(t1.QuadPart - t0.QuadPart) * 1000u / (uint64_t)freq.QuadPart;
+    check(elapsed_ms >= 45u && elapsed_ms < 500u, "bounded wait elapsed within bounds");
+
+    /* Missing target + fault -> stays missing. */
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_WRITE, 0u);
+    check(im_file_lock_write(lk, "abc", 3u, false) == IM_FAILED && !im_exists(target), "failed create keeps target absent");
+
+    /* replace=false succeeds once, then refuses second write with IM_EXISTS. */
+    im_file_test_reset();
+    const char *orig = "committed-v1-bytes";
+    size_t orig_len = im_length(orig);
+    check(im_file_lock_write(lk, orig, orig_len, false) == IM_OK, "replace=false initial create");
+    check(bytes_eq(target, orig, orig_len), "initial create bytes match");
+    check(im_file_lock_write(lk, "should-not-overwrite", 20u, false) == IM_EXISTS, "replace=false refuses overwrite");
+    check(bytes_eq(target, orig, orig_len), "replace=false preserves original bytes");
+
+    /* 4. Independent fault boundaries: WRITE, WRITE_ZERO, WRITE_SHORT, FLUSH, REPLACE, STAGE_EXISTS, ABANDON. */
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_WRITE, 0u);
+    check(im_file_lock_write(lk, "new-data", 8u, true) == IM_FAILED, "IM_FILE_FAULT_WRITE fails");
+    im_file_test_stats st = im_file_test_get_stats();
+    check(st.write_calls == 1u && st.flush_calls == 0u && st.replace_calls == 0u, "WRITE fault suppresses flush & replace");
+    check(bytes_eq(target, orig, orig_len), "WRITE fault preserves target byte-for-byte");
+
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_WRITE_ZERO, 0u);
+    check(im_file_lock_write(lk, "new-data", 8u, true) == IM_FAILED, "IM_FILE_FAULT_WRITE_ZERO fails");
+    st = im_file_test_get_stats();
+    check(st.write_calls == 1u && st.flush_calls == 0u && st.replace_calls == 0u, "WRITE_ZERO suppresses flush & replace");
+    check(bytes_eq(target, orig, orig_len), "WRITE_ZERO preserves target byte-for-byte");
+
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_FLUSH, 0u);
+    check(im_file_lock_write(lk, "new-data", 8u, true) == IM_FAILED, "IM_FILE_FAULT_FLUSH fails");
+    st = im_file_test_get_stats();
+    check(st.write_calls >= 1u && st.flush_calls == 1u && st.replace_calls == 0u, "FLUSH fault suppresses replace");
+    check(bytes_eq(target, orig, orig_len), "FLUSH fault preserves target byte-for-byte");
+
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_REPLACE, 0u);
+    check(im_file_lock_write(lk, "new-data", 8u, true) == IM_FAILED, "IM_FILE_FAULT_REPLACE fails");
+    st = im_file_test_get_stats();
+    check(st.write_calls >= 1u && st.flush_calls == 1u && st.replace_calls == 1u, "REPLACE fault reached replace");
+    check(bytes_eq(target, orig, orig_len), "REPLACE fault preserves target byte-for-byte");
+
+    /* Ordinary failures left ZERO staging files behind. */
+    size_t cleaned = 99u;
+    check(im_file_lock_clean_abandoned(lk, &cleaned) == IM_OK && cleaned == 0u, "ordinary faults left no staging files");
+
+    /* Short write loops to completion. */
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_WRITE_SHORT, 0u);
+    const char *short_v = "short-write-loop-payload";
+    check(im_file_lock_write(lk, short_v, im_length(short_v), true) == IM_OK, "WRITE_SHORT loops to success");
+    st = im_file_test_get_stats();
+    check(st.write_calls >= 2u && st.flush_calls == 1u && st.replace_calls == 1u, "WRITE_SHORT performed >=2 writes");
+    check(bytes_eq(target, short_v, im_length(short_v)), "WRITE_SHORT bytes intact");
+
+    /* CREATE_NEW collision retry succeeds. */
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_STAGE_EXISTS, 0u);
+    check(im_file_lock_write(lk, orig, orig_len, true) == IM_OK, "STAGE_EXISTS retries and succeeds");
+    st = im_file_test_get_stats();
+    check(st.collision_retries == 1u, "collision_retries == 1");
+    check(bytes_eq(target, orig, orig_len), "collision retry bytes intact");
+
+    /* Empty (0-byte) and multi-chunk (> 1.1 MiB) writes succeed. */
+    check(im_file_lock_write(lk, "", 0u, true) == IM_OK && bytes_eq(target, "", 0u), "0-byte locked write");
+    size_t big_len = 1150000u;
+    char *big = im_alloc(big_len);
+    check(big != NULL, "alloc big");
+    for (size_t i = 0; i < big_len; i++) big[i] = (char)(i & 0xFFu);
+    check(im_file_lock_write(lk, big, big_len, true) == IM_OK && bytes_eq(target, big, big_len), "multi-chunk locked write");
+    im_free(big);
+    check(im_file_lock_write(lk, orig, orig_len, true) == IM_OK, "restore orig");
+
+    /* 5. Abandoned write + exact cleanup precision + partial cleanup failure recovery. */
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_ABANDON_BEFORE_REPLACE, 0u);
+    check(im_file_lock_write(lk, "abandoned-bytes", 15u, true) == IM_FAILED, "ABANDON_BEFORE_REPLACE fails");
+    check(bytes_eq(target, orig, orig_len), "abandoned write preserves committed target");
+
+    /* Plant overlapping-basename sibling stage, unrelated .part, and a directory matching exact pattern. */
+    char *sib_stage = join2(dir_a, "settings.backup.imtx-01234567-0123456789abcdef-01234567.part");
+    char *manual_part = join2(dir_a, "settings.manual.part");
+    char *dir_stage = join2(dir_a, "settings.imtx-00000001-0000000000000001-00000001.part");
+    wchar_t *w_sib = im_wide(sib_stage);
+    HANDLE hsib = CreateFileW(w_sib, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD wr = 0;
+    if (hsib != INVALID_HANDLE_VALUE) { WriteFile(hsib, "sib", 3, &wr, NULL); CloseHandle(hsib); }
+    im_free(w_sib);
+    check(im_write(manual_part, "man", 3u, true, "m1") == IM_OK, "create manual .part");
+    check(im_make_folder(dir_stage) == IM_OK, "create dir matching stage pattern");
+
+    /* Create a 2nd matching abandoned file and hold it open exclusively to force partial cleanup failure. */
+    char *held_stage = join2(dir_a, "settings.imtx-abcdef01-0123456789abcdef-00000099.part");
+    wchar_t *w_held = im_wide(held_stage);
+    HANDLE hheld = CreateFileW(w_held, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    check(hheld != INVALID_HANDLE_VALUE, "open held abandoned stage");
+    cleaned = 99u;
+    im_result cr = im_file_lock_clean_abandoned(lk, &cleaned);
+    check(cr == IM_SHARING_VIOLATION && cleaned == 1u, "partial cleanup removes 1 and returns IM_SHARING_VIOLATION");
+    CloseHandle(hheld);
+    im_free(w_held);
+
+    cleaned = 99u;
+    check(im_file_lock_clean_abandoned(lk, &cleaned) == IM_OK && cleaned == 1u, "second cleanup removes remaining 1");
+    cleaned = 99u;
+    check(im_file_lock_clean_abandoned(lk, &cleaned) == IM_OK && cleaned == 0u, "third cleanup removes 0");
+    check(bytes_eq(sib_stage, "sib", 3u), "sibling overlapping-basename stage preserved");
+    check(bytes_eq(manual_part, "man", 3u), "unrelated manual .part preserved");
+    check(im_exists(dir_stage), "directory matching stage pattern preserved");
+    check(bytes_eq(target, orig, orig_len), "committed target still intact after cleanup");
+
+    /* Next write succeeds cleanly. */
+    const char *final_v = "final-recovered-v2";
+    check(im_file_lock_write(lk, final_v, im_length(final_v), true) == IM_OK && bytes_eq(target, final_v, im_length(final_v)),
+          "post-recovery transaction succeeds");
+
+    im_file_lock_release(lk);
+    im_file_lock_release(NULL);
+
+    im_free(held_stage); im_free(dir_stage); im_free(manual_part); im_free(sib_stage);
+    im_free(target); im_free(dir_a); im_free(dir_b);
+}
+
+static int cmd_hold_lock(const char *target, const char *ready_file, uint32_t hold_ms) {
+    im_file_lock *lk = NULL;
+    im_result r = im_file_lock_acquire(target, 5000u, &lk);
+    if (r != IM_OK) {
+        say("HOLD_ACQUIRE_FAIL\n");
+        return 2;
+    }
+    if (im_write(ready_file, "ready", 5u, true, "rdy") != IM_OK) {
+        im_file_lock_release(lk);
+        return 3;
+    }
+    if (hold_ms == 0u) {
+        for (;;) Sleep(1000);
+    }
+    Sleep(hold_ms);
+    im_file_lock_release(lk);
+    say("HOLD_DONE\n");
+    return 0;
+}
+
+static int cmd_acquire_once(const char *target, uint32_t timeout_ms) {
+    im_file_lock *lk = NULL;
+    im_result r = im_file_lock_acquire(target, timeout_ms, &lk);
+    if (r == IM_OK) {
+        im_file_lock_release(lk);
+        say("OK\n");
+        return 0;
+    }
+    if (r == IM_BUSY) { say("BUSY\n"); return 10; }
+    if (r == IM_ACCESS_DENIED) { say("ACCESS_DENIED\n"); return 11; }
+    if (r == IM_MISSING) { say("MISSING\n"); return 12; }
+    if (r == IM_INVALID) { say("INVALID\n"); return 13; }
+    say("FAILED\n");
+    return 14;
+}
+
+static int cmd_rmw_worker(const char *target, uint32_t iters, uint32_t timeout_ms) {
+    for (uint32_t i = 0; i < iters; i++) {
+        im_file_lock *lk = NULL;
+        im_result r = im_file_lock_acquire(target, timeout_ms, &lk);
+        if (r != IM_OK) {
+            say("RMW_LOCK_FAIL\n");
+            return 2;
+        }
+        uint32_t ver = 0;
+        char *buf = NULL;
+        size_t len = 0;
+        im_result rr = im_read(im_file_lock_path(lk), 64u, &buf, &len);
+        if (rr == IM_OK) {
+            ver = parse_u32(buf);
+            im_free(buf);
+        } else if (rr != IM_MISSING) {
+            im_file_lock_release(lk);
+            say("RMW_READ_FAIL\n");
+            return 3;
+        }
+        ver++;
+        im_text next = {0};
+        im_add_number(&next, ver, 1);
+        im_result wr = next.failed ? IM_NO_MEMORY : im_file_lock_write(lk, next.data, next.length, true);
+        im_text_free(&next);
+        im_file_lock_release(lk);
+        if (wr != IM_OK) {
+            say("RMW_WRITE_FAIL\n");
+            return 4;
+        }
+    }
+    say("RMW_OK\n");
+    return 0;
+}
+
+static int cmd_app_data(const char *app_name) {
+    char *p = NULL;
+    im_result r = im_app_data_dir(app_name, &p);
+    if (r == IM_OK) {
+        say("OK ");
+        say(p);
+        say("\n");
+        im_free(p);
+        return 0;
+    }
+    im_text out = {0};
+    im_add(&out, "ERR ");
+    im_add_number(&out, (uint64_t)r, 1);
+    im_add(&out, "\n");
+    if (!out.failed) say(out.data);
+    im_text_free(&out);
+    return 1;
+}
+
+static int cmd_read_input_oom(void) {
+    im_file_test_reset();
+    im_file_test_fail_next(IM_FILE_FAULT_READ_ALLOC, 0u);
+    char *data = (char *)1;
+    size_t len = 99u;
+    im_result r = im_read_input(4096u, &data, &len);
+    if (r == IM_FAILED && data == NULL && len == 0u) {
+        say("READ_INPUT_OOM_IM_FAILED_OK\n");
+        return 0;
+    }
+    say("READ_INPUT_OOM_BAD\n");
+    return 1;
+}
+
+int im_main(void) {
+    int argc = 0;
+    char **argv = im_args(&argc);
+    if (!argv || argc < 2) {
+        im_args_free(argv);
+        return 2;
+    }
+    int rc = 2;
+    if (im_equal(argv[1], "self-test") && argc == 3) {
+        test_read_oom_boundaries(argv[2]);
+        test_app_data_dir_cases(argv[2]);
+        test_lock_and_fault_boundaries(argv[2]);
+        if (g_fails == 0) {
+            say("file-storage-test: ok\n");
+            rc = 0;
+        } else {
+            say("file-storage-test: FAILED\n");
+            rc = 1;
+        }
+    } else if (im_equal(argv[1], "hold-lock") && argc == 5) {
+        rc = cmd_hold_lock(argv[2], argv[3], parse_u32(argv[4]));
+    } else if (im_equal(argv[1], "acquire-once") && argc == 4) {
+        rc = cmd_acquire_once(argv[2], parse_u32(argv[3]));
+    } else if (im_equal(argv[1], "rmw-worker") && argc == 5) {
+        rc = cmd_rmw_worker(argv[2], parse_u32(argv[3]), parse_u32(argv[4]));
+    } else if (im_equal(argv[1], "app-data") && argc == 3) {
+        rc = cmd_app_data(argv[2]);
+    } else if (im_equal(argv[1], "read-input-oom")) {
+        rc = cmd_read_input_oom();
+    }
+    im_args_free(argv);
+    return rc;
+}

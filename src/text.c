@@ -1,6 +1,13 @@
 #include <impossible/text.h>
 #include <windows.h>
 
+#ifdef IM_FILE_TEST_HOOKS
+extern IM_MEMORY void *im_file_test_alloc(size_t bytes);
+#define TEXT_ALLOC(n) im_file_test_alloc(n)
+#else
+#define TEXT_ALLOC(n) im_alloc(n)
+#endif
+
 size_t im_length(const char *text) {
     size_t length = 0;
     while (text[length]) length++;
@@ -32,7 +39,7 @@ static uint32_t read_utf8(const unsigned char **at) {
 }
 
 wchar_t *im_wide(const char *text) {
-    wchar_t *wide = im_alloc((im_length(text) + 1) * sizeof *wide); /* never more units than bytes */
+    wchar_t *wide = TEXT_ALLOC((im_length(text) + 1) * sizeof *wide); /* never more units than bytes */
     if (!wide) return NULL;
     wchar_t *out = wide;
     for (const unsigned char *at = (const unsigned char *)text; *at;) {
@@ -145,7 +152,7 @@ void im_add_bytes(im_text *text, const void *more, size_t bytes) {
     size_t need = text->length + bytes + 1;
     if (need > text->capacity) {
         size_t capacity = need * 2 < 256 ? 256 : need * 2;
-        char *data = im_alloc(capacity);
+        char *data = TEXT_ALLOC(capacity);
         if (!data) {
             text->failed = true;
             return;

@@ -8,20 +8,28 @@ extern "C" {
 
 /* What became of a file operation. */
 typedef enum im_result {
-    IM_OK,
-    IM_EXISTS,
-    IM_MISSING,
-    IM_TOO_LARGE,
-    IM_FAILED,
-    IM_SHARING_VIOLATION,
-    IM_ACCESS_DENIED
+    IM_OK = 0,
+    IM_EXISTS = 1,
+    IM_MISSING = 2,
+    IM_TOO_LARGE = 3,
+    IM_FAILED = 4,
+    IM_SHARING_VIOLATION = 5,
+    IM_ACCESS_DENIED = 6,
+    IM_NO_MEMORY = 7,
+    IM_BUSY = 8,
+    IM_INVALID = 9
 } im_result;
 
 /* An open sequential file reader. Closed with im_file_reader_close. */
 typedef struct im_file_reader im_file_reader;
 
-/* The whole file in new memory, with a zero after it. Refuses more than most bytes. A file another program holds or
-   locks for a moment is waited out, for up to 2 s from the first refusal. */
+/* An exclusive, crash-released cross-process file transaction guard. Released with im_file_lock_release. */
+typedef struct im_file_lock im_file_lock;
+
+/* The whole file in new memory, with a zero after it. Zeroes *data and *length on entry when non-NULL and leaves them
+   NULL/0 on every failure. Refuses more than most bytes with IM_TOO_LARGE, returns IM_NO_MEMORY when path or buffer
+   allocation fails, and IM_INVALID when path, data or length is NULL. A file another program holds or locks for a
+   moment is waited out, for up to 2 s from the first refusal. */
 im_result im_read(const char *path, size_t most, char **data, size_t *length);
 
 /* Opens a file for sequential streaming reads with read, write and delete sharing. Zeroes *out when out is not NULL
@@ -40,9 +48,41 @@ void im_file_reader_close(im_file_reader *reader);
 /* Writes a file so that it is there complete or not at all. With replace false
    it makes the file once: whoever is second gets IM_EXISTS, and a taken name found
    is not waited for. The unique part names the temporary file and must differ
-   between callers. A name another program
-   holds for a moment is waited out, for up to 2 s from the first refusal. */
+   between callers; target or temporary names in the guarded transaction namespace
+   (*.imtx-<hex>-<hex>-<hex>.part or *.lock) are refused with IM_INVALID. A name
+   another program holds for a moment is waited out, for up to 2 s from the first refusal. */
 im_result im_write(const char *path, const IM_MEMORY void *data, size_t length, bool replace, const char *unique);
+
+/* Resolves and creates an isolated per-user local application data folder (<LOCALAPPDATA>\<app_name>, falling back
+   to <USERPROFILE>\AppData\Local\<app_name> when LOCALAPPDATA is unset or empty). Zeroes *out_path on entry when
+   non-NULL. Returns newly allocated UTF-8 memory in *out_path (freed with im_free) on IM_OK, IM_INVALID on invalid,
+   reserved, short-name or traversal app_name or relative root, IM_MISSING when neither root variable is set,
+   IM_ACCESS_DENIED on reparse points or permission refusal, or IM_NO_MEMORY on allocation failure. */
+im_result im_app_data_dir(const char *app_name, char **out_path);
+
+/* Acquires a cross-process, crash-released exclusive transaction guard keyed by path (using sidecar <resolved>.lock).
+   Zeroes *out on entry when non-NULL. Resolves relative paths against the current directory, refuses path aliases
+   (8.3 short names, trailing spaces/dots, ..), reserved names (*.lock, *.imtx-*.part), and reparse points along every
+   ancestor, target or sidecar. Retries only sharing violations up to timeout_ms (0 attempts once with no sleep) and
+   returns IM_BUSY on timeout. */
+im_result im_file_lock_acquire(const char *path, uint32_t timeout_ms, im_file_lock **out);
+
+/* Returns the guard's resolved absolute UTF-8 target path, valid until im_file_lock_release(lock), or NULL if lock
+   is NULL. Pass this path to im_read or im_move inside a transaction so working-directory changes cannot redirect it. */
+const char *im_file_lock_path(const im_file_lock *lock);
+
+/* Atomically stages, flushes and replaces the locked target using a unique per-process reserved staging name
+   (<resolved>.imtx-<tid>-<qpc>-<seq>.part) with CREATE_NEW collision retry. With replace false, returns IM_EXISTS
+   without modifying an existing target. */
+im_result im_file_lock_write(im_file_lock *lock, const IM_MEMORY void *data, size_t length, bool replace);
+
+/* Removes abandoned staging files (<basename>.imtx-<8hex>-<16hex>-<8hex>.part) for the locked target while skipping
+   directories, reparse points, overlapping basenames and unrelated files. Sets *removed_count (when non-NULL) to the
+   number of files deleted; if any deletion fails, continues removing remaining matches and returns the first error. */
+im_result im_file_lock_clean_abandoned(im_file_lock *lock, size_t *removed_count);
+
+/* Releases the exclusive lock handle and frees lock. Safe to call with NULL. */
+void im_file_lock_release(im_file_lock *lock);
 
 /* Makes one folder; IM_OK too when it is there. */
 im_result im_make_folder(const char *path);

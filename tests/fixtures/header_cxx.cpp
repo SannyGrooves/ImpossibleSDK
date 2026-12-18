@@ -3,6 +3,7 @@
 #include <impossible/base.h>
 #include <impossible/clipboard.h>
 #include <impossible/file.h>
+#include <impossible/file_test.h>
 #include <impossible/fonts.h>
 #include <impossible/gpu.h>
 #include <impossible/pointer.h>

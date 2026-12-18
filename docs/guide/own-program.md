@@ -1,4 +1,4 @@
-<!-- page: group="Start here" order=3 sources=tools/new_app.py,tools/app_build.py,tools/app_json.py,cmake/ImpossibleSDK.cmake reviewed=2026-12-12 -->
+<!-- page: group="Start here" order=3 sources=tools/new_app.py,tools/app_build.py,tools/app_json.py,cmake/ImpossibleSDK.cmake reviewed=2026-12-18 -->
 # A program of your own
 
 Where does your program live? In its own folder and repository, pinned to one commit of the SDK.
@@ -22,7 +22,7 @@ include("${IMPOSSIBLE_SDK_DIR}/cmake/ImpossibleSDK.cmake")
 impossible_add_program(Hello CONSOLE TIER 0 SOURCES src/main.c)
 ```
 
-`impossible_add_program` takes `CONSOLE` or `WINDOW`, optional `CXX` for C++23 programs, the highest [tier](site:tiers.html) (validated through `tools/tiers.py`) the program needs, and its source files.
+`impossible_add_program` takes `CONSOLE` or `WINDOW`, optional `CXX` for C++23 programs, the highest [tier](site:tiers.html) (validated through `tools/tiers.py`) the program needs, and its source files. Separate external test harnesses that exercise file fault boundaries via [file_test.h](site:api-file_test.html) may link the `EXCLUDE_FROM_ALL` target `ImpossibleFileTest` (which embeds `.imtest` so shipping checks refuse it).
 
 ## C++ programs and MSVC developer tools
 

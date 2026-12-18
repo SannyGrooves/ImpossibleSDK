@@ -411,6 +411,24 @@ if(NOT TARGET ImpossibleGpuTest)
     endif()
 endif()
 
+if(NOT TARGET ImpossibleFileTest)
+    add_library(ImpossibleFileTest STATIC EXCLUDE_FROM_ALL
+        "${IMPOSSIBLE_SDK_DIR}/src/file.c"
+        "${IMPOSSIBLE_SDK_DIR}/src/text.c")
+    target_include_directories(ImpossibleFileTest PUBLIC "${IMPOSSIBLE_SDK_DIR}/include")
+    target_compile_definitions(ImpossibleFileTest PRIVATE IM_FILE_TEST_HOOKS=1)
+    _impossible_compile(ImpossibleFileTest)
+    set_source_files_properties(
+        "${IMPOSSIBLE_SDK_DIR}/src/file.c"
+        "${IMPOSSIBLE_SDK_DIR}/src/text.c"
+        PROPERTIES
+        COMPILE_OPTIONS "-include;${_im_private_h}"
+        OBJECT_DEPENDS "${_im_private_h}")
+    add_dependencies(ImpossibleFileTest ImpossibleWinImportsGen)
+    target_link_libraries(ImpossibleFileTest PUBLIC ImpossibleSDK)
+    target_link_options(ImpossibleFileTest INTERFACE "-Wl,-u,im_file_test_marker")
+endif()
+
 function(_impossible_collect_dir_executables dir out_var)
     get_directory_property(_targets DIRECTORY "${dir}" BUILDSYSTEM_TARGETS)
     set(_found "")
@@ -471,7 +489,7 @@ function(_impossible_check_pinned_compiler target lang actual expected)
 endfunction()
 
 function(_impossible_configure_program name is_test)
-    cmake_parse_arguments(arg "WINDOW;CONSOLE;UNCHECKED;CXX;GPU" "TIER" "SOURCES" ${ARGN})
+    cmake_parse_arguments(arg "WINDOW;CONSOLE;UNCHECKED;CXX;GPU;FILE_TEST" "TIER" "SOURCES" ${ARGN})
     if(arg_WINDOW)
         set(subsystem windows)
         list(APPEND arg_SOURCES "${IMPOSSIBLE_SDK_DIR}/src/app.rc")
@@ -495,6 +513,8 @@ function(_impossible_configure_program name is_test)
         list(APPEND arg_SOURCES "${IMPOSSIBLE_SDK_DIR}/src/test_marker.c")
     elseif(arg_UNCHECKED)
         message(FATAL_ERROR "${name}: UNCHECKED is not allowed on impossible_add_program; use impossible_add_test_program for internal SDK test fixtures")
+    elseif(arg_FILE_TEST)
+        message(FATAL_ERROR "${name}: FILE_TEST is not allowed on impossible_add_program; link ImpossibleFileTest in a separate test executable instead")
     endif()
     _impossible_check_pinned_compiler(${name} C "${CMAKE_C_COMPILER}" "${IMPOSSIBLE_PINNED_C_COMPILER}")
     set(_has_cxx FALSE)
@@ -609,6 +629,10 @@ function(_impossible_configure_program name is_test)
     if(is_test)
         set(_im_sys_libs kernel32 user32 gdi32 shell32 winmm ws2_32 bcrypt crypt32 dwmapi)
     endif()
+    set(_im_file_test_lib "")
+    if(arg_FILE_TEST)
+        set(_im_file_test_lib ImpossibleFileTest)
+    endif()
     set(_im_gpu_lib "")
     if(arg_GPU)
         if(is_test)
@@ -626,13 +650,13 @@ function(_impossible_configure_program name is_test)
         target_compile_options(${name} PRIVATE
             "$<$<COMPILE_LANGUAGE:CXX>:-ffile-prefix-map=${CMAKE_SOURCE_DIR}=.>"
             "$<$<COMPILE_LANGUAGE:CXX>:-ffile-prefix-map=${IMPOSSIBLE_SDK_DIR}=sdk>")
-        target_link_libraries(${name} PRIVATE ${_im_gpu_lib} ImpossibleCxx ImpossibleParts ImpossibleUI ImpossibleSDK ${_im_sys_libs})
+        target_link_libraries(${name} PRIVATE ${_im_file_test_lib} ${_im_gpu_lib} ImpossibleCxx ImpossibleParts ImpossibleUI ImpossibleSDK ${_im_sys_libs})
     else()
         # Catch C++ sources added later via target_sources() or generator expressions.
         target_compile_options(${name} PRIVATE
             "$<$<COMPILE_LANGUAGE:CXX>:-include>"
             "$<$<COMPILE_LANGUAGE:CXX>:${IMPOSSIBLE_SDK_DIR}/cmake/require_cxx_keyword.h>")
-        target_link_libraries(${name} PRIVATE ${_im_gpu_lib} ImpossibleParts ImpossibleUI ImpossibleSDK ${_im_sys_libs})
+        target_link_libraries(${name} PRIVATE ${_im_file_test_lib} ${_im_gpu_lib} ImpossibleParts ImpossibleUI ImpossibleSDK ${_im_sys_libs})
     endif()
     if(NOT arg_UNCHECKED)
         if(NOT DEFINED arg_TIER)

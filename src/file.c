@@ -1,6 +1,53 @@
 #include <impossible/file.h>
 #include <impossible/text.h>
+#ifdef IM_FILE_TEST_HOOKS
+#include <impossible/file_test.h>
+#endif
 #include <windows.h>
+
+#ifdef IM_FILE_TEST_HOOKS
+/* Embedded directly in the instrumented translation unit and rooted via -Wl,-u,im_file_test_marker
+   so shipping checks refuse any binary linking ImpossibleFileTest, even with --gc-sections. */
+__attribute__((section(".imtest"), used))
+const char im_file_test_marker[16] = "IMPOSSIBLE_TEST";
+
+static im_file_test_stats g_ft_stats = {0};
+static bool g_ft_armed[9] = {0};
+static uint32_t g_ft_after[9] = {0};
+
+void im_file_test_reset(void) {
+    memset(&g_ft_stats, 0, sizeof g_ft_stats);
+    memset(g_ft_armed, 0, sizeof g_ft_armed);
+    memset(g_ft_after, 0, sizeof g_ft_after);
+}
+
+void im_file_test_fail_next(im_file_fault_kind kind, uint32_t after_calls) {
+    if ((unsigned)kind >= 1u && (unsigned)kind <= 8u) {
+        g_ft_armed[kind] = true;
+        g_ft_after[kind] = after_calls;
+    }
+}
+
+im_file_test_stats im_file_test_get_stats(void) {
+    return g_ft_stats;
+}
+
+static bool ft_take_fault(im_file_fault_kind kind) {
+    if ((unsigned)kind < 1u || (unsigned)kind > 8u || !g_ft_armed[kind]) return false;
+    if (g_ft_after[kind] > 0u) {
+        g_ft_after[kind]--;
+        return false;
+    }
+    g_ft_armed[kind] = false;
+    return true;
+}
+
+IM_MEMORY void *im_file_test_alloc(size_t bytes) {
+    g_ft_stats.read_alloc_calls++;
+    if (ft_take_fault(IM_FILE_FAULT_READ_ALLOC)) return NULL;
+    return im_alloc(bytes);
+}
+#endif
 
 static im_result why(DWORD error) {
     switch (error) {
@@ -16,6 +63,8 @@ static im_result why_stream(DWORD error) {
     switch (error) {
     case ERROR_FILE_NOT_FOUND:
     case ERROR_PATH_NOT_FOUND: return IM_MISSING;
+    case ERROR_FILE_EXISTS:
+    case ERROR_ALREADY_EXISTS: return IM_EXISTS;
     case ERROR_SHARING_VIOLATION: return IM_SHARING_VIOLATION;
     case ERROR_ACCESS_DENIED: return IM_ACCESS_DENIED;
     default: return IM_FAILED;
@@ -52,9 +101,233 @@ static bool passing(wait_for *wait, DWORD error) {
     return ms_now() - wait->first < WAIT_MS;
 }
 
+static char ascii_lower(char c) {
+    return (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
+}
+
+static wchar_t w_ascii_lower(wchar_t c) {
+    return (c >= L'A' && c <= L'Z') ? (wchar_t)(c + (L'a' - L'A')) : c;
+}
+
+static bool is_hex_lower(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+}
+
+static bool is_hex_any(char c) {
+    return is_hex_lower(ascii_lower(c));
+}
+
+static bool is_w_hex_lower(wchar_t c) {
+    return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f');
+}
+
+/* Strict UTF-8 validation: rejects lone continuation bytes, overlong encodings, UTF-16 surrogates, and > U+10FFFF. */
+static bool is_valid_utf8(const char *s, size_t len) {
+    const unsigned char *p = (const unsigned char *)s;
+    size_t i = 0;
+    while (i < len) {
+        unsigned char c = p[i];
+        if (c < 0x80u) {
+            i++;
+        } else if (c >= 0xC2u && c <= 0xDFu) {
+            if (i + 1u >= len || (p[i + 1u] & 0xC0u) != 0x80u) return false;
+            i += 2u;
+        } else if (c >= 0xE0u && c <= 0xEFu) {
+            if (i + 2u >= len) return false;
+            unsigned char c1 = p[i + 1u], c2 = p[i + 2u];
+            if ((c1 & 0xC0u) != 0x80u || (c2 & 0xC0u) != 0x80u) return false;
+            uint32_t cp = ((uint32_t)(c & 0x0Fu) << 12) | ((uint32_t)(c1 & 0x3Fu) << 6) | (uint32_t)(c2 & 0x3Fu);
+            if (cp < 0x800u || (cp >= 0xD800u && cp <= 0xDFFFu)) return false;
+            i += 3u;
+        } else if (c >= 0xF0u && c <= 0xF4u) {
+            if (i + 3u >= len) return false;
+            unsigned char c1 = p[i + 1u], c2 = p[i + 2u], c3 = p[i + 3u];
+            if ((c1 & 0xC0u) != 0x80u || (c2 & 0xC0u) != 0x80u || (c3 & 0xC0u) != 0x80u) return false;
+            uint32_t cp = ((uint32_t)(c & 0x07u) << 18) | ((uint32_t)(c1 & 0x3Fu) << 12) |
+                          ((uint32_t)(c2 & 0x3Fu) << 6) | (uint32_t)(c3 & 0x3Fu);
+            if (cp < 0x10000u || cp > 0x10FFFFu) return false;
+            i += 4u;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* True if component stem (before first '.') ends with '~' followed by 1+ ASCII digits (Windows 8.3 short-name form). */
+static bool has_short_name_tilde(const char *comp, size_t len) {
+    size_t stem = 0;
+    while (stem < len && comp[stem] != '.') stem++;
+    for (size_t i = 0; i < stem; i++) {
+        if (comp[i] == '~' && i + 1u < stem) {
+            bool all_digits = true;
+            for (size_t j = i + 1u; j < stem; j++) {
+                if (comp[j] < '0' || comp[j] > '9') {
+                    all_digits = false;
+                    break;
+                }
+            }
+            if (all_digits) return true;
+        }
+    }
+    return false;
+}
+
+/* True if stem (before first '.') is a Windows reserved device name (CON, PRN, AUX, NUL, COM0..9, LPT0..9,
+   or COM/LPT + UTF-8 superscript 1/2/3: C2 B9, C2 B2, C2 B3). */
+static bool is_reserved_device_name(const char *comp, size_t len) {
+    size_t stem = 0;
+    while (stem < len && comp[stem] != '.') stem++;
+    if (stem == 3u) {
+        char a = ascii_lower(comp[0]), b = ascii_lower(comp[1]), c = ascii_lower(comp[2]);
+        if ((a == 'c' && b == 'o' && c == 'n') ||
+            (a == 'p' && b == 'r' && c == 'n') ||
+            (a == 'a' && b == 'u' && c == 'x') ||
+            (a == 'n' && b == 'u' && c == 'l')) {
+            return true;
+        }
+    } else if (stem == 4u) {
+        char a = ascii_lower(comp[0]), b = ascii_lower(comp[1]), c = ascii_lower(comp[2]);
+        char d = comp[3];
+        if (((a == 'c' && b == 'o' && c == 'm') || (a == 'l' && b == 'p' && c == 't')) &&
+            d >= '0' && d <= '9') {
+            return true;
+        }
+    } else if (stem == 5u) {
+        char a = ascii_lower(comp[0]), b = ascii_lower(comp[1]), c = ascii_lower(comp[2]);
+        unsigned char u0 = (unsigned char)comp[3], u1 = (unsigned char)comp[4];
+        if (((a == 'c' && b == 'o' && c == 'm') || (a == 'l' && b == 'p' && c == 't')) &&
+            u0 == 0xC2u && (u1 == 0xB9u || u1 == 0xB2u || u1 == 0xB3u)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Validates a single Windows path component (strict UTF-8, forbidden chars, controls, trailing space/dot, device names,
+   8.3 short names). When app_mode is true, also forbids leading space and enforces <= 128 bytes. */
+static bool is_valid_component(const char *comp, size_t len, bool app_mode) {
+    if (!comp || len == 0u) return false;
+    if (app_mode && len > 128u) return false;
+    if (!is_valid_utf8(comp, len)) return false;
+    if ((len == 1u && comp[0] == '.') || (len == 2u && comp[0] == '.' && comp[1] == '.')) return false;
+    if (app_mode && comp[0] == ' ') return false;
+    if (comp[len - 1u] == ' ' || comp[len - 1u] == '.') return false;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)comp[i];
+        if (c < 0x20u || c == 0x7Fu) return false;
+        if (c == '<' || c == '>' || c == ':' || c == '"' || c == '/' || c == '\\' || c == '|' || c == '?' || c == '*')
+            return false;
+    }
+    if (is_reserved_device_name(comp, len)) return false;
+    if (has_short_name_tilde(comp, len)) return false;
+    return true;
+}
+
+/* Matches reserved guarded staging suffix: ".imtx-<8hex>-<16hex>-<8hex>.part" (45 bytes, case-insensitive). */
+static bool is_reserved_tx_basename(const char *base, size_t len) {
+    enum { SUFFIX_LEN = 45 };
+    if (len <= SUFFIX_LEN) return false;
+    const char *s = base + (len - SUFFIX_LEN);
+    if (s[0] != '.' || ascii_lower(s[1]) != 'i' || ascii_lower(s[2]) != 'm' ||
+        ascii_lower(s[3]) != 't' || ascii_lower(s[4]) != 'x' || s[5] != '-') return false;
+    for (int i = 0; i < 8; i++) if (!is_hex_any(s[6 + i])) return false;
+    if (s[14] != '-') return false;
+    for (int i = 0; i < 16; i++) if (!is_hex_any(s[15 + i])) return false;
+    if (s[31] != '-') return false;
+    for (int i = 0; i < 8; i++) if (!is_hex_any(s[32 + i])) return false;
+    if (s[40] != '.' || ascii_lower(s[41]) != 'p' || ascii_lower(s[42]) != 'a' ||
+        ascii_lower(s[43]) != 'r' || ascii_lower(s[44]) != 't') return false;
+    return true;
+}
+
+static bool is_lock_basename(const char *base, size_t len) {
+    if (len <= 5u) return false;
+    const char *s = base + (len - 5u);
+    return s[0] == '.' && ascii_lower(s[1]) == 'l' && ascii_lower(s[2]) == 'o' &&
+           ascii_lower(s[3]) == 'c' && ascii_lower(s[4]) == 'k';
+}
+
+/* Exact match for cleanup: <base>.imtx-<8lowerhex>-<16lowerhex>-<8lowerhex>.part (case-insensitive on <base>). */
+static bool matches_exact_tx_stage(const wchar_t *name, const wchar_t *base, size_t base_len) {
+    enum { SUFFIX_LEN = 45 };
+    size_t nlen = 0;
+    while (name[nlen]) nlen++;
+    if (nlen != base_len + SUFFIX_LEN) return false;
+    for (size_t i = 0; i < base_len; i++) {
+        if (w_ascii_lower(name[i]) != w_ascii_lower(base[i])) return false;
+    }
+    const wchar_t *s = name + base_len;
+    if (s[0] != L'.' || s[1] != L'i' || s[2] != L'm' || s[3] != L't' || s[4] != L'x' || s[5] != L'-') return false;
+    for (int i = 0; i < 8; i++) if (!is_w_hex_lower(s[6 + i])) return false;
+    if (s[14] != L'-') return false;
+    for (int i = 0; i < 16; i++) if (!is_w_hex_lower(s[15 + i])) return false;
+    if (s[31] != L'-') return false;
+    for (int i = 0; i < 8; i++) if (!is_w_hex_lower(s[32 + i])) return false;
+    if (s[40] != L'.' || s[41] != L'p' || s[42] != L'a' || s[43] != L'r' || s[44] != L't') return false;
+    return true;
+}
+
+static const char *path_basename(const char *path, size_t *out_len) {
+    const char *last = path;
+    for (const char *p = path; *p; p++) {
+        if (*p == '\\' || *p == '/') last = p + 1;
+    }
+    if (out_len) *out_len = im_length(last);
+    return last;
+}
+
+/* Fail-closed reparse-point check on a single wide path.
+   If must_exist is false, ERROR_FILE_NOT_FOUND/ERROR_PATH_NOT_FOUND returns IM_OK. */
+static im_result check_not_reparse_w(const wchar_t *wide, bool must_exist, bool must_be_dir) {
+    DWORD attr = GetFileAttributesW(wide);
+    if (attr == INVALID_FILE_ATTRIBUTES) {
+        DWORD err = GetLastError();
+        if (!must_exist && (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND)) return IM_OK;
+        return why_stream(err);
+    }
+    if ((attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0u) return IM_ACCESS_DENIED;
+    if (must_be_dir && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0u) return IM_FAILED;
+    return IM_OK;
+}
+
+/* Checks every ancestor directory component of an absolute drive path (X:\a\b\c) for reparse points (fail closed).
+   Does not check the final component itself. */
+static im_result check_ancestors_not_reparse(const char *abs_path) {
+    size_t len = im_length(abs_path);
+    if (len < 3u || abs_path[1] != ':' || abs_path[2] != '\\') return IM_INVALID;
+    /* Find last backslash (end of parent dir). */
+    size_t last_sep = 2u;
+    for (size_t i = 3u; i < len; i++) {
+        if (abs_path[i] == '\\') last_sep = i;
+    }
+    /* Check each directory prefix X:\c1, X:\c1\c2, ... up to last_sep. */
+    size_t pos = 3u;
+    while (pos <= last_sep) {
+        while (pos < last_sep && abs_path[pos] != '\\') pos++;
+        if (pos > 3u) {
+            im_text prefix = {0};
+            im_add_bytes(&prefix, abs_path, pos);
+            if (prefix.failed) {
+                im_text_free(&prefix);
+                return IM_NO_MEMORY;
+            }
+            wchar_t *w = im_wide(prefix.data);
+            im_text_free(&prefix);
+            if (!w) return IM_NO_MEMORY;
+            im_result r = check_not_reparse_w(w, true, true);
+            im_free(w);
+            if (r != IM_OK) return r;
+        }
+        if (pos == last_sep) break;
+        pos++;
+    }
+    return IM_OK;
+}
+
 /* Reads to the end. A read refused by another program's lock on a range is tried again at the same place (a refused
    ReadFile moves nothing), within the operation's wait. */
-static im_result take_all(HANDLE file, size_t most, char **data, size_t *length, wait_for *wait) {
+static im_result take_all(HANDLE file, size_t most, char **data, size_t *length, wait_for *wait, bool oom_is_no_memory) {
     im_text text = {0};
     char part[4096];
     DWORD got = 0;
@@ -77,7 +350,7 @@ static im_result take_all(HANDLE file, size_t most, char **data, size_t *length,
     if (!text.data) im_add_bytes(&text, "", 0);
     if (text.failed) {
         im_text_free(&text);
-        return IM_FAILED;
+        return oom_is_no_memory ? IM_NO_MEMORY : IM_FAILED;
     }
     *data = text.data;
     *length = text.length;
@@ -85,8 +358,11 @@ static im_result take_all(HANDLE file, size_t most, char **data, size_t *length,
 }
 
 im_result im_read(const char *path, size_t most, char **data, size_t *length) {
+    if (data) *data = NULL;
+    if (length) *length = 0;
+    if (!path || !data || !length) return IM_INVALID;
     wchar_t *wide = im_wide(path);
-    if (!wide) return IM_FAILED;
+    if (!wide) return IM_NO_MEMORY;
     HANDLE file;
     DWORD error = 0;
     wait_for wait = {0};
@@ -96,7 +372,7 @@ im_result im_read(const char *path, size_t most, char **data, size_t *length) {
         error = GetLastError();
         if (!passing(&wait, error)) break;
     }
-    im_result result = file == INVALID_HANDLE_VALUE ? why(error) : take_all(file, most, data, length, &wait);
+    im_result result = file == INVALID_HANDLE_VALUE ? why(error) : take_all(file, most, data, length, &wait, true);
     im_free(wide);
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
     return result;
@@ -148,35 +424,103 @@ void im_file_reader_close(im_file_reader *reader) {
 }
 
 im_result im_read_input(size_t most, char **data, size_t *length) {
+    if (data) *data = NULL;
+    if (length) *length = 0;
+    if (!data || !length) return IM_FAILED;
     HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
     if (!in || in == INVALID_HANDLE_VALUE) return IM_FAILED;
     wait_for wait = {0};
-    return take_all(in, most, data, length, &wait);
+    return take_all(in, most, data, length, &wait, false);
 }
 
-im_result im_write(const char *path, const void *data, size_t length, bool replace, const char *unique) {
-    im_text temp = {0};
-    im_add(&temp, path), im_add(&temp, "."), im_add(&temp, unique), im_add(&temp, ".part");
-    wchar_t *from = temp.failed ? NULL : im_wide(temp.data), *to = im_wide(path);
-    im_result result = IM_FAILED;
-    im_text_free(&temp);
+/* Shared atomic staged-write core used by both im_write and im_file_lock_write.
+   Returns IM_EXISTS (with *stage_existed=true when non-NULL) if CREATE_NEW collided with an existing staging path. */
+static im_result write_staged_file(const char *path, const char *stage_path, const void *data, size_t length,
+                                   bool replace, bool *stage_existed) {
+    if (stage_existed) *stage_existed = false;
+    wchar_t *from = im_wide(stage_path);
+    wchar_t *to = im_wide(path);
+    im_result result = IM_NO_MEMORY;
     if (!from || !to) goto done;
-    HANDLE file = CreateFileW(from, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
-    if (file == INVALID_HANDLE_VALUE) {
-        result = GetLastError() == ERROR_PATH_NOT_FOUND ? IM_MISSING : IM_FAILED;
+
+#ifdef IM_FILE_TEST_HOOKS
+    if (ft_take_fault(IM_FILE_FAULT_STAGE_EXISTS)) {
+        g_ft_stats.collision_retries++;
+        if (stage_existed) *stage_existed = true;
+        result = IM_EXISTS;
         goto done;
     }
-    const char *at = data;
-    bool good = true;
-    for (size_t left = length; good && left;) {
-        DWORD part = left > 0x100000 ? 0x100000 : (DWORD)left, wrote = 0;
-        good = WriteFile(file, at, part, &wrote, NULL) && wrote;
-        at += wrote, left -= wrote;
+#endif
+
+    HANDLE file = CreateFileW(from, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+        if (err == ERROR_FILE_EXISTS || err == ERROR_ALREADY_EXISTS) {
+            if (stage_existed) *stage_existed = true;
+            result = IM_EXISTS;
+        } else {
+            result = err == ERROR_PATH_NOT_FOUND ? IM_MISSING : IM_FAILED;
+        }
+        goto done;
     }
-    good = good && FlushFileBuffers(file);
-    CloseHandle(file);
+
+    const char *at = (const char *)data;
+    bool good = true;
+    bool abandoned = false;
+    for (size_t left = length; good && left;) {
+        DWORD part = left > 0x100000u ? 0x100000u : (DWORD)left;
+        DWORD wrote = 0;
+#ifdef IM_FILE_TEST_HOOKS
+        g_ft_stats.write_calls++;
+        if (ft_take_fault(IM_FILE_FAULT_WRITE)) {
+            good = false;
+            break;
+        }
+        if (ft_take_fault(IM_FILE_FAULT_WRITE_ZERO)) {
+            wrote = 0;
+            good = false;
+            break;
+        }
+        if (part > 1u && ft_take_fault(IM_FILE_FAULT_WRITE_SHORT)) {
+            part = part / 2u;
+        }
+#endif
+        good = WriteFile(file, at, part, &wrote, NULL) && wrote > 0u;
+        at += wrote;
+        left -= wrote;
+    }
+
     if (good) {
+#ifdef IM_FILE_TEST_HOOKS
+        g_ft_stats.flush_calls++;
+        if (ft_take_fault(IM_FILE_FAULT_FLUSH)) {
+            good = false;
+        } else
+#endif
+        {
+            good = FlushFileBuffers(file) != 0;
+        }
+    }
+    CloseHandle(file);
+
+#ifdef IM_FILE_TEST_HOOKS
+    if (good && ft_take_fault(IM_FILE_FAULT_ABANDON_BEFORE_REPLACE)) {
+        abandoned = true;
+        good = false;
+        result = IM_FAILED;
+    }
+#endif
+
+    if (good) {
+        result = IM_FAILED;
         for (wait_for wait = {0};;) {
+#ifdef IM_FILE_TEST_HOOKS
+            g_ft_stats.replace_calls++;
+            if (ft_take_fault(IM_FILE_FAULT_REPLACE)) {
+                result = IM_FAILED;
+                break;
+            }
+#endif
             if (MoveFileExW(from, to, MOVEFILE_WRITE_THROUGH | (replace ? MOVEFILE_REPLACE_EXISTING : 0))) {
                 result = IM_OK;
                 break;
@@ -186,12 +530,549 @@ im_result im_write(const char *path, const void *data, size_t length, bool repla
             result = !replace && GetFileAttributesW(to) != INVALID_FILE_ATTRIBUTES ? IM_EXISTS : why(error);
             if (result == IM_EXISTS || !passing(&wait, error)) break; /* a taken name is no hold: no wait */
         }
+    } else if (!abandoned) {
+        result = IM_FAILED;
     }
-    if (result != IM_OK) DeleteFileW(from);
+
+    if (result != IM_OK && !abandoned) DeleteFileW(from);
 done:
     im_free(from);
     im_free(to);
     return result;
+}
+
+im_result im_write(const char *path, const void *data, size_t length, bool replace, const char *unique) {
+    if (!path || !*path || !unique || !*unique || (length && !data)) return IM_INVALID;
+    size_t target_blen = 0;
+    const char *target_base = path_basename(path, &target_blen);
+    if (is_reserved_tx_basename(target_base, target_blen) || is_lock_basename(target_base, target_blen)) {
+        return IM_INVALID;
+    }
+    im_text temp = {0};
+    im_add(&temp, path), im_add(&temp, "."), im_add(&temp, unique), im_add(&temp, ".part");
+    if (temp.failed) {
+        im_text_free(&temp);
+        return IM_NO_MEMORY;
+    }
+    size_t temp_blen = 0;
+    const char *temp_base = path_basename(temp.data, &temp_blen);
+    if (is_reserved_tx_basename(temp_base, temp_blen)) {
+        im_text_free(&temp);
+        return IM_INVALID;
+    }
+    bool stage_existed = false;
+    im_result result = write_staged_file(path, temp.data, data, length, replace, &stage_existed);
+    im_text_free(&temp);
+    if (stage_existed && result == IM_EXISTS) return IM_FAILED; /* preserve legacy im_write CREATE_NEW collision -> IM_FAILED */
+    return result;
+}
+
+/* Dynamically reads a Windows environment variable into newly allocated UTF-8 memory.
+   Returns IM_OK with non-empty *out_utf8, IM_MISSING if unset or empty, or IM_NO_MEMORY. */
+static im_result read_env_utf8(const wchar_t *name, char **out_utf8) {
+    *out_utf8 = NULL;
+    DWORD need = GetEnvironmentVariableW(name, NULL, 0);
+    if (need == 0u) return IM_MISSING;
+    wchar_t *wbuf = im_alloc((size_t)need * sizeof *wbuf);
+    if (!wbuf) return IM_NO_MEMORY;
+    DWORD got = GetEnvironmentVariableW(name, wbuf, need);
+    if (got == 0u) {
+        im_free(wbuf);
+        return IM_MISSING;
+    }
+    if (got >= need) {
+        /* Variable grew concurrently; retry once with new size. */
+        im_free(wbuf);
+        need = got + 1u;
+        wbuf = im_alloc((size_t)need * sizeof *wbuf);
+        if (!wbuf) return IM_NO_MEMORY;
+        got = GetEnvironmentVariableW(name, wbuf, need);
+        if (got == 0u || got >= need) {
+            im_free(wbuf);
+            return IM_FAILED;
+        }
+    }
+    char *utf8 = im_utf8(wbuf);
+    im_free(wbuf);
+    if (!utf8) return IM_NO_MEMORY;
+    if (!*utf8) {
+        im_free(utf8);
+        return IM_MISSING;
+    }
+    *out_utf8 = utf8;
+    return IM_OK;
+}
+
+static bool is_abs_drive_path(const char *p) {
+    if (!p || !p[0] || !p[1] || !p[2]) return false;
+    char d = ascii_lower(p[0]);
+    return (d >= 'a' && d <= 'z') && p[1] == ':' && (p[2] == '\\' || p[2] == '/');
+}
+
+/* Ensures directory at wide path exists, is a directory, and is not a reparse point. */
+static im_result ensure_dir_no_reparse(const char *path) {
+    wchar_t *w = im_wide(path);
+    if (!w) return IM_NO_MEMORY;
+    DWORD attr = GetFileAttributesW(w);
+    if (attr != INVALID_FILE_ATTRIBUTES) {
+        im_free(w);
+        if ((attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0u) return IM_ACCESS_DENIED;
+        return (attr & FILE_ATTRIBUTE_DIRECTORY) != 0u ? IM_OK : IM_FAILED;
+    }
+    DWORD err = GetLastError();
+    if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
+        im_free(w);
+        return why_stream(err);
+    }
+    if (!CreateDirectoryW(w, NULL)) {
+        DWORD cerr = GetLastError();
+        if (cerr == ERROR_ALREADY_EXISTS) {
+            attr = GetFileAttributesW(w);
+            im_free(w);
+            if (attr == INVALID_FILE_ATTRIBUTES) return why_stream(GetLastError());
+            if ((attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0u) return IM_ACCESS_DENIED;
+            return (attr & FILE_ATTRIBUTE_DIRECTORY) != 0u ? IM_OK : IM_FAILED;
+        }
+        im_free(w);
+        return why_stream(cerr);
+    }
+    /* Re-verify newly created directory is not a reparse point. */
+    im_result r = check_not_reparse_w(w, true, true);
+    im_free(w);
+    return r;
+}
+
+im_result im_app_data_dir(const char *app_name, char **out_path) {
+    if (out_path) *out_path = NULL;
+    if (!app_name || !out_path) return IM_INVALID;
+    size_t name_len = im_length(app_name);
+    if (!is_valid_component(app_name, name_len, true)) return IM_INVALID;
+
+    char *root = NULL;
+    bool used_fallback = false;
+    im_result r = read_env_utf8(L"LOCALAPPDATA", &root);
+    if (r == IM_MISSING) {
+        used_fallback = true;
+        r = read_env_utf8(L"USERPROFILE", &root);
+    }
+    if (r != IM_OK) return r;
+
+    if (!is_abs_drive_path(root)) {
+        im_free(root);
+        return IM_INVALID;
+    }
+
+    /* Normalize slashes and strip trailing slashes on root (keeping X:\). */
+    im_text base = {0};
+    size_t rlen = im_length(root);
+    for (size_t i = 0; i < rlen; i++) {
+        char c = root[i] == '/' ? '\\' : root[i];
+        if (c == '\\' && base.length > 0u && base.data[base.length - 1u] == '\\') continue;
+        im_add_bytes(&base, &c, 1u);
+    }
+    im_free(root);
+    if (base.failed) {
+        im_text_free(&base);
+        return IM_NO_MEMORY;
+    }
+    while (base.length > 3u && base.data[base.length - 1u] == '\\') {
+        base.data[--base.length] = '\0';
+    }
+
+    /* Check all existing components of root for reparse points and directory validity. */
+    size_t pos = 3u;
+    while (pos <= base.length) {
+        while (pos < base.length && base.data[pos] != '\\') pos++;
+        if (pos > 3u) {
+            im_text pref = {0};
+            im_add_bytes(&pref, base.data, pos);
+            if (pref.failed) {
+                im_text_free(&pref);
+                im_text_free(&base);
+                return IM_NO_MEMORY;
+            }
+            r = ensure_dir_no_reparse(pref.data);
+            im_text_free(&pref);
+            if (r != IM_OK) {
+                im_text_free(&base);
+                return r;
+            }
+        }
+        if (pos == base.length) break;
+        pos++;
+    }
+
+    if (used_fallback) {
+        if (base.data[base.length - 1u] != '\\') im_add(&base, "\\");
+        im_add(&base, "AppData");
+        if (base.failed) {
+            im_text_free(&base);
+            return IM_NO_MEMORY;
+        }
+        r = ensure_dir_no_reparse(base.data);
+        if (r != IM_OK) {
+            im_text_free(&base);
+            return r;
+        }
+        im_add(&base, "\\Local");
+        if (base.failed) {
+            im_text_free(&base);
+            return IM_NO_MEMORY;
+        }
+        r = ensure_dir_no_reparse(base.data);
+        if (r != IM_OK) {
+            im_text_free(&base);
+            return r;
+        }
+    }
+
+    if (base.data[base.length - 1u] != '\\') im_add(&base, "\\");
+    im_add_bytes(&base, app_name, name_len);
+    if (base.failed) {
+        im_text_free(&base);
+        return IM_NO_MEMORY;
+    }
+    r = ensure_dir_no_reparse(base.data);
+    if (r != IM_OK) {
+        im_text_free(&base);
+        return r;
+    }
+
+    *out_path = base.data;
+    return IM_OK;
+}
+
+/* Resolves relative path against GetCurrentDirectoryW, normalizes '/' to '\', removes '.' segments,
+   and rejects '..', empty/trailing-separator targets, trailing spaces/dots, and 8.3 '~<digits>' aliases. */
+static im_result resolve_and_validate_lock_path(const char *path, char **out_abs) {
+    *out_abs = NULL;
+    if (!path || !*path) return IM_INVALID;
+    size_t plen = im_length(path);
+    if (!is_valid_utf8(path, plen)) return IM_INVALID;
+
+    /* Reject UNC or device paths (\\... or //...) and drive-relative paths (C:foo without slash). */
+    if ((path[0] == '\\' || path[0] == '/') && (path[1] == '\\' || path[1] == '/')) return IM_INVALID;
+    if (plen >= 2u && path[1] == ':' && !(plen >= 3u && (path[2] == '\\' || path[2] == '/'))) return IM_INVALID;
+    if (path[0] == '\\' || path[0] == '/') return IM_INVALID; /* root-relative without drive */
+
+    im_text full = {0};
+    if (is_abs_drive_path(path)) {
+        im_add_bytes(&full, path, plen);
+    } else {
+        DWORD need = GetCurrentDirectoryW(0, NULL);
+        if (need == 0u) return IM_FAILED;
+        wchar_t *cwd_w = im_alloc((size_t)need * sizeof *cwd_w);
+        if (!cwd_w) return IM_NO_MEMORY;
+        DWORD got = GetCurrentDirectoryW(need, cwd_w);
+        if (got == 0u || got >= need) {
+            im_free(cwd_w);
+            return IM_FAILED;
+        }
+        char *cwd_u8 = im_utf8(cwd_w);
+        im_free(cwd_w);
+        if (!cwd_u8) return IM_NO_MEMORY;
+        im_add(&full, cwd_u8);
+        im_free(cwd_u8);
+        if (!full.failed && full.length > 0u && full.data[full.length - 1u] != '\\' && full.data[full.length - 1u] != '/') {
+            im_add(&full, "\\");
+        }
+        im_add_bytes(&full, path, plen);
+    }
+    if (full.failed) {
+        im_text_free(&full);
+        return IM_NO_MEMORY;
+    }
+    if (!is_abs_drive_path(full.data)) {
+        im_text_free(&full);
+        return IM_INVALID;
+    }
+
+    /* Rebuild normalized X:\comp1\comp2\...\target validating every component. */
+    im_text norm = {0};
+    char drive_hdr[3] = { full.data[0], ':', '\\' };
+    im_add_bytes(&norm, drive_hdr, 3u);
+    size_t i = 3u;
+    size_t comp_count = 0u;
+    const char *s = full.data;
+    size_t slen = full.length;
+    /* Trailing separator means a directory, not a file target. */
+    if (slen <= 3u || s[slen - 1u] == '\\' || s[slen - 1u] == '/') {
+        im_text_free(&full);
+        im_text_free(&norm);
+        return IM_INVALID;
+    }
+    while (i < slen) {
+        while (i < slen && (s[i] == '\\' || s[i] == '/')) i++;
+        if (i >= slen) break;
+        size_t start = i;
+        while (i < slen && s[i] != '\\' && s[i] != '/') i++;
+        size_t clen = i - start;
+        if (clen == 1u && s[start] == '.') continue;
+        if (!is_valid_component(s + start, clen, false)) {
+            im_text_free(&full);
+            im_text_free(&norm);
+            return IM_INVALID;
+        }
+        if (comp_count > 0u) im_add(&norm, "\\");
+        im_add_bytes(&norm, s + start, clen);
+        comp_count++;
+    }
+    im_text_free(&full);
+    if (norm.failed) {
+        im_text_free(&norm);
+        return IM_NO_MEMORY;
+    }
+    if (comp_count == 0u) {
+        im_text_free(&norm);
+        return IM_INVALID;
+    }
+    size_t blen = 0;
+    const char *base = path_basename(norm.data, &blen);
+    if (is_reserved_tx_basename(base, blen) || is_lock_basename(base, blen)) {
+        im_text_free(&norm);
+        return IM_INVALID;
+    }
+    *out_abs = norm.data;
+    return IM_OK;
+}
+
+struct im_file_lock {
+    HANDLE handle;
+    char *path;
+};
+
+static uint32_t g_stage_seq = 0u;
+
+im_result im_file_lock_acquire(const char *path, uint32_t timeout_ms, im_file_lock **out) {
+    if (out) *out = NULL;
+    if (!path || !*path || !out) return IM_INVALID;
+
+    char *abs_path = NULL;
+    im_result r = resolve_and_validate_lock_path(path, &abs_path);
+    if (r != IM_OK) return r;
+
+    /* Component-by-component ancestor reparse-point check (fail closed). */
+    r = check_ancestors_not_reparse(abs_path);
+    if (r != IM_OK) {
+        im_free(abs_path);
+        return r;
+    }
+
+    /* Check target itself (if it exists) is not a reparse point or directory. */
+    wchar_t *w_target = im_wide(abs_path);
+    if (!w_target) {
+        im_free(abs_path);
+        return IM_NO_MEMORY;
+    }
+    r = check_not_reparse_w(w_target, false, false);
+    if (r == IM_OK) {
+        DWORD tattr = GetFileAttributesW(w_target);
+        if (tattr != INVALID_FILE_ATTRIBUTES && (tattr & FILE_ATTRIBUTE_DIRECTORY) != 0u) r = IM_INVALID;
+    }
+    im_free(w_target);
+    if (r != IM_OK) {
+        im_free(abs_path);
+        return r;
+    }
+
+    im_text lock_name = {0};
+    im_add(&lock_name, abs_path);
+    im_add(&lock_name, ".lock");
+    if (lock_name.failed) {
+        im_text_free(&lock_name);
+        im_free(abs_path);
+        return IM_NO_MEMORY;
+    }
+    wchar_t *w_lock = im_wide(lock_name.data);
+    im_text_free(&lock_name);
+    if (!w_lock) {
+        im_free(abs_path);
+        return IM_NO_MEMORY;
+    }
+
+    /* Check sidecar itself (if present) is not a reparse point or directory. */
+    r = check_not_reparse_w(w_lock, false, false);
+    if (r == IM_OK) {
+        DWORD lattr = GetFileAttributesW(w_lock);
+        if (lattr != INVALID_FILE_ATTRIBUTES && (lattr & FILE_ATTRIBUTE_DIRECTORY) != 0u) r = IM_ACCESS_DENIED;
+    }
+    if (r != IM_OK) {
+        im_free(w_lock);
+        im_free(abs_path);
+        return r;
+    }
+
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    uint64_t start_ms = timeout_ms > 0u ? ms_now() : 0u;
+    for (;;) {
+        handle = CreateFileW(w_lock, GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (handle != INVALID_HANDLE_VALUE) break;
+        DWORD err = GetLastError();
+        if (err != ERROR_SHARING_VIOLATION) {
+            im_free(w_lock);
+            im_free(abs_path);
+            return why_stream(err);
+        }
+        if (timeout_ms == 0u || ms_now() - start_ms >= (uint64_t)timeout_ms) {
+            im_free(w_lock);
+            im_free(abs_path);
+            return IM_BUSY;
+        }
+        Sleep(4);
+    }
+    im_free(w_lock);
+
+    im_file_lock *lock = im_alloc(sizeof *lock);
+    if (!lock) {
+        CloseHandle(handle);
+        im_free(abs_path);
+        return IM_NO_MEMORY;
+    }
+    lock->handle = handle;
+    lock->path = abs_path;
+    *out = lock;
+    return IM_OK;
+}
+
+const char *im_file_lock_path(const im_file_lock *lock) {
+    return lock ? lock->path : NULL;
+}
+
+static void append_hex(im_text *t, uint64_t v, int digits) {
+    static const char hex[] = "0123456789abcdef";
+    char buf[16];
+    for (int i = digits - 1; i >= 0; i--) {
+        buf[i] = hex[v & 0xFu];
+        v >>= 4;
+    }
+    im_add_bytes(t, buf, (size_t)digits);
+}
+
+im_result im_file_lock_write(im_file_lock *lock, const void *data, size_t length, bool replace) {
+    if (!lock || !lock->path || (length && !data)) return IM_INVALID;
+
+    /* Re-verify target is not a reparse point. */
+    wchar_t *w_target = im_wide(lock->path);
+    if (!w_target) return IM_NO_MEMORY;
+    im_result r = check_not_reparse_w(w_target, false, false);
+    im_free(w_target);
+    if (r != IM_OK) return r;
+
+    uint32_t tid = (uint32_t)GetCurrentThreadId();
+    for (int attempt = 0; attempt < 64; attempt++) {
+        LARGE_INTEGER qpc = {0};
+        QueryPerformanceCounter(&qpc);
+        uint32_t seq = ++g_stage_seq;
+        im_text stage = {0};
+        im_add(&stage, lock->path);
+        im_add(&stage, ".imtx-");
+        append_hex(&stage, (uint64_t)tid, 8);
+        im_add(&stage, "-");
+        append_hex(&stage, (uint64_t)qpc.QuadPart, 16);
+        im_add(&stage, "-");
+        append_hex(&stage, (uint64_t)seq, 8);
+        im_add(&stage, ".part");
+        if (stage.failed) {
+            im_text_free(&stage);
+            return IM_NO_MEMORY;
+        }
+        bool stage_existed = false;
+        r = write_staged_file(lock->path, stage.data, data, length, replace, &stage_existed);
+        im_text_free(&stage);
+        if (stage_existed && r == IM_EXISTS) continue;
+        return r;
+    }
+    return IM_FAILED;
+}
+
+im_result im_file_lock_clean_abandoned(im_file_lock *lock, size_t *removed_count) {
+    if (removed_count) *removed_count = 0;
+    if (!lock || !lock->path) return IM_INVALID;
+
+    size_t blen = 0;
+    const char *base_u8 = path_basename(lock->path, &blen);
+    size_t dir_len = (size_t)(base_u8 - lock->path);
+    if (dir_len == 0u || blen == 0u) return IM_INVALID;
+
+    im_text pattern = {0};
+    im_add_bytes(&pattern, lock->path, dir_len);
+    im_add(&pattern, "*");
+    if (pattern.failed) {
+        im_text_free(&pattern);
+        return IM_NO_MEMORY;
+    }
+    wchar_t *w_pat = im_wide(pattern.data);
+    im_text_free(&pattern);
+    if (!w_pat) return IM_NO_MEMORY;
+
+    wchar_t *w_base = im_wide(base_u8);
+    if (!w_base) {
+        im_free(w_pat);
+        return IM_NO_MEMORY;
+    }
+    size_t w_base_len = 0;
+    while (w_base[w_base_len]) w_base_len++;
+
+    WIN32_FIND_DATAW found;
+    HANDLE search = FindFirstFileW(w_pat, &found);
+    im_free(w_pat);
+    if (search == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+        im_free(w_base);
+        return err == ERROR_FILE_NOT_FOUND ? IM_OK : why_stream(err);
+    }
+
+    im_result first_err = IM_OK;
+    size_t removed = 0;
+    for (;;) {
+        DWORD attr = found.dwFileAttributes;
+        if ((attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0u &&
+            matches_exact_tx_stage(found.cFileName, w_base, w_base_len)) {
+            char *fname_u8 = im_utf8(found.cFileName);
+            if (!fname_u8) {
+                if (first_err == IM_OK) first_err = IM_NO_MEMORY;
+            } else {
+                im_text full = {0};
+                im_add_bytes(&full, lock->path, dir_len);
+                im_add(&full, fname_u8);
+                im_free(fname_u8);
+                wchar_t *w_full = full.failed ? NULL : im_wide(full.data);
+                im_text_free(&full);
+                if (!w_full) {
+                    if (first_err == IM_OK) first_err = IM_NO_MEMORY;
+                } else {
+                    if (DeleteFileW(w_full)) {
+                        removed++;
+#ifdef IM_FILE_TEST_HOOKS
+                        g_ft_stats.abandoned_cleaned++;
+#endif
+                    } else {
+                        DWORD derr = GetLastError();
+                        if (derr != ERROR_FILE_NOT_FOUND && first_err == IM_OK) {
+                            first_err = why_stream(derr);
+                        }
+                    }
+                    im_free(w_full);
+                }
+            }
+        }
+        if (!FindNextFileW(search, &found)) {
+            DWORD err = GetLastError();
+            if (err != ERROR_NO_MORE_FILES && first_err == IM_OK) first_err = why_stream(err);
+            break;
+        }
+    }
+    FindClose(search);
+    im_free(w_base);
+    if (removed_count) *removed_count = removed;
+    return first_err;
+}
+
+void im_file_lock_release(im_file_lock *lock) {
+    if (!lock) return;
+    if (lock->handle != INVALID_HANDLE_VALUE) CloseHandle(lock->handle);
+    im_free(lock->path);
+    im_free(lock);
 }
 
 im_result im_make_folder(const char *path) {
