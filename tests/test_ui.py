@@ -9863,6 +9863,7 @@ class ControlsContractTests(unittest.TestCase):
                 ("plain", 'return "AppBar";'),
                 ("parenthesized", 'return ("AppBar");'),
                 ("second_return", 'if (0) return "Button"; return "AppBar";'),
+                ("braced_conditional", 'if (0) { return "Button"; } return "AppBar";'),
                 ("ternary", 'return (1 ? "Button" : "AppBar");'),
             ):
                 tpl_c_path.write_text(

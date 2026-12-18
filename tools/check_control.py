@@ -130,8 +130,33 @@ def has_raw_color_literal(c_source: str) -> list[str]:
 
 
 def find_c_func_body(c_clean: str, pattern: str) -> str | None:
-    m = re.search(rf"\b(?:{pattern})\s*\([^)]*\)\s*\{{([^}}]*)\}}", c_clean, re.S)
-    return m.group(1) if m else None
+    m = re.search(rf"\b(?:{pattern})\s*\([^)]*\)\s*\{{", c_clean, re.S)
+    if not m:
+        return None
+    start = m.end()
+    depth = 1
+    i = start
+    n = len(c_clean)
+    in_str: str | None = None
+    while i < n and depth > 0:
+        ch = c_clean[i]
+        if in_str is not None:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+        else:
+            if ch in ('"', "'"):
+                in_str = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return c_clean[start:i]
+        i += 1
+    return None
 
 
 def _is_nonempty_body(body: str | None) -> bool:
