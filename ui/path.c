@@ -109,6 +109,30 @@ static uint32_t blend_direct(uint32_t bg, uint32_t argb, uint32_t coverage) {
     return (r << 16) | (g << 8) | b;
 }
 
+/* Porter-Duff Source-Over of straight 0xAARRGGBB with coverage onto premultiplied 0xAARRGGBB. */
+static uint32_t blend_direct_premul(uint32_t bg, uint32_t argb, uint32_t coverage) {
+    uint32_t a = (argb >> 24) & 0xFFu;
+    uint32_t eff = (a * coverage + (IM_ONE / 2)) >> 16;
+    if (eff == 0u) return bg;
+    if (eff > 255u) eff = 255u;
+    uint32_t sr = (argb >> 16) & 0xFFu, sg = (argb >> 8) & 0xFFu, sb = argb & 0xFFu;
+    uint32_t pr = (sr * eff + 127u) / 255u;
+    uint32_t pg = (sg * eff + 127u) / 255u;
+    uint32_t pb = (sb * eff + 127u) / 255u;
+    if (eff >= 255u) return (255u << 24) | (pr << 16) | (pg << 8) | pb;
+    uint32_t inv = 255u - eff;
+    uint32_t da = (bg >> 24) & 0xFFu, dr = (bg >> 16) & 0xFFu, dg = (bg >> 8) & 0xFFu, db = bg & 0xFFu;
+    uint32_t oa = eff + (da * inv + 127u) / 255u;
+    uint32_t or_ = pr + (dr * inv + 127u) / 255u;
+    uint32_t og = pg + (dg * inv + 127u) / 255u;
+    uint32_t ob = pb + (db * inv + 127u) / 255u;
+    if (oa > 255u) oa = 255u;
+    if (or_ > oa) or_ = oa;
+    if (og > oa) og = oa;
+    if (ob > oa) ob = oa;
+    return (oa << 24) | (or_ << 16) | (og << 8) | ob;
+}
+
 /* ---------- Path builder ---------- */
 
 bool im_path_init(im_path *path, im_allocator alloc, im_fill_rule fill_rule) {
@@ -1203,6 +1227,8 @@ static void raster_plan_commit(im_surface *surface, raster_plan *p,
             if ((col >> 24) == 0u) continue;
             if (surface->layers) {
                 im_layer_blend_pixel(surface->layers, px, y, col, c);
+            } else if (surface->premul_alpha) {
+                line[px] = blend_direct_premul(line[px], col, c);
             } else {
                 line[px] = blend_direct(line[px], col, c);
             }
@@ -1399,6 +1425,13 @@ void im_path_blend_coverage(im_surface *surface, int dst_x, int dst_y, int width
                 uint32_t c = src_row[px - dst_x];
                 if (c == 0u) continue;
                 im_layer_blend_pixel(surface->layers, px, py, argb, c);
+            }
+        } else if (surface->premul_alpha) {
+            uint32_t *line = surface->pixels + (size_t)py * (size_t)surface->stride;
+            for (int px = clip_l; px < clip_r; px++) {
+                uint32_t c = src_row[px - dst_x];
+                if (c == 0u) continue;
+                line[px] = blend_direct_premul(line[px], argb, c);
             }
         } else {
             uint32_t *line = surface->pixels + (size_t)py * (size_t)surface->stride;

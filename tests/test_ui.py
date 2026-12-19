@@ -11510,6 +11510,7 @@ class PopupAndFlyoutTests(unittest.TestCase):
 #include "button.h"
 #include "draw.h"
 #include "font.h"
+#include "host.h"
 #include "layer.h"
 #include "placement.h"
 #include "popup.h"
@@ -11526,6 +11527,17 @@ static im_popup_close_reason g_last_reason = IM_POPUP_CLOSE_PROGRAMMATIC;
 static void on_p_closed(im_popup_id id, im_popup_close_reason r, void *c) {
     (void)id; (void)c; g_closed_count++; g_last_reason = r;
 }
+
+static im_host_popup_desc g_fake_hdesc;
+static im_host_popup_handle g_fake_hnext = 100u;
+static int g_fake_hopen_count = 0, g_fake_hclose_count = 0;
+static im_host_result fake_popup_open(void *ctx, const im_host_popup_desc *d, im_host_popup_handle *out_h) {
+    (void)ctx; g_fake_hdesc = *d; *out_h = g_fake_hnext++; g_fake_hopen_count++; return IM_HOST_OK;
+}
+static im_host_result fake_popup_close(void *ctx, im_host_popup_handle h) {
+    (void)ctx; (void)h; g_fake_hclose_count++; return IM_HOST_OK;
+}
+static uint32_t fake_now_ms(void *ctx) { (void)ctx; return 5000u; }
 
 int main(void) {
     im_allocator alloc = {c_alloc, c_realloc, c_free, NULL};
@@ -11651,17 +11663,37 @@ int main(void) {
     CHECK(im_popup_mgr_close(&mgr, p1, IM_POPUP_CLOSE_PROGRAMMATIC) && !im_popup_mgr_is_open(&mgr, p1) && im_popup_mgr_is_open(&mgr, p_sib),
           "closing p1 leaves unrelated sibling p_sib open");
     CHECK(im_popup_mgr_close(&mgr, p_sib, IM_POPUP_CLOSE_PROGRAMMATIC) && mgr.count == 0u, "close p_sib");
-    /* Detached focus target fallback: remove opener while popup is open -> close sets focus to IM_PEER_NONE cleanly */
-    CHECK(im_popup_mgr_open(&mgr, &d1, 2500u, &p1), "open for detached focus test");
+    /* Detached focus target fallback: explicitly focus opener first so prev_focus_peer == opener, then detach opener! */
+    CHECK(im_peer_set_focus(&pt, opener) == IM_PEER_OK && pt.focused_peer == opener, "refocus opener before detached test");
+    CHECK(im_popup_mgr_open(&mgr, &d1, 2500u, &p1) && mgr.stack[0].prev_focus_peer == opener, "saved prev_focus_peer == opener");
     CHECK(im_peer_remove(&pt, opener) == IM_PEER_OK, "detach opener peer");
     bool swallowed = false;
     CHECK(im_popup_handle_pointer_down(&mgr, 5 * IM_ONE, 5 * IM_ONE, &swallowed) && swallowed && mgr.count == 0u,
           "outside press dismissed and swallowed");
     CHECK(pt.focused_peer == IM_PEER_NONE, "detached opener falls back to IM_PEER_NONE");
+
+    /* Native host integration at 150% DPI: inside click stays open, outside pass-through returns false while dismissing! */
+    im_host fhost; memset(&fhost, 0, sizeof(fhost));
+    fhost.version = IM_HOST_VERSION; fhost.size = (uint32_t)sizeof(fhost);
+    fhost.now_ms = fake_now_ms; fhost.popup_open = fake_popup_open; fhost.popup_close = fake_popup_close;
+    im_popup_mgr_set_host(&mgr, &fhost);
     d1.light_dismiss = IM_LIGHT_DISMISS_PASS_THROUGH;
-    CHECK(im_popup_mgr_open(&mgr, &d1, 3000u, &p1), "reopen pass-through");
-    CHECK(im_popup_handle_pointer_down(&mgr, 5 * IM_ONE, 5 * IM_ONE, &swallowed) && !swallowed && mgr.count == 0u,
-          "pass-through outside press dismissed without swallowing");
+    d1.bounds = (im_rect){100 * IM_ONE, 100 * IM_ONE, 200 * IM_ONE, 180 * IM_ONE}; /* 100x80 DIP */
+    CHECK(im_popup_mgr_open(&mgr, &d1, 4900u, &p1) && g_fake_hopen_count == 1 && g_fake_hdesc.paint && g_fake_hdesc.event, "host popup open");
+    im_surface hsurf; memset(&hsurf, 0, sizeof(hsurf));
+    hsurf.pixels = fb; hsurf.width = 200; hsurf.height = 160; hsurf.stride = 200;
+    hsurf.palette.theme = IM_LIGHT; hsurf.scale = (im_fixed)(IM_ONE + IM_ONE / 2); /* 150% DPI */
+    g_fake_hdesc.paint((im_host_popup_handle)mgr.stack[0].host_popup_handle, g_fake_hdesc.user, &hsurf);
+    /* Click at 120 device px = 80 DIP inside 100-DIP popup at 150% DPI -> must NOT dismiss! */
+    im_input_event iev; memset(&iev, 0, sizeof(iev));
+    iev.kind = IM_INPUT_POINTER_DOWN; iev.dev_x = 120 * IM_ONE; iev.dev_y = 60 * IM_ONE;
+    CHECK(!g_fake_hdesc.event((im_host_popup_handle)mgr.stack[0].host_popup_handle, g_fake_hdesc.user, &iev) && im_popup_mgr_is_open(&mgr, p1),
+          "150% DPI inside click stays open");
+    /* Click at 180 device px = 120 DIP (outside 100-DIP popup) -> pass-through returns false AND closes! */
+    iev.dev_x = 180 * IM_ONE;
+    CHECK(!g_fake_hdesc.event((im_host_popup_handle)mgr.stack[0].host_popup_handle, g_fake_hdesc.user, &iev) && !im_popup_mgr_is_open(&mgr, p1) && g_fake_hclose_count == 1,
+          "150% DPI outside pass-through closes without swallowing");
+    im_popup_mgr_set_host(&mgr, NULL);
 
     /* 4. Premultiplied-alpha compositing over active system backdrop: button + real glyph text + shadow! */
     memset(fb, 0, 320u * 240u * sizeof(uint32_t));
@@ -11680,18 +11712,28 @@ int main(void) {
     free(fbuf);
     CHECK((fb[0] >> 24) == 0u, "backdrop premul alpha 0 outside button/text");
     CHECK((fb[56 * 320 + 100] >> 24) == 255u, "backdrop premul alpha 255 inside accent button");
-    int partial_edges = 0;
-    for (int y = 40; y < 125; y++) {
+    int partial_btn = 0, glyph_px = 0;
+    for (int y = 40; y < 74; y++) {
         for (int x = 40; x < 160; x++) {
             uint32_t px = fb[y * 320 + x];
             uint32_t a = px >> 24;
             if (a > 0u && a < 255u) {
-                CHECK(((px >> 16) & 255u) <= a && ((px >> 8) & 255u) <= a && (px & 255u) <= a, "premul rgb <= a");
-                partial_edges++;
+                CHECK(((px >> 16) & 255u) <= a && ((px >> 8) & 255u) <= a && (px & 255u) <= a, "premul btn rgb <= a");
+                partial_btn++;
             }
         }
     }
-    CHECK(partial_edges > 0, "backdrop premul partial alpha on anti-aliased button/glyph edges");
+    for (int y = 98; y < 126; y++) {
+        for (int x = 45; x < 80; x++) {
+            uint32_t px = fb[y * 320 + x];
+            uint32_t a = px >> 24;
+            if (a > 0u) {
+                CHECK(((px >> 16) & 255u) <= a && ((px >> 8) & 255u) <= a && (px & 255u) <= a, "premul glyph rgb <= a");
+                glyph_px++;
+            }
+        }
+    }
+    CHECK(partial_btn > 0 && glyph_px > 5, "backdrop premul button AA edges AND separate glyph pixels verified");
 
     free(fb);
     im_popup_manager_destroy(&mgr);
@@ -11724,6 +11766,7 @@ class ToolTipTests(unittest.TestCase):
 static void *c_alloc(void *c, size_t n) { (void)c; return malloc(n); }
 static void *c_realloc(void *c, void *p, size_t o, size_t n) { (void)c; (void)o; return realloc(p, n); }
 static void c_free(void *c, void *p, size_t n) { (void)c; (void)n; free(p); }
+static void *fail_alloc(void *c, size_t n) { (void)c; (void)n; return NULL; }
 
 int main(void) {
     /* 1. Compiled template in im_templates[] */
@@ -11977,6 +12020,17 @@ int main(void) {
           opi.help_text && strcmp(opi.help_text, long_help) == 0, "rebind restored owner_p long_help");
     CHECK(im_peer_get_info(&pt, owner_p2, &opi) == IM_PEER_OK &&
           opi.help_text && strcmp(opi.help_text, "Updated Tip") == 0, "rebind synced owner_p2 HelpText");
+    /* Force allocation failure when rebinding back to owner_p (>280-byte long_help) -> NO_MEMORY and owner_p2 binding stays intact! */
+    im_allocator fail_a = {fail_alloc, NULL, c_free, NULL};
+    im_tooltip_set_allocator(&tt, fail_a);
+    im_peer_id tip_oom = IM_PEER_NONE;
+    CHECK(im_tooltip_create_peer(&tt, &pt, root, owner_p, &tip_oom) == IM_PEER_ERR_NO_MEMORY, "OOM rebind returns IM_PEER_ERR_NO_MEMORY");
+    CHECK(tt.owner_peer_id == owner_p2, "failed rebind preserved previous owner_p2 binding");
+    CHECK(im_peer_get_info(&pt, owner_p2, &opi) == IM_PEER_OK &&
+          opi.help_text && strcmp(opi.help_text, "Updated Tip") == 0, "failed rebind left owner_p2 HelpText intact");
+    CHECK(im_peer_get_info(&pt, owner_p, &opi) == IM_PEER_OK &&
+          opi.help_text && strcmp(opi.help_text, long_help) == 0, "failed rebind left owner_p long_help untouched");
+    im_tooltip_set_allocator(&tt, alloc);
     /* Destroy while bound to owner_p2 restores owner_p2's original HelpText */
     im_tooltip_destroy(&tt);
     CHECK(im_peer_get_info(&pt, owner_p2, &opi) == IM_PEER_OK &&

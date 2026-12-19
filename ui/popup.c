@@ -318,8 +318,9 @@ static void popup_host_on_paint(im_host_popup_handle handle, IM_CONTEXT void *us
         if (im_host_transparency_enabled(mgr->host, &t) == IM_HOST_OK) host_trans = t;
     }
     for (uint32_t i = 0u; i < mgr->count; i++) {
-        const im_popup_entry *e = &mgr->stack[i];
+        im_popup_entry *e = &mgr->stack[i];
         if (!e->open || e->host_popup_handle != (uint64_t)handle) continue;
+        e->host_scale = (surface->scale > 0) ? surface->scale : IM_ONE;
         /* Paint ONLY this entry in its own window-local (0,0)-(w,h) DIP coordinates. */
         im_fixed w_dip = e->desc.bounds.right - e->desc.bounds.left;
         im_fixed h_dip = e->desc.bounds.bottom - e->desc.bounds.top;
@@ -341,7 +342,9 @@ static bool popup_host_on_event(im_host_popup_handle handle, IM_CONTEXT void *us
         im_fixed py = event->dev_y;
         for (uint32_t i = 0u; i < mgr->count; i++) {
             if (mgr->stack[i].open && mgr->stack[i].host_popup_handle == (uint64_t)handle) {
-                im_fixed scale = (event->new_scale > 0) ? event->new_scale : IM_ONE;
+                im_fixed scale = (event->new_scale > 0)
+                                     ? event->new_scale
+                                     : (mgr->stack[i].host_scale > 0 ? mgr->stack[i].host_scale : IM_ONE);
                 im_fixed local_x = (im_fixed)(((int64_t)event->dev_x * (int64_t)IM_ONE) / (int64_t)scale);
                 im_fixed local_y = (im_fixed)(((int64_t)event->dev_y * (int64_t)IM_ONE) / (int64_t)scale);
                 px = mgr->stack[i].desc.bounds.left + local_x;

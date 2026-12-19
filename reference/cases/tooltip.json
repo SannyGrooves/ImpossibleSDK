@@ -35,6 +35,17 @@
       "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
     },
     {
+      "id": "tooltip-Closed-Dark-300",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Dark",
+      "scale": 3.0,
+      "flow_direction": "LeftToRight",
+      "state": "Closed",
+      "frame": { "width": 200, "height": 80 },
+      "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
+    },
+    {
       "id": "tooltip-Opened-Dark-100",
       "case_group": "tooltip",
       "control": "ToolTip",

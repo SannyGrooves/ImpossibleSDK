@@ -121,6 +121,7 @@ typedef struct im_popup_entry {
     im_peer_id prev_focus_peer;
     im_peer_id peer_id;
     uint64_t host_popup_handle;
+    im_fixed host_scale;
 } im_popup_entry;
 
 /* Portable pop-up stack, light-dismiss controller, shared shadow cache, and Window peer bridge. */
