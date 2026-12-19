@@ -568,6 +568,13 @@ im_peer_result im_button_create_peer(im_button *btn, im_peer_tree *tree, im_peer
     btn->peer_id = id;
     if (old_tree && old_id != IM_PEER_NONE) {
         (void)im_peer_remove(old_tree, old_id);
+        if (!im_peer_is_alive(tree, id)) {
+            if (btn->peer_tree == tree && btn->peer_id == id) {
+                btn->peer_tree = NULL;
+                btn->peer_id = IM_PEER_NONE;
+            }
+            return IM_PEER_ERR_REMOVED;
+        }
     }
     *out_id = id;
     return IM_PEER_OK;
