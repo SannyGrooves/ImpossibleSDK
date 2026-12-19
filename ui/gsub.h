@@ -39,10 +39,12 @@ typedef struct im_opentype_feature {
     uint32_t value;
 } im_opentype_feature;
 
-/* One glyph in a GSUB shaping stream with its source UTF-8 cluster span and ligature component count. */
+/* One glyph in a GSUB shaping stream with its source UTF-8 cluster span and ligature component metadata. */
 typedef struct im_gsub_glyph {
     uint16_t glyph_id;
     uint16_t ligature_components; /* 1 for ordinary glyphs, N >= 2 for an N-component ligature */
+    uint16_t ligature_id;         /* 0 = none; non-zero links a ligature with marks retained from its components */
+    uint16_t ligature_component;  /* 0-based component index within ligature_id for retained component marks */
     uint32_t byte_offset;         /* inclusive UTF-8 byte offset in source text */
     uint32_t byte_len;            /* UTF-8 byte length of the source cluster covered by this glyph */
     uint32_t run_index;           /* caller-preserved run index */

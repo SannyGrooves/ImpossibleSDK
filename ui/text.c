@@ -9,13 +9,6 @@ static void zero_bytes(void *p, size_t n) {
     for (size_t i = 0; i < n; ++i) b[i] = 0;
 }
 
-static im_fixed sat_add_fx(im_fixed a, im_fixed b) {
-    int64_t s = (int64_t)a + (int64_t)b;
-    if (s > INT32_MAX) return INT32_MAX;
-    if (s < INT32_MIN) return INT32_MIN;
-    return (im_fixed)s;
-}
-
 static im_fixed clamp_fx(int64_t v) {
     if (v > INT32_MAX) return INT32_MAX;
     if (v < INT32_MIN) return INT32_MIN;
@@ -182,6 +175,8 @@ bool im_text_layout_build(im_text_layout *layout, im_allocator alloc,
         glyphs[i].byte_len = pg->byte_len;
         glyphs[i].x = clamp_fx(pg->x);
         glyphs[i].y = clamp_fx(pg->y);
+        glyphs[i].x_offset = pg->x_offset;
+        glyphs[i].y_offset = pg->y_offset;
         glyphs[i].advance = pg->advance;
         glyphs[i].nominal_adv = pg->nominal_adv;
         glyphs[i].font = pg->font;
@@ -230,8 +225,8 @@ bool im_text_layout_draw(im_surface *surface, im_allocator alloc,
     const im_font *cached_use = NULL;
     for (uint32_t i = 0; i < layout->glyph_count; ++i) {
         const im_text_glyph *g = &layout->glyphs[i];
-        im_fixed gx = sat_add_fx(x, g->x);
-        im_fixed gy = sat_add_fx(y, g->y);
+        im_fixed gx = clamp_fx((int64_t)x + (int64_t)g->x + (int64_t)g->x_offset);
+        im_fixed gy = clamp_fx((int64_t)y + (int64_t)g->y - (int64_t)g->y_offset);
         if (g->missing_cp != 0u) {
             if (!im_fallback_draw_missing_glyph(surface, gx, gy, style->font_size, style->color, g->missing_cp)) {
                 return false;

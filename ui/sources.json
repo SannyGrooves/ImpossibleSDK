@@ -21,6 +21,7 @@
     "frame.c",
     "gesture.c",
     "glyphs.c",
+    "gpos.c",
     "gradient.c",
     "gsub.c",
     "host.c",

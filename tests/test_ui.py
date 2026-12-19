@@ -6532,7 +6532,7 @@ int main(int argc, char **argv) {
             base_srcs = [
                 ROOT / "ui" / "breaks.c", ROOT / "ui" / "clip.c", ROOT / "ui" / "draw.c",
                 ROOT / "ui" / "font.c", ROOT / "ui" / "font_variable.c", ROOT / "ui" / "fontset.c", ROOT / "ui" / "glyphs.c",
-                ROOT / "ui" / "gsub.c", ROOT / "ui" / "layer.c", ROOT / "ui" / "paragraph.c",
+                ROOT / "ui" / "gpos.c", ROOT / "ui" / "gsub.c", ROOT / "ui" / "layer.c", ROOT / "ui" / "paragraph.c",
                 ROOT / "ui" / "path.c", ROOT / "ui" / "text.c", ROOT / "ui" / "theme.c",
                 ROOT / "ui" / "theme_data.c", ROOT / "ui" / "transform.c",
                 ROOT / "parts" / "unicode" / "unicode.c", ROOT / "parts" / "unicode" / "unicode_data.c",
@@ -6575,12 +6575,12 @@ int main(int argc, char **argv) {
                                     capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
                 self.assertEqual(rr.returncode, expected_rc, f"planted fault {name}: got rc={rr.returncode}, expected {expected_rc}")
 
-            # 7th independent mutation in ui/text.c: drawing fallback glyph_id with style->font instead of g->font must fail rc=17.
+            # 7th independent mutation in ui/text.c: drawing fallback glyph_id with style->font instead of cached_use must fail rc=17.
             orig_text_c = (ROOT / "ui" / "text.c").read_text(encoding="utf-8")
-            text_anchor = "im_font_draw_glyph(surface, alloc, g->font, g->glyph_id, gx, gy, style->font_size, style->color)"
+            text_anchor = "im_font_draw_glyph(surface, alloc, cached_use, g->glyph_id, gx, gy, style->font_size, style->color)"
             self.assertIn(text_anchor, orig_text_c)
             m_text = mp / "text_corrupt_raster.c"
-            m_text.write_text(orig_text_c.replace(text_anchor, text_anchor.replace("g->font", "style->font"), 1), encoding="utf-8")
+            m_text.write_text(orig_text_c.replace(text_anchor, text_anchor.replace("cached_use", "style->font"), 1), encoding="utf-8")
             non_text_objs = [o for o in base_objs if Path(o).name != "text.o"]
             m_exe7 = mp / "mut_corrupt_calc_raster.exe"
             cr = subprocess.run(
@@ -9564,7 +9564,7 @@ class HostEngineInterface(unittest.TestCase):
         # Non-engine portable UI translation units (ZERO kit engine files: no tree/layout/states/resources/focus/input/host/frame/dirty/animate/transition/engine_kit).
         non_engine_ui = [
             "accent.c", "breaks.c", "caret.c", "clip.c", "draw.c", "fallback.c", "font.c", "font_variable.c", "fontset.c",
-            "glyphs.c", "gradient.c", "gsub.c", "icon.c", "icon_data.c", "layer.c",
+            "glyphs.c", "gpos.c", "gradient.c", "gsub.c", "icon.c", "icon_data.c", "layer.c",
             "paragraph.c", "path.c", "peer.c", "peer_events.c", "peer_name.c", "peer_patterns.c",
             "text.c", "theme.c", "theme_data.c", "transform.c",
         ]
@@ -12176,6 +12176,7 @@ class VariableFontTests(unittest.TestCase):
             str(ROOT / "ui" / "text.c"),
             str(ROOT / "ui" / "paragraph.c"),
             str(ROOT / "ui" / "breaks.c"),
+            str(ROOT / "ui" / "gpos.c"),
             str(ROOT / "ui" / "gsub.c"),
             str(ROOT / "ui" / "fallback.c"),
             str(ROOT / "ui" / "theme.c"),
@@ -12258,10 +12259,7 @@ class VariableFontTests(unittest.TestCase):
                 mut_c = td / f"font_variable_{label}.c"
                 mut_c.write_text(orig_src.replace(needle, repl, 1), encoding="utf-8")
                 mexe = self._compile_fixture(td, f"mut_{label}", mut_c)
-                if mexe.suffix == ".exe":
-                    mr = private_desktop.run([str(mexe)], capture_output=True, text=True, timeout=60)
-                else:
-                    mr = subprocess.run([str(mexe)], capture_output=True, text=True, timeout=60)
+                mr = private_desktop.run([str(mexe)], capture_output=True, text=True, timeout=60)
                 self.assertNotEqual(mr.returncode, 0, f"planted fault {label} unexpectedly passed")
 
             # 3. DirectWrite IDWriteFactory6 / IDWriteFontFace5 parity on SegUIVar.ttf (or bahnschrift.ttf fallback).

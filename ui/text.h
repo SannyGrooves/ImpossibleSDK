@@ -49,10 +49,12 @@ typedef struct im_text_glyph {
     uint16_t ligature_components; /* 1 for ordinary glyphs, N >= 2 for an N-component ligature */
     uint32_t byte_offset; /* UTF-8 byte offset in source text */
     uint32_t byte_len;    /* UTF-8 byte length of source scalar */
-    im_fixed x;           /* 16.16 pixel offset relative to layout origin (0, 0) */
+    im_fixed x;           /* 16.16 logical pen X offset relative to layout origin (0, 0) */
     im_fixed y;           /* 16.16 baseline Y relative to layout origin (0, 0) */
-    im_fixed advance;     /* 16.16 positioned advance (nominal + kerning within line) */
-    im_fixed nominal_adv; /* 16.16 nominal unkerned advance */
+    im_fixed x_offset;    /* 16.16 GPOS horizontal placement offset (+right, draw-time only) */
+    im_fixed y_offset;    /* 16.16 GPOS vertical placement offset (+up OpenType Y-up, draw-time only) */
+    im_fixed advance;     /* 16.16 positioned advance (nominal + GPOS/kern within line) */
+    im_fixed nominal_adv; /* 16.16 nominal advance */
     const im_font *font;  /* resolved font for this glyph (NULL when missing_cp != 0) */
     uint32_t missing_cp;  /* non-zero when no primary or fallback font covered the cluster */
 } im_text_glyph;

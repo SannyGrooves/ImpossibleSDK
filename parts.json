@@ -41,6 +41,7 @@
         "ui/fontset.c",
         "ui/frame.c",
         "ui/glyphs.c",
+        "ui/gpos.c",
         "ui/gradient.c",
         "ui/gsub.c",
         "ui/host.c",

@@ -95,10 +95,12 @@ typedef struct im_para_glyph {
     uint32_t run_index;   /* index into retained paragraph runs */
     uint32_t byte_offset; /* UTF-8 byte offset in source text (or trimmed boundary for ellipsis) */
     uint32_t byte_len;    /* UTF-8 byte length (0 for synthetic ellipsis glyphs) */
-    int64_t x;            /* 48.16 horizontal offset relative to paragraph origin */
+    int64_t x;            /* 48.16 horizontal pen origin relative to paragraph origin */
     int64_t y;            /* 48.16 baseline Y relative to paragraph origin */
-    im_fixed advance;     /* 16.16 positioned advance (nominal + kerning + justify delta) */
-    im_fixed nominal_adv; /* 16.16 nominal unkerned advance */
+    im_fixed x_offset;    /* 16.16 GPOS horizontal placement offset (+right, draw-time only) */
+    im_fixed y_offset;    /* 16.16 GPOS vertical placement offset (+up OpenType Y-up, draw-time only) */
+    im_fixed advance;     /* 16.16 positioned advance (nominal + GPOS/kern + justify delta) */
+    im_fixed nominal_adv; /* 16.16 nominal advance (with GPOS x_advance applied) */
     bool is_ellipsis;     /* true for synthetic trimming ellipsis glyphs */
     bool is_space;        /* true for normalized ASCII space (0x20) eligible for justification */
     const im_font *font;  /* resolved font for this glyph (NULL when missing_cp != 0) */

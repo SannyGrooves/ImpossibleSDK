@@ -291,7 +291,9 @@ bool im_gsub_ligature_caret_x(const im_font *font, uint16_t glyph_id, im_fixed s
 }
 
 uint32_t im_gsub_detect_script(uint32_t cp) {
-    if ((cp >= 0x0041u && cp <= 0x024Fu) || (cp >= 0x1E00u && cp <= 0x1EFFu)) return IM_OT_TAG('l', 'a', 't', 'n');
+    if ((cp >= 0x0041u && cp <= 0x005Au) || (cp >= 0x0061u && cp <= 0x007Au) ||
+        (cp >= 0x00C0u && cp <= 0x024Fu && cp != 0x00D7u && cp != 0x00F7u) ||
+        (cp >= 0x1E00u && cp <= 0x1EFFu)) return IM_OT_TAG('l', 'a', 't', 'n');
     if (cp >= 0x0370u && cp <= 0x03FFu) return IM_OT_TAG('g', 'r', 'e', 'k');
     if (cp >= 0x0400u && cp <= 0x052Fu) return IM_OT_TAG('c', 'y', 'r', 'l');
     if (cp >= 0x0590u && cp <= 0x05FFu) return IM_OT_TAG('h', 'e', 'b', 'r');
@@ -318,9 +320,16 @@ typedef struct gsub_ctx {
     size_t max_glyphs;
     uint32_t op_budget;
     uint32_t ops_executed;
+    uint16_t next_lig_id;
     bool budget_exhausted;
     bool oom;
 } gsub_ctx;
+
+static uint16_t alloc_lig_id(gsub_ctx *ctx) {
+    ctx->next_lig_id = (uint16_t)(ctx->next_lig_id + 1u);
+    if (ctx->next_lig_id == 0u) ctx->next_lig_id = 1u;
+    return ctx->next_lig_id;
+}
 
 static bool consume_ops(gsub_ctx *ctx, size_t n) {
     if (n == 0u) return true;
@@ -547,17 +556,55 @@ static bool apply_ligature(gsub_ctx *ctx, size_t sub_off, size_t pos, uint16_t f
         /* Merge component metadata into pos and remove matched[1..comp_cnt-1] (keeping any skipped marks). */
         uint32_t min_off = ctx->buf->items[pos].byte_offset;
         uint32_t max_end = min_off + ctx->buf->items[pos].byte_len;
-        uint32_t total_comps = ctx->buf->items[pos].ligature_components;
-        for (uint16_t ci = 1u; ci < comp_cnt; ci++) {
+        uint32_t comp_base[IM_GSUB_MAX_COMPONENTS];
+        uint16_t comp_span[IM_GSUB_MAX_COMPONENTS];
+        uint16_t comp_prev_lig[IM_GSUB_MAX_COMPONENTS];
+        uint32_t total_comps = 0u;
+        for (uint16_t ci = 0u; ci < comp_cnt; ci++) {
             const im_gsub_glyph *cg = &ctx->buf->items[matched[ci]];
-            if (cg->byte_offset < min_off) min_off = cg->byte_offset;
-            if (cg->byte_offset + cg->byte_len > max_end) max_end = cg->byte_offset + cg->byte_len;
-            total_comps += cg->ligature_components ? cg->ligature_components : 1u;
+            comp_base[ci] = total_comps;
+            comp_span[ci] = cg->ligature_components ? cg->ligature_components : 1u;
+            comp_prev_lig[ci] = cg->ligature_id;
+            if (ci > 0u) {
+                if (cg->byte_offset < min_off) min_off = cg->byte_offset;
+                if (cg->byte_offset + cg->byte_len > max_end) max_end = cg->byte_offset + cg->byte_len;
+            }
+            total_comps += comp_span[ci];
+        }
+        uint16_t lid = alloc_lig_id(ctx);
+        for (uint16_t ci = 0u; ci < comp_cnt; ci++) {
+            size_t seg_start = matched[ci] + 1u;
+            size_t seg_end = (ci + 1u < comp_cnt) ? matched[ci + 1u] : ctx->buf->count;
+            for (size_t j = seg_start; j < seg_end; j++) {
+                im_gsub_glyph *mg = &ctx->buf->items[j];
+                if (ci + 1u < comp_cnt) {
+                    uint32_t cidx = comp_base[ci];
+                    if (comp_prev_lig[ci] != 0u && mg->ligature_id == comp_prev_lig[ci]) {
+                        cidx += mg->ligature_component;
+                    }
+                    mg->ligature_id = lid;
+                    mg->ligature_component = (uint16_t)(cidx > 0xFFFFu ? 0xFFFFu : cidx);
+                } else {
+                    if (comp_prev_lig[ci] != 0u && mg->ligature_id == comp_prev_lig[ci]) {
+                        uint32_t cidx = comp_base[ci] + mg->ligature_component;
+                        mg->ligature_id = lid;
+                        mg->ligature_component = (uint16_t)(cidx > 0xFFFFu ? 0xFFFFu : cidx);
+                    } else if (im_gdef_glyph_class(ctx->font, mg->glyph_id) == IM_GDEF_CLASS_MARK) {
+                        uint32_t cidx = comp_base[ci] + (comp_span[ci] > 0u ? (uint32_t)(comp_span[ci] - 1u) : 0u);
+                        mg->ligature_id = lid;
+                        mg->ligature_component = (uint16_t)(cidx > 0xFFFFu ? 0xFFFFu : cidx);
+                    } else {
+                        break;
+                    }
+                }
+            }
         }
         ctx->buf->items[pos].glyph_id = lig_gid;
         ctx->buf->items[pos].byte_offset = min_off;
         ctx->buf->items[pos].byte_len = max_end - min_off;
         ctx->buf->items[pos].ligature_components = (uint16_t)(total_comps > 0xFFFFu ? 0xFFFFu : total_comps);
+        ctx->buf->items[pos].ligature_id = lid;
+        ctx->buf->items[pos].ligature_component = 0u;
 
         /* Delete matched components from highest index down to preserve lower indices. */
         for (uint16_t ci = comp_cnt; ci > 1u; ci--) {
@@ -1158,18 +1205,57 @@ static void execute_ligature_linear(gsub_ctx *ctx, uint16_t ltype, uint16_t lfla
                 if (!ok) continue;
                 uint32_t min_off = ctx->buf->items[pos].byte_offset;
                 uint32_t max_end = min_off + ctx->buf->items[pos].byte_len;
-                uint32_t total_comps = ctx->buf->items[pos].ligature_components;
-                for (uint16_t ci = 1u; ci < comp_cnt; ci++) {
+                uint32_t comp_base[IM_GSUB_MAX_COMPONENTS];
+                uint16_t comp_span[IM_GSUB_MAX_COMPONENTS];
+                uint16_t comp_prev_lig[IM_GSUB_MAX_COMPONENTS];
+                uint32_t total_comps = 0u;
+                for (uint16_t ci = 0u; ci < comp_cnt; ci++) {
                     const im_gsub_glyph *cg = &ctx->buf->items[mpos[ci]];
-                    if (cg->byte_offset < min_off) min_off = cg->byte_offset;
-                    if (cg->byte_offset + cg->byte_len > max_end) max_end = cg->byte_offset + cg->byte_len;
-                    total_comps += cg->ligature_components ? cg->ligature_components : 1u;
-                    deleted[mpos[ci]] = 1u;
+                    comp_base[ci] = total_comps;
+                    comp_span[ci] = cg->ligature_components ? cg->ligature_components : 1u;
+                    comp_prev_lig[ci] = cg->ligature_id;
+                    if (ci > 0u) {
+                        if (cg->byte_offset < min_off) min_off = cg->byte_offset;
+                        if (cg->byte_offset + cg->byte_len > max_end) max_end = cg->byte_offset + cg->byte_len;
+                        deleted[mpos[ci]] = 1u;
+                    }
+                    total_comps += comp_span[ci];
+                }
+                uint16_t lid = alloc_lig_id(ctx);
+                for (uint16_t ci = 0u; ci < comp_cnt; ci++) {
+                    size_t seg_start = mpos[ci] + 1u;
+                    size_t seg_end = (ci + 1u < comp_cnt) ? mpos[ci + 1u] : in_cnt;
+                    for (size_t j = seg_start; j < seg_end; j++) {
+                        if (deleted[j]) continue;
+                        im_gsub_glyph *mg = &ctx->buf->items[j];
+                        if (ci + 1u < comp_cnt) {
+                            uint32_t cidx = comp_base[ci];
+                            if (comp_prev_lig[ci] != 0u && mg->ligature_id == comp_prev_lig[ci]) {
+                                cidx += mg->ligature_component;
+                            }
+                            mg->ligature_id = lid;
+                            mg->ligature_component = (uint16_t)(cidx > 0xFFFFu ? 0xFFFFu : cidx);
+                        } else {
+                            if (comp_prev_lig[ci] != 0u && mg->ligature_id == comp_prev_lig[ci]) {
+                                uint32_t cidx = comp_base[ci] + mg->ligature_component;
+                                mg->ligature_id = lid;
+                                mg->ligature_component = (uint16_t)(cidx > 0xFFFFu ? 0xFFFFu : cidx);
+                            } else if (im_gdef_glyph_class(ctx->font, mg->glyph_id) == IM_GDEF_CLASS_MARK) {
+                                uint32_t cidx = comp_base[ci] + (comp_span[ci] > 0u ? (uint32_t)(comp_span[ci] - 1u) : 0u);
+                                mg->ligature_id = lid;
+                                mg->ligature_component = (uint16_t)(cidx > 0xFFFFu ? 0xFFFFu : cidx);
+                            } else {
+                                break;
+                            }
+                        }
+                    }
                 }
                 ctx->buf->items[pos].glyph_id = lig_gid;
                 ctx->buf->items[pos].byte_offset = min_off;
                 ctx->buf->items[pos].byte_len = max_end - min_off;
                 ctx->buf->items[pos].ligature_components = (uint16_t)(total_comps > 0xFFFFu ? 0xFFFFu : total_comps);
+                ctx->buf->items[pos].ligature_id = lid;
+                ctx->buf->items[pos].ligature_component = 0u;
                 matched = true;
                 break;
             }
