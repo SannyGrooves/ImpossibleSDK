@@ -16,6 +16,7 @@
     "fallback.c",
     "focus.c",
     "font.c",
+    "font_variable.c",
     "fontset.c",
     "frame.c",
     "gesture.c",

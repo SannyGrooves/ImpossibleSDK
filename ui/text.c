@@ -1,5 +1,6 @@
 /* Impossible UI: single-style fixed-point UTF-8 text layout wrapper over ui/paragraph.c. Portable. */
 #include "text.h"
+#include "font_variable.h"
 #include "paragraph.h"
 #include "theme.h"
 
@@ -238,7 +239,13 @@ bool im_text_layout_draw(im_surface *surface, im_allocator alloc,
             /* Suppressed non-rendering scalar or trailing scalar of an already-boxed uncovered cluster. */
             continue;
         }
-        if (!im_font_draw_glyph(surface, alloc, g->font, g->glyph_id, gx, gy, style->font_size, style->color)) {
+        im_font var_scratch;
+        const im_font *draw_font = g->font;
+        if (draw_font->var_axis_count > 0u && !draw_font->var_opsz_explicit && style->font_size > 0) {
+            var_scratch = *draw_font;
+            if (im_font_set_optical_size(&var_scratch, style->font_size)) draw_font = &var_scratch;
+        }
+        if (!im_font_draw_glyph(surface, alloc, draw_font, g->glyph_id, gx, gy, style->font_size, style->color)) {
             return false;
         }
     }

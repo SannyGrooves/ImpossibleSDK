@@ -15,6 +15,9 @@ extern "C" {
 #define IM_FONT_MAX_COMPONENTS 64u
 #define IM_FONT_MAX_OPS 4096u
 #define IM_FONT_MAX_POINTS 4096u
+#define IM_FONT_MAX_AXES 16u
+#define IM_FONT_MAX_VAR_TUPLES 256u
+#define IM_FONT_MAX_VAR_WORK 65536u
 
 /* Font-wide vertical and decoration metrics in font design units (units_per_em). */
 typedef struct im_font_metrics {
@@ -82,6 +85,20 @@ typedef struct im_font {
     uint32_t gsub_len;
     uint32_t gdef_off;
     uint32_t gdef_len;
+    uint32_t fvar_off;
+    uint32_t fvar_len;
+    uint32_t avar_off;
+    uint32_t avar_len;
+    uint32_t gvar_off;
+    uint32_t gvar_len;
+    uint32_t hvar_off;
+    uint32_t hvar_len;
+    uint64_t base_face_id; /* immutable content + face_index identity before variation mixing */
+    uint16_t var_axis_count;
+    bool var_active;
+    bool var_opsz_explicit;
+    int16_t var_coords[IM_FONT_MAX_AXES];          /* normalized F2Dot14 in [-16384, +16384] */
+    im_fixed var_design_coords[IM_FONT_MAX_AXES];  /* 16.16 design-space values */
 } im_font;
 
 /* Parse and validate a TrueType, OpenType CFF v1, or TTC (face 0) font buffer without heap allocation.

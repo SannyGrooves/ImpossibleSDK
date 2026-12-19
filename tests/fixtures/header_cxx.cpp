@@ -37,6 +37,7 @@
 #include "fallback.h"
 #include "focus.h"
 #include "font.h"
+#include "font_variable.h"
 #include "fontset.h"
 #include "frame.h"
 #include "gesture.h"

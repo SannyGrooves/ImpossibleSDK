@@ -6531,7 +6531,7 @@ int main(int argc, char **argv) {
             (mp / "probe.c").write_text(probe_c, encoding="utf-8")
             base_srcs = [
                 ROOT / "ui" / "breaks.c", ROOT / "ui" / "clip.c", ROOT / "ui" / "draw.c",
-                ROOT / "ui" / "font.c", ROOT / "ui" / "fontset.c", ROOT / "ui" / "glyphs.c",
+                ROOT / "ui" / "font.c", ROOT / "ui" / "font_variable.c", ROOT / "ui" / "fontset.c", ROOT / "ui" / "glyphs.c",
                 ROOT / "ui" / "gsub.c", ROOT / "ui" / "layer.c", ROOT / "ui" / "paragraph.c",
                 ROOT / "ui" / "path.c", ROOT / "ui" / "text.c", ROOT / "ui" / "theme.c",
                 ROOT / "ui" / "theme_data.c", ROOT / "ui" / "transform.c",
@@ -9563,7 +9563,7 @@ class HostEngineInterface(unittest.TestCase):
         ]
         # Non-engine portable UI translation units (ZERO kit engine files: no tree/layout/states/resources/focus/input/host/frame/dirty/animate/transition/engine_kit).
         non_engine_ui = [
-            "accent.c", "breaks.c", "caret.c", "clip.c", "draw.c", "fallback.c", "font.c", "fontset.c",
+            "accent.c", "breaks.c", "caret.c", "clip.c", "draw.c", "fallback.c", "font.c", "font_variable.c", "fontset.c",
             "glyphs.c", "gradient.c", "gsub.c", "icon.c", "icon_data.c", "layer.c",
             "paragraph.c", "path.c", "peer.c", "peer_events.c", "peer_name.c", "peer_patterns.c",
             "text.c", "theme.c", "theme_data.c", "transform.c",
@@ -12156,6 +12156,292 @@ int main(void) {
         res = AutomationPeerTests._compile_and_run_c(self, driver)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("TOOLTIP_OK", res.stdout)
+
+
+class VariableFontTests(unittest.TestCase):
+    """D01 T02 s7: portable fvar/avar/gvar/HVAR, optical sizing, DirectWrite parity, and planted-fault mutations."""
+
+    @staticmethod
+    def _ui_sources(var_c: Path) -> list[str]:
+        return [
+            str(ROOT / "ui" / "font.c"),
+            str(var_c),
+            str(ROOT / "ui" / "fontset.c"),
+            str(ROOT / "ui" / "glyphs.c"),
+            str(ROOT / "ui" / "path.c"),
+            str(ROOT / "ui" / "draw.c"),
+            str(ROOT / "ui" / "clip.c"),
+            str(ROOT / "ui" / "layer.c"),
+            str(ROOT / "ui" / "transform.c"),
+            str(ROOT / "ui" / "text.c"),
+            str(ROOT / "ui" / "paragraph.c"),
+            str(ROOT / "ui" / "breaks.c"),
+            str(ROOT / "ui" / "gsub.c"),
+            str(ROOT / "ui" / "fallback.c"),
+            str(ROOT / "ui" / "theme.c"),
+            str(ROOT / "ui" / "theme_data.c"),
+            str(ROOT / "ui" / "accent.c"),
+            str(ROOT / "parts" / "unicode" / "unicode.c"),
+            str(ROOT / "parts" / "unicode" / "unicode_data.c"),
+        ]
+
+    @staticmethod
+    def _ensure_llvm() -> Path:
+        if str(ROOT / "tools") not in sys.path:
+            sys.path.insert(0, str(ROOT / "tools"))
+        import bootstrap as _bs
+        part = next(p for p in _bs.components() if p["name"] == "llvm-mingw")
+        return Path(_bs.home(part))
+
+    @staticmethod
+    def _find_host_clang() -> str:
+        if os.name == "nt":
+            tc = VariableFontTests._ensure_llvm()
+            return str(tc / "bin" / "x86_64-w64-mingw32-clang.exe")
+        cc = shutil.which("clang")
+        if cc:
+            return cc
+        tc = VariableFontTests._ensure_llvm()
+        return str(tc / "bin" / "x86_64-w64-mingw32-clang")
+
+    def _compile_fixture(self, td: Path, name: str, var_c: Path) -> Path:
+        cc = self._find_host_clang()
+        suffix = ".exe" if os.name == "nt" or "mingw32" in Path(cc).name else ""
+        exe = td / f"{name}{suffix}"
+        cmd = [
+            cc, "-std=c23", "-O2", "-Wall", "-Wextra",
+            f"-I{ROOT / 'ui'}", f"-I{ROOT / 'parts' / 'unicode'}",
+            str(ROOT / "tests" / "fixtures" / "test_font_variable.c"),
+            *self._ui_sources(var_c),
+            "-o", str(exe),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, cwd=str(ROOT), timeout=120)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return exe
+
+    def test_variable_fonts_synthetic_directwrite_and_mutations(self):
+        with tempfile.TemporaryDirectory(prefix="im_varfont_") as tmp:
+            td = Path(tmp)
+            exe = self._compile_fixture(td, "test_font_variable", ROOT / "ui" / "font_variable.c")
+
+            # 1. Portable synthetic variable-font suite (fvar, avar, gvar + IUP + composites, HVAR fmt0/1/direct/clamp,
+            #    phantom fallback, glyph cache draw_axes, fontset/text/paragraph mixed sizes, malformed refusals).
+            run_cmd = [str(exe)]
+            if exe.suffix == ".exe":
+                r = private_desktop.run(run_cmd, capture_output=True, text=True, timeout=60)
+            else:
+                r = subprocess.run(run_cmd, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("PASS: test_font_variable self-tests", r.stdout)
+
+            # 2. Planted-fault mutations: reverting HVAR, gvar, or optical sizing must fail the suite.
+            orig_src = (ROOT / "ui" / "font_variable.c").read_text(encoding="utf-8")
+            mutations = [
+                (
+                    "hvar_zero",
+                    "    *out_adv_delta = adv_d;\n",
+                    "    *out_adv_delta = 0;\n",
+                ),
+                (
+                    "gvar_noop",
+                    "    for (uint32_t i = 0; i < npts; ++i) {\n        pts_x[i] += acc_x[i];",
+                    "    for (uint32_t i = 0; i < 0; ++i) {\n        pts_x[i] += acc_x[i];",
+                ),
+                (
+                    "opsz_off",
+                    "    return im_font_set_variations(font, vals, hdr.axis_count);\n}",
+                    "    return false;\n}",
+                ),
+            ]
+            for label, needle, repl in mutations:
+                self.assertIn(needle, orig_src, f"mutation anchor missing for {label}")
+                mut_c = td / f"font_variable_{label}.c"
+                mut_c.write_text(orig_src.replace(needle, repl, 1), encoding="utf-8")
+                mexe = self._compile_fixture(td, f"mut_{label}", mut_c)
+                if mexe.suffix == ".exe":
+                    mr = private_desktop.run([str(mexe)], capture_output=True, text=True, timeout=60)
+                else:
+                    mr = subprocess.run([str(mexe)], capture_output=True, text=True, timeout=60)
+                self.assertNotEqual(mr.returncode, 0, f"planted fault {label} unexpectedly passed")
+
+            # 3. DirectWrite IDWriteFactory6 / IDWriteFontFace5 parity on SegUIVar.ttf (Windows host / WSL).
+            segui_host = Path(r"C:\Windows\Fonts\SegUIVar.ttf") if os.name == "nt" else Path("/mnt/c/Windows/Fonts/SegUIVar.ttf")
+            if segui_host.is_file():
+                tc = self._ensure_llvm()
+                cxx = tc / "bin" / ("x86_64-w64-mingw32-clang++.exe" if os.name == "nt" else "x86_64-w64-mingw32-clang++")
+                dw_cpp = td / "dw_var_probe.cpp"
+                dw_cpp.write_text(
+                    r"""
+#include <windows.h>
+#include <d2d1.h>
+#include <dwrite_3.h>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+struct Pt { float x, y; };
+struct Sink : IDWriteGeometrySink {
+    ULONG refs = 1;
+    std::vector<Pt> pts;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **out) override { *out = this; AddRef(); return S_OK; }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override { return --refs; }
+    void STDMETHODCALLTYPE SetFillMode(D2D1_FILL_MODE) override {}
+    void STDMETHODCALLTYPE SetSegmentFlags(D2D1_PATH_SEGMENT) override {}
+    void STDMETHODCALLTYPE BeginFigure(D2D1_POINT_2F p, D2D1_FIGURE_BEGIN) override { pts.push_back({p.x, p.y}); }
+    void STDMETHODCALLTYPE AddLines(const D2D1_POINT_2F *a, UINT32 n) override {
+        for (UINT32 i = 0; i < n; ++i) pts.push_back({a[i].x, a[i].y});
+    }
+    void STDMETHODCALLTYPE AddBeziers(const D2D1_BEZIER_SEGMENT *a, UINT32 n) override {
+        for (UINT32 i = 0; i < n; ++i) {
+            pts.push_back({a[i].point1.x, a[i].point1.y});
+            pts.push_back({a[i].point2.x, a[i].point2.y});
+            pts.push_back({a[i].point3.x, a[i].point3.y});
+        }
+    }
+    void STDMETHODCALLTYPE EndFigure(D2D1_FIGURE_END) override {}
+    HRESULT STDMETHODCALLTYPE Close() override { return S_OK; }
+};
+
+int main(int argc, char **argv) {
+    if (argc < 5) return 2;
+    wchar_t wpath[MAX_PATH];
+    MultiByteToWideChar(CP_UTF8, 0, argv[1], -1, wpath, MAX_PATH);
+    float wght = (float)atof(argv[2]);
+    float opsz_dip = (float)atof(argv[3]);
+    int ng = atoi(argv[4]);
+
+    HMODULE dw = LoadLibraryW(L"dwrite.dll");
+    if (!dw) return 1;
+    typedef HRESULT (WINAPI *CreateFn)(DWRITE_FACTORY_TYPE, REFIID, IUnknown **);
+    CreateFn create = (CreateFn)GetProcAddress(dw, "DWriteCreateFactory");
+    IDWriteFactory6 *fac6 = nullptr;
+    if (FAILED(create(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory6), (IUnknown **)&fac6)) || !fac6) return 1;
+
+    IDWriteFontFile *ffile = nullptr;
+    if (FAILED(fac6->CreateFontFileReference(wpath, nullptr, &ffile))) return 1;
+
+    DWRITE_FONT_AXIS_VALUE axes[2];
+    UINT32 naxes = 0;
+    if (wght > 0.0f) axes[naxes++] = { DWRITE_FONT_AXIS_TAG_WEIGHT, wght };
+    if (opsz_dip > 0.0f) axes[naxes++] = { DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, opsz_dip * 0.75f };
+
+    IDWriteFontFaceReference1 *ref1 = nullptr;
+    if (FAILED(fac6->CreateFontFaceReference(ffile, 0, DWRITE_FONT_SIMULATIONS_NONE, axes, naxes, &ref1)) || !ref1) return 1;
+    IDWriteFontFace5 *inst = nullptr;
+    if (FAILED(ref1->CreateFontFace(&inst)) || !inst) return 1;
+
+    DWRITE_FONT_METRICS1 fm;
+    inst->GetMetrics(&fm);
+    std::vector<UINT16> gids(ng);
+    std::vector<DWRITE_GLYPH_METRICS> gms(ng);
+    for (int i = 0; i < ng; ++i) gids[i] = (UINT16)i;
+    if (FAILED(inst->GetDesignGlyphMetrics(gids.data(), (UINT32)ng, gms.data(), FALSE))) return 1;
+    for (int i = 0; i < ng; ++i) printf("ADV %d %d\n", i, gms[i].advanceWidth);
+
+    const UINT32 cps[] = { 'A', 'B', 'S', 'g', 'e', 'W', '0', '8', '@', 0x00C1u, 0x00E9u };
+    for (UINT32 cp : cps) {
+        UINT16 gid = 0;
+        inst->GetGlyphIndices(&cp, 1, &gid);
+        if (gid == 0) continue;
+        Sink sink;
+        if (FAILED(inst->GetGlyphRunOutline((float)fm.designUnitsPerEm, &gid, nullptr, nullptr, 1, FALSE, FALSE, &sink))) continue;
+        float xmin = 1e9f, ymin = 1e9f, xmax = -1e9f, ymax = -1e9f;
+        for (const Pt &p : sink.pts) {
+            if (p.x < xmin) xmin = p.x;
+            if (p.x > xmax) xmax = p.x;
+            if (p.y < ymin) ymin = p.y;
+            if (p.y > ymax) ymax = p.y;
+        }
+        printf("BBOX %u %.2f %.2f %.2f %.2f\n", gid, xmin, ymin, xmax, ymax);
+    }
+    return 0;
+}
+""",
+                    encoding="utf-8",
+                )
+                dw_exe = td / "dw_var_probe.exe"
+                c_res = subprocess.run(
+                    [str(cxx), "-std=c++23", "-O2", "-static", "-Wno-microsoft-exception-spec", str(dw_cpp), "-o", str(dw_exe)],
+                    capture_output=True, text=True, timeout=120,
+                )
+                self.assertEqual(c_res.returncode, 0, c_res.stdout + c_res.stderr)
+
+                dw_win_exe = str(dw_exe) if os.name == "nt" else subprocess.check_output(["wslpath", "-w", str(dw_exe)], text=True).strip()
+                sdk_adv_by_inst = {}
+                sdk_bbox_by_inst = {}
+                for wght, opsz in [(400, 12), (400, 14), (400, 20), (400, 40), (700, 40), (700, 12)]:
+                    probe_cmd = [str(exe), "--probe-font", str(segui_host), str(wght), str(opsz), "1000"]
+                    if exe.suffix == ".exe":
+                        sr = private_desktop.run(probe_cmd, capture_output=True, text=True, timeout=60)
+                    else:
+                        sr = subprocess.run(probe_cmd, capture_output=True, text=True, timeout=60)
+                    self.assertEqual(sr.returncode, 0, sr.stdout + sr.stderr)
+
+                    dr = private_desktop.run(
+                        [dw_win_exe, r"C:\Windows\Fonts\SegUIVar.ttf", str(wght), str(opsz), "1000"],
+                        capture_output=True, text=True, timeout=60,
+                    )
+                    self.assertEqual(dr.returncode, 0, dr.stdout + dr.stderr)
+
+                    sdk_adv: dict[int, int] = {}
+                    sdk_pts: dict[int, list[tuple[float, float]]] = {}
+                    cur_gid = None
+                    for ln in sr.stdout.splitlines():
+                        parts = ln.split()
+                        if not parts:
+                            continue
+                        if parts[0] == "ADV":
+                            sdk_adv[int(parts[1])] = int(parts[2])
+                        elif parts[0] == "OUTLINE":
+                            cur_gid = int(parts[1])
+                            sdk_pts[cur_gid] = []
+                        elif parts[0] in ("M", "L") and cur_gid is not None:
+                            sdk_pts[cur_gid].append((int(parts[1]) / 65536.0, int(parts[2]) / 65536.0))
+                        elif parts[0] == "Q" and cur_gid is not None:
+                            sdk_pts[cur_gid].append((int(parts[1]) / 65536.0, int(parts[2]) / 65536.0))
+                            sdk_pts[cur_gid].append((int(parts[3]) / 65536.0, int(parts[4]) / 65536.0))
+
+                    dw_adv: dict[int, int] = {}
+                    dw_bbox: dict[int, tuple[float, float, float, float]] = {}
+                    for ln in dr.stdout.splitlines():
+                        parts = ln.split()
+                        if not parts:
+                            continue
+                        if parts[0] == "ADV":
+                            dw_adv[int(parts[1])] = int(parts[2])
+                        elif parts[0] == "BBOX":
+                            dw_bbox[int(parts[1])] = tuple(float(x) for x in parts[2:6])
+
+                    self.assertEqual(len(sdk_adv), 1000)
+                    self.assertEqual(len(dw_adv), 1000)
+                    diffs = [(g, sdk_adv[g], dw_adv[g]) for g in range(1000) if sdk_adv[g] != dw_adv[g]]
+                    self.assertEqual(diffs, [], f"HVAR advance diffs at wght={wght} opsz={opsz}: {diffs[:10]}")
+
+                    self.assertGreaterEqual(len(dw_bbox), 10)
+                    for g, (dx0, dy0, dx1, dy1) in dw_bbox.items():
+                        pts = sdk_pts.get(g, [])
+                        self.assertTrue(pts, f"missing SDK outline for gid {g}")
+                        sx0 = min(x for x, _ in pts)
+                        sy0 = min(y for _, y in pts)
+                        sx1 = max(x for x, _ in pts)
+                        sy1 = max(y for _, y in pts)
+                        err = max(abs(sx0 - dx0), abs(sy0 - dy0), abs(sx1 - dx1), abs(sy1 - dy1))
+                        self.assertLessEqual(err, 1.0, f"outline error {err:.3f} > 1 font unit for gid {g} at wght={wght} opsz={opsz}")
+                        sdk_bbox_by_inst[(wght, opsz, g)] = (sx0, sy0, sx1, sy1)
+                    sdk_adv_by_inst[(wght, opsz)] = sdk_adv
+
+                # Prove non-zero advance and outline deltas vs default (400, 14) so default-instance substitutes fail.
+                changed_adv = sum(
+                    1 for g in range(1000)
+                    if sdk_adv_by_inst[(700, 40)][g] != sdk_adv_by_inst[(400, 14)][g]
+                )
+                self.assertGreater(changed_adv, 500, "wght=700 opsz=40 must change >500 glyph advances vs default")
+                opsz_changed = sum(
+                    1 for g in range(1000)
+                    if sdk_adv_by_inst[(400, 40)][g] != sdk_adv_by_inst[(400, 12)][g]
+                )
+                self.assertGreater(opsz_changed, 100, "opsz 40 DIP vs 12 DIP must change >100 glyph advances")
 
 
 if __name__ == "__main__":

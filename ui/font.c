@@ -1,5 +1,6 @@
 /* Impossible UI: fixed-point TrueType and OpenType CFF font parser and outline rasteriser. Portable. */
 #include "font.h"
+#include "font_variable.h"
 #include "glyphs.h"
 #include "transform.h"
 
@@ -577,6 +578,10 @@ static bool font_init_face_impl(im_font *font, const uint8_t *data, size_t size,
         else if (tag == mk_tag('G', 'P', 'O', 'S')) { font->gpos_off = off; font->gpos_len = len; }
         else if (tag == mk_tag('G', 'S', 'U', 'B')) { font->gsub_off = off; font->gsub_len = len; }
         else if (tag == mk_tag('G', 'D', 'E', 'F')) { font->gdef_off = off; font->gdef_len = len; }
+        else if (tag == mk_tag('f', 'v', 'a', 'r')) { font->fvar_off = off; font->fvar_len = len; }
+        else if (tag == mk_tag('a', 'v', 'a', 'r')) { font->avar_off = off; font->avar_len = len; }
+        else if (tag == mk_tag('g', 'v', 'a', 'r')) { font->gvar_off = off; font->gvar_len = len; }
+        else if (tag == mk_tag('H', 'V', 'A', 'R')) { font->hvar_off = off; font->hvar_len = len; }
     }
 
     /* Validate head */
@@ -732,6 +737,11 @@ static bool font_init_face_impl(im_font *font, const uint8_t *data, size_t size,
             h *= 1099511628211ULL;
         }
         font->face_id = (h == 0u) ? 1u : h;
+        font->base_face_id = font->face_id;
+    }
+    if (!im_font_var_init(font)) {
+        zero_bytes(font, sizeof(*font));
+        return false;
     }
     return true;
 }
@@ -853,8 +863,53 @@ static bool tt_glyph_range(const im_font *font, uint16_t gid, size_t *out_off, s
     return true;
 }
 
-/* Forward declaration for exact CFF glyph bounds & empty-glyph inspection. */
+/* Forward declarations for CFF and variable TrueType metrics inspection. */
 static bool cff_measure_glyph(const im_font *font, uint16_t gid, im_glyph_metrics *out);
+static bool tt_count_composite_components(const im_font *font, size_t goff, size_t glen, uint32_t *out_count);
+static bool tt_measure_varied_bbox(const im_font *font, uint16_t gid, im_glyph_metrics *out);
+
+static int16_t clamp_i16_from_q14(int64_t q14) {
+    int64_t r = div_round_i64(q14, 16384);
+    if (r > INT16_MAX) return INT16_MAX;
+    if (r < INT16_MIN) return INT16_MIN;
+    return (int16_t)r;
+}
+
+static bool tt_find_use_my_metrics(const im_font *font, uint16_t gid, uint16_t *out_gid) {
+    uint16_t cur = gid;
+    for (uint32_t depth = 0u; depth < IM_FONT_MAX_DEPTH; ++depth) {
+        size_t goff = 0, glen = 0;
+        if (!tt_glyph_range(font, cur, &goff, &glen) || glen < 10u) break;
+        int16_t nc = 0;
+        if (!rd_i16(font->data, font->size, goff, &nc) || nc >= 0) break;
+        size_t pos = goff + 10u;
+        size_t gend = goff + glen;
+        bool found = false;
+        uint32_t count = 0;
+        for (;;) {
+            if (++count > IM_FONT_MAX_COMPONENTS) break;
+            uint16_t flags = 0, comp_gid = 0;
+            if (pos + 4u > gend || !rd_u16(font->data, font->size, pos, &flags) ||
+                !rd_u16(font->data, font->size, pos + 2u, &comp_gid)) break;
+            pos += 4u;
+            if ((flags & 0x0200u) && comp_gid < font->metrics.num_glyphs) {
+                cur = comp_gid;
+                found = true;
+                break;
+            }
+            size_t skip = (flags & 0x0001u) ? 4u : 2u;
+            if (flags & 0x0008u) skip += 2u;
+            else if (flags & 0x0040u) skip += 4u;
+            else if (flags & 0x0080u) skip += 8u;
+            if (pos + skip > gend) break;
+            pos += skip;
+            if (!(flags & 0x0020u)) break;
+        }
+        if (!found) break;
+    }
+    *out_gid = cur;
+    return true;
+}
 
 /* ---- Glyph metrics ---- */
 
@@ -863,18 +918,23 @@ bool im_font_glyph_metrics(const im_font *font, uint16_t glyph_id, im_glyph_metr
     zero_bytes(out, sizeof(*out));
     if (!font || !font->data || glyph_id >= font->metrics.num_glyphs) return false;
 
+    uint16_t metrics_gid = glyph_id;
+    if (!font->metrics.is_cff && font->var_active) {
+        (void)tt_find_use_my_metrics(font, glyph_id, &metrics_gid);
+    }
+
     const uint8_t *d = font->data;
     size_t sz = font->size;
-    if (glyph_id < font->num_hmetrics) {
-        if (!rd_u16(d, sz, font->hmtx_off + (size_t)glyph_id * 4u, &out->advance_width) ||
-            !rd_i16(d, sz, font->hmtx_off + (size_t)glyph_id * 4u + 2u, &out->left_side_bearing)) {
+    if (metrics_gid < font->num_hmetrics) {
+        if (!rd_u16(d, sz, font->hmtx_off + (size_t)metrics_gid * 4u, &out->advance_width) ||
+            !rd_i16(d, sz, font->hmtx_off + (size_t)metrics_gid * 4u + 2u, &out->left_side_bearing)) {
             zero_bytes(out, sizeof(*out));
             return false;
         }
     } else {
         size_t last_off = font->hmtx_off + (size_t)(font->num_hmetrics - 1u) * 4u;
         size_t lsb_off = font->hmtx_off + (size_t)font->num_hmetrics * 4u +
-                         (size_t)(glyph_id - font->num_hmetrics) * 2u;
+                         (size_t)(metrics_gid - font->num_hmetrics) * 2u;
         if (!rd_u16(d, sz, last_off, &out->advance_width) ||
             !rd_i16(d, sz, lsb_off, &out->left_side_bearing)) {
             zero_bytes(out, sizeof(*out));
@@ -882,12 +942,70 @@ bool im_font_glyph_metrics(const im_font *font, uint16_t glyph_id, im_glyph_metr
         }
     }
 
+    size_t goff = 0, glen = 0;
     if (!font->metrics.is_cff) {
-        size_t goff = 0, glen = 0;
         if (!tt_glyph_range(font, glyph_id, &goff, &glen)) {
             zero_bytes(out, sizeof(*out));
             return false;
         }
+    }
+
+    if (font->var_active) {
+        int32_t adv_delta = 0, lsb_delta = 0;
+        if (font->hvar_len > 0u) {
+            if (!im_font_hvar_metrics_delta(font, metrics_gid, &adv_delta, &lsb_delta)) {
+                zero_bytes(out, sizeof(*out));
+                return false;
+            }
+        } else if (!font->metrics.is_cff && font->gvar_len > 0u) {
+            size_t mgoff = goff, mglen = glen;
+            if (metrics_gid != glyph_id && !tt_glyph_range(font, metrics_gid, &mgoff, &mglen)) {
+                zero_bytes(out, sizeof(*out));
+                return false;
+            }
+            uint32_t pt_count = 0;
+            if (mglen > 0u) {
+                if (mglen < 10u) {
+                    zero_bytes(out, sizeof(*out));
+                    return false;
+                }
+                int16_t nc = 0;
+                if (!rd_i16(d, sz, mgoff, &nc)) {
+                    zero_bytes(out, sizeof(*out));
+                    return false;
+                }
+                if (nc > 0) {
+                    size_t last_end_off = mgoff + 10u + (size_t)(nc - 1) * 2u;
+                    uint16_t last_end = 0;
+                    if (last_end_off + 2u > mgoff + mglen || !rd_u16(d, sz, last_end_off, &last_end)) {
+                        zero_bytes(out, sizeof(*out));
+                        return false;
+                    }
+                    pt_count = (uint32_t)last_end + 1u;
+                } else if (nc < 0) {
+                    if (!tt_count_composite_components(font, mgoff, mglen, &pt_count)) {
+                        zero_bytes(out, sizeof(*out));
+                        return false;
+                    }
+                }
+            }
+            if (!im_font_gvar_phantom_deltas(font, metrics_gid, pt_count, &adv_delta, &lsb_delta)) {
+                zero_bytes(out, sizeof(*out));
+                return false;
+            }
+        }
+        int64_t varied_adv = (int64_t)out->advance_width + (int64_t)adv_delta;
+        if (varied_adv < 0) varied_adv = 0;
+        if (varied_adv > UINT16_MAX) varied_adv = UINT16_MAX;
+        out->advance_width = (uint16_t)varied_adv;
+
+        int64_t varied_lsb = (int64_t)out->left_side_bearing + (int64_t)lsb_delta;
+        if (varied_lsb < INT16_MIN) varied_lsb = INT16_MIN;
+        if (varied_lsb > INT16_MAX) varied_lsb = INT16_MAX;
+        out->left_side_bearing = (int16_t)varied_lsb;
+    }
+
+    if (!font->metrics.is_cff) {
         if (glen == 0) {
             out->is_empty = true;
             return true;
@@ -895,6 +1013,13 @@ bool im_font_glyph_metrics(const im_font *font, uint16_t glyph_id, im_glyph_metr
         if (glen < 10u) {
             zero_bytes(out, sizeof(*out));
             return false;
+        }
+        if (font->var_active && font->gvar_len > 0u) {
+            if (!tt_measure_varied_bbox(font, glyph_id, out)) {
+                zero_bytes(out, sizeof(*out));
+                return false;
+            }
+            return true;
         }
         if (!rd_i16(d, sz, goff + 2u, &out->x_min) ||
             !rd_i16(d, sz, goff + 4u, &out->y_min) ||
@@ -1205,6 +1330,7 @@ typedef struct tt_buf {
     uint32_t contour_cap;
     uint32_t components;
     uint32_t ops;
+    uint32_t var_work;
 } tt_buf;
 
 static bool tt_buf_reserve_pts(tt_buf *b, uint32_t extra) {
@@ -1247,6 +1373,29 @@ static void tt_buf_destroy(tt_buf *b) {
     b->pt_count = b->pt_cap = b->contour_count = b->contour_cap = 0;
 }
 
+static bool tt_count_composite_components(const im_font *font, size_t goff, size_t glen, uint32_t *out_count) {
+    const uint8_t *d = font->data;
+    size_t sz = font->size;
+    size_t pos = goff + 10u;
+    size_t gend = goff + glen;
+    uint32_t count = 0;
+    for (;;) {
+        if (++count > IM_FONT_MAX_COMPONENTS) return false;
+        uint16_t flags = 0, comp_gid = 0;
+        if (pos + 4u > gend || !rd_u16(d, sz, pos, &flags) || !rd_u16(d, sz, pos + 2u, &comp_gid)) return false;
+        pos += 4u;
+        size_t skip = (flags & 0x0001u) ? 4u : 2u;
+        if (flags & 0x0008u) skip += 2u;
+        else if (flags & 0x0040u) skip += 4u;
+        else if (flags & 0x0080u) skip += 8u;
+        if (pos + skip > gend) return false;
+        pos += skip;
+        if (!(flags & 0x0020u)) break;
+    }
+    *out_count = count;
+    return true;
+}
+
 static bool tt_decode_glyph(const im_font *font, uint16_t gid, tt_buf *out, uint32_t depth) {
     if (depth > IM_FONT_MAX_DEPTH) return false;
     size_t goff = 0, glen = 0;
@@ -1269,6 +1418,7 @@ static bool tt_decode_glyph(const im_font *font, uint16_t gid, tt_buf *out, uint
         if (pos + (size_t)nc * 2u + 2u > gend) return false;
 
         uint32_t base_pt = out->pt_count;
+        uint32_t base_contour = out->contour_count;
         if (!tt_buf_reserve_contours(out, nc)) return false;
 
         uint16_t last_end = 0;
@@ -1343,13 +1493,52 @@ static bool tt_decode_glyph(const im_font *font, uint16_t gid, tt_buf *out, uint
             out->pts[base_pt + i].on_curve = (uint8_t)(fl & 0x01u);
         }
 
+        if (font->var_active && font->gvar_len > 0u) {
+            int64_t vx[IM_FONT_MAX_POINTS];
+            int64_t vy[IM_FONT_MAX_POINTS];
+            uint16_t local_ends[IM_FONT_MAX_POINTS];
+            for (uint32_t i = 0; i < npts; ++i) {
+                vx[i] = out->pts[base_pt + i].x;
+                vy[i] = out->pts[base_pt + i].y;
+            }
+            for (uint32_t c = 0; c < nc; ++c) {
+                local_ends[c] = (uint16_t)(out->contour_ends[base_contour + c] - base_pt);
+            }
+            if (!im_font_gvar_apply_simple(font, gid, vx, vy, npts, local_ends, (uint16_t)nc,
+                                           NULL, NULL, &out->var_work)) {
+                return false;
+            }
+            for (uint32_t i = 0; i < npts; ++i) {
+                if (vx[i] > (int64_t)1 << 46 || vx[i] < -((int64_t)1 << 46) ||
+                    vy[i] > (int64_t)1 << 46 || vy[i] < -((int64_t)1 << 46)) {
+                    return false;
+                }
+                out->pts[base_pt + i].x = vx[i];
+                out->pts[base_pt + i].y = vy[i];
+            }
+        }
+
         out->pt_count += npts;
         return true;
     }
 
     /* Composite glyph (num_contours < 0) */
+    int64_t comp_gvar_dx[IM_FONT_MAX_COMPONENTS];
+    int64_t comp_gvar_dy[IM_FONT_MAX_COMPONENTS];
+    uint32_t comp_total = 0;
+    bool has_comp_gvar = false;
+    if (font->var_active && font->gvar_len > 0u) {
+        if (!tt_count_composite_components(font, goff, glen, &comp_total)) return false;
+        if (!im_font_gvar_composite_deltas(font, gid, comp_total, comp_gvar_dx, comp_gvar_dy,
+                                           NULL, NULL, &out->var_work)) {
+            return false;
+        }
+        has_comp_gvar = true;
+    }
+
     size_t pos = goff + 10u;
     uint32_t parent_start_pt = out->pt_count;
+    uint32_t comp_idx = 0;
     for (;;) {
         if (++out->components > IM_FONT_MAX_COMPONENTS) return false;
         uint16_t flags = 0, comp_gid = 0;
@@ -1422,12 +1611,18 @@ static bool tt_decode_glyph(const im_font *font, uint16_t gid, tt_buf *out, uint
         /* Apply translation: either XY offset or point-matching attachment (refusing invalid indices) */
         int64_t dx = 0, dy = 0;
         if (flags & 0x0002u) {
+            int64_t gdx = (has_comp_gvar && comp_idx < comp_total) ? comp_gvar_dx[comp_idx] : 0;
+            int64_t gdy = (has_comp_gvar && comp_idx < comp_total) ? comp_gvar_dy[comp_idx] : 0;
             if (flags & 0x0800u) { /* SCALED_COMPONENT_OFFSET */
-                dx = (int64_t)arg1 * xf.a + (int64_t)arg2 * xf.c;
-                dy = (int64_t)arg1 * xf.b + (int64_t)arg2 * xf.d;
+                __int128 sx = (__int128)arg1 * 16384 + gdx;
+                __int128 sy = (__int128)arg2 * 16384 + gdy;
+                __int128 dx_num = sx * xf.a + sy * xf.c;
+                __int128 dy_num = sx * xf.b + sy * xf.d;
+                dx = (int64_t)((dx_num >= 0) ? ((dx_num + 8192) >> 14) : -(((-dx_num) + 8192) >> 14));
+                dy = (int64_t)((dy_num >= 0) ? ((dy_num + 8192) >> 14) : -(((-dy_num) + 8192) >> 14));
             } else {
-                dx = (int64_t)arg1 * 16384;
-                dy = (int64_t)arg2 * 16384;
+                dx = (int64_t)arg1 * 16384 + gdx;
+                dy = (int64_t)arg2 * 16384 + gdy;
             }
         } else {
             uint32_t p_idx = parent_start_pt + (uint32_t)arg1;
@@ -1443,8 +1638,41 @@ static bool tt_decode_glyph(const im_font *font, uint16_t gid, tt_buf *out, uint
             }
         }
 
+        ++comp_idx;
         if (!(flags & 0x0020u)) break; /* MORE_COMPONENTS */
     }
+    return true;
+}
+
+static bool tt_measure_varied_bbox(const im_font *font, uint16_t gid, im_glyph_metrics *out) {
+    tt_point pts_storage[IM_FONT_MAX_POINTS];
+    uint32_t ends_storage[IM_FONT_MAX_POINTS];
+    tt_buf buf;
+    zero_bytes(&buf, sizeof(buf));
+    buf.pts = pts_storage;
+    buf.pt_cap = IM_FONT_MAX_POINTS;
+    buf.contour_ends = ends_storage;
+    buf.contour_cap = IM_FONT_MAX_POINTS;
+    buf.var_work = IM_FONT_MAX_VAR_WORK;
+    if (!tt_decode_glyph(font, gid, &buf, 0)) return false;
+    if (buf.pt_count == 0u) {
+        out->is_empty = true;
+        out->x_min = out->y_min = out->x_max = out->y_max = 0;
+        return true;
+    }
+    int64_t xmin = buf.pts[0].x, xmax = buf.pts[0].x;
+    int64_t ymin = buf.pts[0].y, ymax = buf.pts[0].y;
+    for (uint32_t i = 1u; i < buf.pt_count; ++i) {
+        if (buf.pts[i].x < xmin) xmin = buf.pts[i].x;
+        if (buf.pts[i].x > xmax) xmax = buf.pts[i].x;
+        if (buf.pts[i].y < ymin) ymin = buf.pts[i].y;
+        if (buf.pts[i].y > ymax) ymax = buf.pts[i].y;
+    }
+    out->x_min = clamp_i16_from_q14(xmin);
+    out->y_min = clamp_i16_from_q14(ymin);
+    out->x_max = clamp_i16_from_q14(xmax);
+    out->y_max = clamp_i16_from_q14(ymax);
+    out->is_empty = false;
     return true;
 }
 
@@ -1968,6 +2196,7 @@ bool im_font_glyph_outline(const im_font *font, uint16_t glyph_id, im_fixed size
     tt_buf buf;
     zero_bytes(&buf, sizeof(buf));
     buf.alloc = out_path->alloc;
+    buf.var_work = IM_FONT_MAX_VAR_WORK;
     bool ok = tt_decode_glyph(font, glyph_id, &buf, 0);
     if (ok) ok = tt_emit_path(font, &buf, size_px, out_path);
     tt_buf_destroy(&buf);

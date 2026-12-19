@@ -37,6 +37,7 @@
         "ui/fallback.c",
         "ui/focus.c",
         "ui/font.c",
+        "ui/font_variable.c",
         "ui/fontset.c",
         "ui/frame.c",
         "ui/glyphs.c",
