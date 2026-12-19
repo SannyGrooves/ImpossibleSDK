@@ -365,6 +365,12 @@ def _stage_mutation_root(root: pathlib.Path, dst: pathlib.Path, name: str, mutat
         (dst / "ui").mkdir(parents=True, exist_ok=True)
         for hdr in ui_src_dir.glob("*.h"):
             _shutil.copy2(hdr, dst / "ui" / hdr.name)
+        for peer_c in ("peer.c", "peer_events.c", "peer_name.c", "peer_patterns.c"):
+            p_src = ui_src_dir / peer_c
+            if not p_src.is_file():
+                p_src = ROOT / "ui" / peer_c
+            if p_src.is_file():
+                _shutil.copy2(p_src, dst / "ui" / peer_c)
     winui_src_dir = root / "tools" / "winui"
     if not winui_src_dir.is_dir():
         winui_src_dir = ROOT / "tools" / "winui"
@@ -603,23 +609,17 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     if not _is_nonempty_body(pen_body) and not re.search(r"\bIM_POINTER_PEN\b", c_clean):
         failures.append(("pen", f"ui/controls/{name}.c missing non-empty pen handler"))
 
-    # 7. automation (control-specific IM_<UPPER>_INVENTORY_ID or IM_CONTROL_INVENTORY_ID matching exact control + real peer)
+    # 7. automation (control-specific IM_<UPPER>_INVENTORY_ID + real im_<name>_create_peer calling im_peer_create)
     upper = name.upper()
     inv_id_match = re.search(rf'#\s*define\s+IM_{re.escape(upper)}_INVENTORY_ID\s+"([^"]+)"', h_clean)
-    if not inv_id_match:
-        inv_id_match = re.search(r'#\s*define\s+IM_CONTROL_INVENTORY_ID\s+"([^"]+)"', h_clean)
-    if name in PHASE1_EXACT_INVENTORY_IDS:
-        peer_fn = find_c_func_body(c_clean, rf"im_{re.escape(name)}_create_peer")
-        has_peer = (
-            _is_nonempty_body(peer_fn)
-            and bool(re.search(r"\bim_peer_create\s*\(", peer_fn or ""))
-            and bool(re.search(r"\bIM_ROLE_[A-Za-z0-9_]+\b", peer_fn or ""))
-        )
-    else:
-        peer_body = find_c_func_body(c_clean, rf"(?:im_{re.escape(name)}_create_peer|im_peer_[A-Za-z0-9_]+|automation_peer)")
-        has_peer = _is_nonempty_body(peer_body) or bool(re.search(r"\bIM_ROLE_[A-Za-z0-9_]+\b", c_clean))
+    peer_fn = find_c_func_body(c_clean, rf"im_{re.escape(name)}_create_peer")
+    has_peer = (
+        _is_nonempty_body(peer_fn)
+        and bool(re.search(r"\bim_peer_create\s*\(", peer_fn or ""))
+        and bool(re.search(r"\bIM_ROLE_[A-Za-z0-9_]+\b", peer_fn or ""))
+    )
     if not inv_id_match or not has_peer:
-        failures.append(("automation", f"missing active IM_{upper}_INVENTORY_ID in .h or real automation peer binding in .c"))
+        failures.append(("automation", f"missing active IM_{upper}_INVENTORY_ID in .h or real im_{name}_create_peer calling im_peer_create in .c"))
     else:
         inv_id = inv_id_match.group(1)
         camel = "".join(part.capitalize() for part in name.split("_"))

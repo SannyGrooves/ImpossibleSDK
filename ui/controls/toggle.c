@@ -141,6 +141,18 @@ void im_toggle_attach_node(im_toggle *t, im_node *node, const im_palette *window
     im_engine_states_set_resource_context(&t->sm, node, window_palette);
 }
 
+static void tg_raise_peer_toggle(im_toggle *t, bool prev_on, bool new_on) {
+    if (!t || prev_on == new_on || !t->peer_tree || t->peer_id == IM_PEER_NONE) return;
+    im_peer_event ev;
+    for (size_t i = 0u; i < sizeof(ev); i++) ((unsigned char *)&ev)[i] = 0u;
+    ev.kind = IM_PEER_EVENT_PROPERTY_CHANGED;
+    ev.peer = t->peer_id;
+    ev.property = IM_PEER_PROP_TOGGLE_STATE;
+    ev.old_int = prev_on ? IM_TOGGLE_STATE_ON : IM_TOGGLE_STATE_OFF;
+    ev.new_int = new_on ? IM_TOGGLE_STATE_ON : IM_TOGGLE_STATE_OFF;
+    (void)im_peer_raise_event(t->peer_tree, &ev);
+}
+
 void im_toggle_set_labels(im_toggle *t, const im_font *font,
                           const char *header, size_t header_len,
                           const char *on_text, size_t on_len,
@@ -153,14 +165,19 @@ void im_toggle_set_labels(im_toggle *t, const im_font *font,
     t->on_content_len = on_text ? on_len : 2u;
     t->off_content = off_text ? off_text : "Off";
     t->off_content_len = off_text ? off_len : 3u;
+    if (t->peer_tree && t->peer_id != IM_PEER_NONE) {
+        (void)im_peer_set_header(t->peer_tree, t->peer_id, t->header ? t->header : "", t->header_len);
+    }
 }
 
 void im_toggle_set_on(im_toggle *t, bool is_on, uint32_t now_ms) {
     if (!t) return;
+    bool prev_on = t->is_on;
     t->is_on = is_on;
     t->dragging = false;
     t->drag_offset = is_on ? (IM_TOGGLE_KNOB_TRAVEL_DIP * IM_ONE) : 0;
     (void)tg_sync_toggle_and_content(t, now_ms);
+    tg_raise_peer_toggle(t, prev_on, is_on);
 }
 
 void im_toggle_set_enabled(im_toggle *t, bool enabled, uint32_t now_ms) {
@@ -308,6 +325,7 @@ bool im_toggle_handle_event(im_toggle *t, const im_input_event *ev, im_rect boun
         t->drag_offset = new_on ? travel : 0;
         if (out_repaint) *out_repaint = true;
         if (new_on != old_on) {
+            tg_raise_peer_toggle(t, old_on, new_on);
             if (!tg_fire_toggled(t)) return true;
         }
         return true;
@@ -331,11 +349,13 @@ bool im_toggle_handle_event(im_toggle *t, const im_input_event *ev, im_rect boun
     case IM_INPUT_KEY_UP: {
         if (ev->key == IM_VK_SPACE && t->space_pressed) {
             t->space_pressed = false;
+            bool old_on = t->is_on;
             t->is_on = !t->is_on;
             t->drag_offset = t->is_on ? travel : 0;
             (void)tg_sync_common(t, now_ms);
             (void)tg_sync_toggle_and_content(t, now_ms);
             if (out_repaint) *out_repaint = true;
+            tg_raise_peer_toggle(t, old_on, t->is_on);
             if (!tg_fire_toggled(t)) return true;
             return true;
         }

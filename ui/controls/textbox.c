@@ -818,12 +818,32 @@ void im_textbox_set_labels(im_textbox *tb, const char *placeholder, size_t place
     tb->placeholder_len = placeholder ? placeholder_len : 0u;
     tb->header = header;
     tb->header_len = header ? header_len : 0u;
+    if (tb->peer_tree && tb->peer_id != IM_PEER_NONE) {
+        (void)im_peer_set_header(tb->peer_tree, tb->peer_id, tb->header ? tb->header : "", tb->header_len);
+    }
+}
+
+static void tb_sync_peer_state(im_textbox *tb) {
+    if (!tb || !tb->peer_tree || tb->peer_id == IM_PEER_NONE) return;
+    im_peer_info pi;
+    if (im_peer_get_info(tb->peer_tree, tb->peer_id, &pi) != IM_PEER_OK) return;
+    uint32_t f = pi.state_flags;
+    f = tb->is_enabled ? (f | IM_PEER_STATE_ENABLED) : (f & ~IM_PEER_STATE_ENABLED);
+    f = tb->is_read_only ? (f | IM_PEER_STATE_READONLY) : (f & ~IM_PEER_STATE_READONLY);
+    f = tb->focused ? (f | IM_PEER_STATE_FOCUSED) : (f & ~IM_PEER_STATE_FOCUSED);
+    (void)im_peer_set_state_flags(tb->peer_tree, tb->peer_id, f);
 }
 
 bool im_textbox_set_text(im_textbox *tb, const char *utf8, size_t len, uint32_t now_ms) {
     if (!tb) return false;
     if (!utf8) len = 0u;
     if (len > 0u && !tb_utf8_validate(utf8, len)) return false;
+    bool changed = (len != tb->text_len);
+    if (!changed && len > 0u) {
+        for (size_t i = 0u; i < len; i++) {
+            if (!tb->text || tb->text[i] != utf8[i]) { changed = true; break; }
+        }
+    }
     char *buf = (char *)tb->alloc.alloc(tb->alloc.ctx, len + 1u);
     if (!buf) return false;
     if (len > 0u) tb_memcpy(buf, utf8, len);
@@ -838,6 +858,14 @@ bool im_textbox_set_text(im_textbox *tb, const char *utf8, size_t len, uint32_t 
     tb->scroll_y = 0;
     tb_invalidate_para(tb);
     tb_sync_states(tb, now_ms);
+    if (changed && tb->peer_tree && tb->peer_id != IM_PEER_NONE) {
+        im_peer_event ev;
+        for (size_t i = 0u; i < sizeof(ev); i++) ((unsigned char *)&ev)[i] = 0u;
+        ev.kind = IM_PEER_EVENT_PROPERTY_CHANGED;
+        ev.peer = tb->peer_id;
+        ev.property = IM_PEER_PROP_VALUE;
+        (void)im_peer_raise_event(tb->peer_tree, &ev);
+    }
     return true;
 }
 
@@ -864,10 +892,20 @@ void im_textbox_selection_utf16(const im_textbox *tb, uint32_t *out_start, uint3
 
 void im_textbox_set_selection_utf8(im_textbox *tb, uint32_t anchor, uint32_t active) {
     if (!tb) return;
+    uint32_t old_a = tb->nav.anchor.byte_offset;
+    uint32_t old_c = tb->nav.active.byte_offset;
     tb->nav.anchor = (im_caret_pos){ tb_clamp_pos(tb, anchor), IM_CARET_LEADING };
     tb->nav.active = (im_caret_pos){ tb_clamp_pos(tb, active), IM_CARET_LEADING };
     tb->nav.has_preferred_x = false;
     tb->coalescing_active = false;
+    if ((tb->nav.anchor.byte_offset != old_a || tb->nav.active.byte_offset != old_c) &&
+        tb->peer_tree && tb->peer_id != IM_PEER_NONE) {
+        im_peer_event ev;
+        for (size_t i = 0u; i < sizeof(ev); i++) ((unsigned char *)&ev)[i] = 0u;
+        ev.kind = IM_PEER_EVENT_TEXT_SELECTION_CHANGED;
+        ev.peer = tb->peer_id;
+        (void)im_peer_raise_event(tb->peer_tree, &ev);
+    }
 }
 
 void im_textbox_set_enabled(im_textbox *tb, bool enabled, uint32_t now_ms) {
@@ -884,12 +922,14 @@ void im_textbox_set_enabled(im_textbox *tb, bool enabled, uint32_t now_ms) {
             im_caret_blink_set_focus(&tb->blink, tb->host, false, now_ms);
         }
     }
+    tb_sync_peer_state(tb);
     tb_sync_states(tb, now_ms);
 }
 
 void im_textbox_set_read_only(im_textbox *tb, bool read_only, uint32_t now_ms) {
     if (!tb) return;
     tb->is_read_only = read_only;
+    tb_sync_peer_state(tb);
     tb_sync_states(tb, now_ms);
 }
 
@@ -913,6 +953,7 @@ void im_textbox_set_focus(im_textbox *tb, bool focused, uint32_t now_ms) {
         tb->delete_btn_pressed = false;
     }
     im_caret_blink_set_focus(&tb->blink, tb->host, tb->focused, now_ms);
+    tb_sync_peer_state(tb);
     tb_sync_states(tb, now_ms);
 }
 

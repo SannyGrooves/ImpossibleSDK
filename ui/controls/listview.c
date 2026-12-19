@@ -258,6 +258,16 @@ void im_listview_set_selection_mode(im_listview *lv, im_list_selection_mode mode
     }
 }
 
+static void lv_sync_peer_state(im_listview *lv) {
+    if (!lv || !lv->peer_tree || lv->peer_id == IM_PEER_NONE) return;
+    im_peer_info pi;
+    if (im_peer_get_info(lv->peer_tree, lv->peer_id, &pi) != IM_PEER_OK) return;
+    uint32_t f = pi.state_flags;
+    f = lv->is_enabled ? (f | IM_PEER_STATE_ENABLED) : (f & ~IM_PEER_STATE_ENABLED);
+    f = lv->focused ? (f | IM_PEER_STATE_FOCUSED) : (f & ~IM_PEER_STATE_FOCUSED);
+    (void)im_peer_set_state_flags(lv->peer_tree, lv->peer_id, f);
+}
+
 void im_listview_set_enabled(im_listview *lv, bool enabled) {
     if (!lv) return;
     lv->is_enabled = enabled;
@@ -268,6 +278,7 @@ void im_listview_set_enabled(im_listview *lv, bool enabled) {
         lv->hovered_index = IM_LISTVIEW_NO_INDEX;
         lv->pressed_index = IM_LISTVIEW_NO_INDEX;
     }
+    lv_sync_peer_state(lv);
 }
 
 void im_listview_set_focus(im_listview *lv, bool focused) {
@@ -276,6 +287,7 @@ void im_listview_set_focus(im_listview *lv, bool focused) {
     if (lv->focused && lv->focused_index == IM_LISTVIEW_NO_INDEX && lv->row_count > 0u) {
         lv->focused_index = 0u;
     }
+    lv_sync_peer_state(lv);
 }
 
 void im_listview_refresh_appearance(im_listview *lv, const im_appearance *app) {
@@ -1135,7 +1147,11 @@ im_peer_result im_listview_create_row_peer(im_listview *lv, im_peer_tree *tree, 
         slot->item_index = row_index;
     }
     if (avail && item.text && item.text_len > 0u) {
-        (void)im_peer_set_content(tree, id, item.text, item.text_len);
+        im_peer_result sr = im_peer_set_content(tree, id, item.text, item.text_len);
+        if (sr != IM_PEER_OK) {
+            (void)im_peer_remove(tree, id);
+            return sr;
+        }
     }
     (void)im_peer_set_position_and_level(tree, id, (int32_t)(row_index + 1u), (int32_t)lv->row_count, 1);
     *out_id = id;

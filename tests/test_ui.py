@@ -9847,6 +9847,8 @@ class ControlsContractTests(unittest.TestCase):
             for ui_hdr in (ROOT / "ui").glob("*.h"):
                 shutil.copy2(ui_hdr, tr / "ui" / ui_hdr.name)
             shutil.copy2(ROOT / "ui" / "template_data.c", tr / "ui" / "template_data.c")
+            for peer_c in ("peer.c", "peer_events.c", "peer_name.c", "peer_patterns.c"):
+                shutil.copy2(ROOT / "ui" / peer_c, tr / "ui" / peer_c)
 
             r_new = subprocess.run(
                 [sys.executable, str(ROOT / "tools" / "new_control.py"), "sample_widget",
@@ -10032,7 +10034,8 @@ class ControlsContractTests(unittest.TestCase):
                     'im_sample_widget_init(&ctl); return (ctl.visual_state == 0 && ctl.activated_count == 0) ? 0 : 1; }\n',
                     encoding="utf-8",
                 )
-                r_ic = subprocess.run([cc_bin, "-I", str(tr), str(c_path), str(init_drv), "-o", str(init_bin)],
+                peer_srcs = [str(tr / "ui" / p) for p in ("peer.c", "peer_events.c", "peer_name.c", "peer_patterns.c")]
+                r_ic = subprocess.run([cc_bin, "-I", str(tr), "-I", str(tr / "ui"), str(c_path), *peer_srcs, str(init_drv), "-o", str(init_bin)],
                                       capture_output=True, text=True, timeout=30)
                 self.assertEqual(r_ic.returncode, 0, r_ic.stdout + r_ic.stderr)
                 r_ir = subprocess.run([str(init_bin)], capture_output=True, text=True, timeout=30)
@@ -11150,17 +11153,43 @@ static bool get_row_b(void *c, uint32_t i, im_list_item *o) {
     o->text = g_rows_b[i]; o->text_len = std::strlen(g_rows_b[i]); o->disabled = false; o->is_placeholder = false; return true;
 }
 
+static int g_ev_toggle_props = 0;
+static int g_ev_value_props = 0;
+static int g_ev_text_sel = 0;
+static void on_peer_ev(im_peer_tree *t, const im_peer_event *ev, void *c) {
+    (void)t; (void)c;
+    if (ev->kind == IM_PEER_EVENT_PROPERTY_CHANGED && ev->property == IM_PEER_PROP_TOGGLE_STATE) g_ev_toggle_props++;
+    if (ev->kind == IM_PEER_EVENT_PROPERTY_CHANGED && ev->property == IM_PEER_PROP_VALUE) g_ev_value_props++;
+    if (ev->kind == IM_PEER_EVENT_TEXT_SELECTION_CHANGED) g_ev_text_sel++;
+}
+
+static int g_fail_alloc_after = -1;
+static void *f_alloc(void *c, size_t n) {
+    (void)c;
+    if (g_fail_alloc_after == 0) return nullptr;
+    if (g_fail_alloc_after > 0) g_fail_alloc_after--;
+    return std::malloc(n);
+}
+static void *f_realloc(void *c, void *p, size_t o, size_t n) {
+    (void)c; (void)o;
+    if (g_fail_alloc_after == 0) return nullptr;
+    if (g_fail_alloc_after > 0) g_fail_alloc_after--;
+    return std::realloc(p, n);
+}
+
 int main() {
     im_allocator alloc = {c_alloc, c_realloc, c_free, nullptr};
     im_palette pal{};
     pal.theme = IM_LIGHT;
     im_peer_tree pt{};
     CHECK(im_peer_tree_init(&pt, alloc) == IM_PEER_OK, "peer tree init");
+    uint64_t lid = 0;
+    CHECK(im_peer_add_listener(&pt, on_peer_ev, nullptr, &lid) == IM_PEER_OK, "add listener");
     im_peer_desc rdesc{}; rdesc.role = IM_ROLE_WINDOW; rdesc.state_flags = IM_PEER_STATE_ENABLED;
     im_peer_id root = IM_PEER_NONE;
     CHECK(im_peer_create(&pt, IM_PEER_NONE, &rdesc, &root) == IM_PEER_OK, "root");
 
-    /* Button */
+    /* Button + control-originated label/enabled sync */
     im_button btn{}; im_button_init(&btn, IM_BUTTON, &pal);
     btn.on_click = on_btn_click;
     im_button_set_label(&btn, nullptr, "Save", 4);
@@ -11171,11 +11200,16 @@ int main() {
           std::strcmp(bi.inventory_id, "controls:Button") == 0, "button role+inv");
     char nbuf[64]; size_t nlen = 0;
     CHECK(im_peer_compute_name(&pt, bp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "Save") == 0, "button name");
+    im_button_set_label(&btn, nullptr, "Apply", 5);
+    CHECK(im_peer_compute_name(&pt, bp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "Apply") == 0, "button updated name");
+    im_button_set_enabled(&btn, false, 0);
+    CHECK(im_peer_get_info(&pt, bp, &bi) == IM_PEER_OK && !(bi.state_flags & IM_PEER_STATE_ENABLED), "button disabled synced");
+    im_button_set_enabled(&btn, true, 0);
     CHECK(im_peer_invoke(&pt, bp) == IM_PEER_OK && g_clicks == 1, "button invoke fires on_click once");
     im_button_destroy(&btn);
     CHECK(im_peer_invoke(&pt, bp) == IM_PEER_ERR_REMOVED, "button destroy removes peer");
 
-    /* ToggleSwitch */
+    /* ToggleSwitch + control-originated header/on/enabled sync */
     im_toggle tg{}; im_toggle_init(&tg, &pal);
     tg.on_toggled = on_tg_change;
     im_toggle_set_labels(&tg, nullptr, "Wi-Fi", 5, "On", 2, "Off", 3);
@@ -11185,42 +11219,91 @@ int main() {
     CHECK(im_peer_get_info(&pt, tp, &ti) == IM_PEER_OK && ti.role == IM_ROLE_TOGGLESWITCH &&
           std::strcmp(ti.inventory_id, "controls:ToggleSwitch") == 0, "toggle role+inv");
     CHECK(im_peer_compute_name(&pt, tp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "Wi-Fi") == 0, "toggle header name");
-    CHECK(im_peer_toggle(&pt, tp) == IM_PEER_OK && tg.is_on && g_toggles == 1, "toggle ON");
-    CHECK(im_peer_toggle(&pt, tp) == IM_PEER_OK && !tg.is_on && g_toggles == 2, "toggle OFF");
+    im_toggle_set_labels(&tg, nullptr, "Bluetooth", 9, "On", 2, "Off", 3);
+    CHECK(im_peer_compute_name(&pt, tp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "Bluetooth") == 0, "toggle updated header");
+    int t_ev_before = g_ev_toggle_props;
+    im_toggle_set_on(&tg, true, 0);
+    CHECK(g_ev_toggle_props == t_ev_before + 1, "control-originated toggle raises property event once");
+    im_toggle_set_on(&tg, true, 0);
+    CHECK(g_ev_toggle_props == t_ev_before + 1, "unchanged toggle suppresses duplicate event");
+    CHECK(im_peer_toggle(&pt, tp) == IM_PEER_OK && !tg.is_on && g_toggles == 1, "toggle OFF");
+    CHECK(im_peer_toggle(&pt, tp) == IM_PEER_OK && tg.is_on && g_toggles == 2, "toggle ON");
     im_toggle_destroy(&tg);
     CHECK(im_peer_toggle(&pt, tp) == IM_PEER_ERR_REMOVED, "toggle destroy removes peer");
 
-    /* TextBox */
+    /* TextBox: independent CR, LF, CRLF, UTF-16 supplementary boundary, selection, Undo/Redo, bidirectional sync */
     im_textbox tb{}; CHECK(im_textbox_init(&tb, alloc, nullptr, &pal), "tb init");
     tb.on_text_changed = on_tb_change;
-    im_textbox_set_max_length(&tb, 5);
     im_peer_id tbp = IM_PEER_NONE;
     CHECK(im_textbox_create_peer(&tb, &pt, root, &tbp) == IM_PEER_OK, "tb peer");
     im_peer_info tbi{};
     CHECK(im_peer_get_info(&pt, tbp, &tbi) == IM_PEER_OK && tbi.role == IM_ROLE_EDIT &&
           std::strcmp(tbi.inventory_id, "controls:TextBox") == 0, "tb role+inv");
-    CHECK(im_peer_set_value(&pt, tbp, "Hello\nWorld", 11) == IM_PEER_OK, "tb single-line+max_len set");
-    CHECK(im_peer_get_value(&pt, tbp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "Hello") == 0, "tb readback");
+    /* Independent LF, CR, CRLF truncation with unlimited max_length */
+    CHECK(im_peer_set_value(&pt, tbp, "Line1\nLine2", 11) == IM_PEER_OK, "tb LF");
+    CHECK(im_peer_get_value(&pt, tbp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "Line1") == 0, "tb LF cut");
+    CHECK(im_peer_set_value(&pt, tbp, "Car1\rCar2", 9) == IM_PEER_OK, "tb CR");
+    CHECK(im_peer_get_value(&pt, tbp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "Car1") == 0, "tb CR cut");
+    CHECK(im_peer_set_value(&pt, tbp, "Win1\r\nWin2", 10) == IM_PEER_OK, "tb CRLF");
+    CHECK(im_peer_get_value(&pt, tbp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "Win1") == 0, "tb CRLF cut");
+    /* Independent UTF-16 max_length boundary with supplementary emoji (U+1F600 = 2 UTF-16 units) */
+    im_textbox_set_max_length(&tb, 3);
+    const char *emoji_str = "A\xF0\x9F\x98\x80""B"; /* 1 + 2 + 1 = 4 UTF-16 units -> fits "A" + emoji = 3 UTF-16 units */
+    CHECK(im_peer_set_value(&pt, tbp, emoji_str, std::strlen(emoji_str)) == IM_PEER_OK, "tb UTF-16 surrogate pair");
+    CHECK(im_peer_get_value(&pt, tbp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && nlen == 5 && std::memcmp(nbuf, "A\xF0\x9F\x98\x80", 5) == 0, "tb UTF-16 cut clean");
+    im_textbox_set_max_length(&tb, 0);
+    /* Control-originated text, selection, readonly, focus sync */
+    int v_ev_before = g_ev_value_props;
+    CHECK(im_textbox_set_text(&tb, "HelloWorld", 10, 0), "tb set_text");
+    CHECK(g_ev_value_props == v_ev_before + 1, "tb set_text raises value event once");
+    CHECK(im_textbox_set_text(&tb, "HelloWorld", 10, 0), "tb set_text same");
+    CHECK(g_ev_value_props == v_ev_before + 1, "tb unchanged text suppresses event");
+    int s_ev_before = g_ev_text_sel;
+    im_textbox_set_selection_utf8(&tb, 0, 5);
+    CHECK(g_ev_text_sel == s_ev_before + 1, "tb selection change raises event");
+    im_textbox_set_focus(&tb, true, 0);
+    CHECK(im_peer_get_info(&pt, tbp, &tbi) == IM_PEER_OK && (tbi.state_flags & IM_PEER_STATE_FOCUSED), "tb focus synced");
     CHECK(im_peer_set_value(&pt, tbp, "\xFF\xFE", 2) == IM_PEER_ERR_INVALID, "tb invalid UTF-8 rejected");
     im_textbox_set_read_only(&tb, true, 0);
+    CHECK(im_peer_get_info(&pt, tbp, &tbi) == IM_PEER_OK && (tbi.state_flags & IM_PEER_STATE_READONLY), "tb readonly synced");
     CHECK(im_peer_set_value(&pt, tbp, "Nope", 4) == IM_PEER_ERR_READONLY, "tb readonly rejected");
-    CHECK(im_peer_get_value(&pt, tbp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "Hello") == 0, "tb intact after refusals");
+    CHECK(im_peer_get_value(&pt, tbp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "HelloWorld") == 0, "tb intact after refusals");
     im_textbox_destroy(&tb);
 
-    /* ListView + virtualized row generation invalidation */
+    /* ListView: all 4 selection modes, shrink & regrowth, stale row rejection, scroll */
     im_listview lv{}; CHECK(im_listview_init(&lv, alloc, &pal), "lv init");
     lv.on_selection_changed = on_lv_sel;
     im_listview_set_items(&lv, 3, get_row_a, nullptr);
-    im_listview_set_selection_mode(&lv, IM_LIST_SELECT_MULTIPLE);
-    im_peer_id lvp = IM_PEER_NONE, r0 = IM_PEER_NONE, r2 = IM_PEER_NONE;
+    im_peer_id lvp = IM_PEER_NONE, r0 = IM_PEER_NONE, r1 = IM_PEER_NONE, r2 = IM_PEER_NONE;
     CHECK(im_listview_create_peer(&lv, &pt, root, &lvp) == IM_PEER_OK, "lv peer");
     im_peer_info lvi{};
     CHECK(im_peer_get_info(&pt, lvp, &lvi) == IM_PEER_OK && lvi.role == IM_ROLE_LIST &&
           std::strcmp(lvi.inventory_id, "controls:ListView") == 0, "lv role+inv");
+    im_listview_set_focus(&lv, true);
+    CHECK(im_peer_get_info(&pt, lvp, &lvi) == IM_PEER_OK && (lvi.state_flags & IM_PEER_STATE_FOCUSED), "lv focus synced");
     CHECK(im_listview_create_row_peer(&lv, &pt, 0, &r0) == IM_PEER_OK, "row 0");
+    CHECK(im_listview_create_row_peer(&lv, &pt, 1, &r1) == IM_PEER_OK, "row 1");
     CHECK(im_listview_create_row_peer(&lv, &pt, 2, &r2) == IM_PEER_OK, "row 2 disabled");
-    CHECK(im_peer_selection_item_select(&pt, r0) == IM_PEER_OK && im_listview_is_selected(&lv, 0) && g_sel_changes == 1, "select row 0");
+    /* Mode NONE refuses selection */
+    im_listview_set_selection_mode(&lv, IM_LIST_SELECT_NONE);
+    CHECK(im_peer_selection_item_select(&pt, r0) == IM_PEER_ERR_UNSUPPORTED, "NONE mode refuses select");
+    /* Mode SINGLE allows select, refuses multi-add */
+    im_listview_set_selection_mode(&lv, IM_LIST_SELECT_SINGLE);
+    CHECK(im_peer_selection_item_select(&pt, r0) == IM_PEER_OK && im_listview_is_selected(&lv, 0), "SINGLE select r0");
+    CHECK(im_peer_selection_item_add(&pt, r1) == IM_PEER_ERR_INVALID, "SINGLE refuses add");
+    /* Mode EXTENDED allows add and remove */
+    im_listview_set_selection_mode(&lv, IM_LIST_SELECT_EXTENDED);
+    CHECK(im_peer_selection_item_add(&pt, r1) == IM_PEER_OK && im_listview_is_selected(&lv, 0) && im_listview_is_selected(&lv, 1), "EXTENDED add r1");
+    CHECK(im_peer_selection_item_remove(&pt, r0) == IM_PEER_OK && !im_listview_is_selected(&lv, 0) && im_listview_is_selected(&lv, 1), "EXTENDED remove r0");
+    /* Mode MULTIPLE */
+    im_listview_set_selection_mode(&lv, IM_LIST_SELECT_MULTIPLE);
+    CHECK(im_peer_selection_item_select(&pt, r0) == IM_PEER_OK && im_listview_is_selected(&lv, 0), "MULTIPLE select r0");
     CHECK(im_peer_selection_item_select(&pt, r2) == IM_PEER_ERR_DISABLED, "disabled row refused");
+    /* Shrink and regrowth invalidates old row peers */
+    im_listview_set_row_count(&lv, 1, 100 * IM_ONE);
+    CHECK(im_peer_selection_item_select(&pt, r1) == IM_PEER_ERR_REMOVED, "shrink invalidates r1");
+    im_listview_set_row_count(&lv, 3, 100 * IM_ONE);
+    CHECK(im_peer_selection_item_select(&pt, r1) == IM_PEER_ERR_REMOVED, "regrowth keeps stale r1 invalid");
     /* Source replacement at UNCHANGED row_count (3 -> 3) must invalidate stale row handle r0! */
     im_listview_set_items(&lv, 3, get_row_b, nullptr);
     CHECK(im_peer_selection_item_select(&pt, r0) == IM_PEER_ERR_REMOVED, "stale row invalidated on source swap");
@@ -11228,6 +11311,23 @@ int main() {
     CHECK(im_peer_find_item_by_property(&pt, lvp, IM_PEER_NONE, IM_PEER_PROP_NAME, "Two", 3, &found) == IM_PEER_OK && found != IM_PEER_NONE, "FindItemByProperty");
     CHECK(im_peer_realize(&pt, found) == IM_PEER_OK, "Realize row");
     im_listview_destroy(&lv);
+
+    /* Transactional OOM rollback and clean retry on toggle peer creation */
+    im_allocator fail_alloc = {f_alloc, f_realloc, c_free, nullptr};
+    im_peer_tree pt_oom{};
+    CHECK(im_peer_tree_init(&pt_oom, fail_alloc) == IM_PEER_OK, "oom tree init");
+    im_peer_id oom_root = IM_PEER_NONE;
+    CHECK(im_peer_create(&pt_oom, IM_PEER_NONE, &rdesc, &oom_root) == IM_PEER_OK, "oom root");
+    im_toggle tg_oom{}; im_toggle_init(&tg_oom, &pal);
+    im_toggle_set_labels(&tg_oom, nullptr, "OomHeader", 9, "On", 2, "Off", 3);
+    g_fail_alloc_after = 0;
+    im_peer_id oom_tp = IM_PEER_NONE;
+    CHECK(im_toggle_create_peer(&tg_oom, &pt_oom, oom_root, &oom_tp) == IM_PEER_ERR_NO_MEMORY, "oom create fails cleanly");
+    CHECK(tg_oom.peer_tree == nullptr && tg_oom.peer_id == IM_PEER_NONE && oom_tp == IM_PEER_NONE, "oom left no partial binding");
+    g_fail_alloc_after = -1;
+    CHECK(im_toggle_create_peer(&tg_oom, &pt_oom, oom_root, &oom_tp) == IM_PEER_OK && oom_tp != IM_PEER_NONE, "oom retry succeeds");
+    im_toggle_destroy(&tg_oom);
+    im_peer_tree_destroy(&pt_oom);
 
     /* Peer-tree destroyed BEFORE controls must detach cleanly (zero UAF when controls are later updated/destroyed). */
     im_button btn2{}; im_button_init(&btn2, IM_BUTTON, &pal);
