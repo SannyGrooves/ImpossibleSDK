@@ -769,7 +769,8 @@ static bool test_layout_and_textbox_rtl(const im_font *f) {
         im_tree_destroy(&tree);
         return fail("FlowDirection change did not invalidate TextBox cached paragraph");
     }
-    /* Safe refusal under initial-layout OOM on font-backed TextBox: pointer click must preserve active pos. */
+    /* Safe refusal under initial-layout OOM on font-backed TextBox: text-area click (x=60, outside clear button)
+       and key move must preserve BOTH selection endpoints untouched, then recover when memory is available. */
     im_textbox tb_oom;
     if (!im_textbox_init(&tb_oom, alloc, NULL, &pal)) {
         im_textbox_destroy(&tb);
@@ -783,20 +784,28 @@ static bool test_layout_and_textbox_rtl(const im_font *f) {
         im_tree_destroy(&tree);
         return fail("tb_oom set_text");
     }
-    im_textbox_set_selection_utf8(&tb_oom, 2u, 2u);
+    im_textbox_set_selection_utf8(&tb_oom, 1u, 4u);
+    im_input_event text_click = { 0 };
+    text_click.kind = IM_INPUT_POINTER_DOWN;
+    text_click.dev_x = 60;
+    text_click.dev_y = 20;
     ta.alloc_count = 0;
     ta.fail_after = 0;
-    (void)im_textbox_handle_event(&tb_oom, &ev, bounds, IM_ONE, NULL, 25u, &rep);
+    (void)im_textbox_handle_event(&tb_oom, &text_click, bounds, IM_ONE, NULL, 25u, &rep);
+    im_input_event key_ev = { 0 };
+    key_ev.kind = IM_INPUT_KEY_DOWN;
+    key_ev.key = 0x27u; /* VK_RIGHT */
+    (void)im_textbox_handle_event(&tb_oom, &key_ev, bounds, IM_ONE, NULL, 26u, &rep);
     ta.fail_after = -1;
-    if (tb_oom.para_valid || tb_oom.nav.active.byte_offset != 2u) {
+    if (tb_oom.para_valid || tb_oom.nav.anchor.byte_offset != 1u || tb_oom.nav.active.byte_offset != 4u) {
         im_textbox_destroy(&tb_oom);
         im_textbox_destroy(&tb);
         im_tree_destroy(&tree);
-        return fail("font-backed TextBox under OOM did not safely preserve active caret position");
+        return fail("font-backed TextBox under OOM did not preserve both selection endpoints");
     }
-    /* Recovery once memory is available. */
-    (void)im_textbox_handle_event(&tb_oom, &ev, bounds, IM_ONE, NULL, 26u, &rep);
-    if (!tb_oom.para_valid) {
+    /* Recovery once memory is available: text-area click rebuilds paragraph and updates caret. */
+    (void)im_textbox_handle_event(&tb_oom, &text_click, bounds, IM_ONE, NULL, 27u, &rep);
+    if (!tb_oom.para_valid || tb_oom.nav.anchor.byte_offset != tb_oom.nav.active.byte_offset) {
         im_textbox_destroy(&tb_oom);
         im_textbox_destroy(&tb);
         im_tree_destroy(&tree);
@@ -981,6 +990,50 @@ static int run_bidi_batch(const char *font_path, const char *batch_path) {
                     put_s(" "); put_i64((int64_t)rects[ri].line_index);
                     put_s(":"); put_i64(rects[ri].x);
                     put_s(":"); put_i64(rects[ri].width);
+                }
+                put_s("\n");
+                im_paragraph_destroy(&p);
+            } else if (nt >= 5 && s_eq(toks[0], "BIDI_CARET")) {
+                int bdir = (int)parse_i64(toks[1]);
+                int64_t mw = parse_i64(toks[2]);
+                int64_t fsz = parse_i64(toks[3]);
+                size_t tlen = decode_hex_utf8(toks[4], utf8, sizeof(utf8));
+                im_para_run run = { 0u, (uint32_t)tlen, &font, (im_fixed)(fsz * IM_ONE), 0xFFFFFFFFu, 0, IM_PARA_DEC_NONE, true, 0, NULL, 0, 0, 0, NULL };
+                im_para_style st = { 0 };
+                st.max_width = (mw > 0) ? (im_fixed)(mw * IM_ONE) : 0;
+                st.wrap = (mw > 0) ? IM_PARA_WRAP : IM_PARA_NO_WRAP;
+                st.align = (bdir == 1) ? IM_PARA_ALIGN_RIGHT : IM_PARA_ALIGN_LEFT;
+                st.base_dir = (im_bidi_base_dir)bdir;
+                im_paragraph p;
+                if (!im_paragraph_build(&p, alloc, utf8, tlen, &run, 1u, &st)) {
+                    raw_free(fdata); raw_free(bdata); return 4;
+                }
+                /* Emit visual Right traversal starting from visual leftmost stop (Home in LTR, End in RTL)
+                   and logical Home/End caret X coordinates. */
+                im_caret_nav nav;
+                im_caret_nav_init(&nav, (im_caret_pos){ 0u, IM_CARET_LEADING });
+                im_caret_rect r_home, r_end;
+                (void)im_caret_move(&p, &nav, IM_CARET_MOVE_LINE_HOME, false, 0);
+                (void)im_caret_rect_for_pos(&p, nav.active, IM_ONE, &r_home);
+                (void)im_caret_move(&p, &nav, IM_CARET_MOVE_LINE_END, false, 0);
+                (void)im_caret_rect_for_pos(&p, nav.active, IM_ONE, &r_end);
+                /* Walk visual Right from visual left edge (x = -1000 px hit-test). */
+                im_caret_hit h0;
+                (void)im_caret_hit_test(&p, -1000 * IM_ONE, p.lines[0].y + (int64_t)p.lines[0].height / 2, &h0);
+                im_caret_nav_init(&nav, h0.pos);
+                put_s("CARET home="); put_i64(r_home.x);
+                put_s(" end="); put_i64(r_end.x);
+                put_s(" walk=");
+                im_caret_rect prev_r;
+                (void)im_caret_rect_for_pos(&p, nav.active, IM_ONE, &prev_r);
+                put_i64((int64_t)nav.active.byte_offset);
+                for (int s = 0; s < 128; ++s) {
+                    (void)im_caret_move(&p, &nav, IM_CARET_MOVE_RIGHT, false, 0);
+                    im_caret_rect cur_r;
+                    (void)im_caret_rect_for_pos(&p, nav.active, IM_ONE, &cur_r);
+                    if (cur_r.x == prev_r.x && cur_r.line_index == prev_r.line_index) break;
+                    put_s(","); put_i64((int64_t)nav.active.byte_offset);
+                    prev_r = cur_r;
                 }
                 put_s("\n");
                 im_paragraph_destroy(&p);

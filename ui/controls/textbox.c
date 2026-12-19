@@ -1012,7 +1012,8 @@ im_rect im_textbox_delete_button_rect(const im_textbox *tb, im_rect bounds) {
                       bounds.right - 2 * IM_ONE, bounds.top + 2 * IM_ONE + bh };
 }
 
-static im_caret_pos tb_hit_pos(im_textbox *tb, im_rect bounds, im_fixed scale, im_fixed lx, im_fixed ly) {
+static bool tb_hit_pos(im_textbox *tb, im_rect bounds, im_fixed scale, im_fixed lx, im_fixed ly,
+                       im_caret_pos *out_pos) {
     if (scale <= 0) scale = IM_ONE;
     im_palette safe_pal = tb_safe_palette(tb);
     const im_fixed *pad = im_value(&safe_pal, IM_VALUE_TextControlThemePadding);
@@ -1028,20 +1029,29 @@ static im_caret_pos tb_hit_pos(im_textbox *tb, im_rect bounds, im_fixed scale, i
         int64_t px = (int64_t)(tb_scaled(lx - bounds.left, scale) - pad_l) + tb->scroll_x;
         int64_t py = (int64_t)(tb_scaled(ly - bounds.top, scale) - pad_t) + tb->scroll_y;
         if (im_caret_hit_test(&tb->para, px, py, &hit)) {
-            return hit.pos;
+            *out_pos = hit.pos;
+            return true;
         }
+        return false;
     } else if (tb->font) {
-        /* Font-backed TextBox whose paragraph rebuild failed under OOM: preserve current active position safely. */
-        return tb->nav.active;
+        /* Font-backed TextBox whose paragraph rebuild failed under OOM: refuse geometry hit-test safely. */
+        return false;
     }
     /* Headless fallback when no font is attached: proportional estimate across bytes. */
-    if (tb->text_len == 0u) return (im_caret_pos){ 0u, IM_CARET_LEADING };
+    if (tb->text_len == 0u) {
+        *out_pos = (im_caret_pos){ 0u, IM_CARET_LEADING };
+        return true;
+    }
     im_fixed rel_x = lx - (bounds.left + pad[0]);
-    if (rel_x <= 0) return (im_caret_pos){ 0u, IM_CARET_LEADING };
+    if (rel_x <= 0) {
+        *out_pos = (im_caret_pos){ 0u, IM_CARET_LEADING };
+        return true;
+    }
     im_fixed approx_char = 8 * IM_ONE;
     uint32_t est = (uint32_t)(rel_x / approx_char);
     if (est > (uint32_t)tb->text_len) est = (uint32_t)tb->text_len;
-    return (im_caret_pos){ tb_clamp_pos(tb, est), IM_CARET_LEADING };
+    *out_pos = (im_caret_pos){ tb_clamp_pos(tb, est), IM_CARET_LEADING };
+    return true;
 }
 
 bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect bounds, im_fixed scale,
@@ -1085,10 +1095,12 @@ bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect b
         tb->pointer_over = inside;
         tb->delete_btn_over = over_del;
         if (tb->pointer_selecting && ev->pointer_id == tb->active_pointer_id) {
-            im_caret_pos pos = tb_hit_pos(tb, bounds, scale, lx, ly);
-            tb->nav.active = pos;
-            im_caret_blink_notify_activity(&tb->blink, now_ms);
-            if (out_repaint) *out_repaint = true;
+            im_caret_pos pos;
+            if (tb_hit_pos(tb, bounds, scale, lx, ly, &pos)) {
+                tb->nav.active = pos;
+                im_caret_blink_notify_activity(&tb->blink, now_ms);
+                if (out_repaint) *out_repaint = true;
+            }
             return true;
         }
         tb_sync_states(tb, now_ms);
@@ -1119,7 +1131,14 @@ bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect b
             if (out_repaint) *out_repaint = true;
             return true;
         }
-        im_caret_pos pos = tb_hit_pos(tb, bounds, scale, lx, ly);
+        im_caret_pos pos;
+        if (!tb_hit_pos(tb, bounds, scale, lx, ly, &pos)) {
+            tb->active_pointer_id = ev->pointer_id;
+            tb->coalescing_active = false;
+            tb_sync_states(tb, now_ms);
+            if (out_repaint) *out_repaint = true;
+            return true;
+        }
         if (ev->timestamp_ms != 0u && (uint32_t)(ev->timestamp_ms - tb->last_click_ms) <= 500u) {
             tb->click_streak = (tb->click_streak % 3u) + 1u;
         } else {
