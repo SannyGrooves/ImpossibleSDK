@@ -9,6 +9,7 @@
 #include <impossible/pointer.h>
 #include <impossible/text.h>
 #include <impossible/thread.h>
+#include <impossible/uia.h>
 #include <impossible/win_host.h>
 #include <impossible/window.h>
 #include <impossible/worker.h>
@@ -24,6 +25,7 @@
 #include "unicode_data.h"
 #include "accent.h"
 #include "animate.h"
+#include "bidi.h"
 #include "breaks.h"
 #include "button.h"
 #include "clip.h"

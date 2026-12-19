@@ -86,6 +86,7 @@ static bool validate_runs(const char *utf8, uint32_t utf8_len,
 
 static bool validate_style(const im_para_style *style) {
     if (!style) return false;
+    if (!im_bidi_is_valid_base_dir(style->base_dir)) return false;
     if (style->tab_stop_count > 0) {
         if (!style->tab_stops) return false;
         for (uint32_t i = 0; i < style->tab_stop_count; ++i) {
@@ -203,6 +204,9 @@ typedef struct span_item {
     bool is_suppressed;
     bool is_attached_mark;
     bool gpos_positioned;
+    bool is_bidi_ctrl;
+    uint8_t bidi_level;
+    uint8_t para_base_level;
 } span_item;
 
 /* Growable vectors backed by caller allocator. */
@@ -301,9 +305,10 @@ static void free_vecs(block_vec *bv, line_vec *lv, glyph_vec *gv, decor_vec *dv)
     if (dv && dv->data) dv->alloc.free(dv->alloc.ctx, dv->data, (size_t)dv->cap * sizeof(im_para_decor_rect));
 }
 
-/* Compute pair kerning between adjacent items; splits shaping when resolved font or font_size differs. */
+/* Compute pair kerning between adjacent items; splits shaping when resolved font, font_size, or bidi level differs. */
 static im_fixed pair_kern(const span_item *a, const span_item *b, const im_para_run *runs) {
     if (a->cp == 0x00ADu || b->cp == 0x00ADu || a->cp == 0x0009u || b->cp == 0x0009u) return 0;
+    if (a->is_bidi_ctrl || b->is_bidi_ctrl || a->bidi_level != b->bidi_level) return 0;
     const im_para_run *ra = &runs[a->run_idx];
     const im_para_run *rb = &runs[b->run_idx];
     if (!ra->kerning || !rb->kerning) return 0;
@@ -319,12 +324,12 @@ static im_fixed pair_kern(const span_item *a, const span_item *b, const im_para_
    or inverted line widths / caret rects. */
 static int64_t glyph_step_advance(const span_item *a, const span_item *next_or_null,
                                   const im_para_run *runs) {
-    if (a->is_suppressed) return 0;
+    if (a->is_suppressed || a->is_bidi_ctrl) return 0;
     int64_t adv = (int64_t)a->nominal_adv;
     if (a->gpos_positioned) {
         adv += (int64_t)a->gpos_x_advance;
     }
-    if (next_or_null) {
+    if (next_or_null && !next_or_null->is_bidi_ctrl && next_or_null->bidi_level == a->bidi_level) {
         if (!a->gpos_positioned && !next_or_null->gpos_positioned) {
             adv += (int64_t)pair_kern(a, next_or_null, runs);
         }
@@ -458,18 +463,145 @@ static uint32_t ellipsis_glyphs(const im_para_run *run, uint16_t out_gids[3],
     return 3u;
 }
 
-/* Emit decoration rectangles for a finalized line (after alignment / justification). */
+/* Reorder glyphs on a finalized line per UAX #9 L1/L2 (keeping para->glyphs in logical order)
+   and optionally return the visual glyph index permutation for decoration emission. */
+static bool reorder_line_glyphs(im_allocator alloc, const char *text, size_t text_len,
+                                im_para_line *ln, im_para_glyph *glyphs,
+                                uint32_t **out_vis_order, uint32_t *out_vis_cap) {
+    *out_vis_order = NULL;
+    *out_vis_cap = 0;
+    uint32_t n = ln->glyph_count;
+    if (n == 0u) return true;
+
+    bool any_bidi = (ln->base_level != 0u);
+    for (uint32_t i = 0; i < n && !any_bidi; ++i) {
+        if (glyphs[ln->glyph_start + i].bidi_level != 0u) any_bidi = true;
+    }
+    if (!any_bidi) return true;
+
+    uint32_t *cl_start = (uint32_t *)alloc.alloc(alloc.ctx, (size_t)n * sizeof(uint32_t));
+    uint32_t *cl_end = (uint32_t *)alloc.alloc(alloc.ctx, (size_t)n * sizeof(uint32_t));
+    uint32_t *cl_cp = (uint32_t *)alloc.alloc(alloc.ctx, (size_t)n * sizeof(uint32_t));
+    uint8_t *cl_lvl = (uint8_t *)alloc.alloc(alloc.ctx, (size_t)n * sizeof(uint8_t));
+    uint8_t *post_lvl = (uint8_t *)alloc.alloc(alloc.ctx, (size_t)n * sizeof(uint8_t));
+    size_t *vis_cl = (size_t *)alloc.alloc(alloc.ctx, (size_t)n * sizeof(size_t));
+    uint32_t *vis_order = (uint32_t *)alloc.alloc(alloc.ctx, (size_t)n * sizeof(uint32_t));
+    if (!cl_start || !cl_end || !cl_cp || !cl_lvl || !post_lvl || !vis_cl || !vis_order) {
+        if (cl_start) alloc.free(alloc.ctx, cl_start, (size_t)n * sizeof(uint32_t));
+        if (cl_end) alloc.free(alloc.ctx, cl_end, (size_t)n * sizeof(uint32_t));
+        if (cl_cp) alloc.free(alloc.ctx, cl_cp, (size_t)n * sizeof(uint32_t));
+        if (cl_lvl) alloc.free(alloc.ctx, cl_lvl, (size_t)n * sizeof(uint8_t));
+        if (post_lvl) alloc.free(alloc.ctx, post_lvl, (size_t)n * sizeof(uint8_t));
+        if (vis_cl) alloc.free(alloc.ctx, vis_cl, (size_t)n * sizeof(size_t));
+        if (vis_order) alloc.free(alloc.ctx, vis_order, (size_t)n * sizeof(uint32_t));
+        return false;
+    }
+
+    uint32_t cc = 0u;
+    uint32_t i = 0u;
+    while (i < n) {
+        const im_para_glyph *g0 = &glyphs[ln->glyph_start + i];
+        uint32_t cs = i;
+        uint32_t ce = i + 1u;
+        if (g0->is_ellipsis) {
+            while (ce < n && glyphs[ln->glyph_start + ce].is_ellipsis) ++ce;
+        } else {
+            size_t next_gr = (text && g0->byte_offset < text_len)
+                ? im_breaks_next_grapheme(text, text_len, g0->byte_offset)
+                : ((size_t)g0->byte_offset + (size_t)g0->byte_len);
+            while (ce < n) {
+                const im_para_glyph *gc = &glyphs[ln->glyph_start + ce];
+                if (gc->is_ellipsis || gc->bidi_level != g0->bidi_level) break;
+                bool same_cluster = (gc->byte_offset == g0->byte_offset) ||
+                                    (gc->advance == 0 && gc->font != NULL && (size_t)gc->byte_offset < next_gr);
+                if (!same_cluster) break;
+                ++ce;
+            }
+        }
+        uint32_t cp = 0xFFFDu;
+        if (g0->is_ellipsis) {
+            cp = 0x2026u;
+        } else if (g0->is_space) {
+            cp = 0x0020u;
+        } else if (text && g0->byte_offset < text_len) {
+            uint32_t dec = 0;
+            if (im_utf8_decode(text + g0->byte_offset, text_len - (size_t)g0->byte_offset, &dec) > 0u) {
+                cp = dec;
+            }
+        }
+        cl_start[cc] = cs;
+        cl_end[cc] = ce;
+        cl_cp[cc] = cp;
+        cl_lvl[cc] = g0->bidi_level;
+        ++cc;
+        i = ce;
+    }
+
+    bool ok = (im_unicode_bidi_reorder_line(cl_cp, cl_lvl, (size_t)cc, (int8_t)ln->base_level,
+                                            0u, (size_t)cc, post_lvl, (size_t)cc,
+                                            vis_cl, (size_t)cc) == IM_UNICODE_OK);
+    if (ok) {
+        for (uint32_t c = 0u; c < cc; ++c) {
+            for (uint32_t gi = cl_start[c]; gi < cl_end[c]; ++gi) {
+                glyphs[ln->glyph_start + gi].bidi_level = post_lvl[c];
+            }
+        }
+        int64_t trailing_w = 0;
+        if (!ln->trimmed && ln->base_level == 1u) {
+            uint32_t c = cc;
+            while (c > 0u && is_trailing_space_cp(cl_cp[c - 1u])) {
+                --c;
+                for (uint32_t gi = cl_start[c]; gi < cl_end[c]; ++gi) {
+                    trailing_w += (int64_t)glyphs[ln->glyph_start + gi].advance;
+                }
+            }
+        }
+        int64_t pen = ln->x - trailing_w;
+        uint32_t vo_i = 0u;
+        for (uint32_t v = 0u; v < cc; ++v) {
+            size_t c = vis_cl[v];
+            for (uint32_t gi = cl_start[c]; gi < cl_end[c]; ++gi) {
+                im_para_glyph *g = &glyphs[ln->glyph_start + gi];
+                g->x = pen;
+                pen += (int64_t)g->advance;
+                vis_order[vo_i++] = gi;
+            }
+        }
+    }
+
+    alloc.free(alloc.ctx, cl_start, (size_t)n * sizeof(uint32_t));
+    alloc.free(alloc.ctx, cl_end, (size_t)n * sizeof(uint32_t));
+    alloc.free(alloc.ctx, cl_cp, (size_t)n * sizeof(uint32_t));
+    alloc.free(alloc.ctx, cl_lvl, (size_t)n * sizeof(uint8_t));
+    alloc.free(alloc.ctx, post_lvl, (size_t)n * sizeof(uint8_t));
+    alloc.free(alloc.ctx, vis_cl, (size_t)n * sizeof(size_t));
+    if (!ok) {
+        alloc.free(alloc.ctx, vis_order, (size_t)n * sizeof(uint32_t));
+        return false;
+    }
+    *out_vis_order = vis_order;
+    *out_vis_cap = n;
+    return true;
+}
+
+/* Emit decoration rectangles for a finalized line (after alignment, justification, and bidi visual reordering). */
 static bool emit_line_decors(decor_vec *dvec, const im_para_line *ln, uint32_t line_idx,
-                             const im_para_glyph *glyphs, const im_para_run *runs) {
+                             const im_para_glyph *glyphs, const uint32_t *vis_order,
+                             const im_para_run *runs) {
     uint32_t i = 0;
     while (i < ln->glyph_count) {
-        uint32_t ridx = glyphs[ln->glyph_start + i].run_index;
+        uint32_t gi0 = vis_order ? vis_order[i] : i;
+        uint32_t ridx = glyphs[ln->glyph_start + gi0].run_index;
         const im_para_run *r = &runs[ridx];
         uint32_t j = i + 1u;
-        while (j < ln->glyph_count && glyphs[ln->glyph_start + j].run_index == ridx) ++j;
+        while (j < ln->glyph_count &&
+               glyphs[ln->glyph_start + (vis_order ? vis_order[j] : j)].run_index == ridx) {
+            ++j;
+        }
         if (r->decorations != IM_PARA_DEC_NONE) {
-            int64_t x0 = glyphs[ln->glyph_start + i].x;
-            const im_para_glyph *last_g = &glyphs[ln->glyph_start + j - 1u];
+            int64_t x0 = glyphs[ln->glyph_start + gi0].x;
+            uint32_t gi1 = vis_order ? vis_order[j - 1u] : (j - 1u);
+            const im_para_glyph *last_g = &glyphs[ln->glyph_start + gi1];
             int64_t x1 = last_g->x + (int64_t)last_g->advance;
             int64_t w = x1 - x0;
             if (w > 0) {
@@ -529,7 +661,7 @@ static bool emit_line(line_vec *lvec, glyph_vec *gvec,
                       uint32_t byte_start, uint32_t byte_end,
                       const im_para_run *runs, uint32_t fallback_run,
                       const im_para_style *style, im_fixed def_tab,
-                      int64_t y, bool hard_break_after, bool add_ellipsis,
+                      int64_t y, uint8_t base_level, bool hard_break_after, bool add_ellipsis,
                       uint32_t ell_run_idx, uint32_t ell_byte_off) {
     im_fixed line_h = 0, baseline = 0;
     compute_line_box(items, start, end, runs, fallback_run, style, &line_h, &baseline);
@@ -574,6 +706,7 @@ static bool emit_line(line_vec *lvec, glyph_vec *gvec,
         g.is_space = (items[i].cp == 0x0020u);
         g.font = items[i].font;
         g.missing_cp = items[i].missing_cp;
+        g.bidi_level = items[i].bidi_level;
         if (!glyph_vec_push(gvec, g)) return false;
         pen += (int64_t)adv;
     }
@@ -600,6 +733,7 @@ static bool emit_line(line_vec *lvec, glyph_vec *gvec,
             g.is_space = false;
             g.font = runs[ell_run_idx].font;
             g.missing_cp = 0u;
+            g.bidi_level = base_level;
             if (!glyph_vec_push(gvec, g)) return false;
             pen += (int64_t)eadvs[e];
         }
@@ -622,6 +756,7 @@ static bool emit_line(line_vec *lvec, glyph_vec *gvec,
     ln.baseline = baseline;
     ln.trimmed = add_ellipsis;
     ln.hard_break_after = hard_break_after;
+    ln.base_level = base_level;
     return line_vec_push(lvec, ln);
 }
 
@@ -814,11 +949,45 @@ static void align_line(im_para_line *ln, im_para_glyph *glyphs,
     }
 }
 
-/* Decode a UTF-8 byte slice [slice_start, slice_end) into span_items, applying whitespace collapse if configured. */
+/* Scan forward from off to slice_end to find the next hard-paragraph boundary (when not collapsing whitespace). */
+static void scan_hard_para_bounds(const char *text, uint32_t slice_end, uint32_t off, bool collapse,
+                                  uint32_t *out_para_end, uint32_t *out_next_off) {
+    if (collapse) {
+        *out_para_end = slice_end;
+        *out_next_off = slice_end;
+        return;
+    }
+    uint32_t cur = off;
+    while (cur < slice_end) {
+        uint32_t cp = 0;
+        size_t n = im_utf8_decode(text + cur, (size_t)(slice_end - cur), &cp);
+        if (n == 0u) break;
+        if (cp == 0x000Du) {
+            *out_para_end = cur;
+            uint32_t nxt = cur + (uint32_t)n;
+            if (nxt < slice_end && text[nxt] == '\n') ++nxt;
+            *out_next_off = nxt;
+            return;
+        }
+        if (cp == 0x000Au || cp == 0x000Bu || cp == 0x000Cu ||
+            cp == 0x0085u || cp == 0x2028u || cp == 0x2029u) {
+            *out_para_end = cur;
+            *out_next_off = cur + (uint32_t)n;
+            return;
+        }
+        cur += (uint32_t)n;
+    }
+    *out_para_end = slice_end;
+    *out_next_off = slice_end;
+}
+
+/* Decode a UTF-8 byte slice [slice_start, slice_end) into span_items, applying whitespace collapse,
+   UAX #9 embedding levels, odd-level bracket mirroring, and directional format-control suppression. */
 static bool decode_slice(im_allocator alloc, const char *text, size_t text_len,
                          uint32_t slice_start, uint32_t slice_end,
                          const im_para_run *runs, uint32_t run_count,
                          const im_para_style *style,
+                         const im_bidi_para *bidi_ctx, uint32_t bidi_byte_origin,
                          uint32_t **out_cps, span_item **out_items, size_t *out_count) {
     *out_cps = NULL;
     *out_items = NULL;
@@ -849,11 +1018,51 @@ static bool decode_slice(im_allocator alloc, const char *text, size_t text_len,
     off = slice_start;
     uint32_t cur_run = find_run_for_byte(runs, run_count, slice_start);
 
+    im_bidi_para local_bp;
+    zero_bytes(&local_bp, sizeof(local_bp));
+    uint32_t local_para_start = slice_start;
+    uint32_t local_para_end = slice_start;
+    uint32_t local_para_next = slice_start;
+    bool have_local_bp = false;
+
     while (off < slice_end) {
+        if (!bidi_ctx && (!have_local_bp || off >= local_para_next)) {
+            if (have_local_bp) {
+                im_bidi_para_free(alloc, &local_bp);
+                have_local_bp = false;
+            }
+            local_para_start = off;
+            scan_hard_para_bounds(text, slice_end, off, collapse, &local_para_end, &local_para_next);
+            if (!im_bidi_para_resolve(alloc, text + local_para_start, (size_t)(local_para_end - local_para_start),
+                                      style->base_dir, &local_bp)) {
+                alloc.free(alloc.ctx, cps, max_cps * sizeof(uint32_t));
+                alloc.free(alloc.ctx, items, max_cps * sizeof(span_item));
+                return false;
+            }
+            have_local_bp = true;
+        }
+
         uint32_t cp = 0;
         size_t n = im_utf8_decode(text + off, (size_t)(slice_end - off), &cp);
         if (n == 0) break;
         while (cur_run + 1u < run_count && runs[cur_run].byte_end <= off) ++cur_run;
+
+        uint8_t bidi_lvl = 0u;
+        uint8_t para_base = 0u;
+        if (bidi_ctx) {
+            para_base = bidi_ctx->resolved_base;
+            uint32_t rel = (off >= bidi_byte_origin) ? (off - bidi_byte_origin) : 0u;
+            uint32_t ci = im_bidi_cp_index_for_byte(bidi_ctx, rel);
+            bidi_lvl = (ci < bidi_ctx->cp_count) ? bidi_ctx->levels[ci] : bidi_ctx->resolved_base;
+        } else {
+            para_base = local_bp.resolved_base;
+            if (off < local_para_end) {
+                uint32_t ci = im_bidi_cp_index_for_byte(&local_bp, off - local_para_start);
+                bidi_lvl = (ci < local_bp.cp_count) ? local_bp.levels[ci] : local_bp.resolved_base;
+            } else {
+                bidi_lvl = local_bp.resolved_base;
+            }
+        }
 
         if (collapse && is_ascii_ws(cp)) {
             if (count == 0 && slice_start == 0u) {
@@ -875,40 +1084,60 @@ static bool decode_slice(im_allocator alloc, const char *text, size_t text_len,
         }
 
         const im_para_run *r = &runs[cur_run];
-        uint32_t lookup_cp = (cp == 0x0009u) ? 0x0020u : cp;
-        uint16_t gid = im_font_glyph_index(r->font, lookup_cp);
-        im_fixed adv = 0;
-        if (cp != 0x00ADu) {
-            im_font vf;
-            const im_font *rf = r->font;
-            if (!para_resolve_var_font(r->font, r->font_size, &vf, &rf)) {
-                alloc.free(alloc.ctx, cps, max_cps * sizeof(uint32_t));
-                alloc.free(alloc.ctx, items, max_cps * sizeof(span_item));
-                return false;
-            }
-            im_glyph_metrics gm;
-            if (!im_font_glyph_metrics(rf, gid, &gm)) {
-                alloc.free(alloc.ctx, cps, max_cps * sizeof(uint32_t));
-                alloc.free(alloc.ctx, items, max_cps * sizeof(span_item));
-                return false;
-            }
-            adv = im_font_scale_units(rf, (int32_t)gm.advance_width, r->font_size);
-        }
         cps[count] = cp;
         zero_bytes(&items[count], sizeof(span_item));
         items[count].cp = cp;
         items[count].run_idx = cur_run;
         items[count].byte_off = off;
         items[count].byte_len = (uint32_t)n;
-        items[count].glyph_id = gid;
         items[count].ligature_components = 1u;
+        items[count].bidi_level = bidi_lvl;
+        items[count].para_base_level = para_base;
+
+        if (im_bidi_is_format_control(cp)) {
+            items[count].glyph_id = 0u;
+            items[count].nominal_adv = 0;
+            items[count].font = NULL;
+            items[count].missing_cp = 0u;
+            items[count].is_suppressed = true;
+            items[count].is_bidi_ctrl = true;
+            ++count;
+            off += (uint32_t)n;
+            continue;
+        }
+
+        uint32_t lookup_cp = (cp == 0x0009u) ? 0x0020u : im_bidi_mirror_cp(cp, bidi_lvl);
+        uint16_t gid = im_font_glyph_index(r->font, lookup_cp);
+        im_fixed adv = 0;
+        if (cp != 0x00ADu) {
+            im_font vf;
+            const im_font *rf = r->font;
+            if (!para_resolve_var_font(r->font, r->font_size, &vf, &rf)) {
+                if (have_local_bp) im_bidi_para_free(alloc, &local_bp);
+                alloc.free(alloc.ctx, cps, max_cps * sizeof(uint32_t));
+                alloc.free(alloc.ctx, items, max_cps * sizeof(span_item));
+                return false;
+            }
+            im_glyph_metrics gm;
+            if (!im_font_glyph_metrics(rf, gid, &gm)) {
+                if (have_local_bp) im_bidi_para_free(alloc, &local_bp);
+                alloc.free(alloc.ctx, cps, max_cps * sizeof(uint32_t));
+                alloc.free(alloc.ctx, items, max_cps * sizeof(span_item));
+                return false;
+            }
+            adv = im_font_scale_units(rf, (int32_t)gm.advance_width, r->font_size);
+        }
+        items[count].glyph_id = gid;
         items[count].nominal_adv = adv;
         items[count].font = r->font;
         items[count].missing_cp = 0u;
         items[count].is_suppressed = false;
+        items[count].is_bidi_ctrl = false;
         ++count;
         off += (uint32_t)n;
     }
+
+    if (have_local_bp) im_bidi_para_free(alloc, &local_bp);
 
     if (collapse && (size_t)slice_end == text_len) {
         while (count > 0 && items[count - 1u].cp == 0x0020u) --count;
@@ -982,6 +1211,7 @@ static bool runs_share_shaping(const im_para_run *a, const im_para_run *b) {
 
 static bool is_gsub_boundary_item(const span_item *raw_items, const uint8_t *raw_lbreaks,
                                   size_t raw_count, size_t idx) {
+    if (raw_items[idx].is_bidi_ctrl) return true;
     uint32_t cp = raw_items[idx].cp;
     if (cp == 0x0009u || cp == 0x00ADu || cp == 0x000Au || cp == 0x000Du) return true;
     if (idx + 1u < raw_count && raw_lbreaks[idx + 1u] == IM_BREAK_MUST) return true;
@@ -1065,11 +1295,12 @@ static void shaped_vec_free(shaped_vec *v) {
     v->cap = 0;
 }
 
-/* Decode slice, compute UAX #14 / #29 breaks, and run OpenType GSUB per contiguous same-run segment. */
+/* Decode slice, compute UAX #14 / #29 breaks, and run OpenType GSUB per contiguous same-run, same-level segment. */
 static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t text_len,
                                    uint32_t slice_start, uint32_t slice_end,
                                    const im_para_run *runs, uint32_t run_count,
                                    const im_para_style *style,
+                                   const im_bidi_para *bidi_ctx, uint32_t bidi_byte_origin,
                                    span_item **out_items, uint8_t **out_lbreaks,
                                    uint8_t **out_gbreaks, size_t *out_count, size_t *out_cap) {
     *out_items = NULL;
@@ -1082,7 +1313,7 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
     span_item *raw_items = NULL;
     size_t raw_count = 0;
     if (!decode_slice(alloc, text, text_len, slice_start, slice_end, runs, run_count, style,
-                      &cps, &raw_items, &raw_count)) {
+                      bidi_ctx, bidi_byte_origin, &cps, &raw_items, &raw_count)) {
         return false;
     }
     if (raw_count == 0) return true;
@@ -1140,16 +1371,34 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
             }
 
             const im_para_run *base_r = &runs[raw_items[i].run_idx];
-            /* Apply base run's font policy atomically to the whole grapheme cluster in both cross-run arrangements. */
+            if (raw_items[i].is_bidi_ctrl) {
+                i = j;
+                continue;
+            }
+            /* Apply base run's font policy atomically to the whole grapheme cluster (with odd-level mirroring). */
+            uint32_t mir_stack[16];
+            uint32_t *mir_cps = mir_stack;
+            size_t cl_len = j - i;
+            if (cl_len > 16u) {
+                mir_cps = (uint32_t *)alloc.alloc(alloc.ctx, cl_len * sizeof(uint32_t));
+                if (!mir_cps) { ok = false; break; }
+            }
+            for (size_t k = 0; k < cl_len; ++k) {
+                mir_cps[k] = im_bidi_mirror_cp(cps[i + k], raw_items[i + k].bidi_level);
+            }
             uint32_t missing_cp = 0u;
             const im_font *chosen = base_r->fallback
-                ? im_fallback_resolve_cluster(base_r->font, base_r->fallback, cps + i, j - i, cl_sc, &missing_cp)
+                ? im_fallback_resolve_cluster(base_r->font, base_r->fallback, mir_cps, cl_len, cl_sc, &missing_cp)
                 : base_r->font;
+            if (mir_cps != mir_stack) {
+                alloc.free(alloc.ctx, mir_cps, cl_len * sizeof(uint32_t));
+            }
             if (chosen != NULL) {
                 for (size_t k = i; k < j; ++k) {
+                    if (raw_items[k].is_bidi_ctrl) continue;
                     const im_para_run *rk = &runs[raw_items[k].run_idx];
                     uint32_t cp_k = raw_items[k].cp;
-                    uint32_t lookup_cp = (cp_k == 0x0009u) ? 0x0020u : cp_k;
+                    uint32_t lookup_cp = (cp_k == 0x0009u) ? 0x0020u : im_bidi_mirror_cp(cp_k, raw_items[k].bidi_level);
                     uint16_t gid = im_font_glyph_index(chosen, lookup_cp);
                     if (cp_k != 0x0009u && cp_k != 0x00ADu &&
                         im_fallback_is_non_rendering(cp_k) && gid == 0u) {
@@ -1251,6 +1500,7 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
         }
 
         uint32_t ridx = raw_items[pos].run_idx;
+        uint8_t seg_level = raw_items[pos].bidi_level;
         const im_para_run *r = &runs[ridx];
         uint32_t script_tag = r->script_tag;
         uint32_t cur_sc = (script_tag != 0u) ? script_tag : im_gsub_detect_script(raw_items[pos].cp);
@@ -1258,7 +1508,8 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
         while (seg_end < raw_count &&
                !is_gsub_boundary_item(raw_items, raw_lbreaks, raw_count, seg_end) &&
                raw_items[seg_end].run_idx == ridx &&
-               raw_items[seg_end].font == seg_font) {
+               raw_items[seg_end].font == seg_font &&
+               raw_items[seg_end].bidi_level == seg_level) {
             if (script_tag == 0u) {
                 uint32_t det = im_gsub_detect_script(raw_items[seg_end].cp);
                 if (det != IM_OT_TAG('D', 'F', 'L', 'T')) {
@@ -1343,6 +1594,9 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
             sv.items[sv.count].font = seg_font;
             sv.items[sv.count].missing_cp = 0u;
             sv.items[sv.count].is_suppressed = false;
+            sv.items[sv.count].is_bidi_ctrl = raw_items[raw_i].is_bidi_ctrl;
+            sv.items[sv.count].bidi_level = raw_items[raw_i].bidi_level;
+            sv.items[sv.count].para_base_level = raw_items[raw_i].para_base_level;
             sv.lbreaks[sv.count] = lb;
             sv.gbreaks[sv.count] = gb;
             ++sv.count;
@@ -1368,12 +1622,14 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
             continue;
         }
         const im_para_run *r0 = &runs[sv.items[ppos].run_idx];
+        uint8_t seg_level = sv.items[ppos].bidi_level;
         uint32_t script_tag = r0->script_tag;
         uint32_t cur_sc = (script_tag != 0u) ? script_tag : im_gsub_detect_script(sv.items[ppos].cp);
         size_t pend = ppos + 1u;
         while (pend < sv.count &&
                !is_gpos_boundary_item(sv.items, sv.lbreaks, sv.count, pend) &&
                sv.items[pend].font == seg_font &&
+               sv.items[pend].bidi_level == seg_level &&
                runs_share_shaping(r0, &runs[sv.items[pend].run_idx])) {
             if (script_tag == 0u && sv.items[pend].cp != 0x00ADu) {
                 uint32_t det = im_gsub_detect_script(sv.items[pend].cp);
@@ -1515,7 +1771,7 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
     size_t cp_count = 0;
     size_t item_cap = 0;
     if (!decode_and_shape_slice(alloc, text, text_len, slice_start, slice_end, runs, run_count, style,
-                                &items, &lbreaks, &gbreaks, &cp_count, &item_cap)) {
+                                NULL, 0u, &items, &lbreaks, &gbreaks, &cp_count, &item_cap)) {
         return false;
     }
 
@@ -1527,8 +1783,9 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
             uint32_t b_lstart = lvec->count;
             uint32_t b_gstart = gvec->count;
             uint32_t frun = (run_count > 0) ? find_run_for_byte(runs, run_count, slice_start) : 0;
+            uint8_t empty_base = (style->base_dir == IM_BIDI_BASE_RTL) ? 1u : 0u;
             if (!emit_line(lvec, gvec, NULL, 0, 0, slice_start, slice_start,
-                           runs, frun, style, def_tab, start_y, true, false, frun, slice_start)) {
+                           runs, frun, style, def_tab, start_y, empty_base, true, false, frun, slice_start)) {
                 return false;
             }
             if (io_measured_lines) ++(*io_measured_lines);
@@ -1543,6 +1800,7 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
             blk.glyph_count = 0;
             blk.y_start = start_y;
             blk.height = lvec->data[b_lstart].height;
+            blk.base_level = empty_base;
             if (!block_vec_push(bvec, blk)) return false;
         }
         return true;
@@ -1605,6 +1863,14 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
 
         bool more_after_seg = has_hard || (next_after_hard < (uint32_t)cp_count);
         uint32_t frun = items[line_start].run_idx;
+        im_bidi_para blk_bidi;
+        zero_bytes(&blk_bidi, sizeof(blk_bidi));
+        if (!im_bidi_para_resolve(alloc, text + blk_bstart, (size_t)(blk_bend - blk_bstart),
+                                  style->base_dir, &blk_bidi)) {
+            ok = false;
+            break;
+        }
+        uint8_t blk_base_level = blk_bidi.resolved_base;
 
         if (eff_wrap == IM_PARA_NO_WRAP || style->max_width <= 0) {
             bool is_last_allowed = (max_lines_limit > 0 && lvec->count + 1u == max_lines_limit);
@@ -1631,7 +1897,7 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
                         tbe = (cut > line_start) ? (items[cut - 1u].byte_off + items[cut - 1u].byte_len) : blk_bstart;
                         if (tbe <= blk_bstart) { cut = line_start; break; }
                         ok = decode_and_shape_slice(alloc, text, text_len, blk_bstart, tbe, runs, run_count, style,
-                                                    &ri, &rlb, &rgb, &rcnt, &rcap);
+                                                    &blk_bidi, blk_bstart, &ri, &rlb, &rgb, &rcnt, &rcap);
                         if (!ok) break;
                         int64_t rvw = 0, rfw = 0;
                         measure_range(ri, 0u, (uint32_t)rcnt, runs, style, def_tab, &rvw, &rfw);
@@ -1653,23 +1919,23 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
                     if (ok) {
                         if (ri) {
                             ok = emit_line(lvec, gvec, ri, 0u, (uint32_t)rcnt, blk_bstart, tbe,
-                                           runs, frun, style, def_tab, cur_y, true, true, ell_run, tbe);
+                                           runs, frun, style, def_tab, cur_y, blk_base_level, true, true, ell_run, tbe);
                             alloc.free(alloc.ctx, ri, rcap * sizeof(span_item));
                             if (rlb) alloc.free(alloc.ctx, rlb, (rcap + 1u) * sizeof(uint8_t));
                             if (rgb) alloc.free(alloc.ctx, rgb, (rcap + 1u) * sizeof(uint8_t));
                         } else {
                             ok = emit_line(lvec, gvec, items, line_start, cut, blk_bstart, tbe,
-                                           runs, frun, style, def_tab, cur_y, true, true, ell_run, tbe);
+                                           runs, frun, style, def_tab, cur_y, blk_base_level, true, true, ell_run, tbe);
                         }
                     }
                 } else {
                     uint32_t be = (cut > line_start) ? (items[cut - 1u].byte_off + items[cut - 1u].byte_len) : blk_bstart;
                     ok = emit_line(lvec, gvec, items, line_start, cut, blk_bstart, be,
-                                   runs, frun, style, def_tab, cur_y, true, true, ell_run, be);
+                                   runs, frun, style, def_tab, cur_y, blk_base_level, true, true, ell_run, be);
                 }
             } else {
                 ok = emit_line(lvec, gvec, items, line_start, seg_end, blk_bstart, blk_bend,
-                               runs, frun, style, def_tab, cur_y, true, false, frun, blk_bend);
+                               runs, frun, style, def_tab, cur_y, blk_base_level, true, false, frun, blk_bend);
             }
             if (ok) {
                 cur_y += (int64_t)lvec->data[lvec->count - 1u].height;
@@ -1679,7 +1945,7 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
             bool is_last_allowed = (max_lines_limit > 0 && lvec->count + 1u == max_lines_limit);
             bool trim_empty = (is_last_allowed && more_after_seg && style->trim != IM_PARA_TRIM_NONE && style->max_width > 0);
             ok = emit_line(lvec, gvec, items, line_start, seg_end, blk_bstart, blk_bstart,
-                           runs, frun, style, def_tab, cur_y, true, trim_empty, frun, blk_bstart);
+                           runs, frun, style, def_tab, cur_y, blk_base_level, true, trim_empty, frun, blk_bstart);
             if (ok) {
                 cur_y += (int64_t)lvec->data[lvec->count - 1u].height;
                 if (io_measured_lines) ++(*io_measured_lines);
@@ -1765,7 +2031,7 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
                             tbe = (cut > p) ? (items[cut - 1u].byte_off + items[cut - 1u].byte_len) : bs;
                             if (tbe <= bs) { cut = p; break; }
                             ok = decode_and_shape_slice(alloc, text, text_len, bs, tbe, runs, run_count, style,
-                                                        &ri, &rlb, &rgb, &rcnt, &rcap);
+                                                        &blk_bidi, blk_bstart, &ri, &rlb, &rgb, &rcnt, &rcap);
                             if (!ok) break;
                             int64_t rvw = 0, rfw = 0;
                             measure_range(ri, 0u, (uint32_t)rcnt, runs, style, def_tab, &rvw, &rfw);
@@ -1787,18 +2053,18 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
                         if (ok) {
                             if (ri) {
                                 ok = emit_line(lvec, gvec, ri, 0u, (uint32_t)rcnt, bs, tbe,
-                                               runs, items[p].run_idx, style, def_tab, cur_y, true, true, ell_run, tbe);
+                                               runs, items[p].run_idx, style, def_tab, cur_y, blk_base_level, true, true, ell_run, tbe);
                                 alloc.free(alloc.ctx, ri, rcap * sizeof(span_item));
                                 if (rlb) alloc.free(alloc.ctx, rlb, (rcap + 1u) * sizeof(uint8_t));
                                 if (rgb) alloc.free(alloc.ctx, rgb, (rcap + 1u) * sizeof(uint8_t));
                             } else {
                                 ok = emit_line(lvec, gvec, items, p, cut, bs, tbe,
-                                               runs, items[p].run_idx, style, def_tab, cur_y, true, true, ell_run, tbe);
+                                               runs, items[p].run_idx, style, def_tab, cur_y, blk_base_level, true, true, ell_run, tbe);
                             }
                         }
                     } else {
                         ok = emit_line(lvec, gvec, items, p, cut, bs, tbe,
-                                       runs, items[p].run_idx, style, def_tab, cur_y, true, true, ell_run, tbe);
+                                       runs, items[p].run_idx, style, def_tab, cur_y, blk_base_level, true, true, ell_run, tbe);
                     }
                     if (ok) {
                         cur_y += (int64_t)lvec->data[lvec->count - 1u].height;
@@ -1819,7 +2085,7 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
                         be = items[chosen - 1u].byte_off + items[chosen - 1u].byte_len;
                         line_hard_end = (chosen == seg_end);
                         ok = decode_and_shape_slice(alloc, text, text_len, bs, be, runs, run_count, style,
-                                                    &ri, &rlb, &rgb, &rcnt, &rcap);
+                                                    &blk_bidi, blk_bstart, &ri, &rlb, &rgb, &rcnt, &rcap);
                         if (!ok) break;
                         int64_t rvw = 0, rfw = 0;
                         measure_range(ri, 0u, (uint32_t)rcnt, runs, style, def_tab, &rvw, &rfw);
@@ -1851,7 +2117,7 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
                     }
                     if (ok && ri) {
                         ok = emit_line(lvec, gvec, ri, 0u, (uint32_t)rcnt, bs, be,
-                                       runs, items[p].run_idx, style, def_tab, cur_y, line_hard_end, false,
+                                       runs, items[p].run_idx, style, def_tab, cur_y, blk_base_level, line_hard_end, false,
                                        items[p].run_idx, be);
                         alloc.free(alloc.ctx, ri, rcap * sizeof(span_item));
                         if (rlb) alloc.free(alloc.ctx, rlb, (rcap + 1u) * sizeof(uint8_t));
@@ -1859,7 +2125,7 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
                     }
                 } else {
                     ok = emit_line(lvec, gvec, items, p, chosen, bs, be,
-                                   runs, items[p].run_idx, style, def_tab, cur_y, line_hard_end, false,
+                                   runs, items[p].run_idx, style, def_tab, cur_y, blk_base_level, line_hard_end, false,
                                    items[p].run_idx, be);
                 }
                 if (ok) {
@@ -1889,8 +2155,10 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
             blk.max_line_width = blk_max_w;
             blk.widest_token_w = blk_widest_tok;
             blk.has_hard_break = has_hard;
+            blk.base_level = blk_base_level;
             ok = block_vec_push(bvec, blk);
         }
+        im_bidi_para_free(alloc, &blk_bidi);
 
         line_start = next_after_hard;
         ended_with_hard = has_hard && (line_start == (uint32_t)cp_count);
@@ -1901,8 +2169,9 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
         uint32_t b_lstart = lvec->count;
         uint32_t b_gstart = gvec->count;
         uint32_t last_run = (run_count > 0) ? (run_count - 1u) : 0;
+        uint8_t empty_base = (style->base_dir == IM_BIDI_BASE_RTL) ? 1u : 0u;
         ok = emit_line(lvec, gvec, NULL, 0, 0, text_len, text_len,
-                       runs, last_run, style, def_tab, cur_y, true, false, last_run, text_len);
+                       runs, last_run, style, def_tab, cur_y, empty_base, true, false, last_run, text_len);
         if (ok) {
             if (io_measured_lines) ++(*io_measured_lines);
             im_fixed lh = lvec->data[b_lstart].height;
@@ -1917,6 +2186,7 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
             blk.glyph_count = 0;
             blk.y_start = cur_y;
             blk.height = lh;
+            blk.base_level = empty_base;
             ok = block_vec_push(bvec, blk);
         }
     }
@@ -1943,7 +2213,7 @@ static bool compute_global_effective_width(im_allocator alloc, const char *text,
     size_t cp_count = 0;
     size_t item_cap = 0;
     if (!decode_and_shape_slice(alloc, text, text_len, 0, text_len, runs, run_count, style,
-                                &items, &lbreaks, &gbreaks, &cp_count, &item_cap)) {
+                                NULL, 0u, &items, &lbreaks, &gbreaks, &cp_count, &item_cap)) {
         return false;
     }
     if (cp_count > 0) {
@@ -1986,9 +2256,16 @@ static bool build_full_internal(im_allocator alloc, const char *text, uint32_t t
         for (uint32_t li = blk->line_start; li < blk->line_start + blk->line_count; ++li) {
             im_para_line *ln = &lvec->data[li];
             align_line(ln, gvec->data, text, text_len, style, align_w);
+            uint32_t *vis_order = NULL;
+            uint32_t vis_cap = 0u;
+            if (!reorder_line_glyphs(alloc, text, text_len, ln, gvec->data, &vis_order, &vis_cap)) {
+                return false;
+            }
             if (ln->width > blk_aligned_max_w) blk_aligned_max_w = ln->width;
             ln->decor_start = dvec->count;
-            if (!emit_line_decors(dvec, ln, li, gvec->data, runs)) return false;
+            bool dec_ok = emit_line_decors(dvec, ln, li, gvec->data, vis_order, runs);
+            if (vis_order) alloc.free(alloc.ctx, vis_order, (size_t)vis_cap * sizeof(uint32_t));
+            if (!dec_ok) return false;
             ln->decor_count = dvec->count - ln->decor_start;
         }
         blk->max_line_width = blk_aligned_max_w;
@@ -2311,7 +2588,14 @@ bool im_paragraph_edit(im_paragraph *para, uint32_t byte_start, uint32_t byte_en
             ? IM_PARA_NO_WRAP : para->style.wrap;
         bool intra_splice = false;
         uint32_t splice_li = para->blocks[b0].line_start;
-        if (b0 == b1 && eff_wrap_pre == IM_PARA_WRAP && para->blocks[b0].line_count > 3u &&
+        bool blk_has_bidi = (para->style.base_dir != IM_BIDI_BASE_LTR) || (para->blocks[b0].base_level != 0u);
+        for (uint32_t k = 0; k < para->blocks[b0].glyph_count && !blk_has_bidi; ++k) {
+            if (para->glyphs[para->blocks[b0].glyph_start + k].bidi_level != 0u) blk_has_bidi = true;
+        }
+        for (uint32_t k = 0; k < nlen && !blk_has_bidi; ++k) {
+            if ((uint8_t)new_utf8[k] >= 0x80u) blk_has_bidi = true;
+        }
+        if (!blk_has_bidi && b0 == b1 && eff_wrap_pre == IM_PARA_WRAP && para->blocks[b0].line_count > 3u &&
             byte_start > para->blocks[b0].byte_start) {
             bool del_hard = false;
             for (uint32_t k = byte_start; k < byte_end && !del_hard; ++k) {
@@ -2405,9 +2689,16 @@ bool im_paragraph_edit(im_paragraph *para, uint32_t byte_start, uint32_t byte_en
                 for (uint32_t li = blk->line_start; li < blk->line_start + blk->line_count; ++li) {
                     im_para_line *ln = &mid_l.data[li];
                     align_line(ln, mid_g.data, ntext, new_text_len, &para->style, align_w);
-                    if (ln->width > blk_aligned_max_w) blk_aligned_max_w = ln->width;
-                    ln->decor_start = mid_d.count;
-                    if (!emit_line_decors(&mid_d, ln, pref_lines + li, mid_g.data, nruns)) {
+                    uint32_t *vis_order = NULL;
+                    uint32_t vis_cap = 0u;
+                    bool line_ok = reorder_line_glyphs(alloc, ntext, new_text_len, ln, mid_g.data, &vis_order, &vis_cap);
+                    if (line_ok) {
+                        if (ln->width > blk_aligned_max_w) blk_aligned_max_w = ln->width;
+                        ln->decor_start = mid_d.count;
+                        line_ok = emit_line_decors(&mid_d, ln, pref_lines + li, mid_g.data, vis_order, nruns);
+                    }
+                    if (vis_order) alloc.free(alloc.ctx, vis_order, (size_t)vis_cap * sizeof(uint32_t));
+                    if (!line_ok) {
                         free_vecs(&mid_b, &mid_l, &mid_g, &mid_d);
                         free_run_features(alloc, nruns, nrun_count);
                         alloc.free(alloc.ctx, ntext, (size_t)new_text_cap);

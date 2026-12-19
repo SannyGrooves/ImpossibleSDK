@@ -6,6 +6,7 @@
 #include "font.h"
 #include "fallback.h"
 #include "gsub.h"
+#include "bidi.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -85,6 +86,7 @@ typedef struct im_para_style {
     const im_fixed *tab_stops;     /* strictly increasing 16.16 x positions, or NULL */
     uint32_t tab_stop_count;
     im_fixed default_tab_width;    /* 16.16 pixels; <= 0 defaults to 4 * space advance of run 0 */
+    im_bidi_base_dir base_dir;     /* paragraph base direction (0 = LTR, 1 = RTL, -1 = AUTO) */
 } im_para_style;
 
 /* One positioned glyph in a laid-out paragraph. X and Y use 64-bit 48.16 fixed-point pixels so
@@ -105,6 +107,7 @@ typedef struct im_para_glyph {
     bool is_space;        /* true for normalized ASCII space (0x20) eligible for justification */
     const im_font *font;  /* resolved font for this glyph (NULL when missing_cp != 0) */
     uint32_t missing_cp;  /* non-zero when no primary or fallback font covered the cluster */
+    uint8_t bidi_level;   /* resolved post-L1 UAX #9 embedding level (even = LTR, odd = RTL) */
 } im_para_glyph;
 
 /* One emitted decoration rectangle (highlight, underline, or strikethrough). */
@@ -135,6 +138,7 @@ typedef struct im_para_line {
     im_fixed baseline;     /* 16.16 baseline offset from line top */
     bool trimmed;          /* true if this line was trimmed with an ellipsis */
     bool hard_break_after; /* true if this line ends at an explicit hard break or end of text */
+    uint8_t base_level;    /* resolved paragraph base level (0 = LTR, 1 = RTL) */
 } im_para_line;
 
 /* Internal per-hard-paragraph block record enabling incremental re-layout on edits. */
@@ -153,6 +157,7 @@ typedef struct im_para_block {
     int64_t max_line_width;  /* 48.16 widest visible line in this block */
     int64_t widest_token_w;  /* 48.16 widest unbreakable token in this block (for WrapWholeWords) */
     bool has_hard_break;     /* true if terminated by explicit hard separator */
+    uint8_t base_level;      /* resolved paragraph base level (0 = LTR, 1 = RTL) */
 } im_para_block;
 
 /* Caller-allocator backed multi-run paragraph layout with owned copies of text, runs, and tab stops.

@@ -1813,15 +1813,17 @@ bool im_states_draw_text_node(const im_palette *palette, const im_node *node, im
         }
     }
     im_fixed base_fs = (node->font_size > 0) ? node->font_size : (14 * IM_ONE);
+    bool rtl = (im_node_effective_flow_direction(node) == IM_FLOW_RTL);
     im_text_style base_ts = {
         .font = node->text_font,
         .font_size = base_fs,
         .line_height = 0,
         .max_width = (w_dip > INT32_MAX) ? INT32_MAX : (im_fixed)w_dip,
-        .align = IM_TEXT_ALIGN_LEFT,
+        .align = rtl ? IM_TEXT_ALIGN_RIGHT : IM_TEXT_ALIGN_LEFT,
         .wrap = IM_TEXT_WRAP,
         .color = fg_argb,
         .kerning = true,
+        .base_dir = rtl ? IM_BIDI_BASE_RTL : IM_BIDI_BASE_LTR,
     };
     im_text_style ts = im_text_style_for_node(&base_ts, node);
     im_fixed dev_fs = (im_fixed)(((int64_t)ts.font_size * (int64_t)sc + (IM_ONE / 2)) >> 16);

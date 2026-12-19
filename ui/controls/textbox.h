@@ -51,6 +51,8 @@ typedef struct im_textbox_snapshot {
     size_t len;
     uint32_t anchor;
     uint32_t active;
+    im_caret_affinity anchor_affinity;
+    im_caret_affinity active_affinity;
     im_textbox_edit_kind kind;
 } im_textbox_snapshot;
 
@@ -70,6 +72,7 @@ typedef struct im_textbox {
     bool para_valid;
     im_fixed last_layout_width;
     im_fixed last_layout_scale;
+    im_bidi_base_dir last_layout_base_dir;
 
     char *text;
     size_t text_len;

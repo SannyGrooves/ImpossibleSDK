@@ -25,39 +25,83 @@ static uint32_t find_block_for_offset(const im_paragraph *para, uint32_t byte_of
     return lo;
 }
 
-/* Return a positive newline-stub width (48.16) for selected empty or hard-break-terminated lines. */
-/* Return the visual end byte, non-ellipsis end X, painted right edge (including ellipsis), and non-ellipsis count. */
-static void line_visible_end(const im_paragraph *para, const im_para_line *ln,
-                             uint32_t *out_byte_end, int64_t *out_x_end,
-                             int64_t *out_painted_end, uint32_t *out_vis_glyphs) {
+/* Return true if line ln has purely LTR base direction and all glyphs at level 0. */
+static bool line_is_pure_ltr(const im_paragraph *para, const im_para_line *ln) {
+    if (ln->base_level != 0u) return false;
+    for (uint32_t i = 0u; i < ln->glyph_count; ++i) {
+        if (para->glyphs[ln->glyph_start + i].bidi_level != 0u) return false;
+    }
+    return true;
+}
+
+/* Return the visual end byte, logical end X, painted visual edges, and non-ellipsis glyph count. */
+static void line_visible_bounds(const im_paragraph *para, const im_para_line *ln,
+                                uint32_t *out_byte_end, int64_t *out_x_start, int64_t *out_x_end,
+                                int64_t *out_vis_min, int64_t *out_vis_max,
+                                int64_t *out_painted_min, int64_t *out_painted_max,
+                                uint32_t *out_vis_glyphs) {
     uint32_t vg = 0u;
-    int64_t x_end = ln->x;
-    int64_t painted_end = ln->x + ln->full_width;
+    bool have_vis = false;
+    bool have_painted = false;
+    int64_t vis_min = ln->x;
+    int64_t vis_max = ln->x + ln->width;
+    int64_t painted_min = ln->x;
+    int64_t painted_max = ln->x + ln->full_width;
     uint32_t b_end = ln->byte_start;
     bool hit_ellipsis = false;
     for (uint32_t i = 0u; i < ln->glyph_count; ++i) {
         const im_para_glyph *g = &para->glyphs[ln->glyph_start + i];
+        int64_t gx0 = g->x;
         int64_t gx1 = g->x + (int64_t)g->advance;
-        if (gx1 > painted_end) painted_end = gx1;
+        if (!have_painted) {
+            painted_min = gx0;
+            painted_max = gx1;
+            have_painted = true;
+        } else {
+            if (gx0 < painted_min) painted_min = gx0;
+            if (gx1 > painted_max) painted_max = gx1;
+        }
         if (g->is_ellipsis || g->byte_len == 0u) {
             hit_ellipsis = true;
             continue;
         }
         if (!hit_ellipsis) {
             ++vg;
-            x_end = gx1;
+            if (!have_vis) {
+                vis_min = gx0;
+                vis_max = gx1;
+                have_vis = true;
+            } else {
+                if (gx0 < vis_min) vis_min = gx0;
+                if (gx1 > vis_max) vis_max = gx1;
+            }
             uint32_t ge = g->byte_offset + g->byte_len;
             if (ge > b_end) b_end = ge;
         }
     }
     if (!ln->trimmed) {
         b_end = ln->byte_end;
-        if (vg == 0u) x_end = ln->x + ln->full_width;
+        if (!have_vis) {
+            vis_min = ln->x;
+            vis_max = ln->x + ln->full_width;
+        }
     }
+    int64_t x_start = (ln->base_level != 0u) ? vis_max : vis_min;
+    int64_t x_end = (ln->base_level != 0u) ? vis_min : vis_max;
     if (out_byte_end) *out_byte_end = b_end;
+    if (out_x_start) *out_x_start = x_start;
     if (out_x_end) *out_x_end = x_end;
-    if (out_painted_end) *out_painted_end = painted_end;
+    if (out_vis_min) *out_vis_min = vis_min;
+    if (out_vis_max) *out_vis_max = vis_max;
+    if (out_painted_min) *out_painted_min = painted_min;
+    if (out_painted_max) *out_painted_max = painted_max;
     if (out_vis_glyphs) *out_vis_glyphs = vg;
+}
+
+static void line_visible_end(const im_paragraph *para, const im_para_line *ln,
+                             uint32_t *out_byte_end, int64_t *out_x_end,
+                             int64_t *out_painted_end, uint32_t *out_vis_glyphs) {
+    line_visible_bounds(para, ln, out_byte_end, NULL, out_x_end, NULL, NULL, NULL, out_painted_end, out_vis_glyphs);
 }
 
 /* Single-pass O(N) grapheme boundary cursor over para->text[start..end) using im_breaks_stream. */
@@ -128,33 +172,45 @@ static uint32_t lgc_cluster_end(line_grapheme_cursor *c, uint32_t byte_offset, u
     return (c->next_break > byte_offset) ? c->next_break : fallback_end;
 }
 
-/* Return interior caret X (48.16) for component comp_idx in [1..comp_total-1] of a ligature glyph. */
+/* Return interior caret X (48.16) for component comp_idx in [0..comp_total] of a ligature glyph,
+   accounting for RTL direction (component 0 starts at visual right cl_x1 when is_rtl is true). */
 static int64_t ligature_caret_pos_x(const im_paragraph *para, const im_para_glyph *g0,
                                     int64_t cl_x0, int64_t cl_x1,
-                                    uint32_t comp_idx, uint32_t comp_total) {
-    if (comp_idx == 0u || comp_total <= 1u) return cl_x0;
-    if (comp_idx >= comp_total) return cl_x1;
+                                    uint32_t comp_idx, uint32_t comp_total, bool is_rtl) {
+    if (comp_idx == 0u || comp_total <= 1u) return is_rtl ? cl_x1 : cl_x0;
+    if (comp_idx >= comp_total) return is_rtl ? cl_x0 : cl_x1;
     im_fixed rel_x = 0;
     const im_para_run *r = (g0->run_index < para->run_count) ? &para->runs[g0->run_index] : NULL;
     const im_font *f = g0->font ? g0->font : (r ? r->font : NULL);
+    int64_t off = ((cl_x1 - cl_x0) * (int64_t)comp_idx) / (int64_t)comp_total;
     if (r && f && g0->missing_cp == 0u && im_gsub_ligature_caret_x(f, g0->glyph_id, r->font_size,
                                       g0->advance, comp_idx, comp_total, &rel_x)) {
-        return cl_x0 + (int64_t)rel_x;
+        off = (int64_t)rel_x;
     }
-    return cl_x0 + ((cl_x1 - cl_x0) * (int64_t)comp_idx) / (int64_t)comp_total;
+    return is_rtl ? (cl_x1 - off) : (cl_x0 + off);
 }
 
-/* Compute the 48.16 horizontal X for byte_offset on a specific laid-out line ln in O(line_glyphs) time. */
-static int64_t x_for_offset_on_line(const im_paragraph *para, uint32_t line_idx, uint32_t byte_offset) {
+/* One visual cluster (or ligature sub-component) yielded while iterating a line's non-ellipsis glyphs. */
+typedef struct caret_cluster {
+    uint32_t byte_start;
+    uint32_t byte_end;
+    int64_t x0;
+    int64_t x1;
+    bool is_rtl;
+    bool is_invisible;
+} caret_cluster;
+
+typedef bool (*caret_cluster_fn)(const caret_cluster *cl, void *ctx);
+
+/* Enumerate all logical clusters (splitting multi-component ligatures into per-component sub-clusters)
+   on line_idx in logical order. Stops early if cb returns false. */
+static void enumerate_line_clusters(const im_paragraph *para, uint32_t line_idx,
+                                    caret_cluster_fn cb, void *ctx) {
     const im_para_line *ln = &para->lines[line_idx];
     uint32_t vis_b_end = ln->byte_start;
-    int64_t vis_x_end = ln->x;
     uint32_t vg = 0u;
-    line_visible_end(para, ln, &vis_b_end, &vis_x_end, NULL, &vg);
-
-    if (vg == 0u) return ln->x;
-    if (byte_offset <= para->glyphs[ln->glyph_start].byte_offset) return para->glyphs[ln->glyph_start].x;
-    if (byte_offset >= vis_b_end) return vis_x_end;
+    line_visible_bounds(para, ln, &vis_b_end, NULL, NULL, NULL, NULL, NULL, NULL, &vg);
+    if (vg == 0u) return;
 
     line_grapheme_cursor lgc;
     uint32_t scan_start = para->glyphs[ln->glyph_start].byte_offset;
@@ -171,42 +227,207 @@ static int64_t x_for_offset_on_line(const im_paragraph *para, uint32_t line_idx,
 
         int64_t cl_x0 = g0->x;
         int64_t cl_x1 = g0->x + (int64_t)g0->advance;
+        bool is_rtl = ((g0->bidi_level & 1u) != 0u);
+        bool all_invis = (g0->font == NULL && g0->missing_cp == 0u && g0->advance == 0);
         uint32_t j = i + 1u;
         while (j < vg) {
             const im_para_glyph *gj = &para->glyphs[ln->glyph_start + j];
             if (gj->byte_offset >= cl_end) break;
+            if (gj->x < cl_x0) cl_x0 = gj->x;
             int64_t end_x = gj->x + (int64_t)gj->advance;
             if (end_x > cl_x1) cl_x1 = end_x;
             if (gj->byte_offset + gj->byte_len > cl_end) {
                 cl_end = gj->byte_offset + gj->byte_len;
             }
+            if (!(gj->font == NULL && gj->missing_cp == 0u && gj->advance == 0)) all_invis = false;
             ++j;
         }
 
-        if (byte_offset <= cl_start) return cl_x0;
-        if (byte_offset < cl_end) {
-            if (g0->ligature_components >= 2u && para->text && cl_end > cl_start) {
-                uint32_t limit = (cl_end <= para->text_len) ? cl_end : para->text_len;
-                uint32_t comp_total = 0u;
-                uint32_t comp_idx = 0u;
-                uint32_t cur = cl_start;
-                while (cur < limit) {
-                    size_t nxt = im_breaks_next_grapheme(para->text, (size_t)limit, (size_t)cur);
-                    if (nxt <= (size_t)cur) break;
-                    ++comp_total;
-                    if ((uint32_t)nxt <= byte_offset) comp_idx = comp_total;
-                    cur = (uint32_t)nxt;
-                }
-                if (comp_total < 2u) comp_total = (uint32_t)g0->ligature_components;
-                return ligature_caret_pos_x(para, g0, cl_x0, cl_x1, comp_idx, comp_total);
+        if (!all_invis && g0->ligature_components >= 2u && para->text && cl_end > cl_start) {
+            uint32_t limit = (cl_end <= para->text_len) ? cl_end : para->text_len;
+            uint32_t comp_total = 0u;
+            uint32_t cur = cl_start;
+            while (cur < limit) {
+                size_t nxt = im_breaks_next_grapheme(para->text, (size_t)limit, (size_t)cur);
+                if (nxt <= (size_t)cur) break;
+                ++comp_total;
+                cur = (uint32_t)nxt;
             }
-            return cl_x0;
+            if (comp_total >= 2u) {
+                cur = cl_start;
+                for (uint32_t c = 0u; c < comp_total; ++c) {
+                    size_t nxt = im_breaks_next_grapheme(para->text, (size_t)limit, (size_t)cur);
+                    uint32_t sub_b0 = cur;
+                    uint32_t sub_b1 = (nxt > (size_t)cur) ? (uint32_t)nxt : limit;
+                    int64_t sx0 = ligature_caret_pos_x(para, g0, cl_x0, cl_x1, c, comp_total, is_rtl);
+                    int64_t sx1 = ligature_caret_pos_x(para, g0, cl_x0, cl_x1, c + 1u, comp_total, is_rtl);
+                    caret_cluster sc;
+                    sc.byte_start = sub_b0;
+                    sc.byte_end = sub_b1;
+                    sc.x0 = (sx0 <= sx1) ? sx0 : sx1;
+                    sc.x1 = (sx0 <= sx1) ? sx1 : sx0;
+                    sc.is_rtl = is_rtl;
+                    sc.is_invisible = false;
+                    if (!cb(&sc, ctx)) return;
+                    cur = sub_b1;
+                }
+                i = j;
+                continue;
+            }
         }
-        if (byte_offset == cl_end) return cl_x1;
-        if (j < vg && byte_offset < para->glyphs[ln->glyph_start + j].byte_offset) {
-            return cl_x1;
-        }
+
+        caret_cluster cl;
+        cl.byte_start = cl_start;
+        cl.byte_end = cl_end;
+        cl.x0 = cl_x0;
+        cl.x1 = cl_x1;
+        cl.is_rtl = is_rtl;
+        cl.is_invisible = all_invis;
+        if (!cb(&cl, ctx)) return;
         i = j;
+    }
+}
+
+typedef struct x_for_pos_ctx {
+    im_caret_pos pos;
+    bool have_prev;
+    caret_cluster prev_cl;
+    bool have_next;
+    caret_cluster next_cl;
+    bool have_inside;
+    caret_cluster inside_cl;
+    bool have_first_vis;
+    caret_cluster first_vis;
+    bool have_last_vis;
+    caret_cluster last_vis;
+} x_for_pos_ctx;
+
+static bool x_for_pos_cb(const caret_cluster *cl, void *vctx) {
+    x_for_pos_ctx *c = (x_for_pos_ctx *)vctx;
+    if (cl->is_invisible) return true;
+    if (!c->have_first_vis) {
+        c->first_vis = *cl;
+        c->have_first_vis = true;
+    }
+    c->last_vis = *cl;
+    c->have_last_vis = true;
+    uint32_t off = c->pos.byte_offset;
+    if (cl->byte_end <= off) {
+        c->prev_cl = *cl;
+        c->have_prev = true;
+    }
+    if (!c->have_next && cl->byte_start >= off) {
+        c->next_cl = *cl;
+        c->have_next = true;
+    }
+    if (!c->have_inside && cl->byte_start <= off && off < cl->byte_end) {
+        c->inside_cl = *cl;
+        c->have_inside = true;
+    }
+    return true;
+}
+
+/* Compute the 48.16 horizontal X for pos (preserving affinity at direction boundaries) on line_idx. */
+static int64_t x_for_pos_on_line(const im_paragraph *para, uint32_t line_idx, im_caret_pos pos) {
+    const im_para_line *ln = &para->lines[line_idx];
+    uint32_t vis_b_end = ln->byte_start;
+    int64_t vis_x_start = ln->x;
+    int64_t vis_x_end = ln->x;
+    uint32_t vg = 0u;
+    line_visible_bounds(para, ln, &vis_b_end, &vis_x_start, &vis_x_end, NULL, NULL, NULL, NULL, &vg);
+
+    if (vg == 0u) return vis_x_start;
+
+    if (line_is_pure_ltr(para, ln)) {
+        uint32_t byte_offset = pos.byte_offset;
+        if (byte_offset <= para->glyphs[ln->glyph_start].byte_offset) return para->glyphs[ln->glyph_start].x;
+        if (byte_offset >= vis_b_end) return vis_x_end;
+
+        line_grapheme_cursor lgc;
+        uint32_t scan_start = para->glyphs[ln->glyph_start].byte_offset;
+        uint32_t scan_end = (vis_b_end <= para->text_len) ? vis_b_end : para->text_len;
+        lgc_init(&lgc, para->text, scan_start, scan_end);
+
+        uint32_t i = 0u;
+        while (i < vg) {
+            const im_para_glyph *g0 = &para->glyphs[ln->glyph_start + i];
+            uint32_t cl_start = g0->byte_offset;
+            uint32_t cl_end = lgc_cluster_end(&lgc, cl_start, cl_start + g0->byte_len);
+            if (cl_end <= cl_start) cl_end = cl_start + g0->byte_len;
+            if (g0->byte_offset + g0->byte_len > cl_end) cl_end = g0->byte_offset + g0->byte_len;
+
+            int64_t cl_x0 = g0->x;
+            int64_t cl_x1 = g0->x + (int64_t)g0->advance;
+            uint32_t j = i + 1u;
+            while (j < vg) {
+                const im_para_glyph *gj = &para->glyphs[ln->glyph_start + j];
+                if (gj->byte_offset >= cl_end) break;
+                int64_t end_x = gj->x + (int64_t)gj->advance;
+                if (end_x > cl_x1) cl_x1 = end_x;
+                if (gj->byte_offset + gj->byte_len > cl_end) {
+                    cl_end = gj->byte_offset + gj->byte_len;
+                }
+                ++j;
+            }
+
+            if (byte_offset <= cl_start) return cl_x0;
+            if (byte_offset < cl_end) {
+                if (g0->ligature_components >= 2u && para->text && cl_end > cl_start) {
+                    uint32_t limit = (cl_end <= para->text_len) ? cl_end : para->text_len;
+                    uint32_t comp_total = 0u;
+                    uint32_t comp_idx = 0u;
+                    uint32_t cur = cl_start;
+                    while (cur < limit) {
+                        size_t nxt = im_breaks_next_grapheme(para->text, (size_t)limit, (size_t)cur);
+                        if (nxt <= (size_t)cur) break;
+                        ++comp_total;
+                        if ((uint32_t)nxt <= byte_offset) comp_idx = comp_total;
+                        cur = (uint32_t)nxt;
+                    }
+                    if (comp_total < 2u) comp_total = (uint32_t)g0->ligature_components;
+                    return ligature_caret_pos_x(para, g0, cl_x0, cl_x1, comp_idx, comp_total, false);
+                }
+                return cl_x0;
+            }
+            if (byte_offset == cl_end) return cl_x1;
+            if (j < vg && byte_offset < para->glyphs[ln->glyph_start + j].byte_offset) {
+                return cl_x1;
+            }
+            i = j;
+        }
+        return vis_x_end;
+    }
+
+    x_for_pos_ctx ctx;
+    ctx.pos = pos;
+    ctx.have_prev = false;
+    ctx.have_next = false;
+    ctx.have_inside = false;
+    ctx.have_first_vis = false;
+    ctx.have_last_vis = false;
+    enumerate_line_clusters(para, line_idx, x_for_pos_cb, &ctx);
+
+    if (!ctx.have_first_vis) return vis_x_start;
+    if (pos.byte_offset <= ctx.first_vis.byte_start) {
+        return ctx.first_vis.is_rtl ? ctx.first_vis.x1 : ctx.first_vis.x0;
+    }
+    if (pos.byte_offset >= vis_b_end) {
+        if (pos.affinity == IM_CARET_TRAILING && ctx.have_last_vis) {
+            return ctx.last_vis.is_rtl ? ctx.last_vis.x0 : ctx.last_vis.x1;
+        }
+        return vis_x_end;
+    }
+    if (pos.affinity == IM_CARET_TRAILING && ctx.have_prev) {
+        return ctx.prev_cl.is_rtl ? ctx.prev_cl.x0 : ctx.prev_cl.x1;
+    }
+    if (ctx.have_inside) {
+        return ctx.inside_cl.is_rtl ? ctx.inside_cl.x1 : ctx.inside_cl.x0;
+    }
+    if (ctx.have_next) {
+        return ctx.next_cl.is_rtl ? ctx.next_cl.x1 : ctx.next_cl.x0;
+    }
+    if (ctx.have_prev) {
+        return ctx.prev_cl.is_rtl ? ctx.prev_cl.x0 : ctx.prev_cl.x1;
     }
     return vis_x_end;
 }
@@ -261,9 +482,54 @@ static bool fill_clipped_rect(im_surface *surface, int64_t x0, int64_t y0, int64
     return true;
 }
 
-/* Shared per-line selection rectangle computation used by both im_caret_selection_rects and im_caret_draw_selection. */
-static bool line_selection_rect(const im_paragraph *para, uint32_t li, uint32_t a, uint32_t b,
-                                im_caret_sel_rect *out) {
+typedef bool (*sel_rect_emit_fn)(const im_caret_sel_rect *sr, void *ctx);
+
+typedef struct sel_sweep_ctx {
+    uint32_t a;
+    uint32_t b;
+    int64_t min_x;
+    bool have_min_x;
+    bool found;
+    int64_t best_x0;
+    int64_t best_x1;
+} sel_sweep_ctx;
+
+static bool sel_find_next_cb(const caret_cluster *cl, void *vctx) {
+    sel_sweep_ctx *c = (sel_sweep_ctx *)vctx;
+    if (cl->is_invisible || cl->x1 <= cl->x0) return true;
+    if (!(cl->byte_start < c->b && cl->byte_end > c->a)) return true;
+    if (c->have_min_x && cl->x0 < c->min_x) return true;
+    if (!c->found || cl->x0 < c->best_x0 || (cl->x0 == c->best_x0 && cl->x1 > c->best_x1)) {
+        c->found = true;
+        c->best_x0 = cl->x0;
+        c->best_x1 = cl->x1;
+    }
+    return true;
+}
+
+typedef struct sel_grow_ctx {
+    uint32_t a;
+    uint32_t b;
+    int64_t x0;
+    int64_t x1;
+    bool grew;
+} sel_grow_ctx;
+
+static bool sel_grow_cb(const caret_cluster *cl, void *vctx) {
+    sel_grow_ctx *c = (sel_grow_ctx *)vctx;
+    if (cl->is_invisible || cl->x1 <= cl->x0) return true;
+    if (!(cl->byte_start < c->b && cl->byte_end > c->a)) return true;
+    if (cl->x0 <= c->x1 && cl->x1 >= c->x0) {
+        if (cl->x0 < c->x0) { c->x0 = cl->x0; c->grew = true; }
+        if (cl->x1 > c->x1) { c->x1 = cl->x1; c->grew = true; }
+    }
+    return true;
+}
+
+/* Shared per-line selection rectangle enumerator used by both im_caret_selection_rects and im_caret_draw_selection.
+   Emits one or more disjoint visual rectangles in strict left-to-right order without heap allocation. */
+static bool enumerate_line_selection_rects(const im_paragraph *para, uint32_t li, uint32_t a, uint32_t b,
+                                           sel_rect_emit_fn emit_fn, void *ctx) {
     const im_para_line *ln = &para->lines[li];
     uint32_t lc = para->line_count;
     uint32_t span_end = (li + 1u < lc && ln->hard_break_after)
@@ -271,24 +537,50 @@ static bool line_selection_rect(const im_paragraph *para, uint32_t li, uint32_t 
         : ln->byte_end;
     bool text_overlap = (a < ln->byte_end && b > ln->byte_start);
     bool hard_break_selected = (span_end > ln->byte_end && a <= ln->byte_end && b >= span_end);
-    if (!text_overlap && !hard_break_selected) return false;
+    if (!text_overlap && !hard_break_selected) return true;
 
-    uint32_t s0 = (a > ln->byte_start) ? a : ln->byte_start;
-    uint32_t s1 = (b < ln->byte_end) ? b : ln->byte_end;
-    int64_t x0 = x_for_offset_on_line(para, li, s0);
-    int64_t x1 = x_for_offset_on_line(para, li, s1);
-    /* Match WinUI 3 RichTextBlock: non-empty lines highlight only their text/spaces;
-       empty selected lines paint a 1 DIP highlight stub. */
-    if (hard_break_selected && x1 == x0) {
-        x1 += (int64_t)IM_ONE;
+    if (line_is_pure_ltr(para, ln)) {
+        uint32_t s0 = (a > ln->byte_start) ? a : ln->byte_start;
+        uint32_t s1 = (b < ln->byte_end) ? b : ln->byte_end;
+        int64_t x0 = x_for_pos_on_line(para, li, (im_caret_pos){ s0, IM_CARET_LEADING });
+        int64_t x1 = x_for_pos_on_line(para, li, (im_caret_pos){ s1, IM_CARET_LEADING });
+        if (hard_break_selected && x1 == x0) {
+            x1 += (int64_t)IM_ONE;
+        }
+        if (x1 <= x0) return true;
+        im_caret_sel_rect sr = { x0, ln->y, x1 - x0, ln->height, li };
+        return emit_fn(&sr, ctx);
     }
-    if (x1 <= x0) return false;
 
-    out->x = x0;
-    out->y = ln->y;
-    out->width = x1 - x0;
-    out->height = ln->height;
-    out->line_index = li;
+    uint32_t emitted = 0u;
+    int64_t min_x = 0;
+    bool have_min_x = false;
+    for (;;) {
+        sel_sweep_ctx sw = { a, b, min_x, have_min_x, false, 0, 0 };
+        enumerate_line_clusters(para, li, sel_find_next_cb, &sw);
+        if (!sw.found) break;
+
+        sel_grow_ctx gr = { a, b, sw.best_x0, sw.best_x1, false };
+        do {
+            gr.grew = false;
+            enumerate_line_clusters(para, li, sel_grow_cb, &gr);
+        } while (gr.grew);
+
+        if (gr.x1 > gr.x0) {
+            im_caret_sel_rect sr = { gr.x0, ln->y, gr.x1 - gr.x0, ln->height, li };
+            if (!emit_fn(&sr, ctx)) return false;
+            ++emitted;
+        }
+        if (have_min_x && gr.x1 <= min_x) break;
+        min_x = gr.x1;
+        have_min_x = true;
+    }
+
+    if (emitted == 0u && hard_break_selected) {
+        int64_t stub_x = (ln->base_level != 0u) ? (ln->x + ln->width) : ln->x;
+        im_caret_sel_rect sr = { stub_x, ln->y, (int64_t)IM_ONE, ln->height, li };
+        if (!emit_fn(&sr, ctx)) return false;
+    }
     return true;
 }
 
@@ -338,12 +630,47 @@ bool im_caret_rect_for_pos(const im_paragraph *para, im_caret_pos pos, im_fixed 
     im_caret_pos norm = im_caret_normalize_pos(para, pos);
     uint32_t li = find_line_for_pos(para, norm);
     const im_para_line *ln = &para->lines[li];
-    int64_t cx = x_for_offset_on_line(para, li, norm.byte_offset);
+    int64_t cx = x_for_pos_on_line(para, li, norm);
     out_rect->x = cx;
     out_rect->y = ln->y;
     out_rect->width = (caret_width > 0) ? caret_width : IM_ONE;
     out_rect->height = ln->height;
     out_rect->line_index = li;
+    return true;
+}
+
+typedef struct bidi_hit_ctx {
+    int64_t x;
+    bool found;
+    caret_cluster hit_cl;
+    bool have_next;
+    caret_cluster next_cl;
+    bool have_nearest;
+    caret_cluster nearest_cl;
+    int64_t nearest_dist;
+} bidi_hit_ctx;
+
+static bool bidi_hit_cb(const caret_cluster *cl, void *vctx) {
+    bidi_hit_ctx *c = (bidi_hit_ctx *)vctx;
+    if (cl->is_invisible) return true;
+    if (c->found && !c->have_next) {
+        c->next_cl = *cl;
+        c->have_next = true;
+        return false;
+    }
+    if (!c->found && c->x >= cl->x0 && c->x < cl->x1) {
+        c->hit_cl = *cl;
+        c->found = true;
+        return true;
+    }
+    if (!c->found && cl->x1 > cl->x0) {
+        int64_t dist = (c->x < cl->x0) ? (cl->x0 - c->x) : (c->x - cl->x1);
+        if (!c->have_nearest || dist < c->nearest_dist) {
+            c->nearest_cl = *cl;
+            c->nearest_dist = dist;
+            c->have_nearest = true;
+        }
+    }
     return true;
 }
 
@@ -379,20 +706,92 @@ bool im_caret_hit_test(const im_paragraph *para, int64_t x, int64_t y, im_caret_
 
     const im_para_line *ln = &para->lines[li];
     uint32_t vis_b_end = ln->byte_start;
+    int64_t vis_x_start = ln->x;
     int64_t vis_x_end = ln->x;
-    int64_t painted_end = ln->x + ln->full_width;
+    int64_t vis_min = ln->x;
+    int64_t vis_max = ln->x + ln->width;
+    int64_t painted_min = ln->x;
+    int64_t painted_max = ln->x + ln->full_width;
     uint32_t vg = 0u;
-    line_visible_end(para, ln, &vis_b_end, &vis_x_end, &painted_end, &vg);
+    line_visible_bounds(para, ln, &vis_b_end, &vis_x_start, &vis_x_end,
+                        &vis_min, &vis_max, &painted_min, &painted_max, &vg);
 
     out_hit->line_index = li;
     if (vg == 0u) {
         out_hit->pos.byte_offset = ln->byte_start;
         out_hit->pos.affinity = IM_CARET_LEADING;
-        out_hit->inside_line = y_inside && (x >= ln->x && x < painted_end);
-        out_hit->is_trailing = (x > ln->x);
+        out_hit->inside_line = y_inside && (x >= painted_min && x < painted_max);
+        out_hit->is_trailing = (ln->base_level != 0u) ? (x < vis_x_start) : (x > vis_x_start);
         return true;
     }
 
+    if (!line_is_pure_ltr(para, ln)) {
+        bool is_soft_wrap_end = (!ln->trimmed && vis_b_end == ln->byte_end && !ln->hard_break_after &&
+                                 li + 1u < lc && para->lines[li + 1u].byte_start == vis_b_end);
+        if (x < vis_min) {
+            if (ln->base_level != 0u) {
+                out_hit->pos.byte_offset = vis_b_end;
+                out_hit->pos.affinity = is_soft_wrap_end ? IM_CARET_TRAILING : IM_CARET_LEADING;
+                out_hit->is_trailing = true;
+            } else {
+                out_hit->pos.byte_offset = para->glyphs[ln->glyph_start].byte_offset;
+                out_hit->pos.affinity = IM_CARET_LEADING;
+                out_hit->is_trailing = false;
+            }
+            out_hit->inside_line = y_inside && (x >= painted_min && x < painted_max);
+            return true;
+        }
+        if (x >= vis_max) {
+            if (ln->base_level != 0u) {
+                out_hit->pos.byte_offset = para->glyphs[ln->glyph_start].byte_offset;
+                out_hit->pos.affinity = IM_CARET_LEADING;
+                out_hit->is_trailing = false;
+            } else {
+                out_hit->pos.byte_offset = vis_b_end;
+                out_hit->pos.affinity = is_soft_wrap_end ? IM_CARET_TRAILING : IM_CARET_LEADING;
+                out_hit->is_trailing = true;
+            }
+            out_hit->inside_line = y_inside && (x >= painted_min && x < painted_max);
+            return true;
+        }
+        bidi_hit_ctx hctx;
+        hctx.x = x;
+        hctx.found = false;
+        hctx.have_next = false;
+        hctx.have_nearest = false;
+        hctx.nearest_dist = 0;
+        enumerate_line_clusters(para, li, bidi_hit_cb, &hctx);
+        caret_cluster target;
+        if (hctx.found) {
+            target = hctx.hit_cl;
+        } else if (hctx.have_nearest) {
+            target = hctx.nearest_cl;
+        } else {
+            out_hit->pos.byte_offset = ln->byte_start;
+            out_hit->pos.affinity = IM_CARET_LEADING;
+            out_hit->inside_line = y_inside;
+            out_hit->is_trailing = false;
+            return true;
+        }
+        int64_t mid = target.x0 + (target.x1 - target.x0) / 2;
+        bool trailing_half = target.is_rtl ? (x <= mid) : (x > mid);
+        if (!trailing_half) {
+            out_hit->pos.byte_offset = target.byte_start;
+            out_hit->pos.affinity = IM_CARET_LEADING;
+            out_hit->is_trailing = false;
+        } else {
+            out_hit->pos.byte_offset = target.byte_end;
+            bool soft_end = (target.byte_end == ln->byte_end && !ln->hard_break_after &&
+                             li + 1u < lc && para->lines[li + 1u].byte_start == target.byte_end);
+            bool dir_boundary = (hctx.have_next && hctx.next_cl.is_rtl != target.is_rtl);
+            out_hit->pos.affinity = (soft_end || dir_boundary) ? IM_CARET_TRAILING : IM_CARET_LEADING;
+            out_hit->is_trailing = true;
+        }
+        out_hit->inside_line = y_inside;
+        return true;
+    }
+
+    int64_t painted_end = painted_max;
     int64_t first_x = para->glyphs[ln->glyph_start].x;
     if (x < first_x) {
         out_hit->pos.byte_offset = para->glyphs[ln->glyph_start].byte_offset;
@@ -446,8 +845,8 @@ bool im_caret_hit_test(const im_paragraph *para, int64_t x, int64_t y, im_caret_
                         size_t nxt = im_breaks_next_grapheme(para->text, (size_t)limit, (size_t)cur);
                         uint32_t sub_b0 = cur;
                         uint32_t sub_b1 = (nxt > (size_t)cur) ? (uint32_t)nxt : limit;
-                        int64_t sub_x0 = ligature_caret_pos_x(para, g0, cl_x0, cl_x1, c, comp_total);
-                        int64_t sub_x1 = ligature_caret_pos_x(para, g0, cl_x0, cl_x1, c + 1u, comp_total);
+                        int64_t sub_x0 = ligature_caret_pos_x(para, g0, cl_x0, cl_x1, c, comp_total, false);
+                        int64_t sub_x1 = ligature_caret_pos_x(para, g0, cl_x0, cl_x1, c + 1u, comp_total, false);
                         if (x < sub_x1 || c + 1u == comp_total) {
                             int64_t mid = sub_x0 + (sub_x1 - sub_x0) / 2;
                             if (x <= mid) {
@@ -677,6 +1076,115 @@ static im_caret_pos pos_on_line_at_x(const im_paragraph *para, uint32_t target_l
     return fallback;
 }
 
+typedef struct visual_step_ctx {
+    int64_t cur_x;
+    bool step_right;
+    bool found;
+    caret_cluster best_cl;
+    bool prev_was_best;
+    bool next_diff_dir;
+} visual_step_ctx;
+
+static bool visual_step_cb(const caret_cluster *cl, void *vctx) {
+    visual_step_ctx *c = (visual_step_ctx *)vctx;
+    if (cl->is_invisible || cl->x1 <= cl->x0) return true;
+    if (c->prev_was_best) {
+        c->next_diff_dir = (cl->is_rtl != c->best_cl.is_rtl);
+        c->prev_was_best = false;
+    }
+    if (c->step_right) {
+        if (cl->x1 > c->cur_x) {
+            if (!c->found || cl->x1 < c->best_cl.x1 ||
+                (cl->x1 == c->best_cl.x1 && cl->x0 < c->best_cl.x0)) {
+                c->found = true;
+                c->best_cl = *cl;
+                c->prev_was_best = true;
+                c->next_diff_dir = false;
+            }
+        }
+    } else {
+        if (cl->x0 < c->cur_x) {
+            if (!c->found || cl->x0 > c->best_cl.x0 ||
+                (cl->x0 == c->best_cl.x0 && cl->x1 > c->best_cl.x1)) {
+                c->found = true;
+                c->best_cl = *cl;
+                c->prev_was_best = true;
+                c->next_diff_dir = false;
+            }
+        }
+    }
+    return true;
+}
+
+/* Visual Left/Right step on a mixed or RTL line, wrapping across lines in paragraph base direction. */
+static im_caret_pos move_visual_horiz(const im_paragraph *para, im_caret_pos pos, bool step_right) {
+    im_caret_pos cur = im_caret_normalize_pos(para, pos);
+    uint32_t li = find_line_for_pos(para, cur);
+    const im_para_line *ln = &para->lines[li];
+    if (line_is_pure_ltr(para, ln)) {
+        return step_right ? move_grapheme_right(para, cur) : move_grapheme_left(para, cur);
+    }
+
+    int64_t cur_x = x_for_pos_on_line(para, li, cur);
+    visual_step_ctx sctx = { cur_x, step_right, false, { 0, 0, 0, 0, false, false }, false, false };
+    enumerate_line_clusters(para, li, visual_step_cb, &sctx);
+    if (sctx.found) {
+        im_caret_pos out;
+        bool at_trailing = step_right ? (!sctx.best_cl.is_rtl) : sctx.best_cl.is_rtl;
+        if (!at_trailing) {
+            out.byte_offset = sctx.best_cl.byte_start;
+            out.affinity = IM_CARET_LEADING;
+        } else {
+            out.byte_offset = sctx.best_cl.byte_end;
+            bool soft_end = (!ln->hard_break_after && li + 1u < para->line_count &&
+                             para->lines[li + 1u].byte_start == out.byte_offset);
+            out.affinity = (soft_end || sctx.next_diff_dir) ? IM_CARET_TRAILING : IM_CARET_LEADING;
+        }
+        return out;
+    }
+
+    /* At visual boundary of line li: wrap to adjacent line in logical reading order. */
+    bool logical_forward = (ln->base_level != 0u) ? (!step_right) : step_right;
+    if (logical_forward) {
+        if (li + 1u < para->line_count) {
+            im_caret_pos out = { para->lines[li + 1u].byte_start, IM_CARET_LEADING };
+            return out;
+        }
+        return cur;
+    } else {
+        if (li > 0u) {
+            const im_para_line *prev_ln = &para->lines[li - 1u];
+            bool soft = (!prev_ln->hard_break_after && para->lines[li].byte_start == prev_ln->byte_end);
+            im_caret_pos out = { prev_ln->byte_end, soft ? IM_CARET_TRAILING : IM_CARET_LEADING };
+            return out;
+        }
+        return cur;
+    }
+}
+
+/* Collapse an active selection visually to its left or right endpoint. */
+static im_caret_pos collapse_selection_visual(const im_paragraph *para, im_caret_pos anchor,
+                                              im_caret_pos active, bool to_right) {
+    im_caret_rect ra, rb;
+    if (!im_caret_rect_for_pos(para, anchor, IM_ONE, &ra) ||
+        !im_caret_rect_for_pos(para, active, IM_ONE, &rb)) {
+        return to_right
+            ? ((anchor.byte_offset > active.byte_offset) ? anchor : active)
+            : ((anchor.byte_offset < active.byte_offset) ? anchor : active);
+    }
+    if (ra.line_index != rb.line_index) {
+        bool anchor_later = (ra.line_index > rb.line_index);
+        return (to_right == anchor_later) ? anchor : active;
+    }
+    if (ra.x != rb.x) {
+        bool anchor_right = (ra.x > rb.x);
+        return (to_right == anchor_right) ? anchor : active;
+    }
+    return to_right
+        ? ((anchor.byte_offset > active.byte_offset) ? anchor : active)
+        : ((anchor.byte_offset < active.byte_offset) ? anchor : active);
+}
+
 bool im_caret_move(const im_paragraph *para, im_caret_nav *nav, im_caret_move_kind kind,
                    bool extend_selection, int64_t viewport_height) {
     if (!para || !nav || para->line_count == 0u) return false;
@@ -702,27 +1210,35 @@ bool im_caret_move(const im_paragraph *para, im_caret_nav *nav, im_caret_move_ki
     switch (kind) {
         case IM_CARET_MOVE_LEFT:
             if (!extend_selection && has_sel) {
-                next = (nav->anchor.byte_offset < nav->active.byte_offset) ? nav->anchor : nav->active;
+                next = collapse_selection_visual(para, nav->anchor, nav->active, false);
             } else {
-                next = move_grapheme_left(para, nav->active);
+                next = move_visual_horiz(para, nav->active, false);
             }
             break;
 
         case IM_CARET_MOVE_RIGHT:
             if (!extend_selection && has_sel) {
-                next = (nav->anchor.byte_offset > nav->active.byte_offset) ? nav->anchor : nav->active;
+                next = collapse_selection_visual(para, nav->anchor, nav->active, true);
             } else {
-                next = move_grapheme_right(para, nav->active);
+                next = move_visual_horiz(para, nav->active, true);
             }
             break;
 
-        case IM_CARET_MOVE_WORD_LEFT:
-            next = move_word_left(para, nav->active);
+        case IM_CARET_MOVE_WORD_LEFT: {
+            uint32_t li = find_line_for_pos(para, nav->active);
+            next = (para->lines[li].base_level != 0u)
+                ? move_word_right(para, nav->active)
+                : move_word_left(para, nav->active);
             break;
+        }
 
-        case IM_CARET_MOVE_WORD_RIGHT:
-            next = move_word_right(para, nav->active);
+        case IM_CARET_MOVE_WORD_RIGHT: {
+            uint32_t li = find_line_for_pos(para, nav->active);
+            next = (para->lines[li].base_level != 0u)
+                ? move_word_left(para, nav->active)
+                : move_word_right(para, nav->active);
             break;
+        }
 
         case IM_CARET_MOVE_LINE_HOME: {
             uint32_t li = find_line_for_pos(para, nav->active);
@@ -854,6 +1370,21 @@ bool im_caret_move(const im_paragraph *para, im_caret_nav *nav, im_caret_move_ki
     return true;
 }
 
+typedef struct sel_collect_ctx {
+    im_caret_sel_rect *out_rects;
+    uint32_t cap;
+    uint32_t needed;
+} sel_collect_ctx;
+
+static bool sel_collect_cb(const im_caret_sel_rect *sr, void *vctx) {
+    sel_collect_ctx *c = (sel_collect_ctx *)vctx;
+    if (c->out_rects && c->needed < c->cap) {
+        c->out_rects[c->needed] = *sr;
+    }
+    ++c->needed;
+    return true;
+}
+
 bool im_caret_selection_rects(const im_paragraph *para, im_caret_pos anchor, im_caret_pos active,
                               im_caret_sel_rect *out_rects, uint32_t cap, uint32_t *out_count) {
     if (!para || !out_count || para->line_count == 0u) return false;
@@ -866,19 +1397,28 @@ bool im_caret_selection_rects(const im_paragraph *para, im_caret_pos anchor, im_
         return true;
     }
 
-    uint32_t needed = 0u;
+    sel_collect_ctx cctx = { out_rects, cap, 0u };
     for (uint32_t li = 0u; li < para->line_count; ++li) {
-        im_caret_sel_rect sr;
-        if (!line_selection_rect(para, li, a, b, &sr)) continue;
-        if (out_rects && needed < cap) {
-            out_rects[needed] = sr;
-        }
-        ++needed;
+        (void)enumerate_line_selection_rects(para, li, a, b, sel_collect_cb, &cctx);
     }
 
-    *out_count = needed;
-    if (out_rects && cap < needed) return false;
+    *out_count = cctx.needed;
+    if (out_rects && cap < cctx.needed) return false;
     return true;
+}
+
+typedef struct sel_draw_ctx {
+    im_surface *surface;
+    int64_t origin_x;
+    int64_t origin_y;
+    uint32_t argb;
+} sel_draw_ctx;
+
+static bool sel_draw_cb(const im_caret_sel_rect *sr, void *vctx) {
+    sel_draw_ctx *c = (sel_draw_ctx *)vctx;
+    return fill_clipped_rect(c->surface, sr->x + c->origin_x, sr->y + c->origin_y,
+                             sr->x + sr->width + c->origin_x, sr->y + (int64_t)sr->height + c->origin_y,
+                             c->argb);
 }
 
 bool im_caret_draw_selection(im_surface *surface, const im_paragraph *para,
@@ -891,6 +1431,7 @@ bool im_caret_draw_selection(im_surface *surface, const im_paragraph *para,
     uint32_t b = (na.byte_offset <= nb.byte_offset) ? nb.byte_offset : na.byte_offset;
     if (a == b) return true;
 
+    sel_draw_ctx dctx = { surface, origin_x, origin_y, argb };
     int64_t vh = (int64_t)surface->height * (int64_t)IM_ONE;
     for (uint32_t li = 0u; li < para->line_count; ++li) {
         const im_para_line *ln = &para->lines[li];
@@ -898,10 +1439,7 @@ bool im_caret_draw_selection(im_surface *surface, const im_paragraph *para,
         int64_t ly1 = ly0 + (int64_t)ln->height;
         if (surface->transform == NULL && (ly1 <= 0 || ly0 >= vh)) continue;
 
-        im_caret_sel_rect sr;
-        if (!line_selection_rect(para, li, a, b, &sr)) continue;
-        if (!fill_clipped_rect(surface, sr.x + origin_x, sr.y + origin_y,
-                               sr.x + sr.width + origin_x, sr.y + (int64_t)sr.height + origin_y, argb)) {
+        if (!enumerate_line_selection_rects(para, li, a, b, sel_draw_cb, &dctx)) {
             return false;
         }
     }

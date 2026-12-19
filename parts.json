@@ -30,6 +30,7 @@
       "sources": [
         "ui/accent.c",
         "ui/animate.c",
+        "ui/bidi.c",
         "ui/breaks.c",
         "ui/clip.c",
         "ui/controls/button.c",

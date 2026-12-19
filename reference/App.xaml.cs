@@ -3111,6 +3111,7 @@ public partial class App : Application
         var mixed = new List<Dictionary<string, object?>>();
         var align = new List<Dictionary<string, object?>>();
         var trim = new List<Dictionary<string, object?>>();
+        var bidi = new List<Dictionary<string, object?>>();
         string? paraPath = spec.ParaFile;
         if (!string.IsNullOrEmpty(paraPath) && File.Exists(paraPath))
         {
@@ -3287,6 +3288,53 @@ public partial class App : Application
                         ["total_vis_chars"] = totalVisChars,
                     });
                 }
+                else if (kind == "BIDI")
+                {
+                    int flow = int.Parse(sp[1]);
+                    double w = double.Parse(sp[2]);
+                    double sz = double.Parse(sp[3]);
+                    string text = HexToUtf8(sp[4]);
+                    tb.FlowDirection = flow == 1 ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+                    tb.FontFamily = new FontFamily("Segoe UI");
+                    tb.FontSize = sz;
+                    tb.TextWrapping = w > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
+                    tb.Width = w > 0 ? w : double.NaN;
+                    tb.Text = text;
+                    double mw = w > 0 ? w : double.PositiveInfinity;
+                    tb.Measure(new Windows.Foundation.Size(mw, double.PositiveInfinity));
+                    double arrangeW = w > 0 ? w : Math.Max(tb.DesiredSize.Width, 1.0);
+                    tb.Arrange(new Windows.Foundation.Rect(0, 0, arrangeW, Math.Max(tb.DesiredSize.Height, 1.0)));
+                    tb.UpdateLayout();
+                    var lines = Dump.ExtractTextLines(tb, 1.0);
+                    var lineData = new List<Dictionary<string, object?>>();
+                    if (tb.Inlines.Count == 1 && tb.Inlines[0] is Microsoft.UI.Xaml.Documents.Run brun)
+                    {
+                        foreach (var ln in lines)
+                        {
+                            var chars = new List<Dictionary<string, object?>>();
+                            for (int ci = ln.Utf16Start; ci < ln.Utf16End; ci++)
+                            {
+                                if (char.IsLowSurrogate(text[ci])) continue;
+                                var cp = brun.ContentStart.GetPositionAtOffset(ci, Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
+                                if (cp == null) continue;
+                                var rc = cp.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
+                                int u8 = System.Text.Encoding.UTF8.GetByteCount(text.AsSpan(0, ci));
+                                chars.Add(new Dictionary<string, object?>
+                                {
+                                    ["u8"] = u8,
+                                    ["x"] = Math.Round(rc.Left, 3),
+                                    ["w"] = Math.Round(rc.Width, 3),
+                                });
+                            }
+                            lineData.Add(new Dictionary<string, object?> { ["chars"] = chars });
+                        }
+                    }
+                    bidi.Add(new Dictionary<string, object?>
+                    {
+                        ["line_count"] = lines.Count,
+                        ["lines"] = lineData,
+                    });
+                }
             }
             await Task.Yield();
         }
@@ -3295,6 +3343,7 @@ public partial class App : Application
             ["mixed"] = mixed,
             ["align"] = align,
             ["trim"] = trim,
+            ["bidi"] = bidi,
         };
     }
 

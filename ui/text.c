@@ -130,6 +130,7 @@ bool im_text_layout_build(im_text_layout *layout, im_allocator alloc,
     ps.wrap = (im_para_wrap)style->wrap;
     ps.trim = IM_PARA_TRIM_NONE;
     ps.whitespace = IM_PARA_WS_PRESERVE;
+    ps.base_dir = style->base_dir;
 
     im_paragraph para;
     if (!im_paragraph_build(&para, alloc, utf8, utf8_len, &run, 1u, &ps)) {

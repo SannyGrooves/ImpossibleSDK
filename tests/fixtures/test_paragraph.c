@@ -669,7 +669,7 @@ static bool test_wide_coords_and_decor_pixels(im_allocator alloc, const im_font 
     /* 3) ui/text.c wrapper: build once, free source, draw twice in two different colors. */
     char *heap_txt = (char *)raw_alloc(6);
     for (int i = 0; i < 6; ++i) heap_txt[i] = dtxt[i];
-    im_text_style ts = { selawk, 20 * IM_ONE, 0, 0, IM_TEXT_ALIGN_LEFT, IM_TEXT_NO_WRAP, 0xFFFF0000u, true, 0, NULL, 0, 0, 0, NULL };
+    im_text_style ts = { selawk, 20 * IM_ONE, 0, 0, IM_TEXT_ALIGN_LEFT, IM_TEXT_NO_WRAP, 0xFFFF0000u, true, 0, NULL, 0, 0, 0, NULL, IM_BIDI_BASE_LTR };
     im_text_layout tl;
     if (!im_text_layout_build(&tl, alloc, heap_txt, 5, &ts)) return fail("wrapper build");
     raw_free(heap_txt);

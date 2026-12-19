@@ -251,15 +251,17 @@ im_text_style im_text_style_for_node(const im_text_style *base, const struct im_
 static bool text_node_measure(im_allocator alloc, const struct im_node *node, im_fixed max_width,
                               bool wrap, im_fixed *out_width, im_fixed *out_height) {
     if (!node || !node->text_font || !node->text_utf8 || node->text_len == 0u) return false;
+    bool rtl = (im_node_effective_flow_direction(node) == IM_FLOW_RTL);
     im_text_style base_ts = {
         .font = node->text_font,
         .font_size = (node->font_size > 0) ? node->font_size : (14 * IM_ONE),
         .line_height = 0,
         .max_width = wrap ? max_width : 0,
-        .align = IM_TEXT_ALIGN_LEFT,
+        .align = rtl ? IM_TEXT_ALIGN_RIGHT : IM_TEXT_ALIGN_LEFT,
         .wrap = wrap ? IM_TEXT_WRAP : IM_TEXT_NO_WRAP,
         .color = 0xFFFFFFFFu,
         .kerning = true,
+        .base_dir = rtl ? IM_BIDI_BASE_RTL : IM_BIDI_BASE_LTR,
     };
     im_text_style ts = im_text_style_for_node(&base_ts, node);
     return im_text_layout_measure(alloc, node->text_utf8, node->text_len, &ts, out_width, out_height);

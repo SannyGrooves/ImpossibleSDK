@@ -6531,7 +6531,7 @@ int main(int argc, char **argv) {
             mp = Path(mtd)
             (mp / "probe.c").write_text(probe_c, encoding="utf-8")
             base_srcs = [
-                ROOT / "ui" / "breaks.c", ROOT / "ui" / "clip.c", ROOT / "ui" / "draw.c",
+                ROOT / "ui" / "bidi.c", ROOT / "ui" / "breaks.c", ROOT / "ui" / "clip.c", ROOT / "ui" / "draw.c",
                 ROOT / "ui" / "font.c", ROOT / "ui" / "font_variable.c", ROOT / "ui" / "fontset.c", ROOT / "ui" / "glyphs.c",
                 ROOT / "ui" / "gpos.c", ROOT / "ui" / "gsub.c", ROOT / "ui" / "layer.c", ROOT / "ui" / "paragraph.c",
                 ROOT / "ui" / "path.c", ROOT / "ui" / "text.c", ROOT / "ui" / "theme.c",
@@ -9564,7 +9564,7 @@ class HostEngineInterface(unittest.TestCase):
         ]
         # Non-engine portable UI translation units (ZERO kit engine files: no tree/layout/states/resources/focus/input/host/frame/dirty/animate/transition/engine_kit).
         non_engine_ui = [
-            "accent.c", "breaks.c", "caret.c", "clip.c", "draw.c", "fallback.c", "font.c", "font_variable.c", "fontset.c",
+            "accent.c", "bidi.c", "breaks.c", "caret.c", "clip.c", "draw.c", "fallback.c", "font.c", "font_variable.c", "fontset.c",
             "glyphs.c", "gpos.c", "gradient.c", "gsub.c", "icon.c", "icon_data.c", "layer.c",
             "paragraph.c", "path.c", "peer.c", "peer_events.c", "peer_name.c", "peer_patterns.c",
             "text.c", "theme.c", "theme_data.c", "transform.c",
@@ -12429,6 +12429,7 @@ class VariableFontTests(unittest.TestCase):
             str(ROOT / "ui" / "transform.c"),
             str(ROOT / "ui" / "text.c"),
             str(ROOT / "ui" / "paragraph.c"),
+            str(ROOT / "ui" / "bidi.c"),
             str(ROOT / "ui" / "breaks.c"),
             str(ROOT / "ui" / "gpos.c"),
             str(ROOT / "ui" / "gsub.c"),
@@ -12822,6 +12823,85 @@ int main(int argc, char **argv) {
                         if sdk_adv_by_inst[(400, 40)][g] != sdk_adv_by_inst[(400, 12)][g]
                     )
                     self.assertGreater(opsz_changed, 100, "opsz 40 DIP vs 12 DIP must change >100 glyph advances")
+
+
+class BidiTests(unittest.TestCase):
+    """D01 T02 s9: UAX #9 bidi, per-line reordering, bracket mirroring, RTL caret/selection, FlowDirection, and mutations."""
+
+    @staticmethod
+    def _ui_sources(overrides: dict[str, Path] | None = None) -> list[str]:
+        overrides = overrides or {}
+        manifest = json.loads((ROOT / "ui" / "sources.json").read_text(encoding="utf-8"))
+        srcs = []
+        for rel in manifest["portable"]:
+            if rel in overrides:
+                srcs.append(str(overrides[rel]))
+            else:
+                srcs.append(str(ROOT / "ui" / rel))
+        srcs.extend([
+            str(ROOT / "parts" / "unicode" / "unicode.c"),
+            str(ROOT / "parts" / "unicode" / "unicode_data.c"),
+        ])
+        return srcs
+
+    def _compile_and_run_bidi(self, td: Path, name: str, overrides: dict[str, Path] | None = None):
+        cc = VariableFontTests._find_host_clang()
+        suffix = ".exe" if os.name == "nt" or "mingw32" in Path(cc).name else ""
+        exe = td / f"{name}{suffix}"
+        cmd = [
+            cc, "-std=gnu23", "-O2", "-Wall", "-Wextra", "-Werror", "-DIM_HOST_TEST",
+            f"-I{ROOT / 'include'}", f"-I{ROOT / 'ui'}", f"-I{ROOT / 'parts' / 'unicode'}",
+            str(ROOT / "tests" / "fixtures" / "test_bidi.c"),
+            *self._ui_sources(overrides),
+            "-o", str(exe),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, cwd=str(ROOT), timeout=120)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return subprocess.run([str(exe)], capture_output=True, text=True, cwd=str(ROOT), timeout=60)
+
+    def test_bidi_self_tests_and_planted_mutations(self):
+        with tempfile.TemporaryDirectory(prefix="im_bidi_") as tmp:
+            td = Path(tmp)
+            # 1. Unmutated production code must pass with zero leaks.
+            ok_run = self._compile_and_run_bidi(td, "test_bidi_ok")
+            self.assertEqual(ok_run.returncode, 0, ok_run.stdout + ok_run.stderr)
+            self.assertIn("PASS", ok_run.stdout)
+
+            # 2. Planted fault A: disable odd-level bracket mirroring in ui/bidi.c.
+            bidi_src = (ROOT / "ui" / "bidi.c").read_text(encoding="utf-8")
+            mut_bidi = td / "bidi_nomirror.c"
+            target_a = "if ((level & 1u) == 0u) return cp;"
+            self.assertIn(target_a, bidi_src)
+            mut_bidi.write_text(bidi_src.replace(target_a, "(void)level; return cp;", 1), encoding="utf-8")
+            fa = self._compile_and_run_bidi(td, "test_bidi_fa", {"bidi.c": mut_bidi})
+            self.assertNotEqual(fa.returncode, 0, "planted fault (no bracket mirroring) must fail")
+
+            # 3. Planted fault B: skip per-line visual reordering in ui/paragraph.c.
+            para_src = (ROOT / "ui" / "paragraph.c").read_text(encoding="utf-8")
+            mut_para = td / "paragraph_noreorder.c"
+            target_b = "if (!any_bidi) return true;"
+            self.assertIn(target_b, para_src)
+            mut_para.write_text(para_src.replace(target_b, "return true;", 1), encoding="utf-8")
+            fb = self._compile_and_run_bidi(td, "test_bidi_fb", {"paragraph.c": mut_para})
+            self.assertNotEqual(fb.returncode, 0, "planted fault (no per-line reordering) must fail")
+
+            # 4. Planted fault C: cap selection to 1 rect per line in ui/caret.c.
+            caret_src = (ROOT / "ui" / "caret.c").read_text(encoding="utf-8")
+            mut_caret = td / "caret_onesel.c"
+            target_c = "++emitted;\n        }"
+            self.assertIn(target_c, caret_src)
+            mut_caret.write_text(caret_src.replace(target_c, "++emitted;\n            break;\n        }", 1), encoding="utf-8")
+            fc = self._compile_and_run_bidi(td, "test_bidi_fc", {"caret.c": mut_caret})
+            self.assertNotEqual(fc.returncode, 0, "planted fault (single selection rect) must fail")
+
+            # 5. Planted fault D: drop base_dir cache invalidation in ui/controls/textbox.c.
+            tb_src = (ROOT / "ui" / "controls" / "textbox.c").read_text(encoding="utf-8")
+            mut_tb = td / "textbox_nocacheinv.c"
+            target_d = "tb->last_layout_base_dir == base_dir) return;"
+            self.assertIn(target_d, tb_src)
+            mut_tb.write_text(tb_src.replace(target_d, "true) return;", 1), encoding="utf-8")
+            fd = self._compile_and_run_bidi(td, "test_bidi_fd", {"controls/textbox.c": mut_tb})
+            self.assertNotEqual(fd.returncode, 0, "planted fault (no FlowDirection cache invalidation) must fail")
 
 
 if __name__ == "__main__":

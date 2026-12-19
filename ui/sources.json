@@ -2,6 +2,7 @@
   "portable": [
     "accent.c",
     "animate.c",
+    "bidi.c",
     "breaks.c",
     "caret.c",
     "clip.c",

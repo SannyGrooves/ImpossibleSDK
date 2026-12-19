@@ -6,6 +6,7 @@
 #include "font.h"
 #include "fallback.h"
 #include "gsub.h"
+#include "bidi.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,6 +42,7 @@ typedef struct im_text_style {
     uint32_t script_tag;                  /* explicit OpenType script tag, or 0 for auto-detect */
     uint32_t lang_tag;                    /* explicit OpenType language tag, or 0 for default */
     const im_font_fallback *fallback;     /* optional borrowed font fallback chain, or NULL */
+    im_bidi_base_dir base_dir;            /* paragraph base direction (0 = LTR, 1 = RTL, -1 = AUTO) */
 } im_text_style;
 
 /* One positioned glyph within a laid-out text block. */

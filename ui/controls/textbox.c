@@ -209,6 +209,8 @@ static bool tb_prepare_snapshot(im_textbox *tb, im_textbox_edit_kind kind, im_te
     out->len = tb->text_len;
     out->anchor = tb->nav.anchor.byte_offset;
     out->active = tb->nav.active.byte_offset;
+    out->anchor_affinity = tb->nav.anchor.affinity;
+    out->active_affinity = tb->nav.active.affinity;
     out->kind = kind;
     char *copy = (char *)tb->alloc.alloc(tb->alloc.ctx, tb->text_len + 1u);
     if (!copy) return false;
@@ -288,7 +290,10 @@ static bool tb_fire_text_changed(im_textbox *tb) {
 static void tb_rebuild_paragraph(im_textbox *tb, im_fixed max_width, im_fixed scale, uint32_t fg_argb) {
     if (!tb->font) return;
     if (scale <= 0) scale = IM_ONE;
-    if (tb->para_valid && tb->last_layout_width == max_width && tb->last_layout_scale == scale) return;
+    bool rtl = im_engine_node_is_rtl(tb->node);
+    im_bidi_base_dir base_dir = rtl ? IM_BIDI_BASE_RTL : IM_BIDI_BASE_LTR;
+    if (tb->para_valid && tb->last_layout_width == max_width && tb->last_layout_scale == scale &&
+        tb->last_layout_base_dir == base_dir) return;
     if (tb->para_valid) {
         im_paragraph_destroy(&tb->para);
         tb->para_valid = false;
@@ -305,12 +310,14 @@ static void tb_rebuild_paragraph(im_textbox *tb, im_fixed max_width, im_fixed sc
     im_para_style st;
     for (size_t i = 0; i < sizeof(st); i++) ((uint8_t *)&st)[i] = 0u;
     st.wrap = tb->accepts_return ? IM_PARA_WRAP : IM_PARA_NO_WRAP;
-    st.align = IM_PARA_ALIGN_LEFT;
+    st.align = rtl ? IM_PARA_ALIGN_RIGHT : IM_PARA_ALIGN_LEFT;
     st.max_width = max_width > 0 ? max_width : (10000 * IM_ONE);
+    st.base_dir = base_dir;
     if (im_paragraph_build(&tb->para, tb->alloc, tb->text ? tb->text : "", tb->text_len, &run, 1u, &st)) {
         tb->para_valid = true;
         tb->last_layout_width = max_width;
         tb->last_layout_scale = scale;
+        tb->last_layout_base_dir = base_dir;
     }
 }
 
@@ -485,8 +492,8 @@ static bool tb_do_undo(im_textbox *tb, uint32_t now_ms) {
     tb->text_cap = snap->len + 1u;
     tb->undo_cursor = target_idx;
     tb->coalescing_active = false;
-    tb->nav.anchor = (im_caret_pos){ snap->anchor, IM_CARET_LEADING };
-    tb->nav.active = (im_caret_pos){ snap->active, IM_CARET_LEADING };
+    tb->nav.anchor = (im_caret_pos){ snap->anchor, snap->anchor_affinity };
+    tb->nav.active = (im_caret_pos){ snap->active, snap->active_affinity };
     tb->nav.has_preferred_x = false;
     tb_invalidate_para(tb);
     im_caret_blink_notify_activity(&tb->blink, now_ms);
@@ -509,8 +516,8 @@ static bool tb_do_redo(im_textbox *tb, uint32_t now_ms) {
     tb->text_cap = snap->len + 1u;
     tb->undo_cursor = target_idx;
     tb->coalescing_active = false;
-    tb->nav.anchor = (im_caret_pos){ snap->anchor, IM_CARET_LEADING };
-    tb->nav.active = (im_caret_pos){ snap->active, IM_CARET_LEADING };
+    tb->nav.anchor = (im_caret_pos){ snap->anchor, snap->anchor_affinity };
+    tb->nav.active = (im_caret_pos){ snap->active, snap->active_affinity };
     tb->nav.has_preferred_x = false;
     tb_invalidate_para(tb);
     im_caret_blink_notify_activity(&tb->blink, now_ms);
@@ -999,7 +1006,7 @@ im_rect im_textbox_delete_button_rect(const im_textbox *tb, im_rect bounds) {
                       bounds.right - 2 * IM_ONE, bounds.top + 2 * IM_ONE + bh };
 }
 
-static uint32_t tb_hit_pos(im_textbox *tb, im_rect bounds, im_fixed scale, im_fixed lx, im_fixed ly) {
+static im_caret_pos tb_hit_pos(im_textbox *tb, im_rect bounds, im_fixed scale, im_fixed lx, im_fixed ly) {
     if (scale <= 0) scale = IM_ONE;
     im_palette safe_pal = tb_safe_palette(tb);
     const im_fixed *pad = im_value(&safe_pal, IM_VALUE_TextControlThemePadding);
@@ -1014,17 +1021,17 @@ static uint32_t tb_hit_pos(im_textbox *tb, im_rect bounds, im_fixed scale, im_fi
         int64_t px = (int64_t)(tb_scaled(lx - bounds.left, scale) - pad_l) + tb->scroll_x;
         int64_t py = (int64_t)(tb_scaled(ly - bounds.top, scale) - pad_t) + tb->scroll_y;
         if (im_caret_hit_test(&tb->para, px, py, &hit)) {
-            return hit.pos.byte_offset;
+            return hit.pos;
         }
     }
     /* Headless fallback when no font is attached: proportional estimate across bytes. */
-    if (tb->text_len == 0u) return 0u;
+    if (tb->text_len == 0u) return (im_caret_pos){ 0u, IM_CARET_LEADING };
     im_fixed rel_x = lx - (bounds.left + pad[0]);
-    if (rel_x <= 0) return 0u;
+    if (rel_x <= 0) return (im_caret_pos){ 0u, IM_CARET_LEADING };
     im_fixed approx_char = 8 * IM_ONE;
     uint32_t est = (uint32_t)(rel_x / approx_char);
     if (est > (uint32_t)tb->text_len) est = (uint32_t)tb->text_len;
-    return tb_clamp_pos(tb, est);
+    return (im_caret_pos){ tb_clamp_pos(tb, est), IM_CARET_LEADING };
 }
 
 bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect bounds, im_fixed scale,
@@ -1068,8 +1075,8 @@ bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect b
         tb->pointer_over = inside;
         tb->delete_btn_over = over_del;
         if (tb->pointer_selecting && ev->pointer_id == tb->active_pointer_id) {
-            uint32_t pos = tb_hit_pos(tb, bounds, scale, lx, ly);
-            tb->nav.active = (im_caret_pos){ pos, IM_CARET_LEADING };
+            im_caret_pos pos = tb_hit_pos(tb, bounds, scale, lx, ly);
+            tb->nav.active = pos;
             im_caret_blink_notify_activity(&tb->blink, now_ms);
             if (out_repaint) *out_repaint = true;
             return true;
@@ -1102,7 +1109,7 @@ bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect b
             if (out_repaint) *out_repaint = true;
             return true;
         }
-        uint32_t pos = tb_hit_pos(tb, bounds, scale, lx, ly);
+        im_caret_pos pos = tb_hit_pos(tb, bounds, scale, lx, ly);
         if (ev->timestamp_ms != 0u && (uint32_t)(ev->timestamp_ms - tb->last_click_ms) <= 500u) {
             tb->click_streak = (tb->click_streak % 3u) + 1u;
         } else {
@@ -1110,16 +1117,16 @@ bool im_textbox_handle_event(im_textbox *tb, const im_input_event *ev, im_rect b
         }
         tb->last_click_ms = ev->timestamp_ms;
         if (tb->click_streak == 2u) {
-            uint32_t ws = (uint32_t)im_breaks_prev_word(tb->text, tb->text_len, pos);
+            uint32_t ws = (uint32_t)im_breaks_prev_word(tb->text, tb->text_len, pos.byte_offset);
             uint32_t we = (uint32_t)im_breaks_next_word(tb->text, tb->text_len, ws);
             im_textbox_set_selection_utf8(tb, ws, we);
         } else if (tb->click_streak == 3u) {
             im_textbox_set_selection_utf8(tb, 0u, (uint32_t)tb->text_len);
         } else if (ev->mods & IM_INPUT_MOD_SHIFT) {
-            tb->nav.active = (im_caret_pos){ pos, IM_CARET_LEADING };
+            tb->nav.active = pos;
             tb->pointer_selecting = true;
         } else {
-            im_caret_nav_init(&tb->nav, (im_caret_pos){ pos, IM_CARET_LEADING });
+            im_caret_nav_init(&tb->nav, pos);
             tb->pointer_selecting = true;
         }
         tb->active_pointer_id = ev->pointer_id;
