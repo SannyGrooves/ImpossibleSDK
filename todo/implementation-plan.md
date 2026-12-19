@@ -65,7 +65,7 @@ Sections: 115 | Checklist items: 1122
 
 | Status | Reference   | Deliverable                                         | Needs                         | Items |
 | ------ | ----------- | --------------------------------------------------- | ----------------------------- | ----- |
-| [ ]    | D01 T02 §7  | Variable fonts                                      | windows-host                  | 5     |
+| [x]    | D01 T02 §7  | Variable fonts                                      | windows-host                  | 5     |
 | [x]    | D01 T02 §8  | Font fallback                                       | windows-host                  | 5     |
 | [ ]    | D01 T02 §9  | Right-to-left and mixed direction text              | windows-host, display-session | 6     |
 | [x]    | D01 T02 §10 | Glyph substitution                                  | windows-host                  | 6     |
@@ -331,6 +331,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 84/269 verified sections, 38 ready to run now.
+Progress: 85/269 verified sections, 37 ready to run now.
 
 Checklist: 468/1939 items completed (includes Commit items).

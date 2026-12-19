@@ -38,7 +38,7 @@ title: "TODO-02 -- Text Engine"
 | 4 | §4 | Paragraph layout | §1, §3 | [x] |
 | 5 | §5 | Caret, hit testing and selection | §4 | [x] |
 | 6 | §6 | Icon set | T01 §13 | [x] |
-| 7 | §7 | Variable fonts | §1 | [ ] |
+| 7 | §7 | Variable fonts | §1 | [x] |
 | 8 | §8 | Font fallback | §1, D06 T01 §5 | [x] |
 | 9 | §9 | Right-to-left and mixed direction text | §4, §5, D06 T01 §5 | [ ] |
 | 10 | §10 | Glyph substitution | §4 | [x] |
@@ -254,6 +254,9 @@ Segoe UI Variable on Windows chooses weight and optical size by axis.
 - [x] Commit: `ui: variable fonts`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+
+> **Verified:** 2026-12-19 | §7 | f81eb07a87d60eb2891810c8129f05cda38f7d66
+> **Review:** `docs/reviews/d01-t02-s7.json`
 
 ## 8. Font fallback
 
