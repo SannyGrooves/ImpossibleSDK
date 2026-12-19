@@ -57,6 +57,7 @@
         "ui/peer_events.c",
         "ui/peer_name.c",
         "ui/peer_patterns.c",
+        "ui/peer_tree.c",
         "ui/picture.c",
         "ui/popup.c",
         "ui/resources.c",

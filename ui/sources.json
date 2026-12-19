@@ -35,6 +35,7 @@
     "peer_events.c",
     "peer_name.c",
     "peer_patterns.c",
+    "peer_tree.c",
     "picture.c",
     "popup.c",
     "resources.c",

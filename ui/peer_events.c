@@ -65,6 +65,18 @@ im_peer_result im_peer_remove_listener(im_peer_tree *tree, uint64_t listener_id)
     return IM_PEER_ERR_NOT_FOUND;
 }
 
+static char *dup_event_str(im_allocator alloc, const char *s, size_t len, size_t *out_cap) {
+    if (!s) return NULL;
+    size_t cap = len + 1u;
+    if (cap == 0u) return NULL;
+    char *buf = (char *)alloc.alloc(alloc.ctx, cap);
+    if (!buf) return NULL;
+    for (size_t i = 0u; i < len; i++) buf[i] = s[i];
+    buf[len] = '\0';
+    *out_cap = cap;
+    return buf;
+}
+
 im_peer_result im_peer_raise_event(im_peer_tree *tree, const im_peer_event *ev) {
     if (!tree || !ev) return IM_PEER_ERR_INVALID;
     if (tree->dispatch_depth >= IM_PEER_MAX_EVENT_DEPTH) {
@@ -73,6 +85,27 @@ im_peer_result im_peer_raise_event(im_peer_tree *tree, const im_peer_event *ev) 
     }
     uint32_t snapshot_count = tree->listener_count;
     if (snapshot_count == 0u) return IM_PEER_OK;
+
+    /* Snapshot borrowed string payloads so re-entrant mutation or removal by an earlier listener
+       cannot free or invalidate strings still being read by subsequent listeners. */
+    im_peer_event stable = *ev;
+    size_t old_cap = 0u, new_cap = 0u, act_cap = 0u;
+    char *old_copy = NULL, *new_copy = NULL, *act_copy = NULL;
+    if (ev->old_text) {
+        size_t len = ev->old_text_len ? ev->old_text_len : im_peer_cstr_len(ev->old_text);
+        old_copy = dup_event_str(tree->alloc, ev->old_text, len, &old_cap);
+        if (old_copy) stable.old_text = old_copy;
+    }
+    if (ev->new_text) {
+        size_t len = ev->new_text_len ? ev->new_text_len : im_peer_cstr_len(ev->new_text);
+        new_copy = dup_event_str(tree->alloc, ev->new_text, len, &new_cap);
+        if (new_copy) stable.new_text = new_copy;
+    }
+    if (ev->activity_id) {
+        size_t len = im_peer_cstr_len(ev->activity_id);
+        act_copy = dup_event_str(tree->alloc, ev->activity_id, len, &act_cap);
+        if (act_copy) stable.activity_id = act_copy;
+    }
 
     tree->dispatch_depth++;
     /* Iterate only up to snapshot_count (listeners registered during dispatch see future events,
@@ -83,9 +116,12 @@ im_peer_result im_peer_raise_event(im_peer_tree *tree, const im_peer_event *ev) 
         if (!tree->listeners[i].active || !tree->listeners[i].fn) continue;
         im_peer_listener_fn fn = tree->listeners[i].fn;
         IM_CONTEXT void *ctx = tree->listeners[i].ctx;
-        fn(tree, ev, ctx);
+        fn(tree, &stable, ctx);
     }
     tree->dispatch_depth--;
+    if (old_copy) tree->alloc.free(tree->alloc.ctx, old_copy, old_cap);
+    if (new_copy) tree->alloc.free(tree->alloc.ctx, new_copy, new_cap);
+    if (act_copy) tree->alloc.free(tree->alloc.ctx, act_copy, act_cap);
     if (tree->dispatch_depth == 0u && tree->listener_compact_pending) {
         im_peer_compact_listeners(tree);
     }
