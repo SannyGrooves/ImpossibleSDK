@@ -1,6 +1,7 @@
 /* Impossible SDK: portable worker thread pool, cooperative cancel token, and FIFO result mailbox. Tier 0. */
 #include "worker_internal.h"
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -140,8 +141,29 @@ struct im_worker_pool {
     wk_task *tail;
 };
 
+typedef struct wk_pool_slot {
+    im_worker_pool *pool;
+    uint64_t gen;
+} wk_pool_slot;
+
 static im_mutex g_pool_reg_lock = IM_MUTEX_INIT;
-static im_worker_pool *g_live_pools[IM_WORKER_MAX_POOLS];
+static wk_pool_slot g_pool_slots[IM_WORKER_MAX_POOLS];
+static uint64_t g_next_pool_gen = 1u;
+
+static im_worker_pool *wk_pool_encode_handle(uint32_t slot, uint64_t gen) {
+    uintptr_t val = ((uintptr_t)gen << 8) | (uintptr_t)(slot + 1u);
+    return (im_worker_pool *)val;
+}
+
+static bool wk_pool_decode_handle(const im_worker_pool *handle, uint32_t *out_slot, uint64_t *out_gen) {
+    uintptr_t val = (uintptr_t)handle;
+    uint32_t slot_plus_1 = (uint32_t)(val & 0xFFu);
+    uint64_t gen = (uint64_t)(val >> 8);
+    if (slot_plus_1 == 0u || slot_plus_1 > IM_WORKER_MAX_POOLS || gen == 0u) return false;
+    *out_slot = slot_plus_1 - 1u;
+    *out_gen = gen;
+    return true;
+}
 
 static void wk_pool_release_ref(im_worker_pool *p) {
     if (!p) return;
@@ -152,48 +174,59 @@ static void wk_pool_release_ref(im_worker_pool *p) {
     }
 }
 
-static bool wk_pool_reg_add(im_worker_pool *p) {
-    if (im_mutex_lock(&g_pool_reg_lock) != IM_STATUS_OK) return false;
-    bool ok = false;
+/* Registers p in a free slot with a fresh monotonic generation and returns its opaque handle. */
+static im_worker_pool *wk_pool_reg_add(im_worker_pool *p) {
+    if (im_mutex_lock(&g_pool_reg_lock) != IM_STATUS_OK) return NULL;
+    im_worker_pool *handle = NULL;
     for (uint32_t i = 0u; i < IM_WORKER_MAX_POOLS; i++) {
-        if (g_live_pools[i] == NULL) {
-            g_live_pools[i] = p;
-            ok = true;
+        if (g_pool_slots[i].pool == NULL) {
+            uint64_t gen = g_next_pool_gen++;
+            if (gen == 0u) gen = g_next_pool_gen++;
+            g_pool_slots[i].pool = p;
+            g_pool_slots[i].gen = gen;
+            handle = wk_pool_encode_handle(i, gen);
             break;
         }
     }
     (void)im_mutex_unlock(&g_pool_reg_lock);
-    return ok;
+    return handle;
 }
 
-static im_worker_pool *wk_pool_reg_acquire(im_worker_pool *p) {
-    if (!p) return NULL;
+static void wk_pool_reg_restore(uint32_t slot, uint64_t gen, im_worker_pool *p) {
+    if (slot >= IM_WORKER_MAX_POOLS || !p) return;
+    if (im_mutex_lock(&g_pool_reg_lock) != IM_STATUS_OK) return;
+    if (g_pool_slots[slot].pool == NULL) {
+        g_pool_slots[slot].pool = p;
+        g_pool_slots[slot].gen = gen;
+    }
+    (void)im_mutex_unlock(&g_pool_reg_lock);
+}
+
+static im_worker_pool *wk_pool_reg_acquire(im_worker_pool *handle) {
+    uint32_t slot = 0u;
+    uint64_t gen = 0u;
+    if (!wk_pool_decode_handle(handle, &slot, &gen)) return NULL;
     if (im_mutex_lock(&g_pool_reg_lock) != IM_STATUS_OK) return NULL;
     im_worker_pool *found = NULL;
-    for (uint32_t i = 0u; i < IM_WORKER_MAX_POOLS; i++) {
-        if (g_live_pools[i] == p) {
-            __atomic_add_fetch(&p->refs, 1u, __ATOMIC_RELAXED);
-            found = p;
-            break;
-        }
+    if (g_pool_slots[slot].pool != NULL && g_pool_slots[slot].gen == gen) {
+        found = g_pool_slots[slot].pool;
+        __atomic_add_fetch(&found->refs, 1u, __ATOMIC_RELAXED);
     }
     (void)im_mutex_unlock(&g_pool_reg_lock);
     return found;
 }
 
-/* Atomically claims stop ownership and removes p from g_live_pools under g_pool_reg_lock.
-   Never dereferences p unless p is found live in g_live_pools. */
-static im_status wk_pool_reg_claim_stop(im_worker_pool *p) {
-    if (!p) return IM_ERR_INVALID;
+/* Atomically claims stop ownership and removes the slot under g_pool_reg_lock.
+   Identifies pools by (slot, generation) rather than raw heap pointer equality, so
+   a stale handle never matches a replacement pool even if the slot or heap address is reused. */
+static im_status wk_pool_reg_claim_stop(im_worker_pool *handle, im_worker_pool **out_pool,
+                                        uint32_t *out_slot, uint64_t *out_gen) {
+    uint32_t slot = 0u;
+    uint64_t gen = 0u;
+    if (!wk_pool_decode_handle(handle, &slot, &gen)) return IM_ERR_BUSY;
     if (im_mutex_lock(&g_pool_reg_lock) != IM_STATUS_OK) return IM_ERR_NO_MEMORY;
-    int idx = -1;
-    for (uint32_t i = 0u; i < IM_WORKER_MAX_POOLS; i++) {
-        if (g_live_pools[i] == p) {
-            idx = (int)i;
-            break;
-        }
-    }
-    if (idx < 0) {
+    im_worker_pool *p = g_pool_slots[slot].pool;
+    if (p == NULL || g_pool_slots[slot].gen != gen) {
         (void)im_mutex_unlock(&g_pool_reg_lock);
         return IM_ERR_BUSY;
     }
@@ -204,8 +237,11 @@ static im_status wk_pool_reg_claim_stop(im_worker_pool *p) {
             return IM_ERR_DEADLOCK;
         }
     }
-    g_live_pools[idx] = NULL;
+    g_pool_slots[slot].pool = NULL;
     (void)im_mutex_unlock(&g_pool_reg_lock);
+    *out_pool = p;
+    *out_slot = slot;
+    *out_gen = gen;
     return IM_STATUS_OK;
 }
 
@@ -295,7 +331,8 @@ im_status im_worker_pool_start(im_worker_pool **out_pool, uint32_t thread_count)
         pool->worker_ids[i] = im_thread_handle_id(pool->threads[i]);
         pool->thread_count = i + 1u;
     }
-    if (!wk_pool_reg_add(pool)) {
+    im_worker_pool *handle = wk_pool_reg_add(pool);
+    if (!handle) {
         (void)im_mutex_lock(&pool->lock);
         pool->stopping = true;
         (void)im_cond_broadcast(&pool->cv);
@@ -307,17 +344,20 @@ im_status im_worker_pool_start(im_worker_pool **out_pool, uint32_t thread_count)
         if (all_joined) wk_pool_release_ref(pool);
         return IM_ERR_NO_RESOURCES;
     }
-    *out_pool = pool;
+    *out_pool = handle;
     return IM_STATUS_OK;
 }
 
 im_status im_worker_pool_stop(im_worker_pool **pool) {
     if (!pool || !*pool) return IM_ERR_INVALID;
-    im_worker_pool *p = *pool;
+    im_worker_pool *handle = *pool;
+    im_worker_pool *p = NULL;
+    uint32_t slot = 0u;
+    uint64_t gen = 0u;
 
-    /* Atomically verify p is live, reject self-stop (IM_ERR_DEADLOCK), and remove p from g_live_pools
-       so concurrent stops or submitters on stale pointer copies return IM_ERR_BUSY without dereferencing p. */
-    im_status claim = wk_pool_reg_claim_stop(p);
+    /* Atomically verify (slot, gen) is live, reject self-stop (IM_ERR_DEADLOCK), and remove the slot
+       so concurrent stops or submitters on stale handles return IM_ERR_BUSY even after slot/address reuse. */
+    im_status claim = wk_pool_reg_claim_stop(handle, &p, &slot, &gen);
     if (claim != IM_STATUS_OK) return claim;
 
     (void)im_mutex_lock(&p->lock);
@@ -346,7 +386,7 @@ im_status im_worker_pool_stop(im_worker_pool **pool) {
         }
     }
     if (join_err != IM_STATUS_OK) {
-        (void)wk_pool_reg_add(p);
+        wk_pool_reg_restore(slot, gen, p);
         return join_err;
     }
 

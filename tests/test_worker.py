@@ -69,6 +69,10 @@ static void self_stop_work(void *ctx, const im_cancel_token *cancel) {
 static void noop_work(void *ctx, const im_cancel_token *cancel) {
     (void)ctx; (void)cancel;
 }
+static void inc_work(void *ctx, const im_cancel_token *cancel) {
+    (void)cancel;
+    atomic_fetch_add((_Atomic int *)ctx, 1);
+}
 
 static _Atomic int g_cleanup_count = 0;
 static void count_cleanup(void *ctx) {
@@ -461,6 +465,28 @@ int main(void) {
     for (int i = 0; i < 8; i++) pthread_create(&dt[i], NULL, dll_race_thread, &mode_fail);
     for (int i = 0; i < 8; i++) { void *r = NULL; pthread_join(dt[i], &r); CHECK(r == NULL, "dll race fail"); }
     CHECK(atomic_load(&g_load_calls_fail) == 1, "concurrent first-use cached failure loaded strictly once");
+
+    /* Generational handle reuse regression: stale handle from stopped pool must never touch replacement pool. */
+    {
+        im_worker_pool *p1 = NULL;
+        CHECK(im_worker_pool_start(&p1, 2u) == IM_STATUS_OK && p1 != NULL, "start p1 for reuse");
+        im_worker_pool *stale_handle = p1;
+        CHECK(im_worker_pool_stop(&p1) == IM_STATUS_OK && p1 == NULL, "stop p1 for reuse");
+        im_worker_pool *p2 = NULL;
+        CHECK(im_worker_pool_start(&p2, 2u) == IM_STATUS_OK && p2 != NULL, "start replacement p2");
+        CHECK(stale_handle != p2, "replacement pool must receive distinct generational handle");
+        _Atomic int stale_runs = 0;
+        CHECK(im_worker_submit(stale_handle, NULL, inc_work, NULL, &stale_runs) == IM_ERR_BUSY,
+              "stale handle submit must fail IM_ERR_BUSY and not enter p2");
+        im_worker_pool *stale_stop = stale_handle;
+        CHECK(im_worker_pool_stop(&stale_stop) == IM_ERR_BUSY && stale_stop == stale_handle,
+              "stale handle stop must fail IM_ERR_BUSY and not stop p2");
+        _Atomic int p2_runs = 0;
+        CHECK(im_worker_submit(p2, NULL, inc_work, NULL, &p2_runs) == IM_STATUS_OK, "p2 remains usable");
+        while (atomic_load(&p2_runs) == 0) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); }
+        CHECK(im_worker_pool_stop(&p2) == IM_STATUS_OK && p2 == NULL, "stop replacement p2");
+        CHECK(atomic_load(&stale_runs) == 0 && atomic_load(&p2_runs) == 1, "only p2 task ran");
+    }
 
     im_worker_test_get_stats(&st);
     CHECK(st.live_allocs == 0 && st.live_tokens == 0 && st.live_targets == 0, "zero leaked allocs/tokens/targets");
