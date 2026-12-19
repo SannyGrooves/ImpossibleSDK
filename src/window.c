@@ -178,6 +178,147 @@ static bool g_dwm_probed = false;
 static dwm_set_attr_fn g_dwm_set_attr = NULL;
 static dwm_extend_fn g_dwm_extend = NULL;
 
+#define IM_WM_WTSSESSION_CHANGE 0x02B1u
+#define IM_WTS_SESSION_LOCK 0x7u
+#define IM_WTS_SESSION_UNLOCK 0x8u
+#define IM_NOTIFY_FOR_THIS_SESSION 0u
+#define IM_WTS_RETRY_TIMER_ID ((UINT_PTR)0x100000001ULL)
+#define IM_WTS_MAX_RETRIES 8u
+
+typedef BOOL (WINAPI *wts_register_fn)(HWND, DWORD);
+typedef BOOL (WINAPI *wts_unregister_fn)(HWND);
+
+static bool g_wts_probed = false;
+static wts_register_fn g_wts_register = NULL;
+static wts_unregister_fn g_wts_unregister = NULL;
+static int g_wts_test_fault = 0;
+static int g_wts_test_fail_remaining = 0;
+static uint32_t g_wts_test_retry_ms = 0u;
+static im_win_wts_stats g_wts_stats = {0};
+
+/* Loads "<System32>\\<dll_name>" from the already-loaded kernel32.dll directory so LoadLibraryW
+   never searches the executable directory or current directory. Self-contained with no helper calls
+   so tests/test_seed.py verifies its entire body verbatim alongside literal-basename call sites. */
+static HMODULE im_win_load_system_dll(const wchar_t *dll_name) {
+    wchar_t path[512];
+    if (!dll_name) return NULL;
+    HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+    if (!k32) return NULL;
+    uint32_t len = GetModuleFileNameW(k32, path, 512u);
+    if (len == 0u || len >= 512u) return NULL;
+    size_t slash = (size_t)-1;
+    for (size_t i = 0u; i < (size_t)len; i++) {
+        if (path[i] == L'\\' || path[i] == L'/') slash = i;
+    }
+    if (slash == (size_t)-1) return NULL;
+    size_t pos = slash + 1u;
+    size_t n = 0u;
+    while (dll_name[n] != L'\0') n++;
+    if (pos + n + 1u > 512u) return NULL;
+    for (size_t i = 0u; i <= n; i++) path[pos + i] = dll_name[i];
+    return LoadLibraryW(path);
+}
+
+static void wts_probe_once(void) {
+    if (g_wts_probed) return;
+    g_wts_probed = true;
+    if (g_wts_test_fault == 1) {
+        g_wts_register = NULL;
+        g_wts_unregister = NULL;
+        return;
+    }
+    HMODULE wts = im_win_load_system_dll(L"wtsapi32.dll");
+    if (wts) {
+        g_wts_register = (wts_register_fn)(void *)GetProcAddress(wts, "WTSRegisterSessionNotification");
+        g_wts_unregister = (wts_unregister_fn)(void *)GetProcAddress(wts, "WTSUnRegisterSessionNotification");
+    }
+    if (g_wts_test_fault == 2) g_wts_register = NULL;
+    if (g_wts_test_fault == 3) g_wts_unregister = NULL;
+    /* Require both exports before allowing registration so a window can always unregister cleanly. */
+    if (!g_wts_register || !g_wts_unregister) {
+        g_wts_register = NULL;
+        g_wts_unregister = NULL;
+    }
+}
+
+static void wts_register_window(im_window *window, HWND handle) {
+    if (!window || !window->state || !handle) return;
+    im_window_state *st = window->state;
+    if (st->wts_registered || st->closing || st->close_pending) return;
+    wts_probe_once();
+    if (!g_wts_register || !g_wts_unregister) return;
+    g_wts_stats.register_calls++;
+    g_wts_stats.last_register_hwnd = handle;
+    g_wts_stats.last_register_flags = IM_NOTIFY_FOR_THIS_SESSION;
+    BOOL ok = FALSE;
+    if (g_wts_test_fault == 5) {
+        ok = FALSE;
+    } else if (g_wts_test_fault == 4 && g_wts_test_fail_remaining > 0) {
+        g_wts_test_fail_remaining--;
+        ok = FALSE;
+    } else {
+        ok = g_wts_register(handle, IM_NOTIFY_FOR_THIS_SESSION);
+    }
+    if (ok) {
+        st->wts_registered = true;
+        g_wts_stats.register_ok++;
+        if (st->wts_retry_timer_active) {
+            st->wts_retry_timer_active = false;
+            KillTimer(handle, IM_WTS_RETRY_TIMER_ID);
+        }
+        return;
+    }
+    if (st->wts_retry_count < IM_WTS_MAX_RETRIES) {
+        uint32_t delay = g_wts_test_retry_ms;
+        if (delay == 0u) {
+            delay = st->wts_retry_count == 0u ? 250u : (st->wts_retry_count == 1u ? 500u : 1000u);
+        }
+        st->wts_retry_count++;
+        if (SetTimer(handle, IM_WTS_RETRY_TIMER_ID, delay, NULL) != 0) {
+            st->wts_retry_timer_active = true;
+        }
+    }
+}
+
+static void wts_unregister_window(im_window *window, HWND handle) {
+    if (!window || !window->state) return;
+    im_window_state *st = window->state;
+    HWND target = handle ? handle : st->native;
+    if (st->wts_retry_timer_active) {
+        st->wts_retry_timer_active = false;
+        if (target) KillTimer(target, IM_WTS_RETRY_TIMER_ID);
+    }
+    if (st->wts_registered) {
+        st->wts_registered = false;
+        if (target && g_wts_unregister) {
+            g_wts_stats.unregister_calls++;
+            g_wts_stats.last_unregister_hwnd = target;
+            (void)g_wts_unregister(target);
+        }
+    }
+}
+
+void im_win_test_set_wts_fault(int mode, int fail_count, uint32_t retry_ms) {
+    g_wts_test_fault = mode;
+    g_wts_test_fail_remaining = fail_count > 0 ? fail_count : 0;
+    g_wts_test_retry_ms = retry_ms;
+    g_wts_probed = false;
+    g_wts_register = NULL;
+    g_wts_unregister = NULL;
+}
+
+void im_win_test_reset_wts_stats(void) {
+    g_wts_stats = (im_win_wts_stats){0};
+}
+
+void im_win_test_get_wts_stats(im_win_wts_stats *out) {
+    if (out) *out = g_wts_stats;
+}
+
+bool im_win_test_is_wts_registered(const im_window *window) {
+    return (window && window->state) ? window->state->wts_registered : false;
+}
+
 void im_win_test_set_dwm_dark_fault(int mode, int *out_calls) {
     g_dwm_dark_fault = mode;
     g_dwm_dark_fault_calls = out_calls;
@@ -561,9 +702,12 @@ static void finish_window_teardown(im_window *window) {
         st->dispatch_depth--;
         HWND native = st->native;
         if (native) {
+            wts_unregister_window(window, native);
             st->native = NULL;
             SetWindowLongPtrW(native, GWLP_USERDATA, 0);
             DestroyWindow(native);
+        } else {
+            wts_unregister_window(window, NULL);
         }
         if (st->icon) {
             DestroyIcon(st->icon);
@@ -971,6 +1115,12 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
                 st->activation_epoch++;
             }
             uint32_t epoch = st->activation_epoch;
+            bool min_changed = !st->is_minimized;
+            if (min_changed) {
+                st->is_minimized = true;
+                st->minimize_epoch++;
+            }
+            uint32_t m_epoch = st->minimize_epoch;
             im_win_popup_dismiss_for_owner(window);
             if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
             if (changed && !st->opening && st->activation_epoch == epoch) {
@@ -983,10 +1133,22 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
                     if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
                 }
             }
+            if (min_changed && !st->opening && st->minimize_epoch == m_epoch) {
+                send(window, handle, (im_event){.kind = IM_WINDOW_MINIMIZED_CHANGED, .minimized = true});
+                if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
+            }
             if (window->state == st && st->instance_id == sid && !st->closing && !st->close_pending) {
                 (void)window_invalidate_full(window, handle);
             }
         } else {
+            bool min_changed = false;
+            uint32_t m_epoch = st->minimize_epoch;
+            if ((wide == SIZE_RESTORED || wide == SIZE_MAXIMIZED) && st->is_minimized) {
+                st->is_minimized = false;
+                st->minimize_epoch++;
+                min_changed = true;
+                m_epoch = st->minimize_epoch;
+            }
             if (wide == SIZE_RESTORED && !st->opening && st->dpi_change_depth == 0) {
                 if (st->pending_dpi_fit_on_restore &&
                     (GetWindowLongPtrW(handle, GWL_STYLE) & (WS_MAXIMIZE | WS_MINIMIZE)) == 0) {
@@ -1015,6 +1177,10 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
             if (wide == SIZE_RESTORED || wide == SIZE_MAXIMIZED) {
                 bool now_active = native_window_is_active(window, handle);
                 publish_activation_change(window, handle, now_active, true);
+                if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
+            }
+            if (min_changed && !st->opening && st->minimize_epoch == m_epoch) {
+                send(window, handle, (im_event){.kind = IM_WINDOW_MINIMIZED_CHANGED, .minimized = false});
                 if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
             }
             if (st->full_invalidate_count == inv_before) {
@@ -1131,10 +1297,35 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         break;
     case WM_TIMER:
         KillTimer(handle, wide);
+        if (wide == IM_WTS_RETRY_TIMER_ID) {
+            if (window->state == st && st && st->instance_id == sid) {
+                st->wts_retry_timer_active = false;
+                if (window_is_live(window) && !st->wts_registered) {
+                    wts_register_window(window, handle);
+                }
+            }
+            break;
+        }
         if (window_is_live(window) && window->frame_timer_active && !window->frame_timer_is_posted &&
             wide == (WPARAM)window->frame_token) {
             window->frame_timer_active = false;
             if (window->tick) window->tick(window);
+        }
+        break;
+    case IM_WM_WTSSESSION_CHANGE:
+        if (window_is_live(window) && !st->opening &&
+            (wide == IM_WTS_SESSION_LOCK || wide == IM_WTS_SESSION_UNLOCK)) {
+            bool locked = (wide == IM_WTS_SESSION_LOCK);
+            st->session_lock_epoch++;
+            uint32_t s_epoch = st->session_lock_epoch;
+            if (locked) {
+                im_win_popup_dismiss_for_owner(window);
+                if (window->state != st || st->instance_id != sid || st->closing || st->close_pending ||
+                    st->session_lock_epoch != s_epoch) {
+                    break;
+                }
+            }
+            send(window, handle, (im_event){.kind = IM_SESSION_LOCK_CHANGED, .session_locked = locked});
         }
         break;
     case IM_MSG_FRAME_WAKE:
@@ -1495,6 +1686,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         break;
     case WM_DESTROY:
         if (window->state) {
+            wts_unregister_window(window, handle);
             if (g_capture_owner == window->state) g_capture_owner = NULL;
             window->state->closing = true;
             window->active = false;
@@ -1733,6 +1925,7 @@ bool im_window_open(im_window *window, bool activate) {
     st->registered_open = true;
     if (g_open_windows == 0) g_ui_thread_id = GetCurrentThreadId();
     g_open_windows++;
+    wts_register_window(window, handle);
     if (window->backdrop != IM_BACKDROP_NONE) {
         (void)im_window_set_backdrop(window, window->backdrop);
     }
@@ -1774,6 +1967,7 @@ bool im_window_open(im_window *window, bool activate) {
         }
         return false;
     }
+    st->is_minimized = (GetWindowLongPtrW(handle, GWL_STYLE) & WS_MINIMIZE) != 0;
     st->opening = false;
     if (st->closing || st->close_pending) {
         window->active = false;

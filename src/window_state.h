@@ -40,6 +40,12 @@ typedef struct im_window_state {
     bool nested_paint_occurred;
     uint64_t instance_id;
     uint32_t activation_epoch;
+    bool is_minimized;
+    uint32_t minimize_epoch;
+    uint32_t session_lock_epoch;
+    bool wts_registered;
+    bool wts_retry_timer_active;
+    uint32_t wts_retry_count;
     uint32_t painted_epoch;
     bool has_full_paint;
     bool painted_active;
@@ -118,6 +124,22 @@ void im_win_maybe_wake_loop(void);
 /* Test-only fault-injection and observation hooks for window lifecycle, activation, and invalidation. */
 void im_win_test_fail_next_create(int fail_flag);
 void im_win_test_fail_next_draw(int fail_flag);
+
+typedef struct im_win_wts_stats {
+    int register_calls;
+    int register_ok;
+    int unregister_calls;
+    HWND last_register_hwnd;
+    DWORD last_register_flags;
+    HWND last_unregister_hwnd;
+} im_win_wts_stats;
+
+/* WTS session-notification test seam (0=normal, 1=missing DLL, 2=missing register export,
+   3=missing unregister export, 4=fail first fail_count register calls then succeed, 5=fail all). */
+void im_win_test_set_wts_fault(int mode, int fail_count, uint32_t retry_ms);
+void im_win_test_reset_wts_stats(void);
+void im_win_test_get_wts_stats(im_win_wts_stats *out);
+bool im_win_test_is_wts_registered(const im_window *window);
 void im_win_test_reset_closing_invalidates(void);
 int im_win_test_closing_invalidates(void);
 void im_win_test_reset_full_invalidates(im_window *window);

@@ -5374,6 +5374,498 @@ static int test_key_repeat_delivery(void) {
     return 0;
 }
 
+typedef struct ms_rec {
+    im_event events[64];
+    int count;
+    int popup_events;
+    int popup_dismisses;
+    bool close_on_min;
+    bool close_on_sess;
+    bool restore_on_dismiss;
+    bool unlock_on_dismiss;
+    HWND target_hwnd;
+} ms_rec;
+
+static bool ms_on_event(im_window *w, const im_event *ev) {
+    ms_rec *r = (ms_rec *)w->user;
+    if (!r || !ev) return false;
+    if (r->count < 64) r->events[r->count++] = *ev;
+    if (r->close_on_min && ev->kind == IM_WINDOW_MINIMIZED_CHANGED) {
+        r->close_on_min = false;
+        im_window_close(w);
+    }
+    if (r->close_on_sess && ev->kind == IM_SESSION_LOCK_CHANGED) {
+        r->close_on_sess = false;
+        im_window_close(w);
+    }
+    return false;
+}
+
+static bool ms_popup_event(im_popup_handle handle, void *user, const im_event *ev) {
+    (void)handle;
+    ms_rec *r = (ms_rec *)user;
+    if (r && ev && (ev->kind == IM_WINDOW_MINIMIZED_CHANGED || ev->kind == IM_SESSION_LOCK_CHANGED)) {
+        r->popup_events++;
+    }
+    return false;
+}
+
+static void ms_popup_dismiss(im_popup_handle handle, void *user) {
+    (void)handle;
+    ms_rec *r = (ms_rec *)user;
+    if (!r) return;
+    r->popup_dismisses++;
+    if (r->restore_on_dismiss && r->target_hwnd) {
+        r->restore_on_dismiss = false;
+        SendMessageW(r->target_hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(200, 120));
+    }
+    if (r->unlock_on_dismiss && r->target_hwnd) {
+        r->unlock_on_dismiss = false;
+        SendMessageW(r->target_hwnd, 0x02B1u, 0x8u, 0);
+    }
+}
+
+static void ms_before_show_minimize(im_window *window, HWND hwnd, void *user) {
+    (void)window;
+    (void)user;
+    ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+}
+
+static int ms_count_kind(const ms_rec *r, im_event_kind kind) {
+    int c = 0;
+    for (int i = 0; i < r->count; i++) {
+        if (r->events[i].kind == kind) c++;
+    }
+    return c;
+}
+
+static int test_minimize_and_session_lock_events(void) {
+    /* 1. Real Windows WTS registration on open and single unregister on normal close. */
+    im_win_test_set_wts_fault(0, 0, 0u);
+    im_win_test_reset_wts_stats();
+    ms_rec rec = {0};
+    im_window w = {.title = L"MinSess1", .width = 200, .height = 120, .paint = tm_paint, .event = ms_on_event, .user = &rec};
+    if (!im_window_open(&w, true)) {
+        write_str("min_sess: open 1 failed\n");
+        return 1;
+    }
+    HWND h = w.state->native;
+    im_win_wts_stats st = {0};
+    im_win_test_get_wts_stats(&st);
+    if (!im_win_test_is_wts_registered(&w) || st.register_calls != 1 || st.register_ok != 1 ||
+        st.last_register_hwnd != h || st.last_register_flags != 0u || st.unregister_calls != 0) {
+        write_str("min_sess: real WTS registration mismatch on open\n");
+        im_window_close(&w);
+        return 1;
+    }
+
+    /* 2. Ordinary resize, maximize, restore-from-maximize, SIZE_MAXHIDE, SIZE_MAXSHOW emit zero minimize events. */
+    rec.count = 0;
+    SendMessageW(h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(240, 140));
+    SendMessageW(h, WM_SIZE, SIZE_MAXIMIZED, MAKELPARAM(800, 600));
+    SendMessageW(h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(200, 120));
+    SendMessageW(h, WM_SIZE, SIZE_MAXHIDE, 0);
+    SendMessageW(h, WM_SIZE, SIZE_MAXSHOW, 0);
+    if (ms_count_kind(&rec, IM_WINDOW_MINIMIZED_CHANGED) != 0 ||
+        ms_count_kind(&rec, IM_SESSION_LOCK_CHANGED) != 0) {
+        write_str("min_sess: ordinary size/maxhide/maxshow emitted spurious minimize/session event\n");
+        im_window_close(&w);
+        return 1;
+    }
+
+    /* 3. Active minimize dismisses owned pop-up without leaking event into pop-up, emits active=false + minimized=true. */
+    w.active = true;
+    im_popup_config pcfg = {
+        .anchor = {10, 10, 60, 30},
+        .width_dip = 80,
+        .height_dip = 40,
+        .placement = IM_POPUP_EDGE_BELOW,
+        .anchor_is_client_dip = true,
+        .user = &rec,
+        .event = ms_popup_event,
+        .on_dismiss = ms_popup_dismiss
+    };
+    im_popup_handle pop = im_popup_open(&w, &pcfg);
+    if (pop == 0u) {
+        write_str("min_sess: popup open 1 failed\n");
+        im_window_close(&w);
+        return 1;
+    }
+    rec.count = 0;
+    rec.popup_events = 0;
+    rec.popup_dismisses = 0;
+    SendMessageW(h, WM_SIZE, SIZE_MINIMIZED, 0);
+    if (rec.popup_dismisses != 1 || rec.popup_events != 0 || im_popup_is_open(pop) ||
+        ms_count_kind(&rec, IM_WINDOW_ACTIVE_CHANGED) != 1 ||
+        ms_count_kind(&rec, IM_WINDOW_MINIMIZED_CHANGED) != 1 ||
+        ms_count_kind(&rec, IM_SESSION_LOCK_CHANGED) != 0) {
+        write_str("min_sess: active minimize event/popup mismatch\n");
+        im_window_close(&w);
+        return 1;
+    }
+    bool saw_min_true = false;
+    for (int i = 0; i < rec.count; i++) {
+        if (rec.events[i].kind == IM_WINDOW_MINIMIZED_CHANGED) {
+            saw_min_true = (rec.events[i].minimized == true && rec.events[i].active == false);
+        }
+    }
+    if (!saw_min_true) {
+        write_str("min_sess: active minimize payload mismatch\n");
+        im_window_close(&w);
+        return 1;
+    }
+
+    /* 4. Duplicate SIZE_MINIMIZED while already minimized is deduplicated. */
+    rec.count = 0;
+    SendMessageW(h, WM_SIZE, SIZE_MINIMIZED, 0);
+    if (ms_count_kind(&rec, IM_WINDOW_MINIMIZED_CHANGED) != 0) {
+        write_str("min_sess: duplicate SIZE_MINIMIZED was not deduplicated\n");
+        im_window_close(&w);
+        return 1;
+    }
+
+    /* 5. Restore to normal emits exactly one IM_WINDOW_MINIMIZED_CHANGED(minimized=false). */
+    rec.count = 0;
+    SendMessageW(h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(200, 120));
+    if (ms_count_kind(&rec, IM_WINDOW_MINIMIZED_CHANGED) != 1) {
+        write_str("min_sess: restore to normal count mismatch\n");
+        im_window_close(&w);
+        return 1;
+    }
+    for (int i = 0; i < rec.count; i++) {
+        if (rec.events[i].kind == IM_WINDOW_MINIMIZED_CHANGED && rec.events[i].minimized != false) {
+            write_str("min_sess: restore to normal minimized flag mismatch\n");
+            im_window_close(&w);
+            return 1;
+        }
+    }
+
+    /* 6. Ordinary deactivation emits focus-lost + active=false, ZERO minimize or session-lock events. */
+    w.active = true;
+    rec.count = 0;
+    SendMessageW(h, WM_ACTIVATE, MAKEWPARAM(WA_INACTIVE, 0), 0);
+    if (w.active != false || ms_count_kind(&rec, IM_WINDOW_ACTIVE_CHANGED) != 1 ||
+        ms_count_kind(&rec, IM_WINDOW_FOCUS_LOST) != 1 ||
+        ms_count_kind(&rec, IM_WINDOW_MINIMIZED_CHANGED) != 0 ||
+        ms_count_kind(&rec, IM_SESSION_LOCK_CHANGED) != 0) {
+        write_str("min_sess: ordinary deactivation conflated minimize or session lock\n");
+        im_window_close(&w);
+        return 1;
+    }
+
+    /* 7. Inactive minimize (window->active ALREADY false) emits IM_WINDOW_MINIMIZED_CHANGED(true) with ZERO IM_WINDOW_ACTIVE_CHANGED. */
+    rec.count = 0;
+    SendMessageW(h, WM_SIZE, SIZE_MINIMIZED, 0);
+    if (ms_count_kind(&rec, IM_WINDOW_ACTIVE_CHANGED) != 0 ||
+        ms_count_kind(&rec, IM_WINDOW_MINIMIZED_CHANGED) != 1 ||
+        rec.events[0].kind != IM_WINDOW_MINIMIZED_CHANGED || rec.events[0].minimized != true || rec.events[0].active != false) {
+        write_str("min_sess: inactive minimize failed to emit distinct minimized=true\n");
+        im_window_close(&w);
+        return 1;
+    }
+
+    /* 8. Restore to maximized from minimized emits exactly one IM_WINDOW_MINIMIZED_CHANGED(minimized=false). */
+    rec.count = 0;
+    SendMessageW(h, WM_SIZE, SIZE_MAXIMIZED, MAKELPARAM(800, 600));
+    if (ms_count_kind(&rec, IM_WINDOW_MINIMIZED_CHANGED) != 1) {
+        write_str("min_sess: restore to maximized count mismatch\n");
+        im_window_close(&w);
+        return 1;
+    }
+    for (int i = 0; i < rec.count; i++) {
+        if (rec.events[i].kind == IM_WINDOW_MINIMIZED_CHANGED && rec.events[i].minimized != false) {
+            write_str("min_sess: restore to maximized payload mismatch\n");
+            im_window_close(&w);
+            return 1;
+        }
+    }
+
+    /* 9. Re-entrant supersession on inactive minimize: pop-up on_dismiss restores owner -> final event is minimized=false, never stale minimized=true. */
+    w.active = false;
+    rec.target_hwnd = h;
+    rec.restore_on_dismiss = true;
+    rec.count = 0;
+    rec.popup_dismisses = 0;
+    im_popup_handle pop2 = im_popup_open(&w, &pcfg);
+    if (pop2 == 0u) {
+        write_str("min_sess: popup open 2 failed\n");
+        im_window_close(&w);
+        return 1;
+    }
+    SendMessageW(h, WM_SIZE, SIZE_MINIMIZED, 0);
+    if (rec.popup_dismisses != 1 || ms_count_kind(&rec, IM_WINDOW_MINIMIZED_CHANGED) != 1 ||
+        rec.events[rec.count - 1].kind != IM_WINDOW_MINIMIZED_CHANGED || rec.events[rec.count - 1].minimized != false) {
+        write_str("min_sess: re-entrant restore during minimize published stale minimized=true\n");
+        im_window_close(&w);
+        return 1;
+    }
+
+    /* 10. Session lock & unlock while active, inactive, and minimized: never alters active, dismisses pop-up, ignores other WTS codes, delivers initial unlock. */
+    /* Initial unlock on a window that never received lock (opened while locked). */
+    rec.count = 0;
+    w.active = true;
+    SendMessageW(h, 0x02B1u, 0x8u /* WTS_SESSION_UNLOCK */, 0);
+    if (rec.count != 1 || rec.events[0].kind != IM_SESSION_LOCK_CHANGED ||
+        rec.events[0].session_locked != false || w.active != true) {
+        write_str("min_sess: initial WTS_SESSION_UNLOCK dropped or altered active\n");
+        im_window_close(&w);
+        return 1;
+    }
+    /* Active lock with open pop-up + unrelated WTS codes. */
+    im_popup_handle pop3 = im_popup_open(&w, &pcfg);
+    if (pop3 == 0u) {
+        write_str("min_sess: popup open 3 failed\n");
+        im_window_close(&w);
+        return 1;
+    }
+    rec.count = 0;
+    rec.popup_dismisses = 0;
+    rec.popup_events = 0;
+    SendMessageW(h, 0x02B1u, 0x1u /* WTS_CONSOLE_CONNECT */, 0);
+    SendMessageW(h, 0x02B1u, 0x5u /* WTS_SESSION_LOGON */, 0);
+    SendMessageW(h, 0x02B1u, 0x6u /* WTS_SESSION_LOGOFF */, 0);
+    SendMessageW(h, 0x02B1u, 0x7u /* WTS_SESSION_LOCK */, 0);
+    if (rec.count != 1 || rec.events[0].kind != IM_SESSION_LOCK_CHANGED ||
+        rec.events[0].session_locked != true || w.active != true ||
+        rec.popup_dismisses != 1 || rec.popup_events != 0 || im_popup_is_open(pop3)) {
+        write_str("min_sess: active session lock mismatch\n");
+        im_window_close(&w);
+        return 1;
+    }
+    /* Inactive unlock + lock. */
+    w.active = false;
+    rec.count = 0;
+    SendMessageW(h, 0x02B1u, 0x8u, 0);
+    SendMessageW(h, 0x02B1u, 0x7u, 0);
+    if (rec.count != 2 ||
+        rec.events[0].kind != IM_SESSION_LOCK_CHANGED || rec.events[0].session_locked != false ||
+        rec.events[1].kind != IM_SESSION_LOCK_CHANGED || rec.events[1].session_locked != true ||
+        w.active != false) {
+        write_str("min_sess: inactive session lock/unlock mismatch\n");
+        im_window_close(&w);
+        return 1;
+    }
+    /* Minimized lock/unlock. */
+    SendMessageW(h, WM_SIZE, SIZE_MINIMIZED, 0);
+    rec.count = 0;
+    SendMessageW(h, 0x02B1u, 0x8u, 0);
+    SendMessageW(h, 0x02B1u, 0x7u, 0);
+    if (rec.count != 2 ||
+        rec.events[0].kind != IM_SESSION_LOCK_CHANGED || rec.events[0].session_locked != false ||
+        rec.events[1].kind != IM_SESSION_LOCK_CHANGED || rec.events[1].session_locked != true) {
+        write_str("min_sess: minimized session lock/unlock mismatch\n");
+        im_window_close(&w);
+        return 1;
+    }
+    SendMessageW(h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(200, 120));
+
+    /* 11. Re-entrant supersession on session lock: pop-up on_dismiss sends nested WTS_SESSION_UNLOCK -> no stale lock after unlock. */
+    rec.count = 0;
+    rec.target_hwnd = h;
+    rec.unlock_on_dismiss = true;
+    im_popup_handle pop4 = im_popup_open(&w, &pcfg);
+    if (pop4 == 0u) {
+        write_str("min_sess: popup open 4 failed\n");
+        im_window_close(&w);
+        return 1;
+    }
+    SendMessageW(h, 0x02B1u, 0x7u, 0);
+    if (rec.count != 1 || rec.events[0].kind != IM_SESSION_LOCK_CHANGED || rec.events[0].session_locked != false) {
+        write_str("min_sess: re-entrant unlock during session lock published stale lock\n");
+        im_window_close(&w);
+        return 1;
+    }
+
+    /* Normal close unregisters WTS exactly once. */
+    im_window_close(&w);
+    im_win_test_get_wts_stats(&st);
+    if (st.unregister_calls != 1 || st.last_unregister_hwnd != h) {
+        write_str("min_sess: normal close did not unregister WTS once\n");
+        return 1;
+    }
+
+    /* 12. Minimized startup: zero pre-return events during open, first restore emits minimized=false once. */
+    ms_rec rec_min = {0};
+    im_window w_min = {.title = L"MinStart", .width = 200, .height = 120, .paint = tm_paint, .event = ms_on_event, .user = &rec_min};
+    im_win_test_set_after_show_hook(ms_before_show_minimize, NULL);
+    if (!im_window_open(&w_min, false)) {
+        write_str("min_sess: minimized startup open failed\n");
+        return 1;
+    }
+    if (rec_min.count != 0 || im_window_get_state(&w_min) != IM_WINDOW_MINIMIZED) {
+        write_str("min_sess: minimized startup emitted pre-return event or wrong state\n");
+        im_window_close(&w_min);
+        return 1;
+    }
+    SendMessageW(w_min.state->native, WM_SIZE, SIZE_RESTORED, MAKELPARAM(200, 120));
+    if (ms_count_kind(&rec_min, IM_WINDOW_MINIMIZED_CHANGED) != 1 ||
+        rec_min.events[rec_min.count - 1].minimized != false) {
+        write_str("min_sess: minimized startup first restore failed\n");
+        im_window_close(&w_min);
+        return 1;
+    }
+    im_window_close(&w_min);
+
+    /* 13. Deferred close from inside minimize callback and session-lock callback unregisters once with zero follow-up events. */
+    im_win_test_reset_wts_stats();
+    ms_rec rec_dc = {.close_on_min = true};
+    im_window w_dc = {.title = L"DefCloseMin", .width = 200, .height = 120, .paint = tm_paint, .event = ms_on_event, .user = &rec_dc};
+    if (!im_window_open(&w_dc, false)) return 1;
+    HWND h_dc = w_dc.state->native;
+    SendMessageW(h_dc, WM_SIZE, SIZE_MINIMIZED, 0);
+    im_win_test_get_wts_stats(&st);
+    if (w_dc.state != NULL || st.register_calls != 1 || st.unregister_calls != 1 || st.last_unregister_hwnd != h_dc) {
+        write_str("min_sess: deferred close in minimize callback failed WTS unregister\n");
+        return 1;
+    }
+
+    im_win_test_reset_wts_stats();
+    ms_rec rec_ds = {.close_on_sess = true};
+    im_window w_ds = {.title = L"DefCloseSess", .width = 200, .height = 120, .paint = tm_paint, .event = ms_on_event, .user = &rec_ds};
+    if (!im_window_open(&w_ds, false)) return 1;
+    HWND h_ds = w_ds.state->native;
+    SendMessageW(h_ds, 0x02B1u, 0x7u, 0);
+    im_win_test_get_wts_stats(&st);
+    if (w_ds.state != NULL || st.register_calls != 1 || st.unregister_calls != 1 || st.last_unregister_hwnd != h_ds) {
+        write_str("min_sess: deferred close in session callback failed WTS unregister\n");
+        return 1;
+    }
+
+    /* 14. Failed open after registration (fit_client_for_dpi fault) unregisters once cleanly. */
+    im_win_test_reset_wts_stats();
+    im_win_test_set_dpi_fit_faults(1, 0, 0, 0);
+    im_window w_fail = {.title = L"FailOpen", .width = 200, .height = 120, .paint = tm_paint};
+    if (im_window_open(&w_fail, false)) {
+        write_str("min_sess: expected failed open\n");
+        im_window_close(&w_fail);
+        return 1;
+    }
+    im_win_test_set_dpi_fit_faults(0, 0, 0, 0);
+    im_win_test_get_wts_stats(&st);
+    if (st.register_calls != 1 || st.unregister_calls != 1) {
+        write_str("min_sess: failed open leaked WTS registration\n");
+        return 1;
+    }
+
+    /* 15. External DestroyWindow unregisters once cleanly via WM_DESTROY. */
+    im_win_test_reset_wts_stats();
+    im_window w_ext = {.title = L"ExtDestroy", .width = 200, .height = 120, .paint = tm_paint};
+    if (!im_window_open(&w_ext, false)) return 1;
+    HWND h_ext = w_ext.state->native;
+    DestroyWindow(h_ext);
+    im_win_test_get_wts_stats(&st);
+    if (w_ext.state != NULL || st.register_calls != 1 || st.unregister_calls != 1 || st.last_unregister_hwnd != h_ext) {
+        write_str("min_sess: external DestroyWindow failed WTS unregister\n");
+        return 1;
+    }
+
+    /* 16. Permanent WTS unavailability (modes 1, 2, 3: missing DLL, missing register, missing unregister) degrades cleanly. */
+    for (int mode = 1; mode <= 3; mode++) {
+        im_win_test_set_wts_fault(mode, 0, 0u);
+        im_win_test_reset_wts_stats();
+        im_window w_un = {.title = L"WtsUnavail", .width = 200, .height = 120, .paint = tm_paint};
+        if (!im_window_open(&w_un, false)) {
+            write_str("min_sess: unavailable WTS mode failed window open\n");
+            im_win_test_set_wts_fault(0, 0, 0u);
+            return 1;
+        }
+        if (im_win_test_is_wts_registered(&w_un)) {
+            write_str("min_sess: unavailable WTS mode falsely marked registered\n");
+            im_window_close(&w_un);
+            im_win_test_set_wts_fault(0, 0, 0u);
+            return 1;
+        }
+        im_window_close(&w_un);
+        im_win_test_get_wts_stats(&st);
+        if (st.register_calls != 0 || st.unregister_calls != 0) {
+            write_str("min_sess: unavailable WTS mode invoked register/unregister\n");
+            im_win_test_set_wts_fault(0, 0, 0u);
+            return 1;
+        }
+    }
+
+    /* 17. Transient WTS registration failure (mode 4, fail first 2 calls, 10ms retry) recovers via timer and delivers lock. */
+    im_win_test_set_wts_fault(4, 2, 10u);
+    im_win_test_reset_wts_stats();
+    ms_rec rec_recov = {0};
+    im_window w_recov = {.title = L"WtsRecov", .width = 200, .height = 120, .paint = tm_paint, .event = ms_on_event, .user = &rec_recov};
+    if (!im_window_open(&w_recov, false)) {
+        write_str("min_sess: transient WTS open failed\n");
+        im_win_test_set_wts_fault(0, 0, 0u);
+        return 1;
+    }
+    if (im_win_test_is_wts_registered(&w_recov)) {
+        write_str("min_sess: transient WTS should not be registered on initial attempt\n");
+        im_window_close(&w_recov);
+        im_win_test_set_wts_fault(0, 0, 0u);
+        return 1;
+    }
+    LARGE_INTEGER freq = {0}, t0 = {0}, t1 = {0};
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&t0);
+    MSG msg;
+    while (!im_win_test_is_wts_registered(&w_recov)) {
+        QueryPerformanceCounter(&t1);
+        if (freq.QuadPart > 0 && ((t1.QuadPart - t0.QuadPart) * 1000LL / freq.QuadPart) >= 2000LL) break;
+        if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        } else {
+            Sleep(5);
+        }
+    }
+    im_win_test_get_wts_stats(&st);
+    if (!im_win_test_is_wts_registered(&w_recov) || st.register_calls != 3 || st.register_ok != 1) {
+        write_str("min_sess: transient WTS recovery did not complete in 3 attempts\n");
+        im_window_close(&w_recov);
+        im_win_test_set_wts_fault(0, 0, 0u);
+        return 1;
+    }
+    SendMessageW(w_recov.state->native, 0x02B1u, 0x7u, 0);
+    if (ms_count_kind(&rec_recov, IM_SESSION_LOCK_CHANGED) != 1 || !rec_recov.events[rec_recov.count - 1].session_locked) {
+        write_str("min_sess: recovered window did not deliver session lock\n");
+        im_window_close(&w_recov);
+        im_win_test_set_wts_fault(0, 0, 0u);
+        return 1;
+    }
+    im_window_close(&w_recov);
+    im_win_test_get_wts_stats(&st);
+    if (st.unregister_calls != 1) {
+        write_str("min_sess: recovered window did not unregister once on close\n");
+        im_win_test_set_wts_fault(0, 0, 0u);
+        return 1;
+    }
+
+    /* 18. Permanent registration failure (mode 5) bounds retries and closes cleanly with zero unregisters. */
+    im_win_test_set_wts_fault(5, 0, 5u);
+    im_win_test_reset_wts_stats();
+    im_window w_perm = {.title = L"WtsPermFail", .width = 200, .height = 120, .paint = tm_paint};
+    if (!im_window_open(&w_perm, false)) {
+        write_str("min_sess: permanent WTS failure blocked window open\n");
+        im_win_test_set_wts_fault(0, 0, 0u);
+        return 1;
+    }
+    im_window_close(&w_perm);
+    im_win_test_get_wts_stats(&st);
+    if (st.register_ok != 0 || st.unregister_calls != 0) {
+        write_str("min_sess: permanent WTS failure had unexpected stats\n");
+        im_win_test_set_wts_fault(0, 0, 0u);
+        return 1;
+    }
+    im_win_test_set_wts_fault(0, 0, 0u);
+
+    /* 19. im_win_event_to_input returns false for both new top-level events. */
+    im_input_event inp = {0};
+    im_event e_min = {.kind = IM_WINDOW_MINIMIZED_CHANGED, .minimized = true};
+    im_event e_sess = {.kind = IM_SESSION_LOCK_CHANGED, .session_locked = true};
+    if (im_win_event_to_input(&e_min, &inp) || im_win_event_to_input(&e_sess, &inp)) {
+        write_str("min_sess: im_win_event_to_input must reject minimize and session lock events\n");
+        return 1;
+    }
+
+    return 0;
+}
+
 int im_main(void) {
     const wchar_t *cmdline = GetCommandLineW();
     if (wcs_contains(cmdline, L"--minimized-startup")) return run_minimized_startup_mode();
@@ -5382,6 +5874,7 @@ int im_main(void) {
     if (wcs_contains(cmdline, L"--only-theme-mode")) return test_native_frame_theme_mode() != 0 ? 13 : 0;
     if (wcs_contains(cmdline, L"--only-mouse-buttons")) return test_mouse_buttons_and_double_click() != 0 ? 14 : 0;
     if (wcs_contains(cmdline, L"--only-key-repeat")) return test_key_repeat_delivery() != 0 ? 15 : 0;
+    if (wcs_contains(cmdline, L"--only-minimize-session")) return test_minimize_and_session_lock_events() != 0 ? 16 : 0;
 
     if (test_popup_placement_oracle() != 0) return 1;
     if (test_native_monitor_collection() != 0) return 5;
@@ -5398,6 +5891,7 @@ int im_main(void) {
     if (test_native_frame_theme_mode() != 0) return 13;
     if (test_mouse_buttons_and_double_click() != 0) return 14;
     if (test_key_repeat_delivery() != 0) return 15;
+    if (test_minimize_and_session_lock_events() != 0) return 16;
     write_str("test-windows OK\n");
     return 0;
 }

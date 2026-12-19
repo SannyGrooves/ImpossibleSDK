@@ -906,6 +906,8 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 'static_assert(IM_WINDOW_FOCUS_LOST == 14);\n'
                 'static_assert(IM_WINDOW_ACTIVE_CHANGED == 15);\n'
                 'static_assert(IM_POINTER_LEAVE == 16);\n'
+                'static_assert(IM_WINDOW_MINIMIZED_CHANGED == 17);\n'
+                'static_assert(IM_SESSION_LOCK_CHANGED == 18);\n'
                 'static_assert(offsetof(im_event, kind) == 0);\n'
                 'static_assert(offsetof(im_event, x) == 4);\n'
                 'static_assert(offsetof(im_event, y) == 8);\n'
@@ -929,6 +931,9 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 'static_assert(offsetof(im_event, mouse_button) == 76);\n'
                 'static_assert(offsetof(im_event, mouse_buttons) == 80);\n'
                 'static_assert(offsetof(im_event, is_double_click) == 84);\n'
+                'static_assert(offsetof(im_event, key_repeat) == 85);\n'
+                'static_assert(offsetof(im_event, minimized) == 86);\n'
+                'static_assert(offsetof(im_event, session_locked) == 87);\n'
                 'static_assert(sizeof(im_event) == 88);\n'
                 'static_assert(alignof(im_event) == 4);\n'
                 'static_assert(IM_MOUSE_BUTTON_NONE == 0);\n'
@@ -1001,6 +1006,9 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 'static_assert(offsetof(im_event, mouse_button) == 76);\n'
                 'static_assert(offsetof(im_event, mouse_buttons) == 80);\n'
                 'static_assert(offsetof(im_event, is_double_click) == 84);\n'
+                'static_assert(offsetof(im_event, key_repeat) == 85);\n'
+                'static_assert(offsetof(im_event, minimized) == 86);\n'
+                'static_assert(offsetof(im_event, session_locked) == 87);\n'
                 'static_assert(sizeof(im_event) == 88);\n',
                 encoding="utf-8",
             )
@@ -1763,6 +1771,89 @@ class UntypedPointerMarkers(unittest.TestCase):
         fw_html = site.files["docs/first-window.html"]
         self.assertIn("Up to date", fw_html)
         self.assertNotIn("Review needed", fw_html)
+
+
+    def test_minimize_and_session_lock_planted_faults(self):
+        """D07 T01 s36: baseline passes and planted faults in minimize, supersession, WTS delivery, and teardown fail."""
+        if not _windows_host_available():
+            self.skipTest("needs Windows host")
+        cc = str(_pinned_cc())
+        with tempfile.TemporaryDirectory(prefix="im_ms_mut_") as tmp_str:
+            tmp = Path(tmp_str)
+            cflags = ["-std=c23", "-O2", "-fno-builtin", "-DWIN32_LEAN_AND_MEAN", "-D_WIN32_WINNT=0x0A00", "-DNTDDI_VERSION=0x0A000002",
+                      f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'ui'}"]
+            base_srcs = [
+                ("appearance", ROOT / "src/appearance.c"),
+                ("pointer", ROOT / "src/pointer.c"),
+                ("popup", ROOT / "src/popup.c"),
+                ("host", ROOT / "src/host.c"),
+                ("start", ROOT / "src/start.c"),
+                ("mem", ROOT / "src/mem.c"),
+                ("chkstk", ROOT / "src/chkstk.S"),
+                ("file", ROOT / "src/file.c"),
+                ("text", ROOT / "src/text.c"),
+                ("fixture", ROOT / "tests/fixtures/test_windows.c"),
+            ]
+            base_objs = []
+            for name, src in base_srcs:
+                obj = tmp / f"{name}.o"
+                cmd = [cc, "-c", str(src), "-o", str(obj)] if src.suffix == ".S" else [cc, *cflags, "-c", str(src), "-o", str(obj)]
+                r = _run_kill_tree(cmd, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+                base_objs.append(str(obj))
+            ui_libs = _ui_static_libs()
+            win_orig = (ROOT / "src/window.c").read_text(encoding="utf-8")
+
+            def build_and_run(tag, src_text):
+                c_path = tmp / f"window_{tag}.c"
+                o_path = tmp / f"window_{tag}.o"
+                exe_path = tmp / f"test_ms_{tag}.exe"
+                c_path.write_text(src_text, encoding="utf-8")
+                r_c = _run_kill_tree([cc, *cflags, "-c", str(c_path), "-o", str(o_path)], timeout=60)
+                self.assertEqual(r_c.returncode, 0, f"{tag} compile failed: {r_c.stderr}{r_c.stdout}")
+                r_l = _run_kill_tree([
+                    cc, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,console",
+                    str(o_path), *base_objs, *ui_libs,
+                    "-lkernel32", "-luser32", "-lgdi32", "-o", str(exe_path),
+                ], timeout=60)
+                self.assertEqual(r_l.returncode, 0, f"{tag} link failed: {r_l.stderr}{r_l.stdout}")
+                return _run_kill_tree([str(exe_path), "--only-minimize-session"], timeout=60)
+
+            r_base = build_and_run("base", win_orig)
+            self.assertEqual(r_base.returncode, 0, f"baseline failed rc={r_base.returncode}: {r_base.stdout}{r_base.stderr}")
+
+            mutations = [
+                (
+                    "gate_min_on_active",
+                    "if (min_changed && !st->opening && st->minimize_epoch == m_epoch) {\n                send(window, handle, (im_event){.kind = IM_WINDOW_MINIMIZED_CHANGED, .minimized = true});",
+                    "if (changed && min_changed && !st->opening && st->minimize_epoch == m_epoch) {\n                send(window, handle, (im_event){.kind = IM_WINDOW_MINIMIZED_CHANGED, .minimized = true});",
+                ),
+                (
+                    "drop_min_epoch",
+                    "if (min_changed && !st->opening && st->minimize_epoch == m_epoch) {\n                send(window, handle, (im_event){.kind = IM_WINDOW_MINIMIZED_CHANGED, .minimized = true});",
+                    "if (min_changed && !st->opening) {\n                send(window, handle, (im_event){.kind = IM_WINDOW_MINIMIZED_CHANGED, .minimized = true});",
+                ),
+                (
+                    "drop_wts_case",
+                    "case IM_WM_WTSSESSION_CHANGE:\n        if (window_is_live(window) && !st->opening &&",
+                    "case IM_WM_WTSSESSION_CHANGE:\n        if (false && window_is_live(window) && !st->opening &&",
+                ),
+                (
+                    "drop_teardown_unregister",
+                    "        if (native) {\n            wts_unregister_window(window, native);",
+                    "        if (native) {\n            /* wts_unregister_window omitted */",
+                ),
+                (
+                    "drop_minimized_startup_init",
+                    "    st->is_minimized = (GetWindowLongPtrW(handle, GWL_STYLE) & WS_MINIMIZE) != 0;",
+                    "    st->is_minimized = false;",
+                ),
+            ]
+            for tag, old, new in mutations:
+                mut = win_orig.replace(old, new, 1)
+                self.assertNotEqual(mut, win_orig, f"mutation anchor not found for {tag}")
+                r_mut = build_and_run(tag, mut)
+                self.assertEqual(r_mut.returncode, 16, f"mutation {tag} must fail rc=16, got {r_mut.returncode}: {r_mut.stdout}{r_mut.stderr}")
 
 
 if __name__ == "__main__":

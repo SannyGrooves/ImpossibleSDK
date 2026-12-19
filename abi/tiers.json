@@ -272,6 +272,10 @@
         ],
         "kernel32.dll": [
           "GetThreadUILanguage"
+        ],
+        "wtsapi32.dll": [
+          "WTSRegisterSessionNotification",
+          "WTSUnRegisterSessionNotification"
         ]
       }
     },

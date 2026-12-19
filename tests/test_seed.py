@@ -481,7 +481,7 @@ class TiersReader(unittest.TestCase):
     def _scan_runtime_lookups(cls, source, filename="<src>"):
         """Scan C token stream in scope order. Returns (loaded_dlls, lookup_pairs); raises ValueError on unbound/dynamic calls."""
         RAW_LOAD_FNS = {"LoadLibraryW", "LoadLibraryA", "LoadLibraryExW", "LoadLibraryExA"}
-        LOAD_FNS = RAW_LOAD_FNS | {"im_gpu_load_system_dll"}
+        LOAD_FNS = RAW_LOAD_FNS | {"im_gpu_load_system_dll", "im_win_load_system_dll"}
         unsafe_macros, macro_tainted_vars = cls._extract_unsafe_macros(source)
         tokens = cls._tokenize_c(source)
         scopes = [{}]
@@ -634,7 +634,7 @@ class TiersReader(unittest.TestCase):
                     if closed_owner is not None and closed_owner not in ({"if", "while", "GetProcAddress"} | LOAD_FNS):
                         invalidate_all_handles()
                 i += 1
-            elif kind == "ID" and val == "im_gpu_load_system_dll" and len(scopes) == 1:
+            elif kind == "ID" and val in ("im_gpu_load_system_dll", "im_win_load_system_dll") and len(scopes) == 1:
                 # Verify the entire self-contained System32 loader body verbatim (no helper calls,
                 # no escaped path pointers) so any edit to path construction or loading fails the check.
                 if i + 1 >= n or tokens[i + 1] != ("PUNCT", "("):
@@ -642,7 +642,7 @@ class TiersReader(unittest.TestCase):
                 sig_args, sig_end = cls._parse_call_arg_tokens(tokens, i + 1)
                 expected_sig = [[("ID", "const"), ("ID", "wchar_t"), ("OP", "*"), ("ID", "dll_name")]]
                 if sig_args != expected_sig or sig_end >= n or tokens[sig_end] != ("PUNCT", "{"):
-                    raise ValueError(f"{filename}: malformed im_gpu_load_system_dll definition")
+                    raise ValueError(f"{filename}: malformed {val} definition")
                 body_end = sig_end + 1
                 depth = 1
                 while body_end < n and depth > 0:
@@ -651,10 +651,11 @@ class TiersReader(unittest.TestCase):
                     elif tokens[body_end] == ("PUNCT", "}"):
                         depth -= 1
                     body_end += 1
+                hmod_type = "IM_D3D_HMODULE" if val == "im_gpu_load_system_dll" else "HMODULE"
                 expected_body = cls._tokenize_c(
                     'wchar_t path[512];\n'
                     'if (!dll_name) return NULL;\n'
-                    'IM_D3D_HMODULE k32 = GetModuleHandleW(L"kernel32.dll");\n'
+                    f'{hmod_type} k32 = GetModuleHandleW(L"kernel32.dll");\n'
                     'if (!k32) return NULL;\n'
                     'uint32_t len = GetModuleFileNameW(k32, path, 512u);\n'
                     'if (len == 0u || len >= 512u) return NULL;\n'
@@ -672,7 +673,7 @@ class TiersReader(unittest.TestCase):
                 )
                 actual_body = tokens[sig_end + 1:body_end - 1]
                 if actual_body != expected_body:
-                    raise ValueError(f"{filename}: im_gpu_load_system_dll body mutated: {actual_body!r}")
+                    raise ValueError(f"{filename}: {val} body mutated: {actual_body!r}")
                 i = body_end
                 continue
             elif kind == "ID" and val in LOAD_FNS:
@@ -688,6 +689,8 @@ class TiersReader(unittest.TestCase):
                 dll = dll_lit.lower()
                 if val in RAW_LOAD_FNS and (filename.startswith("src/gpu/") or (filename.startswith("src/") and dll in ("d3d11.dll", "dxgi.dll"))):
                     raise ValueError(f"{filename}: GPU DLL {dll!r} must be loaded through im_gpu_load_system_dll, not raw {val}")
+                if val in RAW_LOAD_FNS and filename.startswith("src/") and dll == "wtsapi32.dll":
+                    raise ValueError(f"{filename}: WTS DLL {dll!r} must be loaded through im_win_load_system_dll, not raw {val}")
                 loaded_dlls.append(dll)
                 # Bind only when this call is the entire initializer of a fresh block-level HMODULE declaration (`;`-terminated).
                 decl_var = find_fresh_hmodule_decl(i)
@@ -987,11 +990,17 @@ class TiersReader(unittest.TestCase):
             self.assertIn(sym, tier1_funcs.get(dll, set()), f"{dll}!{sym} must be allowed at Tier 1")
             self.assertEqual(tiers_mod.effective_tier([(dll, sym)], []), 1, f"{dll}!{sym} effective tier must be 1")
 
-        # DwmSetWindowAttribute is in Desktop resolved, NOT in Desktop (or any tier) static functions.
+        # DwmSetWindowAttribute and WTS session notification exports are in Desktop resolved, NOT static functions or lower tiers.
         desktop_resolved = tiers_mod.allowed_resolved(5)
+        tier4_resolved = tiers_mod.allowed_resolved(4)
         self.assertIn("DwmSetWindowAttribute", desktop_resolved.get("dwmapi.dll", set()))
+        for wts_sym in ("WTSRegisterSessionNotification", "WTSUnRegisterSessionNotification"):
+            self.assertIn(wts_sym, desktop_resolved.get("wtsapi32.dll", set()))
+            self.assertNotIn(wts_sym, tier4_resolved.get("wtsapi32.dll", set()))
         desktop_funcs = tiers_mod.allowed_functions(5)
         self.assertNotIn("DwmSetWindowAttribute", desktop_funcs.get("dwmapi.dll", set()))
+        self.assertNotIn("WTSRegisterSessionNotification", desktop_funcs.get("wtsapi32.dll", set()))
+        self.assertNotIn("WTSUnRegisterSessionNotification", desktop_funcs.get("wtsapi32.dll", set()))
         self.assertEqual(check_imports.allowed(5), desktop_funcs)
 
     def test_src_runtime_lookups_match_resolved_pairs_and_reject_unlisted_or_mismatched(self):
@@ -1010,6 +1019,34 @@ class TiersReader(unittest.TestCase):
         self.assertIn(("dwmapi.dll", "DwmSetWindowAttribute"), found_all)
         self.assertIn(("d3d11.dll", "D3D11CreateDevice"), found_all)
         self.assertIn(("dxgi.dll", "CreateDXGIFactory1"), found_all)
+        self.assertIn(("wtsapi32.dll", "WTSRegisterSessionNotification"), found_all)
+        self.assertIn(("wtsapi32.dll", "WTSUnRegisterSessionNotification"), found_all)
+
+        # Negative checks for im_win_load_system_dll and WTS runtime lookups (D07 T01 s36).
+        win_src = (ROOT / "src/window.c").read_text(encoding="utf-8")
+        mut_win_body = win_src.replace(
+            'HMODULE k32 = GetModuleHandleW(L"kernel32.dll");',
+            'HMODULE k32 = NULL;',
+            1,
+        )
+        self.assertNotEqual(mut_win_body, win_src)
+        with self.assertRaisesRegex(ValueError, "im_win_load_system_dll body mutated"):
+            self._scan_runtime_lookups(mut_win_body, "src/window.c")
+        mut_win_raw = win_src.replace(
+            'im_win_load_system_dll(L"wtsapi32.dll")',
+            'LoadLibraryW(L"wtsapi32.dll")',
+            1,
+        )
+        self.assertNotEqual(mut_win_raw, win_src)
+        with self.assertRaisesRegex(ValueError, "must be loaded through im_win_load_system_dll"):
+            self._scan_runtime_lookups(mut_win_raw, "src/window.c")
+        for wts_sym in ("WTSRegisterSessionNotification", "WTSUnRegisterSessionNotification"):
+            mut_drop = win_src.replace(f'"{wts_sym}"', '"DwmSetWindowAttribute"', 1)
+            self.assertNotEqual(mut_drop, win_src)
+            _, mut_pairs = self._scan_runtime_lookups(mut_drop, "src/window.c")
+            self.assertNotIn(("wtsapi32.dll", wts_sym), mut_pairs)
+            self.assertIn(("wtsapi32.dll", "DwmSetWindowAttribute"), mut_pairs)
+            self.assertNotIn("DwmSetWindowAttribute", allowed_res.get("wtsapi32.dll", set()))
 
         # Negative checkpoint 0 (class regression): mutating path construction, adding an alias,
         # delegating to a helper, or passing a non-literal basename to im_gpu_load_system_dll must fail.

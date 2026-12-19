@@ -85,7 +85,9 @@ typedef enum im_event_kind {
     IM_DPI_CHANGED,
     IM_WINDOW_FOCUS_LOST,
     IM_WINDOW_ACTIVE_CHANGED,
-    IM_POINTER_LEAVE /* client-area mouse exit or pen proximity exit (never cancels held drag capture) */
+    IM_POINTER_LEAVE, /* client-area mouse exit or pen proximity exit (never cancels held drag capture) */
+    IM_WINDOW_MINIMIZED_CHANGED, /* top-level window entered or left minimized state (delivered even when already inactive) */
+    IM_SESSION_LOCK_CHANGED      /* Windows session locked or unlocked (WM_WTSSESSION_CHANGE; top-level windows only) */
 } im_event_kind;
 
 /* One thing the user did, where, or with which key or text scalar.
@@ -113,6 +115,8 @@ typedef struct im_event {
     uint32_t mouse_buttons;       /* IM_MOUSE_BUTTON_MASK_* bitmask of mouse buttons held after this transition */
     bool is_double_click;         /* true only on system double-click IM_POINTER_DOWN (CS_DBLCLKS / WM_*BUTTONDBLCLK) */
     bool key_repeat;              /* true on IM_KEY_DOWN when the key was already down before the message (Windows lParam bit 30) */
+    bool minimized;               /* true when minimized on IM_WINDOW_MINIMIZED_CHANGED; false when restored/unminimized */
+    bool session_locked;          /* true when locked on IM_SESSION_LOCK_CHANGED; false when unlocked */
 } im_event;
 
 /* System backdrop material requested for a top-level window (Windows 11 DWMWA_SYSTEMBACKDROP_TYPE). */
