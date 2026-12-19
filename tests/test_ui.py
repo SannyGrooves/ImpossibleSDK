@@ -13315,14 +13315,14 @@ class NumberFormatTests(unittest.TestCase):
 
         # Planted fault C: mutating src/settings.c to pass invariant locale (L"") instead of
         # LOCALE_NAME_USER_DEFAULT must fail the user-override contract check.
-        cc = _find_c_compiler()
-        if cc is None:
-            return
+        tc = VariableFontTests._ensure_llvm()
+        cc = str(tc / "bin" / ("x86_64-w64-mingw32-clang.exe" if os.name == "nt" else "x86_64-w64-mingw32-clang"))
         with tempfile.TemporaryDirectory() as tmp:
             td = Path(tmp)
             harness = td / "mut_locale_harness.c"
             harness.write_text(
                 '#include <impossible/settings.h>\n'
+                '#include "window_state.h"\n'
                 '#include <windows.h>\n'
                 'static int fake_gli(void *u, LPCWSTR loc, LCTYPE lt, LPWSTR buf, int cap) {\n'
                 '    (void)u;\n'
