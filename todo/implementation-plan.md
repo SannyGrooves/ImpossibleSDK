@@ -80,7 +80,7 @@ Sections: 117 | Checklist items: 1126
 | [ ]    | D05 T01 §4  | Commands and data lists                             | none                          | 9     |
 | [x]    | D05 T01 §5  | Automation peers and inventory ids                  | none                          | 8     |
 | [ ]    | D05 T01 §2  | Scroll view                                         | windows-host, display-session | 14    |
-| [ ]    | D05 T01 §3  | Pop-ups, flyouts and light dismissal                | windows-host, display-session | 12    |
+| [x]    | D05 T01 §3  | Pop-ups, flyouts and light dismissal                | windows-host, display-session | 12    |
 | [ ]    | D05 T01 §6  | Repeat, toggle and hyperlink buttons                | windows-host, display-session | 14    |
 | [ ]    | D05 T01 §7  | Check box                                           | windows-host, display-session | 12    |
 | [ ]    | D05 T01 §12 | Menu flyout and context menu                        | windows-host, display-session | 15    |
@@ -88,7 +88,7 @@ Sections: 117 | Checklist items: 1126
 | [ ]    | D05 T01 §10 | Number box                                          | windows-host, display-session | 13    |
 | [ ]    | D05 T01 §11 | Combo box                                           | windows-host, display-session | 14    |
 | [ ]    | D05 T01 §13 | Command bar and tool bar                            | windows-host, display-session | 13    |
-| [ ]    | D05 T01 §14 | Tooltips                                            | windows-host, display-session | 12    |
+| [x]    | D05 T01 §14 | Tooltips                                            | windows-host, display-session | 12    |
 | [ ]    | D05 T01 §8  | Slider                                              | windows-host, display-session | 12    |
 | [ ]    | D05 T01 §15 | Content dialog                                      | windows-host, display-session | 14    |
 | [ ]    | D05 T01 §16 | Info bar                                            | windows-host, display-session | 12    |
@@ -176,9 +176,9 @@ Sections: 117 | Checklist items: 1126
 | [x]    | D07 T01 §30 | Atomic multi-file and directory publication         | windows-host                  | 3     |
 | [x]    | D07 T01 §31 | Dark-mode native title bar                          | windows-host, display-session | 3     |
 | [x]    | D07 T01 §32 | Private desktop test launcher                       | windows-host                  | 3     |
-| [ ]    | D07 T01 §33 | Local private visual test page                      | windows-host                  | 3     |
+| [x]    | D07 T01 §33 | Local private visual test page                      | windows-host                  | 3     |
 | [x]    | D07 T01 §34 | Mouse buttons, held mask and double-click           | windows-host, display-session | 3     |
-| [ ]    | D07 T01 §35 | CI-only real keyboard and mouse input tests         | windows-host, display-session | 3     |
+| [x]    | D07 T01 §35 | CI-only real keyboard and mouse input tests         | windows-host, display-session | 3     |
 | [ ]    | D07 T01 §36 | Window minimize and session lock events             | windows-host, display-session | 3     |
 | [ ]    | D07 T01 §37 | Top-level window placement save and restore         | windows-host, display-session | 3     |
 | [ ]    | D07 T01 §38 | Visual page cron publish polish                     | windows-host, display-session | 2     |
@@ -333,6 +333,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 86/271 verified sections, 51 ready to run now.
+Progress: 90/271 verified sections, 54 ready to run now.
 
-Checklist: 494/1943 items completed (includes Commit items).
+Checklist: 506/1943 items completed (includes Commit items).

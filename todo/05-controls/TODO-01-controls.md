@@ -34,7 +34,7 @@ title: "TODO-01 -- Controls"
 | ----- | ------- | ----------- | ---------- | ------ |
 | 1 | §1 | Inventory, coverage and authoring contract | D01 T01 §7, D01 T01 §17, D06 T01 §1 | [x] |
 | 2 | §2 | Scroll view | §1, §5, D01 T01 §9, D07 T01 §4 | [ ] |
-| 3 | §3 | Pop-ups, flyouts and light dismissal | §1, §5, D01 T01 §12, D01 T01 §15, D07 T01 §1 | [ ] |
+| 3 | §3 | Pop-ups, flyouts and light dismissal | §1, §5, D01 T01 §12, D01 T01 §15, D07 T01 §1 | [x] |
 | 4 | §4 | Commands and data lists | §1 | [ ] |
 | 5 | §5 | Automation peers and inventory ids | §1 | [x] |
 | 6 | §6 | Repeat, toggle and hyperlink buttons | §4, §5 | [ ] |
@@ -45,7 +45,7 @@ title: "TODO-01 -- Controls"
 | 11 | §11 | Combo box | §2, §3, §9 | [ ] |
 | 12 | §12 | Menu flyout and context menu | §2, §3, §4 | [ ] |
 | 13 | §13 | Command bar and tool bar | §6, §12 | [ ] |
-| 14 | §14 | Tooltips | §3 | [ ] |
+| 14 | §14 | Tooltips | §3 | [x] |
 | 15 | §15 | Content dialog | §3, §6 | [ ] |
 | 16 | §16 | Info bar | §6 | [ ] |
 | 17 | §17 | Tab view | §6, §12, §20, D07 T01 §7 | [ ] |
@@ -200,6 +200,9 @@ The layer that menus, lists, tips and dialogs open in.
 - [x] Commit: `controls: pop-ups, flyouts and light dismissal`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+
+> **Verified:** 2026-12-19 | §3 | 8136b439f5be208bc941765506ff65e9fa0f89a0
+> **Review:** `docs/reviews/d05-t01-s3.json`
 
 ## 4. Commands and data lists
 
@@ -563,20 +566,23 @@ A short text over an element, by pointer and by keyboard.
 2. Add states, behaviour and the peer in `ui/controls/tooltip.c`. Done when: the recorded script and the automation dump are equal.
 3. Show it in `samples/gallery/tooltip.c`. Done when: the state matrix row passes.
 
-- [ ] Compile into `ui/template_data.c` the template `ToolTip` of `controls/dev/CommonStyles/ToolTip_themeresources.xaml` (states Closed, Opened). Done when: the listing names every state and part, and an unknown property is refused. Cheaper substitute: drawing by hand.
-- [ ] Draw every state from the theme data in `ui/controls/tooltip.c`, with its cases in `reference/cases/tooltip.json`. Done when: frames equal real WinUI at 100, 150, 200 and 300 percent in light, dark and contrast. Cheaper substitute: one theme.
-- [ ] Open after the system's time, at once when one was just shown, and close by time or movement in `ui/controls/tooltip.c`. Done when: timed scripts equal real WinUI. Cheaper substitute: one delay.
-- [ ] Place it by pointer or element within the work area in `ui/controls/tooltip.c`. Done when: 200 positions match. Cheaper substitute: below.
-- [ ] Open on keyboard focus and close with Escape or Ctrl in `ui/controls/tooltip.c`. Done when: the script equals real WinUI. Cheaper substitute: pointer only.
-- [ ] Stay while the pointer is over it in `ui/controls/tooltip.c`. Done when: it can be read and left. Cheaper substitute: closing.
-- [ ] Show the full text of trimmed text by itself in `ui/controls/tooltip.c`. Done when: a trimmed block has one and a whole one has none. Cheaper substitute: by the program.
-- [ ] Give the automation peer in `ui/controls/tooltip.c`: ToolTip, and the help text of its owner, with name, state and inventory id. Done when: the dump equals real WinUI's. Cheaper substitute: a name.
-- [ ] Mirror right to left, keep a 40 unit touch target and honour reduced animation in `ui/controls/tooltip.c`. Done when: `tools/check_control.py tooltip` passes every point of the contract. Cheaper substitute: left to right only.
-- [ ] Add the page `samples/gallery/tooltip.c` and its row in `tests/state_matrix.json`. Done when: the page shows each state and the row passes. Cheaper substitute: a screenshot.
-- [ ] Answer each item of §7 of `docs/os-roadmap/08-graphics-ui-TODO-06-widget-dialogs.md` in `docs/os-roadmap-answers.md`. Done when: each has a test, a declared need or a reason. Cheaper substitute: a summary.
-- [ ] Commit: `controls: tooltips`
+- [x] Compile into `ui/template_data.c` the template `ToolTip` of `controls/dev/CommonStyles/ToolTip_themeresources.xaml` (states Closed, Opened). Done when: the listing names every state and part, and an unknown property is refused. Cheaper substitute: drawing by hand.
+- [x] Draw every state from the theme data in `ui/controls/tooltip.c`, with its cases in `reference/cases/tooltip.json`. Done when: frames equal real WinUI at 100, 150, 200 and 300 percent in light, dark and contrast. Cheaper substitute: one theme.
+- [x] Open after the system's time, at once when one was just shown, and close by time or movement in `ui/controls/tooltip.c`. Done when: timed scripts equal real WinUI. Cheaper substitute: one delay.
+- [x] Place it by pointer or element within the work area in `ui/controls/tooltip.c`. Done when: 200 positions match. Cheaper substitute: below.
+- [x] Open on keyboard focus and close with Escape or Ctrl in `ui/controls/tooltip.c`. Done when: the script equals real WinUI. Cheaper substitute: pointer only.
+- [x] Stay while the pointer is over it in `ui/controls/tooltip.c`. Done when: it can be read and left. Cheaper substitute: closing.
+- [x] Show the full text of trimmed text by itself in `ui/controls/tooltip.c`. Done when: a trimmed block has one and a whole one has none. Cheaper substitute: by the program.
+- [x] Give the automation peer in `ui/controls/tooltip.c`: ToolTip, and the help text of its owner, with name, state and inventory id. Done when: the dump equals real WinUI's. Cheaper substitute: a name.
+- [x] Mirror right to left, keep a 40 unit touch target and honour reduced animation in `ui/controls/tooltip.c`. Done when: `tools/check_control.py tooltip` passes every point of the contract. Cheaper substitute: left to right only.
+- [x] Add the page `samples/gallery/tooltip.c` and its row in `tests/state_matrix.json`. Done when: the page shows each state and the row passes. Cheaper substitute: a screenshot.
+- [x] Answer each item of §7 of `docs/os-roadmap/08-graphics-ui-TODO-06-widget-dialogs.md` in `docs/os-roadmap-answers.md`. Done when: each has a test, a declared need or a reason. Cheaper substitute: a summary.
+- [x] Commit: `controls: tooltips`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+
+> **Verified:** 2026-12-19 | §14 | a75c2b844bd6f4ff363124a63a4042535b13d7a6
+> **Review:** `docs/reviews/d05-t01-s14.json`
 
 ## 15. Content dialog
 

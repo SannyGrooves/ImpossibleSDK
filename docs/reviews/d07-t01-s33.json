@@ -1,0 +1,114 @@
+{
+  "ref": "D07 T01 \u00a733",
+  "title": "Local private visual test page",
+  "implementation_sha": "743139c4f668d006d0aeddfc6aa7352d4d7ca729",
+  "date": "2026-12-19",
+  "reviews": [
+    {
+      "round": 1,
+      "report": "docs/reviews/07-windows/D07-T01-s33.md",
+      "verdict": "fixed",
+      "writer_model": "gemini-4-neon-medium"
+    }
+  ],
+  "checks": [
+    "tests.test_visual_page 11/11 OK; live cron publish polish filed as D07 T01 s38"
+  ],
+  "completion": {
+    "report": "docs/reviews/07-windows/D07-T01-s33.md",
+    "verdict": "capped",
+    "candidate": "743139c4f668d006d0aeddfc6aa7352d4d7ca729",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "filed": [
+      "D07 T01 \u00a738"
+    ],
+    "writer_model": "gemini-4-neon-medium"
+  },
+  "rounds_spent": 1,
+  "round_cap": 33,
+  "plan": {
+    "report": "docs/reviews/07-windows/D07-T01-s33.md",
+    "candidate": "afa7e1d944ca3c61615ea21de53d41f0c2fd10da",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "effort": "medium",
+    "lenses": [
+      "plan"
+    ],
+    "writer_model": "gemini-4-neon-medium"
+  },
+  "schedule_sha": "afa7e1d944ca3c61615ea21de53d41f0c2fd10da",
+  "schedule": {
+    "policy": "three-pass",
+    "pass_cap": 33,
+    "blocking": [
+      "P1",
+      "P2"
+    ],
+    "finding_classes": true,
+    "recurrence_cap": 3,
+    "replan_cap": 2,
+    "threat_model": true,
+    "plan": {
+      "effort": "medium",
+      "lenses": [
+        "plan"
+      ]
+    },
+    "rounds": [
+      {
+        "effort": "medium",
+        "lenses": [
+          "adversarial",
+          "integration",
+          "source-defect",
+          "consistency",
+          "quality",
+          "optimization",
+          "design"
+        ]
+      }
+    ],
+    "completion": {
+      "effort": "low",
+      "lenses": [
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "reconciliation": {
+      "effort": "low",
+      "lenses": [
+        "adversarial",
+        "integration",
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "lenses": {
+      "thread-safety": "Which state is reached from two threads (UI, worker, callback, timer) without one lock or atomic owning it, and which lock order, wait, cancellation or teardown can deadlock or run after its owner is gone?",
+      "memory-safety": "Which pointer, reference, view, handle or iterator can outlive what it refers to, and which size, index or cast is trusted unchecked?"
+    }
+  },
+  "passes_spent": 6,
+  "pass_cap": 33,
+  "writer_model": "gemini-4-neon-medium",
+  "reconciliations": [
+    {
+      "run": "2026-12-19T07:28:42Z",
+      "candidate": "640f9779cd286d7726964e9ef260e39494aac69e",
+      "writer_model": "gemini-4-neon-medium"
+    },
+    {
+      "run": "2026-12-19T07:36:24Z",
+      "candidate": "9940598bcff5bd4feae72fda2954eaaac656246d",
+      "writer_model": "gemini-4-neon-medium"
+    },
+    {
+      "run": "2026-12-19T12:42:49Z",
+      "candidate": "743139c4f668d006d0aeddfc6aa7352d4d7ca729",
+      "writer_model": "gemini-4-neon-medium"
+    }
+  ]
+}

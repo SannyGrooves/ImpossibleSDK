@@ -64,9 +64,9 @@ title: "TODO-01 -- Windows Services"
 | 30 | §30 | Atomic multi-file and directory publication | §23, §27 | [x] |
 | 31 | §31 | Dark-mode native title bar | §1 | [x] |
 | 32 | §32 | Private desktop test launcher | §1, §24 | [x] |
-| 33 | §33 | Local private visual test page | §32, §31, D05 T01 §14 | [ ] |
+| 33 | §33 | Local private visual test page | §32, §31, D05 T01 §14 | [x] |
 | 34 | §34 | Mouse buttons, held mask and double-click | §1, §29 | [x] |
-| 35 | §35 | CI-only real keyboard and mouse input tests | §32, §33 | [ ] |
+| 35 | §35 | CI-only real keyboard and mouse input tests | §32, §33 | [x] |
 | 36 | §36 | Window minimize and session lock events | §1, §22 | [ ] |
 | 37 | §37 | Top-level window placement save and restore | §1, §24, §25 | [ ] |
 | 38 | §38 | Visual page cron publish polish | §33 | [ ] |
@@ -967,6 +967,9 @@ Keep all WinUI visual comparison frames strictly private on the operator's PC (z
 
 **Test checkpoint:** `python3 -m unittest tests.test_visual_page -v` passes (atomic swap, failed-run marking, behind-main notice, coalescing, clean-checkout isolation, build/clean resilience, zero CI upload) and CI publishes zero visual artifacts or frames.
 
+> **Verified:** 2026-12-19 | §33 | 743139c4f668d006d0aeddfc6aa7352d4d7ca729
+> **Review:** `docs/reviews/d07-t01-s33.json`
+
 ## 34. Mouse buttons, held mask and double-click
 
 > **Started:** 2026-12-19T00:16Z
@@ -1019,6 +1022,9 @@ Add a small suite of real `SendInput` keyboard and mouse tests that run strictly
 - [x] Commit: `test: add CI-only real keyboard and mouse input tests`
 
 **Test checkpoint:** Local run reports skipped (hosted-CI-only reason) and hosted `build.yml` Windows CI passes.
+
+> **Verified:** 2026-12-19 | §35 | da92f245bf8dfdf72f45d45e2637ef332f6bc8c2
+> **Review:** `docs/reviews/d07-t01-s35.json`
 
 ## 36. Window minimize and session lock events
 
