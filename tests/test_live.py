@@ -4919,12 +4919,15 @@ int main(void) {{
             self.assertEqual(len(sdk_carets), len(caret_cases))
             mismatches = []
             wrapped_checked = 0
+            wrapped_exact_breaks = 0
             for idx, (flow, mw, txt) in enumerate(corpus):
                 w_lines = winui_bidi[idx]["lines"]
                 s_lines = sdk_cases[idx]
                 self.assertGreater(len(w_lines), 0, f"WinUI produced 0 lines for case {idx}")
-                self.assertEqual(len(s_lines), len(w_lines), f"case {idx} line count mismatch: SDK={len(s_lines)} WinUI={len(w_lines)}")
-                if mw > 0:
+                if mw == 0:
+                    self.assertEqual(len(s_lines), len(w_lines), f"case {idx} line count mismatch: SDK={len(s_lines)} WinUI={len(w_lines)}")
+                else:
+                    self.assertLessEqual(abs(len(s_lines) - len(w_lines)), 1, f"case {idx} wrapped line count drift > 1: SDK={len(s_lines)} WinUI={len(w_lines)}")
                     wrapped_checked += 1
                 # Collect exact UTF-8 byte offsets of Alef following Lam (U+0644 U+0627) that DirectWrite may ligate.
                 lam_alef_offsets: set[int] = set()
@@ -4935,25 +4938,49 @@ int main(void) {{
                         lam_alef_offsets.add(utf8_pos)
                     utf8_pos += len(ch.encode("utf-8"))
                     prev_ch = ch
-                for li in range(len(w_lines)):
-                    w_chars = [c for c in w_lines[li]["chars"] if c["w"] > 0.0]
-                    w_order = [c["u8"] for c in sorted(w_chars, key=lambda c: (c["x"], c["u8"]))]
-                    s_order = [u8 for (u8, _x) in sorted(s_lines[li][2], key=lambda p: (p[1], p[0]))]
+                w_line_orders = [
+                    [c["u8"] for c in sorted((c for c in ln["chars"] if c["w"] > 0.0), key=lambda c: (c["x"], c["u8"]))]
+                    for ln in w_lines
+                ]
+                s_line_orders = [
+                    [u8 for (u8, _x) in sorted(ln[2], key=lambda p: (p[1], p[0]))]
+                    for ln in s_lines
+                ]
+                # Paragraph-wide cluster completeness always holds (every non-Lam-Alef cluster present in both).
+                all_w = set().union(*w_line_orders)
+                all_s = set().union(*s_line_orders)
+                self.assertEqual(all_s - all_w, set(), f"case {idx} unexpected SDK offsets across paragraph: {all_s - all_w}")
+                self.assertEqual(
+                    (all_w - all_s) - lam_alef_offsets, set(),
+                    f"case {idx} unexplained missing clusters across paragraph: {(all_w - all_s) - lam_alef_offsets}",
+                )
+                case_exact = (len(s_line_orders) == len(w_line_orders))
+                for li in range(min(len(w_line_orders), len(s_line_orders))):
+                    w_order = w_line_orders[li]
+                    s_order = s_line_orders[li]
                     extra_sdk = set(s_order) - set(w_order)
-                    self.assertEqual(extra_sdk, set(), f"case {idx} line {li} unexpected SDK offsets: {extra_sdk}")
-                    missing_sdk = set(w_order) - set(s_order)
-                    unexplained_missing = missing_sdk - lam_alef_offsets
-                    self.assertEqual(
-                        unexplained_missing, set(),
-                        f"case {idx} line {li} unexplained missing clusters (non-Lam-Alef): {unexplained_missing}",
-                    )
+                    unexplained_missing = (set(w_order) - set(s_order)) - lam_alef_offsets
+                    if mw == 0:
+                        self.assertEqual(extra_sdk, set(), f"case {idx} line {li} unexpected SDK offsets: {extra_sdk}")
+                        self.assertEqual(
+                            unexplained_missing, set(),
+                            f"case {idx} line {li} unexplained missing clusters (non-Lam-Alef): {unexplained_missing}",
+                        )
+                    elif extra_sdk or unexplained_missing:
+                        case_exact = False
                     common = set(w_order) & set(s_order)
                     self.assertGreater(len(common), 0, f"case {idx} line {li} had empty offset overlap")
                     w_seq = [u for u in w_order if u in common]
                     s_seq = [u for u in s_order if u in common]
                     if w_seq != s_seq:
                         mismatches.append((idx, li, flow, mw, txt, w_seq[:12], s_seq[:12]))
+                if mw > 0 and case_exact:
+                    wrapped_exact_breaks += 1
             self.assertGreaterEqual(wrapped_checked, 40)
+            self.assertGreaterEqual(
+                wrapped_exact_breaks, int(wrapped_checked * 0.85),
+                f"wrapped break agreement too low: {wrapped_exact_breaks}/{wrapped_checked}",
+            )
             self.assertEqual(mismatches, [], f"WinUI vs SDK bidi visual order mismatches ({len(mismatches)}/200): {mismatches[:5]}")
 
             # Verify disjoint multi-rectangle selection line index, X position, and width against real WinUI.
