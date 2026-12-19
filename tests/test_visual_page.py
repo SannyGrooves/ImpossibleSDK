@@ -52,23 +52,26 @@ def _init_origin_and_worktree(tmp_root):
 
 
 def _write_fake_visual_dump(staging_dir, run_id, expected_cases, *, fail_case=None):
-    """Populate staging_dir with valid PNG triplets and manifest.json for every expected case."""
-    bgra_ok = bytes([10, 20, 30, 255] * 4)
-    bgra_bad = bytes([250, 10, 10, 255] * 4)
+    """Populate staging_dir with valid PNG triplets matching expected dimensions and manifest.json."""
     env = {
         "IMPOSSIBLE_VISUAL_DUMP": "1",
         "IMPOSSIBLE_VISUAL_DUMP_RUN_ID": run_id,
         "IMPOSSIBLE_VISUAL_DIR": str(staging_dir),
     }
-    for test_name, case_name in sorted(expected_cases):
+    dims_map = expected_cases if isinstance(expected_cases, dict) else {k: (2, 2) for k in expected_cases}
+    for test_name, case_name in sorted(dims_map):
+        w, h = dims_map[(test_name, case_name)] or (2, 2)
+        n = w * h
+        bgra_ok = bytes([10, 20, 30, 255]) * n
+        bgra_bad = bytes([250, 10, 10, 255]) * n
         is_fail = (fail_case == (test_name, case_name))
         frames.dump_visual_case(
             test_name,
             case_name,
             bgra_bad if is_fail else bgra_ok,
             bgra_ok,
-            2,
-            2,
+            w,
+            h,
             passed=not is_fail,
             detail="worst=240 limit=1" if is_fail else "worst=0 limit=1",
             limit=1,
@@ -309,7 +312,7 @@ class VisualPageTests(unittest.TestCase):
 
             def runner_infra_fail(checkout, _iso_build, staging_dir, run_id, *, use_bosun=True):
                 # Write only 1 case out of 29 -> incomplete dump!
-                _write_fake_visual_dump(staging_dir, run_id, {("test_rounded_clips_and_group_opacity_100_to_300", "probe-r8-s1_0")})
+                _write_fake_visual_dump(staging_dir, run_id, {("test_rounded_clips_and_group_opacity_100_to_300", "probe-r8-s1_0"): (64, 64)})
                 return 1, "launcher crashed"
 
             with self.assertRaises(visual_page.InfraFailureError):
@@ -562,9 +565,22 @@ class VisualPageTests(unittest.TestCase):
                         clip_obj.test_rounded_clips_and_group_opacity_100_to_300()
                 self.assertIn("rounded clip at scale 1.0 exceeded probe limit", str(clip_ctx.exception))
 
+                # 3. Inject early mask-geometry displacement into test_all_stored_controls_match_winui: all 10 extra cases still dumped!
+                orig_cmp = test_ui.compare_frames_with_layout_mask
+
+                def displace_icon_mask(mine, real, w, h, scale, cand, ref, **kw):
+                    shifted = [(n, x + 4.0, y, rw, rh) for (n, x, y, rw, rh) in cand]
+                    return orig_cmp(mine, real, w, h, scale, shifted, ref, **kw)
+
+                extra_obj = test_ui.Drawing("test_all_stored_controls_match_winui")
+                with mock.patch.object(test_ui, "compare_frames_with_layout_mask", side_effect=displace_icon_mask):
+                    with self.assertRaises(AssertionError) as extra_ctx:
+                        extra_obj.test_all_stored_controls_match_winui()
+                self.assertIn("button-Icon-Dark-s150", str(extra_ctx.exception))
+
             expected = visual_page.expected_visual_cases(ROOT)
             _, failed_cases = visual_page.validate_staged_visual_dump(dump_dir, run_id, expected)
-            self.assertEqual(len(failed_cases), 2)
+            self.assertEqual(len(failed_cases), 3)
 
     def test_round1_regressions_creds_ownership_markers_rollback_bosun_and_pagination(self):
         """Regression proofs for Round 1 findings: URL redaction, repo ownership, published marker, rollback, Bosun wrapping, exact inventory, --strict-exit, pagination."""
@@ -922,6 +938,94 @@ class VisualPageTests(unittest.TestCase):
                 )
                 self.assertEqual(cp.returncode, 0, f"Windows interop failed on {win_index}: {cp.stdout}\n{cp.stderr}")
                 self.assertIn("OK ", cp.stdout)
+
+    def test_s39_full_inventory_png_integrity_pending_recovery_and_run_id_refresh(self):
+        """D07 T01 s39: 100% stored inventory, non-raster fallback handling, full PNG decode & dim check, pending recovery, and ci_run_id refresh."""
+        # 1. All 36 stored raster cases in tests/reference/cases.json + 3 rounded clips = 39 expected cases.
+        expected_real = visual_page.expected_visual_cases(ROOT)
+        stored_manifest = json.loads((ROOT / "tests" / "reference" / "cases.json").read_text(encoding="utf-8"))
+        stored_raster_ids = {c["id"] for c in stored_manifest["cases"] if c.get("file") and c.get("basis") != "compiled-template"}
+        expected_case_names = {cn for (_tn, cn) in expected_real}
+        self.assertEqual(len(stored_raster_ids), 36)
+        self.assertTrue(stored_raster_ids.issubset(expected_case_names), f"omitted stored cases: {stored_raster_ids - expected_case_names}")
+        self.assertEqual(len(expected_real), 39)
+
+        # 2. Synthetic stored control cases automatically appear in expected_visual_cases; non-raster fallbacks are accounted for without fabricating PNGs.
+        with tempfile.TemporaryDirectory(prefix="vp_s39_") as td:
+            td = Path(td)
+            fake_co = td / "co"
+            (fake_co / "tests" / "reference").mkdir(parents=True)
+            syn_manifest = {
+                "cases": [
+                    {"id": "tooltip-Opened-Dark-100", "control": "ToolTip", "theme": "Dark", "width": 200, "height": 80, "file": "tooltip-Opened-Dark-100.bgra"},
+                    {"id": "popup-Surface-Dark-100", "control": "Border", "case_group": "popup", "theme": "Dark", "width": 200, "height": 100, "file": "popup-Surface-Dark-100.bgra"},
+                    {"id": "fallback-Only-Template", "control": "FutureControl", "basis": "compiled-template"},
+                ]
+            }
+            (fake_co / "tests" / "reference" / "cases.json").write_text(json.dumps(syn_manifest), encoding="utf-8")
+            syn_exp = visual_page.expected_visual_cases(fake_co)
+            self.assertEqual(syn_exp[("test_all_stored_controls_match_winui", "tooltip-Opened-Dark-100")], (200, 80))
+            self.assertEqual(syn_exp[("test_all_stored_controls_match_winui", "popup-Surface-Dark-100")], (200, 100))
+            self.assertNotIn(("test_all_stored_controls_match_winui", "fallback-Only-Template"), syn_exp)
+
+            # 3. Corrupted PNG (8-byte signature only) and identically mis-sized valid PNG triplets must fail validate_staged_visual_dump.
+            stg_bad = td / "stg_bad"
+            _write_fake_visual_dump(stg_bad, "r-png", {("t1", "c1"): (16, 8)})
+            # Valid 16x8 passes:
+            visual_page.validate_staged_visual_dump(stg_bad, "r-png", {("t1", "c1"): (16, 8)})
+            # Identically mis-sized (valid 16x8 PNGs when expected is 32x16) MUST fail:
+            with self.assertRaises(visual_page.InfraFailureError):
+                visual_page.validate_staged_visual_dump(stg_bad, "r-png", {("t1", "c1"): (32, 16)})
+            # Truncated 8-byte PNG signature only MUST fail:
+            png_ours = next(stg_bad.rglob("ours.png"))
+            png_ours.write_bytes(b"\x89PNG\r\n\x1a\n")
+            with self.assertRaises(visual_page.InfraFailureError):
+                visual_page.validate_staged_visual_dump(stg_bad, "r-png", {("t1", "c1"): (16, 8)})
+
+            # 4. Recoverable pending_store_capture transition in reference/run.py (success, mid-swap failure rollback, and journal recovery).
+            sys.path.insert(0, str(ROOT / "reference"))
+            import run as ref_run
+            cdir = td / "cases"
+            cdir.mkdir()
+            pfile = cdir / "pending.json"
+            pfile.write_text(json.dumps({
+                "pending_store_capture": True,
+                "cases": [{"id": "c-pend-1", "control": "Button"}],
+            }), encoding="utf-8")
+            sdir = td / "ref_store"
+            sdir.mkdir()
+            (sdir / "cases.json").write_text("{}", encoding="utf-8")
+            entries = ref_run._stage_pending_spec_clears(cdir, ["c-pend-1"], sdir)
+            self.assertEqual(len(entries), 1)
+            # Simulate failure during os.replace -> original pending flag preserved and journal cleaned.
+            with mock.patch.object(ref_run.os, "replace", side_effect=OSError("simulated disk full")):
+                with self.assertRaises(OSError):
+                    ref_run._commit_pending_spec_clears(entries, sdir)
+            self.assertTrue(json.loads(pfile.read_text(encoding="utf-8")).get("pending_store_capture"))
+            self.assertFalse(ref_run._pending_journal_path(sdir).exists())
+            # Simulate crash after journal written -> recover_pending_spec_commit completes forward recovery.
+            entries2 = ref_run._stage_pending_spec_clears(cdir, ["c-pend-1"], sdir)
+            ref_run._pending_journal_path(sdir).write_text(json.dumps({"store_backup": "", "entries": entries2}), encoding="utf-8")
+            self.assertTrue(ref_run.recover_pending_spec_commit(sdir))
+            self.assertNotIn("pending_store_capture", json.loads(pfile.read_text(encoding="utf-8")))
+            self.assertFalse(ref_run._pending_journal_path(sdir).exists())
+
+            # 5. Same-commit, different ci_run_id refreshes published manifest meta.ci_run_id.
+            fake_repo = td / "repo_runid"
+            fake_repo.mkdir()
+            bdir = fake_repo / "build" / ("windows" if os.name == "nt" else "linux")
+            vstore = visual_page.validate_store_root(td / "vstore", fake_repo)
+            stg = vstore / "staging" / "r-init"
+            stg.mkdir(parents=True)
+            frames.render_visual_index(stg, meta={
+                "commit": "c" * 40, "commit_short": "ccccccc", "overall_status": "PASS",
+                "main_sha": "c" * 40, "main_short": "ccccccc", "behind_main": False, "ci_run_id": 1001,
+            })
+            visual_page.promote_staged_release(vstore, stg, "r-init", fake_repo, build_dir=bdir)
+            refreshed = visual_page.refresh_metadata_release(vstore, fake_repo, main_sha="c" * 40, ci_run_id=2002, build_dir=bdir)
+            self.assertIsNotNone(refreshed)
+            pub_meta = visual_page.read_published_meta(vstore)
+            self.assertEqual(pub_meta["ci_run_id"], 2002)
 
 
 if __name__ == "__main__":

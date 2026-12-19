@@ -18,10 +18,12 @@ import re
 import shlex
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
 import uuid
+import zlib
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -43,6 +45,7 @@ VISUAL_TARGET = "control-shots"
 VISUAL_TESTS = (
     "test_ui.Drawing.test_rounded_clips_and_group_opacity_100_to_300",
     "test_ui.Drawing.test_buttons_match_real_winui",
+    "test_ui.Drawing.test_all_stored_controls_match_winui",
 )
 MAX_RELEASES = 2
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
@@ -454,30 +457,93 @@ LEGACY_CASE_IDS = frozenset({
 
 
 def expected_visual_cases(checkout):
-    """Return the exact set of expected (test_name, case_name) pairs matching tests/test_ui.py."""
+    """Return dict[(test_name, case_name), (expected_w, expected_h)] covering every raster stored case."""
     cases = {
-        ("test_rounded_clips_and_group_opacity_100_to_300", "probe-r8-s1_0"),
-        ("test_rounded_clips_and_group_opacity_100_to_300", "probe-r8-s1_5"),
-        ("test_rounded_clips_and_group_opacity_100_to_300", "probe-r8-s2_0"),
+        ("test_rounded_clips_and_group_opacity_100_to_300", "probe-r8-s1_0"): (64, 64),
+        ("test_rounded_clips_and_group_opacity_100_to_300", "probe-r8-s1_5"): (96, 96),
+        ("test_rounded_clips_and_group_opacity_100_to_300", "probe-r8-s2_0"): (128, 128),
     }
     cases_json = Path(checkout) / "tests" / "reference" / "cases.json"
     if not cases_json.is_file():
         raise InfraFailureError(f"missing reference manifest: {cases_json}")
     manifest = json.loads(cases_json.read_text(encoding="utf-8"))
     for c in manifest.get("cases", []):
-        cid = c.get("id") or c.get("name")
-        if cid not in LEGACY_CASE_IDS:
+        if c.get("basis") == "compiled-template" or not c.get("file"):
             continue
-        if c.get("control") == "probe":
-            case_name = c.get("id") or c["name"]
+        cid = c.get("id") or c.get("name")
+        w = int(c.get("width") or 0)
+        h = int(c.get("height") or 0)
+        dims = (w, h) if (w > 0 and h > 0) else None
+        if cid in LEGACY_CASE_IDS:
+            if c.get("control") == "probe":
+                case_name = c.get("id") or c["name"]
+            else:
+                case_name = c.get("id") or f"{c['control']} {c['state']} {c['theme']}"
+            cases[("test_buttons_match_real_winui", case_name)] = dims
         else:
-            case_name = c.get("id") or f"{c['control']} {c['state']} {c['theme']}"
-        cases.add(("test_buttons_match_real_winui", case_name))
+            cases[("test_all_stored_controls_match_winui", cid)] = dims
     return cases
 
 
+def _verify_png_file(png_path, expected_dims=None):
+    """Decode and verify PNG signature, chunk CRCs, IHDR dimensions, and zlib IDAT payload."""
+    try:
+        data = png_path.read_bytes()
+    except OSError as exc:
+        raise InfraFailureError(f"cannot read visual PNG {png_path}: {exc}") from exc
+    if len(data) < 33 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise InfraFailureError(f"invalid PNG header in {png_path}")
+    pos = 8
+    width = height = bit_depth = color_type = None
+    idat_parts = []
+    saw_iend = False
+    while pos + 12 <= len(data):
+        clen = struct.unpack(">I", data[pos:pos + 4])[0]
+        ctype = data[pos + 4:pos + 8]
+        cend = pos + 8 + clen
+        if cend + 4 > len(data):
+            raise InfraFailureError(f"truncated PNG chunk {ctype!r} in {png_path}")
+        cdata = data[pos + 8:cend]
+        crc_stored = struct.unpack(">I", data[cend:cend + 4])[0]
+        crc_calc = zlib.crc32(ctype + cdata) & 0xFFFFFFFF
+        if crc_stored != crc_calc:
+            raise InfraFailureError(f"corrupt PNG CRC in chunk {ctype!r} of {png_path}")
+        if ctype == b"IHDR":
+            if clen != 13:
+                raise InfraFailureError(f"invalid IHDR length in {png_path}")
+            width, height, bit_depth, color_type, comp, filt, interlace = struct.unpack(">IIBBBBB", cdata)
+            if width <= 0 or height <= 0 or comp != 0 or filt != 0 or interlace != 0:
+                raise InfraFailureError(f"unsupported IHDR parameters in {png_path}")
+        elif ctype == b"IDAT":
+            idat_parts.append(cdata)
+        elif ctype == b"IEND":
+            saw_iend = True
+            pos = cend + 4
+            break
+        pos = cend + 4
+    if not saw_iend or width is None or not idat_parts:
+        raise InfraFailureError(f"incomplete PNG structure in {png_path}")
+    if expected_dims is not None and (width, height) != expected_dims:
+        raise InfraFailureError(
+            f"PNG dimension mismatch in {png_path}: got {width}x{height}, expected {expected_dims[0]}x{expected_dims[1]}"
+        )
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(color_type)
+    if channels is None or bit_depth != 8:
+        raise InfraFailureError(f"unsupported PNG color_type={color_type} bit_depth={bit_depth} in {png_path}")
+    try:
+        raw = zlib.decompress(b"".join(idat_parts))
+    except zlib.error as exc:
+        raise InfraFailureError(f"corrupt PNG zlib stream in {png_path}: {exc}") from exc
+    expected_raw = height * (1 + width * channels)
+    if len(raw) != expected_raw:
+        raise InfraFailureError(
+            f"truncated PNG scanlines in {png_path}: got {len(raw)} bytes, expected {expected_raw}"
+        )
+    return width, height
+
+
 def validate_staged_visual_dump(staging_dir, run_id, expected_cases):
-    """Validate run_id, exact expected case inventory (no missing/extra/duplicate), and PNG triplets."""
+    """Validate run_id, exact expected case inventory (no missing/extra/duplicate), and decodable PNG triplets."""
     staging_dir = Path(staging_dir)
     manifest_path = staging_dir / "manifest.json"
     if not manifest_path.is_file():
@@ -493,6 +559,8 @@ def validate_staged_visual_dump(staging_dir, run_id, expected_cases):
     entries = loaded.get("entries")
     if not isinstance(entries, list):
         raise InfraFailureError("manifest.json missing entries list")
+    expected_dims_map = expected_cases if isinstance(expected_cases, dict) else {k: None for k in expected_cases}
+    expected_keys = set(expected_dims_map.keys())
     seen = set()
     failed_cases = []
     for entry in entries:
@@ -505,17 +573,21 @@ def validate_staged_visual_dump(staging_dir, run_id, expected_cases):
         if not entry.get("passed"):
             failed_cases.append(f"{key[0]}::{key[1]}")
         case_dir = staging_dir / str(entry.get("test_dir") or "") / str(entry.get("case_dir") or "")
+        exp_dims = expected_dims_map.get(key)
+        triplet_dims = None
         for png_name in ("ours.png", "reference.png", "diff.png"):
             png_path = case_dir / png_name
             if not png_path.is_file():
                 raise InfraFailureError(f"missing visual PNG {png_path}")
-            header = png_path.read_bytes()[:8]
-            if header != b"\x89PNG\r\n\x1a\n":
-                raise InfraFailureError(f"invalid PNG header in {png_path}")
-    missing = sorted(expected_cases - seen)
+            dims = _verify_png_file(png_path, expected_dims=exp_dims)
+            if triplet_dims is None:
+                triplet_dims = dims
+            elif dims != triplet_dims:
+                raise InfraFailureError(f"mismatched triplet dimensions in {case_dir}: {png_name} is {dims} != {triplet_dims}")
+    missing = sorted(expected_keys - seen)
     if missing:
         raise InfraFailureError(f"incomplete visual dump: missing {len(missing)} expected cases (first: {missing[:3]})")
-    extra = sorted(seen - expected_cases)
+    extra = sorted(seen - expected_keys)
     if extra:
         raise InfraFailureError(f"unexpected extra visual dump cases: {len(extra)} (first: {extra[:3]})")
     return loaded, failed_cases
@@ -852,8 +924,8 @@ def promote_staged_release(store, staging_dir, run_id, repo_root, *, build_dir=N
     return release_dir
 
 
-def refresh_metadata_release(store, repo_root, *, main_sha, build_dir=None):
-    """Create a new immutable release copying PNGs from current with updated behind-main metadata."""
+def refresh_metadata_release(store, repo_root, *, main_sha, ci_run_id=None, build_dir=None):
+    """Create a new immutable release copying PNGs from current with updated behind-main / ci_run_id metadata."""
     store = Path(store)
     current = store / "current"
     manifest_path = current / "manifest.json"
@@ -863,7 +935,8 @@ def refresh_metadata_release(store, repo_root, *, main_sha, build_dir=None):
     meta = dict(loaded.get("meta") or {})
     commit = str(meta.get("commit") or "")
     behind_main = bool(commit and main_sha and commit.lower() != main_sha.lower())
-    if meta.get("main_sha") == main_sha and bool(meta.get("behind_main")) == behind_main:
+    run_id_changed = (ci_run_id is not None and meta.get("ci_run_id") != ci_run_id)
+    if meta.get("main_sha") == main_sha and bool(meta.get("behind_main")) == behind_main and not run_id_changed:
         return None
 
     new_run_id = f"meta-{uuid.uuid4().hex[:12]}"
@@ -873,6 +946,8 @@ def refresh_metadata_release(store, repo_root, *, main_sha, build_dir=None):
     meta["main_sha"] = main_sha
     meta["main_short"] = main_sha[:7]
     meta["behind_main"] = behind_main
+    if ci_run_id is not None:
+        meta["ci_run_id"] = ci_run_id
     frames.render_visual_index(staging_dir, meta=meta)
     return promote_staged_release(store, staging_dir, new_run_id, repo_root, build_dir=build_dir)
 
@@ -961,7 +1036,9 @@ def update_visual_page(
             published = read_published_meta(st) or {}
             published_commit = str(published.get("commit") or "").lower()
             if not force and published_commit == green_sha:
-                refreshed = refresh_metadata_release(st, repo_root, main_sha=main_sha, build_dir=build_dir)
+                refreshed = refresh_metadata_release(
+                    st, repo_root, main_sha=main_sha, ci_run_id=ci_run_id, build_dir=build_dir
+                )
                 ensure_visual_link(st, repo_root, build_dir=build_dir)
                 behind_main = green_sha != main_sha.lower()
                 state.update({

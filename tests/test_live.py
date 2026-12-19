@@ -5046,3 +5046,26 @@ int main(void) {{
                         )
                     prev_sli, prev_sx = sli, sx
                     prev_wy, prev_wx = wy, wx
+
+    def test_pending_controls_spec_captures_valid_winui_frames(self):
+        """D07 T01 s39: prove every pending spec in reference/cases/controls.json captures a real WinUI raster frame in an isolated temp dir."""
+        sys.path.insert(0, str(ROOT / "reference"))
+        import run as ref_run
+        ctrl_spec = ROOT / "reference" / "cases" / "controls.json"
+        self.assertTrue(ctrl_spec.is_file(), f"missing {ctrl_spec}")
+        specs = ref_run.load_case_specs(ctrl_spec, include_pending=True)
+        self.assertGreaterEqual(len(specs), 8)
+        with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="im_live_pending_ctrls_") as td:
+            out = Path(td) / "out"
+            ref_run.run_reference(self._ref_exe, out, cases_path=ctrl_spec, work_dir=td)
+            manifest = json.loads((out / "cases.json").read_text(encoding="utf-8"))
+            captured = {c["id"]: c for c in manifest.get("cases", [])}
+            for cid, sp in specs.items():
+                self.assertIn(cid, captured, f"pending control spec {cid} missing from live WinUI capture")
+                entry = captured[cid]
+                self.assertTrue(entry.get("file"), f"pending control spec {cid} produced no raster file")
+                bgra = (out / entry["file"]).read_bytes()
+                self.assertEqual(len(bgra), entry["width"] * entry["height"] * 4, f"{cid} byte size mismatch")
+                # Verify non-blank raster (at least two distinct pixel colors).
+                first_px = bgra[:4]
+                self.assertTrue(any(bgra[i:i + 4] != first_px for i in range(4, len(bgra), 4)), f"{cid} captured blank frame")

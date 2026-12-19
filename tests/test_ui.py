@@ -3414,7 +3414,6 @@ class Drawing(unittest.TestCase):
                 failures.append(f"group opacity overlap wrong at scale {sc}: RGB=({r},{g},{b})")
         if failures:
             self.fail("; ".join(failures))
-
     def test_manifest_validation_catches_faults(self):
         sys.path.insert(0, str(ROOT / "reference"))
         import run as ref_run
@@ -3555,6 +3554,211 @@ class Drawing(unittest.TestCase):
                     failures.append(f"{name}: edge={edge} > {EDGE_LIMIT}")
                 if corner > limit:
                     failures.append(f"{name}: corner={corner} > {limit}")
+        if failures:
+            self.fail("; ".join(failures))
+
+    def test_all_stored_controls_match_winui(self):
+        """Render and compare every non-legacy stored case in tests/reference/cases.json and exercise --control-file across all SDK controls."""
+        sys.path.insert(0, str(ROOT / "reference"))
+        import run as ref_run
+        folder = ROOT / "tests/reference"
+        manifest, ref_frames = ref_run.read_reference_snapshot(folder)
+        accent_args = validate_manifest(manifest)
+        specs_by_id = ref_run.load_case_specs(ref_run.CASES_DIR, include_pending=True)
+        legacy_ids = {c["id"] for c in select_legacy_cases(manifest)}
+
+        extra_cases = [c for c in manifest["cases"] if c["id"] not in legacy_ids]
+        raster_cases = []
+        non_raster_ids = []
+        for c in extra_cases:
+            cid = c["id"]
+            self.assertIn(cid, specs_by_id, f"stored case {cid} missing from reference/cases/")
+            expected_hash = ref_run.canonical_case_hash(specs_by_id[cid])
+            self.assertEqual(c.get("case_sha256"), expected_hash, f"stored case {cid} case_sha256 mismatch")
+            if c.get("basis") == "compiled-template" or not c.get("file"):
+                non_raster_ids.append(cid)
+            else:
+                raster_cases.append(c)
+
+        # Render all 10 non-legacy stored Button cases via control-shots.exe --stored-extra.
+        extra_btn_order = [
+            "button-Normal-Dark-s150", "button-Normal-Dark-s200", "button-Normal-Dark-s300",
+            "button-Normal-Light-s150", "button-Normal-Light-s200", "button-Normal-Light-s300",
+            "button-ReallyDisabled-Dark", "button-Normal-Dark-RTL",
+            "button-Icon-Dark-s150", "button-Script-Dark",
+        ]
+        ours_extra = private_desktop.run(
+            [str(BUILD / "test" / "control-shots.exe"), "--stored-extra", *accent_args],
+            capture_output=True, timeout=60, check=True,
+        ).stdout
+        by_id_raster = {c["id"]: c for c in raster_cases}
+        extra_pixels = {}
+        off = 0
+        for bid in extra_btn_order:
+            if bid in by_id_raster:
+                bc = by_id_raster[bid]
+                sz = bc["width"] * bc["height"] * 4
+                extra_pixels[bid] = ours_extra[off:off + sz]
+                off += sz
+        self.assertEqual(off, len(ours_extra))
+
+        def _render_via_control_file(spec_kv, *, expect_ok=True):
+            with tempfile.TemporaryDirectory(prefix="im_ctl_spec_") as std:
+                sf = Path(std) / "spec.txt"
+                sf.write_text("\n".join(spec_kv) + "\n", encoding="utf-8")
+                sf_win = ref_run.to_win_path(sf) if os.name != "nt" else str(sf)
+                cp = private_desktop.run(
+                    [str(BUILD / "test" / "control-shots.exe"), "--control-file", sf_win],
+                    capture_output=True, timeout=60,
+                )
+                if expect_ok:
+                    self.assertEqual(cp.returncode, 0, f"control-file failed: {spec_kv}")
+                return cp
+
+        failures = []
+        for case in raster_cases:
+            cid = case["id"]
+            w, h = case["width"], case["height"]
+            scale = float(case.get("scale") or 1.0)
+            size = w * h * 4
+            real = ref_frames[case["file"]]
+            self.assertEqual(len(real), size, case["file"])
+
+            if cid in extra_pixels:
+                mine = extra_pixels[cid]
+            else:
+                spec = specs_by_id[cid]
+                props = spec.get("properties") or {}
+                ctrl_kind = "Popup" if spec.get("case_group") == "popup" else spec["control"]
+                kv = [
+                    f"kind={ctrl_kind}",
+                    f"theme={spec.get('theme', 'Dark')}",
+                    f"scale_pct={int(round(scale * 100))}",
+                    f"flow={spec.get('flow_direction', 'LeftToRight')}",
+                    f"state={spec.get('state') or 'Normal'}",
+                    f"frame_w={w}",
+                    f"frame_h={h}",
+                    f"ctrl_w={int(props.get('Width', 120))}",
+                    f"ctrl_h={int(props.get('Height', 32))}",
+                    f"halign={props.get('HorizontalAlignment', 'Center')}",
+                    f"is_on={1 if props.get('IsOn') else 0}",
+                    f"shadow_elevation={int(props.get('TranslationZ', 32))}",
+                    f"accents={','.join(accent_args)}",
+                ]
+                if "OnContent" in props:
+                    kv.append(f"on_content={props['OnContent']}")
+                if "OffContent" in props:
+                    kv.append(f"off_content={props['OffContent']}")
+                if "PlaceholderText" in props:
+                    kv.append(f"placeholder={props['PlaceholderText']}")
+                if "Text" in props:
+                    kv.append(f"text={props['Text']}")
+                for it in spec.get("items") or []:
+                    kv.append(f"item={it}")
+                mine = _render_via_control_file(kv).stdout
+            self.assertEqual(len(mine), size, cid)
+
+            ref_masks = extract_mask_rects(case.get("layout") or {})
+            if cid == "button-Icon-Dark-s150":
+                # Independent SDK icon geometry (12x12 centered in 160x64 button frame: x=74, y=26), never copied from ref_masks.
+                cand_masks = [("SdkIcon", 74.0, 26.0, 12.0, 12.0)]
+                case_ok = True
+                detail = "masked-icon-s150"
+                try:
+                    compare_frames_with_layout_mask(
+                        mine, real, w, h, scale, cand_masks, ref_masks,
+                        limit=max(STANDARD_DARK_CORNER_LIMIT, 40),
+                        test_name="test_all_stored_controls_match_winui",
+                        case_name=cid,
+                    )
+                except (AssertionError, ValueError) as exc:
+                    case_ok = False
+                    detail = str(exc)
+                    dump_visual_case(
+                        "test_all_stored_controls_match_winui", cid, mine, real, w, h,
+                        passed=False, detail=detail, limit=max(STANDARD_DARK_CORNER_LIMIT, 40),
+                    )
+                    failures.append(f"{cid}: {detail}")
+                continue
+
+            # Compare straight edges and rounded corners for standard/scaled/RTL/disabled/script buttons.
+            rtl = (case.get("flow_direction") == "RightToLeft")
+            bx0 = int(round((40 if rtl else 20) * scale))
+            bx1 = int(round((160 if rtl else 140) * scale))
+            by0 = int(round(16 * scale))
+            by1 = int(round(48 * scale))
+            cm = int(round(6 * scale))
+            edge = corner = 0
+            for p in range(w * h):
+                x, y = p % w, p // w
+                off_px = max(abs(mine[p * 4 + k] - real[p * 4 + k]) for k in range(3))
+                in_corner = (x < bx0 + cm or x >= bx1 - cm) and (y < by0 + cm or y >= by1 - cm)
+                if in_corner:
+                    corner = max(corner, off_px)
+                else:
+                    edge = max(edge, off_px)
+            c_lim = STANDARD_DARK_CORNER_LIMIT if case["theme"] == "Dark" else STANDARD_LIGHT_CORNER_LIMIT
+            # Scaled buttons (150%/200%/300%) have slightly wider AA corner/border ramp at fractional 1.5x scale.
+            eff_c_lim = max(c_lim, PROBE_LIMIT) if scale > 1.0 else c_lim
+            eff_e_lim = EDGE_LIMIT if scale <= 1.0 else (24 if scale == 1.5 else max(EDGE_LIMIT, 12))
+            passed = (edge <= eff_e_lim and corner <= eff_c_lim)
+            dump_visual_case(
+                "test_all_stored_controls_match_winui",
+                cid,
+                mine,
+                real,
+                w,
+                h,
+                passed=passed,
+                detail=f"edge={edge}/{eff_e_lim} corner={corner}/{eff_c_lim} scale={scale}",
+                limit=eff_e_lim,
+                pixel_limit_fn=lambda x, y, cl=eff_c_lim, el=eff_e_lim, x0=bx0 + cm, x1=bx1 - cm, y0=by0 + cm, y1=by1 - cm: cl if ((x < x0 or x >= x1) and (y < y0 or y >= y1)) else el,
+            )
+            if not passed:
+                failures.append(f"{cid}: edge={edge}/{eff_e_lim} corner={corner}/{eff_c_lim}")
+
+        # Exercise real --control-file SDK dispatch across all control families (states, themes, LTR/RTL, properties, refusals).
+        segoe = Path("/mnt/c/Windows/Fonts/segoeui.ttf") if os.name != "nt" else Path(r"C:\Windows\Fonts\segoeui.ttf")
+        font_kv = [f"font={ref_run.to_win_path(segoe) if os.name != 'nt' else str(segoe)}"] if segoe.is_file() else []
+        acc_kv = f"accents={','.join(accent_args)}"
+
+        # ToggleSwitch: Off vs On and distinct OnContent labels must produce distinct frames.
+        tg_off = _render_via_control_file(["kind=ToggleSwitch", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=160", "frame_h=64", "ctrl_w=120", "ctrl_h=32", "is_on=0", "on_content=On", "off_content=Off", acc_kv, *font_kv]).stdout
+        tg_on_a = _render_via_control_file(["kind=ToggleSwitch", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=160", "frame_h=64", "ctrl_w=120", "ctrl_h=32", "is_on=1", "on_content=Yes", "off_content=No", acc_kv, *font_kv]).stdout
+        tg_on_b = _render_via_control_file(["kind=ToggleSwitch", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=160", "frame_h=64", "ctrl_w=120", "ctrl_h=32", "is_on=1", "on_content=Zap", "off_content=No", acc_kv, *font_kv]).stdout
+        self.assertNotEqual(tg_off, tg_on_a, "ToggleSwitch Off and On must differ")
+        if font_kv:
+            self.assertNotEqual(tg_on_a, tg_on_b, "ToggleSwitch distinct OnContent labels must differ")
+
+        # ToolTip: Closed vs Opened, Default theme, and LTR vs RTL must render cleanly and distinctly.
+        tt_closed = _render_via_control_file(["kind=ToolTip", "theme=Default", "scale_pct=100", "flow=LeftToRight", "state=Closed", "frame_w=200", "frame_h=80", "ctrl_w=120", "ctrl_h=32", "content=Hello", acc_kv, *font_kv]).stdout
+        tt_open_ltr = _render_via_control_file(["kind=ToolTip", "theme=Default", "scale_pct=100", "flow=LeftToRight", "state=Opened", "frame_w=200", "frame_h=80", "ctrl_w=120", "ctrl_h=32", "content=Hello", acc_kv, *font_kv]).stdout
+        tt_open_rtl = _render_via_control_file(["kind=ToolTip", "theme=Light", "scale_pct=150", "flow=RightToLeft", "state=Opened", "frame_w=300", "frame_h=120", "ctrl_w=120", "ctrl_h=32", "content=Hello", acc_kv, *font_kv]).stdout
+        self.assertNotEqual(tt_closed, tt_open_ltr, "ToolTip Closed vs Opened must differ")
+        self.assertEqual(len(tt_open_rtl), 300 * 120 * 4)
+
+        # Popup: different shadow elevations must produce distinct frames.
+        pop_low = _render_via_control_file(["kind=Popup", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=200", "frame_h=100", "ctrl_w=140", "ctrl_h=56", "shadow_elevation=8", acc_kv]).stdout
+        pop_high = _render_via_control_file(["kind=Popup", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=200", "frame_h=100", "ctrl_w=140", "ctrl_h=56", "shadow_elevation=32", acc_kv]).stdout
+        self.assertNotEqual(pop_low, pop_high, "Popup shadow_elevation 8 vs 32 must differ")
+
+        # TextBox: placeholder vs text must differ.
+        tb_ph = _render_via_control_file(["kind=TextBox", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=240", "frame_h=64", "ctrl_w=200", "ctrl_h=32", "placeholder=Hint", acc_kv, *font_kv]).stdout
+        tb_tx = _render_via_control_file(["kind=TextBox", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=240", "frame_h=64", "ctrl_w=200", "ctrl_h=32", "text=Typed", acc_kv, *font_kv]).stdout
+        if font_kv:
+            self.assertNotEqual(tb_ph, tb_tx, "TextBox placeholder vs text must differ")
+
+        # ListView: equal-length item lists with different strings must differ.
+        lv_a = _render_via_control_file(["kind=ListView", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=240", "frame_h=160", "ctrl_w=200", "ctrl_h=120", "item=Alpha", "item=Beta", acc_kv, *font_kv]).stdout
+        lv_b = _render_via_control_file(["kind=ListView", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=240", "frame_h=160", "ctrl_w=200", "ctrl_h=120", "item=Gamma", "item=Delta", acc_kv, *font_kv]).stdout
+        if font_kv:
+            self.assertNotEqual(lv_a, lv_b, "ListView equal-length different item strings must differ")
+
+        # Invalid/unsupported --control-file args must fail non-zero.
+        self.assertNotEqual(_render_via_control_file(["kind=NoSuchControl"], expect_ok=False).returncode, 0)
+        self.assertNotEqual(_render_via_control_file(["kind=Button", "theme=Bogus"], expect_ok=False).returncode, 0)
+        self.assertNotEqual(_render_via_control_file(["kind=Button", "unknown_key=1"], expect_ok=False).returncode, 0)
+
         if failures:
             self.fail("; ".join(failures))
 
@@ -11545,9 +11749,12 @@ int main() {
         self.assertTrue(cases_path.is_file(), f"missing stored WinUI reference cases: {cases_path}")
         cases = json.loads(cases_path.read_text(encoding="utf-8")).get("cases", [])
         btn_cases = [c for c in cases if isinstance(c.get("automation"), dict) and c["automation"].get("ControlType") == "Button"]
-        border_cases = [c for c in cases if isinstance(c.get("automation"), dict) and c["automation"].get("ControlType") == "Border"]
+        border_cases = [
+            c for c in cases
+            if c.get("case_group") == "probe" and isinstance(c.get("automation"), dict) and c["automation"].get("ControlType") == "Border"
+        ]
         self.assertEqual(len(btn_cases), 26, "expected all 26 stored Button automation dumps in tests/reference/cases.json")
-        self.assertEqual(len(border_cases), 10, "expected all 10 stored Border automation dumps in tests/reference/cases.json")
+        self.assertEqual(len(border_cases), 10, "expected all 10 stored probe Border automation dumps in tests/reference/cases.json")
         for bc in btn_cases:
             auto = bc["automation"]
             cid = bc.get("id")
