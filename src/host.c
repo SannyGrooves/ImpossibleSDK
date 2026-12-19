@@ -347,11 +347,19 @@ bool im_win_event_to_input(const im_event *wev, im_input_event *out) {
         out->pointer_id = 0u;
         return true;
     case IM_POINTER_DOWN:
+        if (wev->mouse_button == IM_MOUSE_BUTTON_SECONDARY ||
+            wev->mouse_button == IM_MOUSE_BUTTON_MIDDLE) {
+            return false;
+        }
         out->kind = IM_INPUT_POINTER_DOWN;
         out->device = IM_DEVICE_MOUSE;
         out->pointer_id = 0u;
         return true;
     case IM_POINTER_UP:
+        if (wev->mouse_button == IM_MOUSE_BUTTON_SECONDARY ||
+            wev->mouse_button == IM_MOUSE_BUTTON_MIDDLE) {
+            return false;
+        }
         out->kind = IM_INPUT_POINTER_UP;
         out->device = IM_DEVICE_MOUSE;
         out->pointer_id = 0u;

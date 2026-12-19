@@ -931,8 +931,18 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 'static_assert(offsetof(im_event, pen_flags) == 68);\n'
                 'static_assert(offsetof(im_event, wheel_is_precise) == 72);\n'
                 'static_assert(offsetof(im_event, active) == 73);\n'
-                'static_assert(sizeof(im_event) == 76);\n'
+                'static_assert(offsetof(im_event, mouse_button) == 76);\n'
+                'static_assert(offsetof(im_event, mouse_buttons) == 80);\n'
+                'static_assert(offsetof(im_event, is_double_click) == 84);\n'
+                'static_assert(sizeof(im_event) == 88);\n'
                 'static_assert(alignof(im_event) == 4);\n'
+                'static_assert(IM_MOUSE_BUTTON_NONE == 0);\n'
+                'static_assert(IM_MOUSE_BUTTON_PRIMARY == 1);\n'
+                'static_assert(IM_MOUSE_BUTTON_SECONDARY == 2);\n'
+                'static_assert(IM_MOUSE_BUTTON_MIDDLE == 3);\n'
+                'static_assert(IM_MOUSE_BUTTON_MASK_PRIMARY == 0x01u);\n'
+                'static_assert(IM_MOUSE_BUTTON_MASK_SECONDARY == 0x02u);\n'
+                'static_assert(IM_MOUSE_BUTTON_MASK_MIDDLE == 0x04u);\n'
                 'static_assert(offsetof(im_window, title) == 0);\n'
                 'static_assert(offsetof(im_window, state) == 64);\n'
                 'static_assert(offsetof(im_window, cursor_kind) == 72);\n'
@@ -993,9 +1003,14 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 '#include <impossible/window.h>\n'
                 '#include <cstddef>\n'
                 'static_assert(offsetof(im_event, active) == 73);\n'
-                'static_assert(sizeof(im_event) == 76);\n',
+                'static_assert(offsetof(im_event, mouse_button) == 76);\n'
+                'static_assert(offsetof(im_event, mouse_buttons) == 80);\n'
+                'static_assert(offsetof(im_event, is_double_click) == 84);\n'
+                'static_assert(sizeof(im_event) == 88);\n',
                 encoding="utf-8",
             )
+            r_abi_ok = _run_kill_tree([cxx, "-std=c++23", f"-I{ROOT / 'include'}", "-fsyntax-only", str(abi_cpp)], timeout=30)
+            self.assertEqual(r_abi_ok.returncode, 0, f"unmodified ABI probe must compile: {r_abi_ok.stderr}{r_abi_ok.stdout}")
             r_abi = _run_kill_tree([cxx, "-std=c++23", f"-I{tmp / 'inc'}", "-fsyntax-only", str(abi_cpp)], timeout=30)
             self.assertNotEqual(r_abi.returncode, 0, "ABI layout drift mutation must fail static_assert")
 
@@ -1179,11 +1194,11 @@ class OpaqueWindowBoundary(unittest.TestCase):
                  "    bool own_mouse = (st->mouse_captured && g_capture_owner == st && GetCapture() == handle);",
                  "    bool own_mouse = (GetCapture() != NULL);"),
                 ("cancel_capture_skip_queue_drain",
-                 "            if (!PeekMessageW(&peek, handle, WM_LBUTTONDOWN, WM_LBUTTONUP, PM_NOREMOVE)) break;",
-                 "            if (1 || !PeekMessageW(&peek, handle, WM_LBUTTONDOWN, WM_LBUTTONUP, PM_NOREMOVE)) break;"),
+                 "            if (!PeekMessageW(&peek, handle, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK, PM_NOREMOVE)) break;",
+                 "            if (1 || !PeekMessageW(&peek, handle, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK, PM_NOREMOVE)) break;"),
                 ("cancel_capture_drain_swallows_next_click",
-                 "            if (peek.message == WM_QUIT || peek.message != WM_LBUTTONUP) break;",
-                 "            if (peek.message == WM_QUIT) break;"),
+                 "            if (peek.message != WM_LBUTTONUP && peek.message != WM_RBUTTONUP && peek.message != WM_MBUTTONUP) break;",
+                 "            if (0 && peek.message != WM_LBUTTONUP) break;"),
                 ("cancel_capture_emit_spurious_cancel",
                  "    if (own_mouse) {\n        st->releasing_capture = true;",
                  "    if (own_mouse) {\n        st->releasing_capture = false;"),
@@ -1343,6 +1358,115 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
                 rr = _run_kill_tree([str(mut_exe), "--only-theme-mode"], timeout=60)
                 self.assertEqual(rr.returncode, 13, f"mutation {label} must fail test_native_frame_theme_mode (exit 13), got {rr.returncode}: {rr.stdout}{rr.stderr}")
+
+    def test_mouse_buttons_and_double_click_planted_faults(self):
+        if not _windows_host_available():
+            self.skipTest("needs Windows host")
+        cc = str(_pinned_cc())
+        with tempfile.TemporaryDirectory(prefix="im_mb_mut_") as tmp_str:
+            tmp = Path(tmp_str)
+            cflags = [
+                "-std=c23", "-O2", "-fno-builtin", "-DWIN32_LEAN_AND_MEAN", "-D_WIN32_WINNT=0x0A00",
+                "-DNTDDI_VERSION=0x0A000002", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}",
+                f"-I{ROOT / 'ui'}",
+            ]
+            shared_srcs = [
+                ROOT / "src/pointer.c",
+                ROOT / "src/appearance.c",
+                ROOT / "src/popup.c",
+                ROOT / "ui/popup.c",
+                ROOT / "ui/accent.c",
+                ROOT / "ui/theme.c",
+                ROOT / "ui/theme_data.c",
+                ROOT / "src/start.c",
+                ROOT / "src/mem.c",
+                ROOT / "src/chkstk.S",
+                ROOT / "src/file.c",
+                ROOT / "src/text.c",
+                ROOT / "tests/fixtures/test_windows.c",
+            ]
+            shared_objs = []
+            for idx, src in enumerate(shared_srcs):
+                obj = tmp / f"sh_{idx}_{src.stem}.o"
+                rc = _run_kill_tree([cc, *cflags, "-c", str(src), "-o", str(obj)], timeout=60)
+                self.assertEqual(rc.returncode, 0, f"compile {src.name}: {rc.stderr}{rc.stdout}")
+                shared_objs.append(str(obj))
+
+            ok_win_o = tmp / "window_ok.o"
+            ok_host_o = tmp / "host_ok.o"
+            for src, out_o in ((ROOT / "src/window.c", ok_win_o), (ROOT / "src/host.c", ok_host_o)):
+                rc = _run_kill_tree([cc, *cflags, "-c", str(src), "-o", str(out_o)], timeout=60)
+                self.assertEqual(rc.returncode, 0, rc.stderr + rc.stdout)
+
+            base_exe = tmp / "baseline.exe"
+            rl = _run_kill_tree([
+                cc, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,windows",
+                str(ok_win_o), str(ok_host_o), *shared_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(base_exe),
+            ], timeout=60)
+            self.assertEqual(rl.returncode, 0, rl.stderr + rl.stdout)
+            rr0 = _run_kill_tree([str(base_exe), "--only-mouse-buttons"], timeout=60)
+            self.assertEqual(rr0.returncode, 0, f"baseline --only-mouse-buttons failed rc={rr0.returncode}: {rr0.stdout}{rr0.stderr}")
+
+            orig_win = (ROOT / "src/window.c").read_text(encoding="utf-8")
+            win_mutations = [
+                ("mouse_buttons_premature_release",
+                 "            st->capture_gen == saved_cap_gen && st->held_mouse_buttons == 0u) {",
+                 "            st->capture_gen == saved_cap_gen) {"),
+                ("mouse_buttons_missing_cs_dblclks",
+                 "    WNDCLASSEXW type = {.cbSize = sizeof type, .style = CS_DBLCLKS,",
+                 "    WNDCLASSEXW type = {.cbSize = sizeof type, .style = 0,"),
+                ("mouse_buttons_omit_right_button",
+                 "        if (message == WM_RBUTTONDOWN || message == WM_RBUTTONDBLCLK) {\n"
+                 "            btn = IM_MOUSE_BUTTON_SECONDARY;\n"
+                 "            btn_mask = IM_MOUSE_BUTTON_MASK_SECONDARY;",
+                 "        if (0 && message == WM_RBUTTONDOWN) {\n"
+                 "            btn = IM_MOUSE_BUTTON_SECONDARY;\n"
+                 "            btn_mask = IM_MOUSE_BUTTON_MASK_SECONDARY;"),
+                ("mouse_buttons_omit_synth_filter",
+                 "    return (((uintptr_t)extra) & 0xFFFFFF00u) == 0xFF515700u;",
+                 "    return false;"),
+            ]
+            for label, old, new in win_mutations:
+                mut_text = orig_win.replace(old, new, 1)
+                self.assertNotEqual(orig_win, mut_text, f"mutation {label} did not match src/window.c")
+                mut_c = tmp / f"{label}.c"
+                mut_o = tmp / f"{label}.o"
+                mut_exe = tmp / f"{label}.exe"
+                mut_c.write_text(mut_text, encoding="utf-8")
+                rc = _run_kill_tree([cc, *cflags, "-c", str(mut_c), "-o", str(mut_o)], timeout=60)
+                self.assertEqual(rc.returncode, 0, f"compile {label}: {rc.stderr}{rc.stdout}")
+                rl = _run_kill_tree([
+                    cc, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,windows",
+                    str(mut_o), str(ok_host_o), *shared_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(mut_exe),
+                ], timeout=60)
+                self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
+                rr = _run_kill_tree([str(mut_exe), "--only-mouse-buttons"], timeout=60)
+                self.assertEqual(rr.returncode, 14, f"mutation {label} must fail exit 14, got {rr.returncode}: {rr.stdout}{rr.stderr}")
+
+            # Host adapter mutation: allowing secondary mouse down into im_win_event_to_input must fail exit 14.
+            orig_host = (ROOT / "src/host.c").read_text(encoding="utf-8")
+            mut_host = orig_host.replace(
+                "        if (wev->mouse_button == IM_MOUSE_BUTTON_SECONDARY ||\n"
+                "            wev->mouse_button == IM_MOUSE_BUTTON_MIDDLE) {\n"
+                "            return false;\n"
+                "        }",
+                "        if (0) { return false; }",
+                1,
+            )
+            self.assertNotEqual(orig_host, mut_host)
+            mut_hc = tmp / "host_mut.c"
+            mut_ho = tmp / "host_mut.o"
+            mut_hexe = tmp / "host_mut.exe"
+            mut_hc.write_text(mut_host, encoding="utf-8")
+            rc = _run_kill_tree([cc, *cflags, "-c", str(mut_hc), "-o", str(mut_ho)], timeout=60)
+            self.assertEqual(rc.returncode, 0, rc.stderr + rc.stdout)
+            rl = _run_kill_tree([
+                cc, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,windows",
+                str(ok_win_o), str(mut_ho), *shared_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(mut_hexe),
+            ], timeout=60)
+            self.assertEqual(rl.returncode, 0, rl.stderr + rl.stdout)
+            rr = _run_kill_tree([str(mut_hexe), "--only-mouse-buttons"], timeout=60)
+            self.assertEqual(rr.returncode, 14, f"host secondary-button mutation must fail exit 14, got {rr.returncode}: {rr.stdout}{rr.stderr}")
 
     def test_window_reopen_1000_cycles_no_heap_or_gui_leak(self):
         if not _windows_host_available():

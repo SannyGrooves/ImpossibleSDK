@@ -97,6 +97,7 @@
           "GetDoubleClickTime",
           "GetDpiForWindow",
           "GetKeyState",
+          "GetMessageExtraInfo",
           "GetMessageW",
           "GetMonitorInfoW",
           "GetPointerInfo",

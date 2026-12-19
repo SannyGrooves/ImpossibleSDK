@@ -38,6 +38,19 @@ typedef enum im_pointer_kind {
     IM_POINTER_KIND_PEN   = 2
 } im_pointer_kind;
 
+/* Which mouse button changed state on IM_POINTER_DOWN / IM_POINTER_UP. */
+typedef enum im_mouse_button {
+    IM_MOUSE_BUTTON_NONE      = 0,
+    IM_MOUSE_BUTTON_PRIMARY   = 1,
+    IM_MOUSE_BUTTON_SECONDARY = 2,
+    IM_MOUSE_BUTTON_MIDDLE    = 3
+} im_mouse_button;
+
+/* Held mouse button bitmask carried on im_event.mouse_buttons. */
+#define IM_MOUSE_BUTTON_MASK_PRIMARY   0x01u
+#define IM_MOUSE_BUTTON_MASK_SECONDARY 0x02u
+#define IM_MOUSE_BUTTON_MASK_MIDDLE    0x04u
+
 /* Field validity bitmask carried on im_event.pointer_valid_mask. */
 #ifndef IM_POINTER_HAS_PRESSURE
 #define IM_POINTER_HAS_PRESSURE  0x01u
@@ -96,6 +109,9 @@ typedef struct im_event {
     uint32_t pen_flags;           /* IM_PEN_FLAG_* bitmask when IM_POINTER_HAS_PEN_FLAGS is set */
     bool wheel_is_precise;        /* true for high-resolution wheel or precision touchpad sub-detent deltas */
     bool active;                  /* true while this window (or one of its owned pop-ups) is the active window */
+    im_mouse_button mouse_button; /* changed button on mouse IM_POINTER_DOWN / IM_POINTER_UP; IM_MOUSE_BUTTON_NONE otherwise */
+    uint32_t mouse_buttons;       /* IM_MOUSE_BUTTON_MASK_* bitmask of mouse buttons held after this transition */
+    bool is_double_click;         /* true only on system double-click IM_POINTER_DOWN (CS_DBLCLKS / WM_*BUTTONDBLCLK) */
 } im_event;
 
 /* System backdrop material requested for a top-level window (Windows 11 DWMWA_SYSTEMBACKDROP_TYPE). */

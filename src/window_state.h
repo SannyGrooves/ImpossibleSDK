@@ -14,6 +14,7 @@ typedef struct im_window_state {
     HICON icon;
     bool mouse_captured;
     bool releasing_capture;
+    uint32_t held_mouse_buttons;
     uint32_t capture_gen;
     uint32_t active_pointer_ids[IM_WIN_MAX_TRACKED_POINTERS];
     uint16_t active_pointer_count;
@@ -132,6 +133,7 @@ void im_win_test_set_dpi_override(int dpi);
 void im_win_test_set_dpi_fit_faults(int fail_window_rect, int fail_client_rect,
                                     int fail_set_window_pos, int frame_delta_pass0);
 void im_win_test_set_cancel_capture_faults(bool fail_release, bool fail_cursor);
+void im_win_test_set_message_extra_info(bool override, LPARAM value);
 bool im_win_test_native_active_for_hwnd(const im_window *window, HWND active_hwnd);
 
 /* Test-only fault-injection hook for multi-format clipboard copy (1=prep, 2=first SetClipboardData, 3=second). */

@@ -45,10 +45,30 @@ static int g_dpi_fit_fail_set_window_pos = 0;
 static int g_dpi_fit_frame_delta_pass0 = 0;
 static bool g_test_fail_release_capture = false;
 static bool g_test_fail_cursor_pos = false;
+static bool g_override_extra_info = false;
+static LPARAM g_override_extra_info_val = 0;
 
 void im_win_test_set_cancel_capture_faults(bool fail_release, bool fail_cursor) {
     g_test_fail_release_capture = fail_release;
     g_test_fail_cursor_pos = fail_cursor;
+}
+
+void im_win_test_set_message_extra_info(bool override, LPARAM value) {
+    g_override_extra_info = override;
+    g_override_extra_info_val = value;
+}
+
+static bool is_synthesized_mouse_message(void) {
+    LPARAM extra = g_override_extra_info ? g_override_extra_info_val : GetMessageExtraInfo();
+    return (((uintptr_t)extra) & 0xFFFFFF00u) == 0xFF515700u;
+}
+
+static uint32_t win_mouse_mask_from_wparam(WPARAM wide) {
+    uint32_t mask = 0u;
+    if ((wide & MK_LBUTTON) != 0) mask |= IM_MOUSE_BUTTON_MASK_PRIMARY;
+    if ((wide & MK_RBUTTON) != 0) mask |= IM_MOUSE_BUTTON_MASK_SECONDARY;
+    if ((wide & MK_MBUTTON) != 0) mask |= IM_MOUSE_BUTTON_MASK_MIDDLE;
+    return mask;
 }
 
 static bool pointer_id_list_has(const uint32_t *ids, uint16_t count, uint32_t id) {
@@ -1121,6 +1141,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         }
         break;
     case WM_MOUSEMOVE:
+        if (is_synthesized_mouse_message()) break;
         if (window->state == st && st && st->instance_id == sid &&
             !st->closing && !st->close_pending && !st->mouse_captured &&
             g_capture_owner == NULL && !im_win_popup_any_captured()) {
@@ -1139,6 +1160,10 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         }
         if (window->state == st && st && st->instance_id == sid && !st->closing && !st->close_pending) {
             event.kind = IM_POINTER_MOVE;
+            event.pointer_kind = IM_POINTER_KIND_MOUSE;
+            event.mouse_button = IM_MOUSE_BUTTON_NONE;
+            event.mouse_buttons = st->mouse_captured ? st->held_mouse_buttons : win_mouse_mask_from_wparam(wide);
+            event.is_double_click = false;
             event.mods = current_mods();
             event.timestamp_ms = win_event_now_ms();
             send(window, handle, event);
@@ -1160,34 +1185,80 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
             });
         }
         break;
-    case WM_LBUTTONDOWN: {
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONDBLCLK:
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONDBLCLK: {
+        if (is_synthesized_mouse_message()) break;
+        im_mouse_button btn = IM_MOUSE_BUTTON_PRIMARY;
+        uint32_t btn_mask = IM_MOUSE_BUTTON_MASK_PRIMARY;
+        bool is_dbl = (message == WM_LBUTTONDBLCLK || message == WM_RBUTTONDBLCLK || message == WM_MBUTTONDBLCLK);
+        if (message == WM_RBUTTONDOWN || message == WM_RBUTTONDBLCLK) {
+            btn = IM_MOUSE_BUTTON_SECONDARY;
+            btn_mask = IM_MOUSE_BUTTON_MASK_SECONDARY;
+        } else if (message == WM_MBUTTONDOWN || message == WM_MBUTTONDBLCLK) {
+            btn = IM_MOUSE_BUTTON_MIDDLE;
+            btn_mask = IM_MOUSE_BUTTON_MASK_MIDDLE;
+        }
         bool was_captured = window_is_live(window) && window->state->mouse_captured;
         if (window_is_live(window)) {
-            cancel_mouse_leave(window, handle);
-            if (was_captured) window->state->releasing_capture = true;
+            window->state->held_mouse_buttons |= btn_mask;
+            if (!was_captured) {
+                cancel_mouse_leave(window, handle);
+            }
         }
-        SetCapture(handle);
-        if (window_is_live(window)) {
-            if (was_captured) window->state->releasing_capture = false;
-            window->state->mouse_captured = true;
-            window->state->capture_gen++;
-            g_capture_owner = window->state;
+        if (!was_captured) {
+            SetCapture(handle);
+            if (window_is_live(window)) {
+                window->state->mouse_captured = true;
+                window->state->capture_gen++;
+                g_capture_owner = window->state;
+            }
         }
         event.kind = IM_POINTER_DOWN;
+        event.pointer_kind = IM_POINTER_KIND_MOUSE;
+        event.mouse_button = btn;
+        event.mouse_buttons = window_is_live(window) ? window->state->held_mouse_buttons
+                                                     : (win_mouse_mask_from_wparam(wide) | btn_mask);
+        event.is_double_click = is_dbl;
         event.mods = current_mods();
         event.timestamp_ms = win_event_now_ms();
         send(window, handle, event);
         break;
     }
-    case WM_LBUTTONUP: {
+    case WM_LBUTTONUP:
+    case WM_RBUTTONUP:
+    case WM_MBUTTONUP: {
+        if (is_synthesized_mouse_message()) break;
+        im_mouse_button btn = IM_MOUSE_BUTTON_PRIMARY;
+        uint32_t btn_mask = IM_MOUSE_BUTTON_MASK_PRIMARY;
+        if (message == WM_RBUTTONUP) {
+            btn = IM_MOUSE_BUTTON_SECONDARY;
+            btn_mask = IM_MOUSE_BUTTON_MASK_SECONDARY;
+        } else if (message == WM_MBUTTONUP) {
+            btn = IM_MOUSE_BUTTON_MIDDLE;
+            btn_mask = IM_MOUSE_BUTTON_MASK_MIDDLE;
+        }
         bool had_capture = (window->state == st && st && st->instance_id == sid && st->mouse_captured);
         uint32_t saved_cap_gen = had_capture ? st->capture_gen : 0u;
+        if (window->state == st && st && st->instance_id == sid) {
+            st->held_mouse_buttons &= ~btn_mask;
+        }
         event.kind = IM_POINTER_UP;
+        event.pointer_kind = IM_POINTER_KIND_MOUSE;
+        event.mouse_button = btn;
+        event.mouse_buttons = (window->state == st && st && st->instance_id == sid)
+            ? st->held_mouse_buttons
+            : (win_mouse_mask_from_wparam(wide) & ~btn_mask);
+        event.is_double_click = false;
         event.mods = current_mods();
         event.timestamp_ms = win_event_now_ms();
         send(window, handle, event);
         if (had_capture && window->state == st && st && st->instance_id == sid &&
-            !st->closing && !st->close_pending && st->mouse_captured && st->capture_gen == saved_cap_gen) {
+            !st->closing && !st->close_pending && st->mouse_captured &&
+            st->capture_gen == saved_cap_gen && st->held_mouse_buttons == 0u) {
             st->releasing_capture = true;
             st->mouse_captured = false;
             if (g_capture_owner == st) g_capture_owner = NULL;
@@ -1232,12 +1303,24 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         if (window->state && g_capture_owner == window->state) g_capture_owner = NULL;
         if (window->state && window->state->mouse_captured && !window->state->releasing_capture) {
             window->state->mouse_captured = false;
+            window->state->held_mouse_buttons = 0u;
             window->state->mouse_leave_armed = false;
-            send(window, handle, (im_event){.kind = IM_POINTER_CANCEL, .mods = current_mods()});
+            send(window, handle, (im_event){
+                .kind = IM_POINTER_CANCEL,
+                .mods = current_mods(),
+                .pointer_kind = IM_POINTER_KIND_MOUSE,
+                .mouse_button = IM_MOUSE_BUTTON_NONE,
+                .mouse_buttons = 0u
+            });
         }
         break;
     case WM_MOUSEWHEEL:
     case WM_MOUSEHWHEEL:
+        if (is_synthesized_mouse_message()) {
+            result = 0;
+            break;
+        }
+        /* fall through */
     case 0x0245: /* WM_POINTERUPDATE */
     case 0x0246: /* WM_POINTERDOWN */
     case 0x0247: /* WM_POINTERUP */
@@ -1581,7 +1664,7 @@ bool im_window_open(im_window *window, bool activate) {
     window->applied_backdrop = IM_BACKDROP_NONE;
     window->backdrop_active = false;
     HINSTANCE self = GetModuleHandleW(NULL);
-    WNDCLASSEXW type = {.cbSize = sizeof type, .lpfnWndProc = procedure, .hInstance = self,
+    WNDCLASSEXW type = {.cbSize = sizeof type, .style = CS_DBLCLKS, .lpfnWndProc = procedure, .hInstance = self,
                         .hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW), .lpszClassName = IM_CLASS};
     if (!RegisterClassExW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
         window->last_error = IM_WINDOW_ERR_CLASS_REGISTER;
@@ -2199,17 +2282,19 @@ bool im_window_cancel_capture(im_window *window) {
 
     if (own_mouse) {
         st->mouse_captured = false;
+        st->held_mouse_buttons = 0u;
         if (g_capture_owner == st) g_capture_owner = NULL;
         st->capture_gen++;
-        /* Drain only leading stale WM_LBUTTONUP messages ahead of any subsequent click's WM_LBUTTONDOWN,
-           preserving WM_QUIT and subsequent click ordering. */
+        /* Drain only leading stale button-up messages across primary, secondary, and middle buttons
+           ahead of any subsequent click's button-down or double-click, preserving WM_QUIT and click ordering. */
         for (;;) {
             MSG peek;
-            if (!PeekMessageW(&peek, handle, WM_LBUTTONDOWN, WM_LBUTTONUP, PM_NOREMOVE)) break;
+            if (!PeekMessageW(&peek, handle, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK, PM_NOREMOVE)) break;
             if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
-            if (peek.message == WM_QUIT || peek.message != WM_LBUTTONUP) break;
+            if (peek.message == WM_QUIT) break;
+            if (peek.message != WM_LBUTTONUP && peek.message != WM_RBUTTONUP && peek.message != WM_MBUTTONUP) break;
             MSG drop;
-            if (!PeekMessageW(&drop, handle, WM_LBUTTONUP, WM_LBUTTONUP, PM_REMOVE)) break;
+            if (!PeekMessageW(&drop, handle, peek.message, peek.message, PM_REMOVE)) break;
             if (drop.message == WM_QUIT) {
                 PostQuitMessage((int)drop.wParam);
                 break;

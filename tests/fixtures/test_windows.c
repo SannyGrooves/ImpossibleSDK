@@ -48,7 +48,10 @@ _Static_assert(offsetof(im_event, tilt_y) == 64, "im_event.tilt_y == 64");
 _Static_assert(offsetof(im_event, pen_flags) == 68, "im_event.pen_flags == 68");
 _Static_assert(offsetof(im_event, wheel_is_precise) == 72, "im_event.wheel_is_precise == 72");
 _Static_assert(offsetof(im_event, active) == 73, "im_event.active == 73");
-_Static_assert(sizeof(im_event) == 76, "sizeof(im_event) == 76");
+_Static_assert(offsetof(im_event, mouse_button) == 76, "im_event.mouse_button == 76");
+_Static_assert(offsetof(im_event, mouse_buttons) == 80, "im_event.mouse_buttons == 80");
+_Static_assert(offsetof(im_event, is_double_click) == 84, "im_event.is_double_click == 84");
+_Static_assert(sizeof(im_event) == 88, "sizeof(im_event) == 88");
 _Static_assert(_Alignof(im_event) == 4, "alignof(im_event) == 4");
 _Static_assert(offsetof(im_window, title) == 0, "im_window.title == 0");
 _Static_assert(offsetof(im_window, last_error) > offsetof(im_window, title_bar_height), "im_window.last_error");
@@ -4777,12 +4780,269 @@ static int test_native_frame_theme_mode(void) {
     return 0;
 }
 
+typedef struct mb_rec {
+    int count;
+    int down_count;
+    int up_count;
+    int move_count;
+    int cancel_count;
+    int wheel_count;
+    im_event last;
+} mb_rec;
+
+static void mb_paint(im_window *w, im_canvas *c) {
+    (void)w;
+    if (c && c->pixels && c->width > 0 && c->height > 0) c->pixels[0] = 0x00112233u;
+}
+
+static bool mb_event(im_window *w, const im_event *ev) {
+    mb_rec *r = (mb_rec *)w->user;
+    if (!r || !ev) return false;
+    r->count++;
+    r->last = *ev;
+    if (ev->kind == IM_POINTER_DOWN) r->down_count++;
+    else if (ev->kind == IM_POINTER_UP) r->up_count++;
+    else if (ev->kind == IM_POINTER_MOVE) r->move_count++;
+    else if (ev->kind == IM_POINTER_CANCEL) r->cancel_count++;
+    else if (ev->kind == IM_POINTER_WHEEL) r->wheel_count++;
+    return true;
+}
+
+static int test_mouse_buttons_and_double_click(void) {
+    mb_rec r1 = {0}, r2 = {0};
+    im_window w1 = {.title = L"MB1", .width = 200, .height = 140, .user = &r1, .paint = mb_paint, .event = mb_event};
+    im_window w2 = {.title = L"MB2", .width = 200, .height = 140, .user = &r2, .paint = mb_paint, .event = mb_event};
+    if (!im_window_open(&w1, true) || !im_window_open(&w2, false)) {
+        write_str("mouse_buttons: open failed\n");
+        if (w2.state) im_window_close(&w2);
+        if (w1.state) im_window_close(&w1);
+        return 1;
+    }
+    HWND h1 = w1.state->native;
+    HWND h2 = w2.state->native;
+
+    /* 1. Verify CS_DBLCLKS is registered on the window class. */
+    typedef ULONG_PTR (WINAPI *get_cls_long_fn)(HWND, int);
+    HMODULE u32 = LoadLibraryW(L"user32.dll");
+    get_cls_long_fn gcl = u32 ? (get_cls_long_fn)(void *)GetProcAddress(u32, "GetClassLongPtrW") : NULL;
+    if (!gcl || (gcl(h1, GCL_STYLE) & CS_DBLCLKS) == 0u) {
+        write_str("mouse_buttons: window class missing CS_DBLCLKS\n");
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+
+    /* 2. Single click + double click for primary, secondary, middle; no is_double_click leak on move/up. */
+    struct {
+        UINT down_msg, dbl_msg, up_msg;
+        WPARAM wdown;
+        im_mouse_button btn;
+        uint32_t mask;
+    } cases[3] = {
+        {WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP, MK_LBUTTON, IM_MOUSE_BUTTON_PRIMARY, IM_MOUSE_BUTTON_MASK_PRIMARY},
+        {WM_RBUTTONDOWN, WM_RBUTTONDBLCLK, WM_RBUTTONUP, MK_RBUTTON, IM_MOUSE_BUTTON_SECONDARY, IM_MOUSE_BUTTON_MASK_SECONDARY},
+        {WM_MBUTTONDOWN, WM_MBUTTONDBLCLK, WM_MBUTTONUP, MK_MBUTTON, IM_MOUSE_BUTTON_MIDDLE, IM_MOUSE_BUTTON_MASK_MIDDLE},
+    };
+    for (int i = 0; i < 3; i++) {
+        SendMessageW(h1, cases[i].down_msg, cases[i].wdown, MAKELPARAM(20, 20));
+        if (r1.last.kind != IM_POINTER_DOWN || r1.last.mouse_button != cases[i].btn ||
+            r1.last.mouse_buttons != cases[i].mask || r1.last.is_double_click || GetCapture() != h1) {
+            write_str("mouse_buttons: single down mismatch\n");
+            im_window_close(&w2); im_window_close(&w1); return 1;
+        }
+        SendMessageW(h1, cases[i].up_msg, 0, MAKELPARAM(20, 20));
+        if (r1.last.kind != IM_POINTER_UP || r1.last.mouse_button != cases[i].btn ||
+            r1.last.mouse_buttons != 0u || r1.last.is_double_click || GetCapture() != NULL) {
+            write_str("mouse_buttons: single up mismatch\n");
+            im_window_close(&w2); im_window_close(&w1); return 1;
+        }
+        SendMessageW(h1, cases[i].dbl_msg, cases[i].wdown, MAKELPARAM(20, 20));
+        if (r1.last.kind != IM_POINTER_DOWN || r1.last.mouse_button != cases[i].btn ||
+            r1.last.mouse_buttons != cases[i].mask || !r1.last.is_double_click || GetCapture() != h1) {
+            write_str("mouse_buttons: double-click down mismatch\n");
+            im_window_close(&w2); im_window_close(&w1); return 1;
+        }
+        SendMessageW(h1, WM_MOUSEMOVE, cases[i].wdown, MAKELPARAM(25, 25));
+        if (r1.last.kind != IM_POINTER_MOVE || r1.last.mouse_button != IM_MOUSE_BUTTON_NONE ||
+            r1.last.mouse_buttons != cases[i].mask || r1.last.is_double_click) {
+            write_str("mouse_buttons: move after dblclk leaked flag or wrong mask\n");
+            im_window_close(&w2); im_window_close(&w1); return 1;
+        }
+        SendMessageW(h1, cases[i].up_msg, 0, MAKELPARAM(25, 25));
+        if (r1.last.kind != IM_POINTER_UP || r1.last.mouse_button != cases[i].btn ||
+            r1.last.mouse_buttons != 0u || r1.last.is_double_click || GetCapture() != NULL) {
+            write_str("mouse_buttons: up after dblclk mismatch\n");
+            im_window_close(&w2); im_window_close(&w1); return 1;
+        }
+    }
+
+    /* 3. Simultaneous chords: all 4 L/R press x release permutations + 3-button L+M+R overlap. */
+    struct {
+        UINT d1, d2, u1, u2;
+        uint32_t m1, m2, mu1;
+        im_mouse_button b1, b2, bu1, bu2;
+    } chords[4] = {
+        {WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONUP,
+         IM_MOUSE_BUTTON_MASK_PRIMARY, IM_MOUSE_BUTTON_MASK_PRIMARY | IM_MOUSE_BUTTON_MASK_SECONDARY, IM_MOUSE_BUTTON_MASK_SECONDARY,
+         IM_MOUSE_BUTTON_PRIMARY, IM_MOUSE_BUTTON_SECONDARY, IM_MOUSE_BUTTON_PRIMARY, IM_MOUSE_BUTTON_SECONDARY},
+        {WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_LBUTTONUP,
+         IM_MOUSE_BUTTON_MASK_PRIMARY, IM_MOUSE_BUTTON_MASK_PRIMARY | IM_MOUSE_BUTTON_MASK_SECONDARY, IM_MOUSE_BUTTON_MASK_PRIMARY,
+         IM_MOUSE_BUTTON_PRIMARY, IM_MOUSE_BUTTON_SECONDARY, IM_MOUSE_BUTTON_SECONDARY, IM_MOUSE_BUTTON_PRIMARY},
+        {WM_RBUTTONDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONUP,
+         IM_MOUSE_BUTTON_MASK_SECONDARY, IM_MOUSE_BUTTON_MASK_PRIMARY | IM_MOUSE_BUTTON_MASK_SECONDARY, IM_MOUSE_BUTTON_MASK_SECONDARY,
+         IM_MOUSE_BUTTON_SECONDARY, IM_MOUSE_BUTTON_PRIMARY, IM_MOUSE_BUTTON_PRIMARY, IM_MOUSE_BUTTON_SECONDARY},
+        {WM_RBUTTONDOWN, WM_LBUTTONDOWN, WM_RBUTTONUP, WM_LBUTTONUP,
+         IM_MOUSE_BUTTON_MASK_SECONDARY, IM_MOUSE_BUTTON_MASK_PRIMARY | IM_MOUSE_BUTTON_MASK_SECONDARY, IM_MOUSE_BUTTON_MASK_PRIMARY,
+         IM_MOUSE_BUTTON_SECONDARY, IM_MOUSE_BUTTON_PRIMARY, IM_MOUSE_BUTTON_SECONDARY, IM_MOUSE_BUTTON_PRIMARY},
+    };
+    for (int i = 0; i < 4; i++) {
+        SendMessageW(h1, chords[i].d1, 0, MAKELPARAM(30, 30));
+        if (r1.last.mouse_button != chords[i].b1 || r1.last.mouse_buttons != chords[i].m1 || GetCapture() != h1) {
+            write_str("mouse_buttons: chord d1 mismatch\n");
+            im_window_close(&w2); im_window_close(&w1); return 1;
+        }
+        SendMessageW(h1, chords[i].d2, 0, MAKELPARAM(30, 30));
+        if (r1.last.mouse_button != chords[i].b2 || r1.last.mouse_buttons != chords[i].m2 || GetCapture() != h1) {
+            write_str("mouse_buttons: chord d2 mismatch\n");
+            im_window_close(&w2); im_window_close(&w1); return 1;
+        }
+        SendMessageW(h1, chords[i].u1, 0, MAKELPARAM(30, 30));
+        if (r1.last.mouse_button != chords[i].bu1 || r1.last.mouse_buttons != chords[i].mu1 || GetCapture() != h1) {
+            write_str("mouse_buttons: chord u1 released capture prematurely or wrong mask\n");
+            im_window_close(&w2); im_window_close(&w1); return 1;
+        }
+        SendMessageW(h1, chords[i].u2, 0, MAKELPARAM(30, 30));
+        if (r1.last.mouse_button != chords[i].bu2 || r1.last.mouse_buttons != 0u || GetCapture() != NULL) {
+            write_str("mouse_buttons: chord u2 did not release capture or wrong mask\n");
+            im_window_close(&w2); im_window_close(&w1); return 1;
+        }
+    }
+
+    /* 3-button L+M+R chord. */
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(30, 30));
+    SendMessageW(h1, WM_MBUTTONDOWN, MK_LBUTTON | MK_MBUTTON, MAKELPARAM(30, 30));
+    SendMessageW(h1, WM_RBUTTONDOWN, MK_LBUTTON | MK_MBUTTON | MK_RBUTTON, MAKELPARAM(30, 30));
+    if (r1.last.mouse_buttons != (IM_MOUSE_BUTTON_MASK_PRIMARY | IM_MOUSE_BUTTON_MASK_MIDDLE | IM_MOUSE_BUTTON_MASK_SECONDARY) ||
+        GetCapture() != h1) {
+        write_str("mouse_buttons: 3-button chord mask failed\n");
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+    SendMessageW(h1, WM_MBUTTONUP, MK_LBUTTON | MK_RBUTTON, MAKELPARAM(30, 30));
+    if (r1.last.mouse_buttons != (IM_MOUSE_BUTTON_MASK_PRIMARY | IM_MOUSE_BUTTON_MASK_SECONDARY) || GetCapture() != h1) {
+        write_str("mouse_buttons: 3-button M-up failed\n");
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+    SendMessageW(h1, WM_LBUTTONUP, MK_RBUTTON, MAKELPARAM(30, 30));
+    if (r1.last.mouse_buttons != IM_MOUSE_BUTTON_MASK_SECONDARY || GetCapture() != h1) {
+        write_str("mouse_buttons: 3-button L-up failed\n");
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+    SendMessageW(h1, WM_RBUTTONUP, 0, MAKELPARAM(30, 30));
+    if (r1.last.mouse_buttons != 0u || GetCapture() != NULL) {
+        write_str("mouse_buttons: 3-button R-up failed\n");
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+
+    /* 4. Unexpected WM_CAPTURECHANGED during chord clears w1 without releasing w2's capture. */
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(30, 30));
+    SendMessageW(h1, WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, MAKELPARAM(30, 30));
+    int cancels_before = r1.cancel_count;
+    SetCapture(h2);
+    if (r1.cancel_count != cancels_before + 1 || r1.last.kind != IM_POINTER_CANCEL ||
+        r1.last.mouse_buttons != 0u || w1.state->held_mouse_buttons != 0u || GetCapture() != h2) {
+        write_str("mouse_buttons: unexpected capture loss corrupted state or released successor capture\n");
+        ReleaseCapture();
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+    ReleaseCapture();
+
+    /* 5. Explicit im_window_cancel_capture on chord: rollback on failure + multi-button stale-up drain. */
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(30, 30));
+    SendMessageW(h1, WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, MAKELPARAM(30, 30));
+    im_win_test_set_cancel_capture_faults(true, false);
+    cancels_before = r1.cancel_count;
+    if (im_window_cancel_capture(&w1) ||
+        w1.state->held_mouse_buttons != (IM_MOUSE_BUTTON_MASK_PRIMARY | IM_MOUSE_BUTTON_MASK_SECONDARY) ||
+        GetCapture() != h1 || r1.cancel_count != cancels_before) {
+        write_str("mouse_buttons: failed cancel_capture corrupted chord mask or emitted cancel\n");
+        im_win_test_set_cancel_capture_faults(false, false);
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+    im_win_test_set_cancel_capture_faults(false, false);
+
+    PostMessageW(h1, WM_RBUTTONUP, 0, MAKELPARAM(30, 30));
+    PostMessageW(h1, WM_MBUTTONUP, 0, MAKELPARAM(30, 30));
+    PostMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(30, 30));
+    PostMessageW(h1, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(40, 40));
+    PostMessageW(h1, WM_RBUTTONUP, 0, MAKELPARAM(40, 40));
+    if (!im_window_cancel_capture(&w1) || w1.state->held_mouse_buttons != 0u ||
+        GetCapture() != NULL || r1.cancel_count != cancels_before) {
+        write_str("mouse_buttons: cancel_capture on chord failed\n");
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+    int downs_before = r1.down_count, ups_before = r1.up_count;
+    MSG m;
+    while (PeekMessageW(&m, h1, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK, PM_REMOVE)) {
+        DispatchMessageW(&m);
+    }
+    if (r1.down_count != downs_before + 1 || r1.up_count != ups_before + 1 ||
+        r1.last.mouse_button != IM_MOUSE_BUTTON_SECONDARY) {
+        write_str("mouse_buttons: multi-button stale-up drain did not preserve fresh right click\n");
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+
+    /* 6. Touch/pen-synthesized mouse message filtering (MI_WP_SIGNATURE) + near-miss + genuine mouse. */
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(15, 15));
+    int count_before = r1.count;
+    LPARAM synth_vals[3] = {(LPARAM)0xFF515780u, (LPARAM)0xFF515700u, (LPARAM)0xFF5157A5u};
+    for (int i = 0; i < 3; i++) {
+        im_win_test_set_message_extra_info(true, synth_vals[i]);
+        SendMessageW(h1, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(16, 16));
+        SendMessageW(h1, WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, MAKELPARAM(16, 16));
+        SendMessageW(h1, WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(16, 16));
+        SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(16, 16));
+        SendMessageW(h1, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), MAKELPARAM(16, 16));
+    }
+    if (r1.count != count_before || w1.state->held_mouse_buttons != IM_MOUSE_BUTTON_MASK_PRIMARY || GetCapture() != h1) {
+        write_str("mouse_buttons: synthesized touch/pen mouse message was not filtered\n");
+        im_win_test_set_message_extra_info(false, 0);
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+    /* Near-miss signature must NOT be filtered. */
+    im_win_test_set_message_extra_info(true, (LPARAM)0xFF515600u);
+    SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(15, 15));
+    im_win_test_set_message_extra_info(false, 0);
+    if (r1.count != count_before + 1 || r1.last.kind != IM_POINTER_UP || GetCapture() != NULL) {
+        write_str("mouse_buttons: near-miss extra info signature was wrongly filtered\n");
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+
+    /* 7. im_win_event_to_input adapter compatibility: secondary and middle do NOT activate controls. */
+    im_input_event inp;
+    im_event ev_sec_dn = {.kind = IM_POINTER_DOWN, .pointer_kind = IM_POINTER_KIND_MOUSE, .mouse_button = IM_MOUSE_BUTTON_SECONDARY};
+    im_event ev_sec_up = {.kind = IM_POINTER_UP, .pointer_kind = IM_POINTER_KIND_MOUSE, .mouse_button = IM_MOUSE_BUTTON_SECONDARY};
+    im_event ev_mid_dn = {.kind = IM_POINTER_DOWN, .pointer_kind = IM_POINTER_KIND_MOUSE, .mouse_button = IM_MOUSE_BUTTON_MIDDLE};
+    im_event ev_mid_up = {.kind = IM_POINTER_UP, .pointer_kind = IM_POINTER_KIND_MOUSE, .mouse_button = IM_MOUSE_BUTTON_MIDDLE};
+    im_event ev_pri_dn = {.kind = IM_POINTER_DOWN, .pointer_kind = IM_POINTER_KIND_MOUSE, .mouse_button = IM_MOUSE_BUTTON_PRIMARY};
+    im_event ev_leg_dn = {.kind = IM_POINTER_DOWN, .pointer_kind = IM_POINTER_KIND_MOUSE};
+    if (im_win_event_to_input(&ev_sec_dn, &inp) || im_win_event_to_input(&ev_sec_up, &inp) ||
+        im_win_event_to_input(&ev_mid_dn, &inp) || im_win_event_to_input(&ev_mid_up, &inp) ||
+        !im_win_event_to_input(&ev_pri_dn, &inp) || inp.kind != IM_INPUT_POINTER_DOWN ||
+        !im_win_event_to_input(&ev_leg_dn, &inp) || inp.kind != IM_INPUT_POINTER_DOWN) {
+        write_str("mouse_buttons: im_win_event_to_input failed primary-only compatibility\n");
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+
+    im_window_close(&w2);
+    im_window_close(&w1);
+    return 0;
+}
+
 int im_main(void) {
     const wchar_t *cmdline = GetCommandLineW();
     if (wcs_contains(cmdline, L"--minimized-startup")) return run_minimized_startup_mode();
     if (wcs_contains(cmdline, L"--minimized-one-frame")) return run_one_frame_startup_mode(0, "test-windows minimized-one-frame OK\n");
     if (wcs_contains(cmdline, L"--hidden-one-frame")) return run_one_frame_startup_mode(1, "test-windows hidden-one-frame OK\n");
     if (wcs_contains(cmdline, L"--only-theme-mode")) return test_native_frame_theme_mode() != 0 ? 13 : 0;
+    if (wcs_contains(cmdline, L"--only-mouse-buttons")) return test_mouse_buttons_and_double_click() != 0 ? 14 : 0;
 
     if (test_popup_placement_oracle() != 0) return 1;
     if (test_native_monitor_collection() != 0) return 5;
@@ -4797,6 +5057,7 @@ int im_main(void) {
     if (test_on_close_callback() != 0) return 11;
     if (test_cancel_capture() != 0) return 12;
     if (test_native_frame_theme_mode() != 0) return 13;
+    if (test_mouse_buttons_and_double_click() != 0) return 14;
     write_str("test-windows OK\n");
     return 0;
 }
