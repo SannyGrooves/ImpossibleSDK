@@ -3362,6 +3362,7 @@ class Drawing(unittest.TestCase):
         _, ref_frames = ref_run.read_reference_snapshot(
             ROOT / "tests/reference", filenames=["probe-r8-s1.bgra", "probe-r8-s15.bgra", "probe-r8-s2.bgra"]
         )
+        failures = []
         for sc, fname, dim in ((1.0, "probe-r8-s1.bgra", 64), (1.5, "probe-r8-s15.bgra", 96), (2.0, "probe-r8-s2.bgra", 128)):
             mine = clipped_probes[sc]
             real = ref_frames[fname]
@@ -3383,22 +3384,30 @@ class Drawing(unittest.TestCase):
                 detail=f"worst={worst} limit=40 scale={sc}",
                 limit=40,
             )
-            self.assertLessEqual(worst, 40, f"rounded clip at scale {sc} exceeded probe limit: worst={worst}")
+            if worst > 40:
+                failures.append(f"rounded clip at scale {sc} exceeded probe limit: worst={worst} > 40")
         # At 300% (192x192): outside clip (0,0) and rounded corner (24,24) are black, center (96,96) is white, symmetric.
         p300 = clipped_probes[3.0]
-        self.assertEqual(p300[0:3], bytes([0, 0, 0]))
-        self.assertEqual(p300[(24 * 192 + 24) * 4:(24 * 192 + 24) * 4 + 3], bytes([0, 0, 0]))
-        self.assertEqual(p300[(96 * 192 + 96) * 4:(96 * 192 + 96) * 4 + 3], bytes([255, 255, 255]))
+        if p300[0:3] != bytes([0, 0, 0]):
+            failures.append(f"300% outside clip (0,0) expected (0,0,0), got {tuple(p300[0:3])}")
+        if p300[(24 * 192 + 24) * 4:(24 * 192 + 24) * 4 + 3] != bytes([0, 0, 0]):
+            failures.append("300% rounded corner (24,24) was not clipped to black")
+        if p300[(96 * 192 + 96) * 4:(96 * 192 + 96) * 4 + 3] != bytes([255, 255, 255]):
+            failures.append("300% center (96,96) was not white")
 
         # 2. Clip + group-opacity scene at all 4 scales (100%, 150%, 200%, 300%):
         #    outside clip stays #202020; overlap pixel (32*sc, 32*sc) is pure blue at 0.5 over #183048 (zero red bleed-through!).
         for sc, dim in scales:
             buf = scenes[sc]
-            self.assertEqual(buf[0:3], bytes([0x20, 0x20, 0x20]), f"outside clip changed at {sc}")
+            if buf[0:3] != bytes([0x20, 0x20, 0x20]):
+                failures.append(f"outside clip changed at {sc}: got {tuple(buf[0:3])}")
             cx, cy = int(round(32 * sc)), int(round(32 * sc))
             b, g, r = buf[(cy * dim + cx) * 4:(cy * dim + cx) * 4 + 3]
             # Expected: 0x00183048 blended with blue (0,0,255) at alpha=128 -> R=(0x18*127+127)//255=12, G=(0x30*127+127)//255=24, B=128+(0x48*127+127)//255=164.
-            self.assertEqual((r, g, b), (12, 24, 164), f"group opacity overlap wrong at scale {sc}: RGB=({r},{g},{b})")
+            if (r, g, b) != (12, 24, 164):
+                failures.append(f"group opacity overlap wrong at scale {sc}: RGB=({r},{g},{b})")
+        if failures:
+            self.fail("; ".join(failures))
 
     def test_manifest_validation_catches_faults(self):
         sys.path.insert(0, str(ROOT / "reference"))
@@ -3468,10 +3477,11 @@ class Drawing(unittest.TestCase):
         manifest, frames = ref_run.read_reference_snapshot(folder)
         accent_args = validate_manifest(manifest)
         cases = select_legacy_cases(manifest)
-        ours = subprocess.run([str(BUILD / "test" / "control-shots.exe"), *accent_args], capture_output=True, timeout=60, check=True).stdout
+        ours = private_desktop.run([str(BUILD / "test" / "control-shots.exe"), *accent_args], capture_output=True, timeout=60, check=True).stdout
         expected_bytes = sum(c["width"] * c["height"] * 4 for c in cases)
         self.assertEqual(len(ours), expected_bytes)
         offset = 0
+        failures = []
         for case in cases:
             w, h = case["width"], case["height"]
             size = w * h * 4
@@ -3480,12 +3490,20 @@ class Drawing(unittest.TestCase):
             real = frames[case["file"]]
             self.assertEqual(len(real), size, case["file"])
             if case["control"] == "probe":
-                check_probe_crispness(case, real)
+                crisp_err = ""
+                try:
+                    check_probe_crispness(case, real)
+                except (AssertionError, ValueError) as exc:
+                    crisp_err = str(exc)
                 worst = 0
                 for p in range(w * h):
                     off = max(abs(mine[p * 4 + k] - real[p * 4 + k]) for k in range(3))
                     if off > worst:
                         worst = off
+                case_ok = (worst <= PROBE_LIMIT) and not crisp_err
+                detail = f"worst={worst} limit={PROBE_LIMIT}"
+                if crisp_err:
+                    detail += f" crispness={crisp_err}"
                 dump_visual_case(
                     "test_buttons_match_real_winui",
                     case.get("id") or case["name"],
@@ -3493,11 +3511,14 @@ class Drawing(unittest.TestCase):
                     real,
                     w,
                     h,
-                    passed=(worst <= PROBE_LIMIT),
-                    detail=f"worst={worst} limit={PROBE_LIMIT}",
+                    passed=case_ok,
+                    detail=detail,
                     limit=PROBE_LIMIT,
                 )
-                self.assertLessEqual(worst, PROBE_LIMIT, case["name"])
+                if crisp_err:
+                    failures.append(f"{case['name']}: {crisp_err}")
+                if worst > PROBE_LIMIT:
+                    failures.append(f"{case['name']}: worst={worst} > {PROBE_LIMIT}")
             else:
                 edge = corner = 0
                 for p in range(w * h):
@@ -3524,8 +3545,12 @@ class Drawing(unittest.TestCase):
                     limit=EDGE_LIMIT,
                     pixel_limit_fn=lambda x, y, cl=limit: cl if ((x < 25 or x >= 135) and (y < 21 or y >= 43)) else EDGE_LIMIT,
                 )
-                self.assertLessEqual(edge, EDGE_LIMIT, name)
-                self.assertLessEqual(corner, limit, name)
+                if edge > EDGE_LIMIT:
+                    failures.append(f"{name}: edge={edge} > {EDGE_LIMIT}")
+                if corner > limit:
+                    failures.append(f"{name}: corner={corner} > {limit}")
+        if failures:
+            self.fail("; ".join(failures))
 
     def test_visual_dump_opt_in_writes_three_pngs_and_index_and_nothing_when_off(self):
         """Opt-in IMPOSSIBLE_VISUAL_DUMP=1 writes decoded opaque ours.png, reference.png, diff.png and index.html; off writes nothing."""

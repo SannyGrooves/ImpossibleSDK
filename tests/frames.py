@@ -40,10 +40,13 @@ def visual_dump_enabled(env=None):
 
 
 def visual_dump_root(build_dir=None, env=None):
-    """Return build/<platform>/visual for the active build output directory."""
+    """Return the visual dump output directory for the active build or explicit IMPOSSIBLE_VISUAL_DIR."""
     if build_dir is not None:
         return Path(build_dir) / "visual"
     environ = os.environ if env is None else env
+    vdir = environ.get("IMPOSSIBLE_VISUAL_DIR")
+    if vdir:
+        return Path(vdir)
     bdir = environ.get("IMPOSSIBLE_BUILD")
     if bdir:
         return Path(bdir) / "visual"
@@ -167,9 +170,65 @@ def _atomic_write_bytes(path, data):
         raise
 
 
-def _render_index_html(entries):
+def _render_index_html(entries, meta=None):
     passed_n = sum(1 for e in entries if e.get("passed"))
     failed_n = len(entries) - passed_n
+    meta = meta if isinstance(meta, dict) else {}
+    raw_status = str(meta.get("overall_status") or "").strip().upper()
+    exit_code = meta.get("test_exit_code")
+    is_fail = (
+        failed_n > 0
+        or raw_status == "FAIL"
+        or (exit_code is not None and exit_code != 0)
+    )
+    overall_status = "FAIL" if is_fail else "PASS"
+    overall_cls = "fail" if is_fail else "pass"
+
+    meta_block = ""
+    if meta:
+        commit = str(meta.get("commit") or "")
+        commit_short = str(meta.get("commit_short") or commit[:7])
+        commit_subject = str(meta.get("commit_subject") or "")
+        built_at = str(meta.get("built_at") or "")
+        ci_run_id = meta.get("ci_run_id")
+        main_sha = str(meta.get("main_sha") or "")
+        main_short = str(meta.get("main_short") or main_sha[:7])
+        behind_main = bool(meta.get("behind_main"))
+        failure_summary = str(meta.get("failure_summary") or "")
+
+        parts = [f"<span class='badge {overall_cls}'>{overall_status}</span>"]
+        if commit:
+            parts.append(
+                f" <strong>Commit:</strong> <code title='{html.escape(commit, quote=True)}'>"
+                f"{html.escape(commit_short, quote=True)}</code>"
+            )
+            if commit_subject:
+                parts.append(f" ({html.escape(commit_subject, quote=True)})")
+        if built_at:
+            parts.append(f" &middot; <strong>Built:</strong> <code>{html.escape(built_at, quote=True)}</code>")
+        if ci_run_id is not None and str(ci_run_id).strip():
+            parts.append(f" &middot; <strong>CI run:</strong> <code>#{html.escape(str(ci_run_id), quote=True)}</code>")
+        meta_block += f"<div class='run-meta'>{''.join(parts)}</div>\n"
+        if behind_main:
+            meta_block += (
+                "<div class='banner behind'>"
+                f"<strong>Behind main:</strong> showing <code>{html.escape(commit_short, quote=True)}</code>, "
+                f"<code>origin/main</code> is at <code>{html.escape(main_short, quote=True)}</code>."
+                "</div>\n"
+            )
+        elif main_short:
+            meta_block += (
+                "<div class='banner current'>"
+                f"Up to date with <code>origin/main</code> (<code>{html.escape(main_short, quote=True)}</code>)."
+                "</div>\n"
+            )
+        if failure_summary:
+            meta_block += (
+                "<pre class='failure-summary'>"
+                f"{html.escape(failure_summary, quote=True)}"
+                "</pre>\n"
+            )
+
     rows = []
     for e in sorted(entries, key=lambda item: (item["test"], item["case"])):
         status = "PASS" if e["passed"] else "FAIL"
@@ -178,19 +237,29 @@ def _render_index_html(entries):
         rows.append(
             f"<tr class='{cls}'>"
             f"<td><span class='badge {cls}'>{status}</span></td>"
-            f"<td><code>{html.escape(e['test'])}</code><br><strong>{html.escape(e['case'])}</strong>"
-            f"<div class='meta'>{e['width']}x{e['height']} {html.escape(e.get('detail', ''))}</div></td>"
-            f"<td><img src='{html.escape(rel)}/ours.png' alt='ours'></td>"
-            f"<td><img src='{html.escape(rel)}/reference.png' alt='reference'></td>"
-            f"<td><img src='{html.escape(rel)}/diff.png' alt='diff'></td>"
+            f"<td><code>{html.escape(str(e['test']), quote=True)}</code><br>"
+            f"<strong>{html.escape(str(e['case']), quote=True)}</strong>"
+            f"<div class='meta'>{int(e['width'])}x{int(e['height'])} "
+            f"{html.escape(str(e.get('detail', '')), quote=True)}</div></td>"
+            f"<td><img src='{html.escape(rel, quote=True)}/ours.png' alt='ours'></td>"
+            f"<td><img src='{html.escape(rel, quote=True)}/reference.png' alt='reference'></td>"
+            f"<td><img src='{html.escape(rel, quote=True)}/diff.png' alt='diff'></td>"
             f"</tr>"
         )
     return (
         "<!doctype html>\n<html lang='en'>\n<head>\n<meta charset='utf-8'>\n"
+        "<meta http-equiv='Content-Security-Policy' "
+        "content=\"default-src 'none'; img-src 'self'; style-src 'unsafe-inline';\">\n"
         "<title>Impossible SDK Visual Test Dump</title>\n"
         "<style>"
         "body{font-family:system-ui,sans-serif;background:#181818;color:#eee;margin:20px;}"
         "h1{margin:0 0 8px 0;font-size:20px;}"
+        ".run-meta{margin:0 0 10px 0;font-size:14px;color:#ddd;}"
+        ".banner{margin:0 0 12px 0;padding:8px 12px;border-radius:4px;font-size:13px;}"
+        ".banner.behind{background:#4d3812;color:#ffd98a;border:1px solid #8a641d;}"
+        ".banner.current{background:#183324;color:#a8e6be;border:1px solid #2b5c3f;}"
+        ".failure-summary{background:#2a171c;color:#ffb4c2;border:1px solid #6b1828;"
+        "padding:10px;border-radius:4px;overflow-x:auto;font-size:12px;white-space:pre-wrap;}"
         ".summary{margin:0 0 16px 0;color:#bbb;font-size:14px;}"
         "table{border-collapse:collapse;width:100%;}"
         "th,td{border:1px solid #333;padding:8px;vertical-align:top;text-align:left;}"
@@ -203,11 +272,35 @@ def _render_index_html(entries):
         "img{display:block;image-rendering:pixelated;max-width:320px;background:#000;border:1px solid #444;}"
         "</style>\n</head>\n<body>\n"
         f"<h1>Impossible SDK Visual Test Dump</h1>\n"
+        f"{meta_block}"
         f"<p class='summary'>Cases: {len(entries)} (PASS: {passed_n}, FAIL: {failed_n}). "
         "Diff key: dimmed gray = identical, amber = within limit, magenta = over limit, blue = masked.</p>\n"
         "<table><thead><tr><th>Status</th><th>Case</th><th>Ours</th><th>Reference</th><th>Diff</th></tr></thead>\n"
         "<tbody>\n" + "\n".join(rows) + "\n</tbody></table>\n</body>\n</html>\n"
     )
+
+
+def render_visual_index(root, meta=None):
+    """Stamp manifest.json and index.html in root with run metadata without mutating case PNGs."""
+    root = Path(root)
+    if root.is_symlink():
+        raise PermissionError(f"frames: refusing to render visual index through symlinked root {root}")
+    manifest_path = root / "manifest.json"
+    run_id = ""
+    entries = []
+    if manifest_path.is_file():
+        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            run_id = str(loaded.get("run_id") or "")
+            if isinstance(loaded.get("entries"), list):
+                entries = loaded["entries"]
+    payload = {"run_id": run_id, "entries": entries}
+    if meta is not None:
+        payload["meta"] = dict(meta)
+    _atomic_write_bytes(manifest_path, json.dumps(payload, indent=2).encode("utf-8"))
+    index_path = root / "index.html"
+    _atomic_write_bytes(index_path, _render_index_html(entries, meta=meta).encode("utf-8"))
+    return manifest_path, index_path
 
 
 def dump_visual_case(
@@ -233,6 +326,11 @@ def dump_visual_case(
     environ = os.environ if env is None else env
     run_id = str(environ.get("IMPOSSIBLE_VISUAL_DUMP_RUN_ID") or f"pid-{os.getpid()}")
     root = visual_dump_root(build_dir=build_dir, env=env)
+    if root.is_symlink():
+        raise PermissionError(
+            f"frames: refusing to write visual dump through symlinked root {root}; "
+            "set IMPOSSIBLE_VISUAL_DIR to a writable folder for manual dumps"
+        )
     test_dir = _safe_segment(test_name)
     case_dir = _safe_segment(case_name)
     out_dir = root / test_dir / case_dir

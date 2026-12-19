@@ -1,0 +1,1189 @@
+#!/usr/bin/env python3
+"""Private local visual-test page builder and scheduler for Impossible SDK.
+
+Builds only the stored-reference visual comparison tests from an isolated clean
+detached checkout of the newest green main push, runs them through Bosun on the
+private desktop (never touching the active working tree or showing windows on
+screen), and atomically updates build/<host>/visual with commit SHA, UTC build
+timestamp, PASS/FAIL badge, and behind-main status. Zero CI uploads or Pages
+publishing.
+"""
+import argparse
+import contextlib
+import datetime
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS_DIR = Path(__file__).resolve().parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+TESTS_DIR = ROOT / "tests"
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
+
+import frames
+
+STORE_MARKER = ".impossible-visual-store"
+COMPLETE_MARKER = ".complete"
+VISUAL_TARGET = "control-shots"
+VISUAL_TESTS = (
+    "test_ui.Drawing.test_rounded_clips_and_group_opacity_100_to_300",
+    "test_ui.Drawing.test_buttons_match_real_winui",
+)
+MAX_RELEASES = 2
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+
+class VisualPageError(RuntimeError):
+    """Base error for private visual page operations."""
+
+
+class LockBusyError(VisualPageError):
+    """Raised when another updater instance holds the store lock."""
+
+
+class UnsupportedHostError(VisualPageError):
+    """Raised on standalone Linux without WSL/Windows execution support."""
+
+
+class MissingBosunError(VisualPageError):
+    """Raised when Bosun is required but cannot be found."""
+
+
+class StoreBoundaryError(VisualPageError):
+    """Raised when the configured store path violates safety boundaries."""
+
+
+class InfraFailureError(VisualPageError):
+    """Raised when build, launcher, or dump validation fails before a valid comparison."""
+
+
+def _utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _host_platform():
+    return "windows" if os.name == "nt" else "linux"
+
+
+def repo_key(repo_root):
+    """Return a stable short identifier for repo_root."""
+    resolved = os.path.realpath(str(Path(repo_root)))
+    return hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:12]
+
+
+def default_store_root(repo_root=ROOT):
+    """Return the default persistent store path outside all CI caches and the repo."""
+    override = os.environ.get("IMPOSSIBLE_VISUAL_STORE", "").strip()
+    if override:
+        return Path(override)
+    key = repo_key(repo_root)
+    if os.name == "nt":
+        local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(local_app) / "ImpossibleSDKVisual" / key
+    xdg_state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(xdg_state) / "impossible-sdk-visual" / key
+
+
+def _paths_overlap(a, b):
+    """Return True if resolved path a is equal to, inside, or an ancestor of resolved path b."""
+    pa = Path(os.path.realpath(str(a)))
+    pb = Path(os.path.realpath(str(b)))
+    return pa == pb or pa.is_relative_to(pb) or pb.is_relative_to(pa)
+
+
+def _forbidden_store_roots(repo_root):
+    repo_root = Path(repo_root)
+    roots = [
+        repo_root,
+        repo_root / ".git",
+        repo_root / "build",
+        Path.home() / ".cache" / "impossible-sdk",
+        Path.home() / "AppData" / "Local" / "ImpossibleSDK",
+    ]
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        roots.append(Path(local_app) / "ImpossibleSDK")
+    return roots
+
+
+def validate_store_root(store, repo_root=ROOT):
+    """Validate that store is disjoint from the repo, build tree, CI caches, and unowned dirs."""
+    store = Path(store)
+    if store.is_symlink():
+        raise StoreBoundaryError(f"visual store path must not be a symlink: {store}")
+    resolved = Path(os.path.realpath(str(store)))
+    for forbidden in _forbidden_store_roots(repo_root):
+        if _paths_overlap(resolved, forbidden):
+            raise StoreBoundaryError(
+                f"visual store {resolved} overlaps forbidden path {os.path.realpath(str(forbidden))}"
+            )
+    if resolved.exists():
+        if not resolved.is_dir():
+            raise StoreBoundaryError(f"visual store path is not a directory: {resolved}")
+        marker = resolved / STORE_MARKER
+        entries = list(resolved.iterdir())
+        if entries and not marker.is_file():
+            raise StoreBoundaryError(
+                f"refusing to use pre-existing non-empty directory without {STORE_MARKER}: {resolved}"
+            )
+    else:
+        resolved.mkdir(parents=True, exist_ok=True)
+    marker = resolved / STORE_MARKER
+    if not marker.is_file():
+        marker.write_text(f"repo={os.path.realpath(str(repo_root))}\n", encoding="utf-8")
+    return resolved
+
+
+@contextlib.contextmanager
+def store_lock(store, *, nonblocking=True):
+    """Acquire an exclusive lock on <store>/updater.lock."""
+    store = Path(store)
+    store.mkdir(parents=True, exist_ok=True)
+    lock_path = store / "updater.lock"
+    fp = open(lock_path, "a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            mode = msvcrt.LK_NBLCK if nonblocking else msvcrt.LK_LOCK
+            try:
+                msvcrt.locking(fp.fileno(), mode, 1)
+            except OSError as exc:
+                raise LockBusyError(f"updater lock busy: {lock_path}") from exc
+        else:
+            import fcntl
+            flags = fcntl.LOCK_EX | (fcntl.LOCK_NB if nonblocking else 0)
+            try:
+                fcntl.flock(fp.fileno(), flags)
+            except BlockingIOError as exc:
+                raise LockBusyError(f"updater lock busy: {lock_path}") from exc
+        yield lock_path
+    finally:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                fp.seek(0)
+                msvcrt.locking(fp.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fp.fileno(), fcntl.LOCK_UN)
+        except OSError as exc:
+            sys.stderr.write(f"visual_page: unlock failed on {lock_path}: {exc}\n")
+        fp.close()
+
+
+def is_wsl_with_windows_interop():
+    """Return True on WSL when wslpath and Windows python.exe interop are available."""
+    if os.name == "nt":
+        return False
+    try:
+        proc_ver = Path("/proc/version").read_text(encoding="utf-8", errors="ignore").lower()
+    except OSError:
+        return False
+    return "microsoft" in proc_ver and bool(shutil.which("wslpath")) and bool(shutil.which("python.exe"))
+
+
+def ensure_supported_host():
+    """Refuse standalone Linux without WSL/Windows execution support."""
+    if os.name == "nt":
+        return
+    if is_wsl_with_windows_interop():
+        return
+    raise UnsupportedHostError(
+        "visual_page requires Windows or WSL with Windows interop; standalone Linux cannot run Windows visual tests"
+    )
+
+
+def resolve_bosun(env=None):
+    """Resolve the absolute path to bosun, checking PATH and $HOME/bin/bosun."""
+    environ = os.environ if env is None else env
+    path_str = environ.get("PATH", "")
+    found = shutil.which("bosun", path=path_str)
+    if found:
+        return found
+    candidate = Path.home() / "bin" / ("bosun.exe" if os.name == "nt" else "bosun")
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return str(candidate)
+    return None
+
+
+def _run_tree_kill(cmd, *, cwd=None, env=None, timeout=600, capture_output=True):
+    """Run a subprocess in its own process group and kill the whole tree on timeout."""
+    kwargs = {
+        "cwd": str(cwd) if cwd else None,
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+    }
+    if capture_output:
+        kwargs["stdout"] = subprocess.PIPE
+        kwargs["stderr"] = subprocess.PIPE
+        kwargs["text"] = True
+    if os.name == "nt":
+        kwargs["creationflags"] = CREATE_NO_WINDOW | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        kwargs["start_new_session"] = True
+    proc = subprocess.Popen(cmd, **kwargs)
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=CREATE_NO_WINDOW,
+            )
+        else:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError as exc:
+                sys.stderr.write(f"visual_page: process group {proc.pid} already exited: {exc}\n")
+        try:
+            proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        raise
+
+
+def _git_output(cwd, args, *, timeout=120):
+    cp = _run_tree_kill(["git", *args], cwd=cwd, timeout=timeout)
+    if cp.returncode != 0:
+        raise InfraFailureError(f"git {' '.join(args)} failed ({cp.returncode}): {cp.stderr.strip()}")
+    return cp.stdout.strip()
+
+
+def parse_github_slug(remote_url):
+    """Extract 'owner/repo' from a GitHub HTTPS or SSH remote URL, or return None."""
+    url = str(remote_url or "").strip()
+    m = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?$", url)
+    return m.group(1) if m else None
+
+
+def sync_isolated_checkout(store, repo_root, *, remote_url=None):
+    """Clone or fetch origin/main into <store>/repo without touching repo_root."""
+    store = Path(store)
+    checkout = store / "repo"
+    if remote_url is None:
+        remote_url = _git_output(repo_root, ["remote", "get-url", "origin"])
+    if not (checkout / ".git").exists():
+        if checkout.exists():
+            shutil.rmtree(checkout)
+        clone_args = ["clone", "--no-checkout", "--origin", "origin"]
+        if (Path(repo_root) / ".git").exists():
+            clone_args.extend(["--reference-if-able", str(repo_root), "--dissociate"])
+        clone_args.extend([remote_url, str(checkout)])
+        _git_output(store, clone_args, timeout=300)
+    else:
+        _git_output(checkout, ["remote", "set-url", "origin", remote_url])
+    _git_output(checkout, ["fetch", "--prune", "origin", "main"], timeout=300)
+    main_sha = _git_output(checkout, ["rev-parse", "origin/main"])
+    ancestry_raw = _git_output(checkout, ["rev-list", "--first-parent", "-n", "500", "origin/main"])
+    ancestry = [line.strip() for line in ancestry_raw.splitlines() if line.strip()]
+    return checkout, main_sha, ancestry, remote_url
+
+
+def checkout_clean_commit(checkout, commit_sha):
+    """Detached-checkout commit_sha in the isolated repo and clean untracked files."""
+    _git_output(checkout, ["checkout", "--detach", "--force", commit_sha], timeout=120)
+    _git_output(checkout, ["clean", "-ffdx"], timeout=120)
+    subject = _git_output(checkout, ["log", "-1", "--format=%s", commit_sha])
+    return subject
+
+
+def select_newest_green_commit(runs, ancestry):
+    """Select the newest commit in origin/main ancestry with a green push build.yml run.
+
+    Filters strictly to event=='push', headBranch=='main', status=='completed',
+    conclusion=='success', and orders strictly by ancestry index (origin/main tip first),
+    so older reruns, out-of-order completions, and PR runs never displace a newer commit.
+    """
+    green_by_sha = {}
+    for run in runs or ():
+        if not isinstance(run, dict):
+            continue
+        if str(run.get("event") or "").lower() != "push":
+            continue
+        if str(run.get("headBranch") or "") != "main":
+            continue
+        if str(run.get("status") or "").lower() != "completed":
+            continue
+        if str(run.get("conclusion") or "").lower() != "success":
+            continue
+        sha = str(run.get("headSha") or "").strip().lower()
+        if not sha:
+            continue
+        run_id = run.get("databaseId")
+        prev = green_by_sha.get(sha)
+        if prev is None or (int(run_id or 0) > int(prev.get("databaseId") or 0)):
+            green_by_sha[sha] = run
+    for sha in ancestry:
+        key = sha.strip().lower()
+        if key in green_by_sha:
+            chosen = green_by_sha[key]
+            return key, chosen.get("databaseId")
+    return None, None
+
+
+def fetch_green_runs(repo_slug, *, limit=50):
+    """Fetch completed push runs of build.yml on main via gh CLI."""
+    if not repo_slug:
+        raise InfraFailureError("could not determine GitHub owner/repo slug from origin remote")
+    gh = shutil.which("gh")
+    if not gh:
+        raise InfraFailureError("gh CLI not found on PATH")
+    cmd = [
+        gh, "run", "list",
+        "--repo", repo_slug,
+        "--workflow", "build.yml",
+        "--branch", "main",
+        "--event", "push",
+        "--status", "completed",
+        "--limit", str(int(limit)),
+        "--json", "databaseId,headSha,headBranch,event,status,conclusion,createdAt,updatedAt",
+    ]
+    cp = _run_tree_kill(cmd, timeout=60)
+    if cp.returncode != 0:
+        raise InfraFailureError(f"gh run list failed ({cp.returncode}): {cp.stderr.strip()}")
+    try:
+        data = json.loads(cp.stdout or "[]")
+    except ValueError as exc:
+        raise InfraFailureError(f"gh run list returned invalid JSON: {exc}") from exc
+    if not isinstance(data, list):
+        raise InfraFailureError("gh run list did not return a JSON list")
+    return data
+
+
+def expected_visual_cases(checkout):
+    """Return the exact set of expected (test_name, case_name) pairs for the visual suite."""
+    cases = {
+        ("test_rounded_clips_and_group_opacity_100_to_300", "probe-r8-s1_0"),
+        ("test_rounded_clips_and_group_opacity_100_to_300", "probe-r8-s1_5"),
+        ("test_rounded_clips_and_group_opacity_100_to_300", "probe-r8-s2_0"),
+    }
+    cases_json = Path(checkout) / "tests" / "reference" / "cases.json"
+    if not cases_json.is_file():
+        raise InfraFailureError(f"missing reference manifest: {cases_json}")
+    manifest = json.loads(cases_json.read_text(encoding="utf-8"))
+    # Select the 26 legacy button + probe cases (matching tests/test_ui.py select_legacy_cases).
+    legacy_controls = {"button", "accent", "probe"}
+    for c in manifest.get("cases", []):
+        if c.get("control") not in legacy_controls:
+            continue
+        cid = c.get("id")
+        if cid and not (
+            cid.startswith("probe-")
+            or (
+                c.get("scale", 1.0) == 1.0
+                and c.get("direction", "LTR") == "LTR"
+                and not c.get("has_icon")
+                and not c.get("script")
+                and c.get("state") in ("Normal", "PointerOver", "Pressed", "Disabled")
+                and c.get("name", "") != "button-ReallyDisabled-Dark"
+            )
+        ):
+            continue
+        if c.get("control") == "probe":
+            case_name = c.get("id") or c["name"]
+        else:
+            case_name = c.get("id") or f"{c['control']} {c['state']} {c['theme']}"
+        cases.add(("test_buttons_match_real_winui", case_name))
+    return cases
+
+
+def validate_staged_visual_dump(staging_dir, run_id, expected_cases):
+    """Validate run_id, exact expected case inventory, and PNG triplets before promotion."""
+    staging_dir = Path(staging_dir)
+    manifest_path = staging_dir / "manifest.json"
+    if not manifest_path.is_file():
+        raise InfraFailureError(f"visual tests produced no manifest.json in {staging_dir}")
+    try:
+        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise InfraFailureError(f"corrupt manifest.json in {staging_dir}: {exc}") from exc
+    if not isinstance(loaded, dict) or loaded.get("run_id") != run_id:
+        raise InfraFailureError(
+            f"manifest run_id mismatch: expected {run_id!r}, got {loaded.get('run_id') if isinstance(loaded, dict) else None!r}"
+        )
+    entries = loaded.get("entries")
+    if not isinstance(entries, list):
+        raise InfraFailureError("manifest.json missing entries list")
+    seen = set()
+    failed_cases = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise InfraFailureError("manifest entry is not an object")
+        key = (str(entry.get("test") or ""), str(entry.get("case") or ""))
+        seen.add(key)
+        if not entry.get("passed"):
+            failed_cases.append(f"{key[0]}::{key[1]}")
+        case_dir = staging_dir / str(entry.get("test_dir") or "") / str(entry.get("case_dir") or "")
+        for png_name in ("ours.png", "reference.png", "diff.png"):
+            png_path = case_dir / png_name
+            if not png_path.is_file():
+                raise InfraFailureError(f"missing visual PNG {png_path}")
+            header = png_path.read_bytes()[:8]
+            if header != b"\x89PNG\r\n\x1a\n":
+                raise InfraFailureError(f"invalid PNG header in {png_path}")
+    missing = sorted(expected_cases - seen)
+    if missing:
+        raise InfraFailureError(f"incomplete visual dump: missing {len(missing)} expected cases (first: {missing[:3]})")
+    return loaded, failed_cases
+
+
+def build_clean_test_env(base_env, *, checkout, iso_build, staging_dir, run_id):
+    """Build child environment stripping CI/visible overrides so §32 private desktop runs invisibly."""
+    env = dict(base_env)
+    for k in ("CI", "GITHUB_ACTIONS", "IMPOSSIBLE_VISIBLE_DESKTOP", "IMPOSSIBLE_DISPLAY", "IMPOSSIBLE_PRIVATE_DESKTOP_ACTIVE"):
+        env.pop(k, None)
+    env["IMPOSSIBLE_BUILD"] = str(iso_build)
+    env["IMPOSSIBLE_SDK_DIR"] = str(checkout)
+    env["IMPOSSIBLE_VISUAL_DUMP"] = "1"
+    env["IMPOSSIBLE_VISUAL_DUMP_RUN_ID"] = str(run_id)
+    env["IMPOSSIBLE_VISUAL_DIR"] = str(staging_dir)
+    return env
+
+
+def run_visual_build_and_tests(
+    checkout,
+    iso_build,
+    staging_dir,
+    run_id,
+    *,
+    use_bosun=True,
+    env=None,
+    timeout=600,
+):
+    """Build only control-shots and run only the stored-reference visual tests."""
+    checkout = Path(checkout)
+    iso_build = Path(iso_build)
+    staging_dir = Path(staging_dir)
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    base_env = os.environ if env is None else env
+    child_env = build_clean_test_env(
+        base_env,
+        checkout=checkout,
+        iso_build=iso_build,
+        staging_dir=staging_dir,
+        run_id=run_id,
+    )
+
+    bosun_bin = None
+    if use_bosun:
+        bosun_bin = resolve_bosun(base_env)
+        if not bosun_bin:
+            raise MissingBosunError("bosun executable not found on PATH or ~/bin/bosun")
+
+    # 1. Configure & build only the visual comparison target using the detached checkout's build.py contract
+    # (falling back to this repo's tools/build.py when an older commit lacks targets= support).
+    build_code = (
+        "import inspect, sys\n"
+        "from pathlib import Path\n"
+        "root, out, target, helper_tools = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4])\n"
+        "sys.path.insert(0, str(root / 'tools'))\n"
+        "import build as b\n"
+        "if 'targets' in inspect.signature(b.build).parameters:\n"
+        "    b.build(root, out, test=False, targets=[target])\n"
+        "else:\n"
+        "    sys.modules.pop('build', None)\n"
+        "    sys.path.insert(0, str(helper_tools))\n"
+        "    import build as hb\n"
+        "    hb.build(root, out, test=False, targets=[target])\n"
+    )
+    build_cmd = [sys.executable, "-B", "-c", build_code, str(checkout), str(iso_build), VISUAL_TARGET, str(TOOLS_DIR)]
+    if bosun_bin:
+        build_cmd = [bosun_bin, "run", "--", *build_cmd]
+    cp_build = _run_tree_kill(build_cmd, cwd=checkout, env=child_env, timeout=timeout)
+    if cp_build.returncode != 0:
+        tail = (cp_build.stderr or cp_build.stdout or "")[-2000:]
+        raise InfraFailureError(f"isolated {VISUAL_TARGET} build failed ({cp_build.returncode}): {tail}")
+
+    exe_path = iso_build / "test" / f"{VISUAL_TARGET}.exe"
+    if not exe_path.is_file():
+        raise InfraFailureError(f"expected visual binary missing after build: {exe_path}")
+    if not _paths_overlap(exe_path, iso_build):
+        raise InfraFailureError(f"visual binary escapes isolated build dir: {exe_path}")
+
+    # 2. Run ONLY the stored-reference visual comparison tests from the detached checkout's tests/ cwd.
+    iso_visual = iso_build / "visual"
+    if iso_visual.exists() or iso_visual.is_symlink():
+        shutil.rmtree(iso_visual, ignore_errors=True)
+    ut_cmd = [sys.executable, "-B", "-m", "unittest", "-v", *VISUAL_TESTS]
+    if bosun_bin:
+        ut_cmd = [bosun_bin, "run", "--", *ut_cmd]
+    cp_test = _run_tree_kill(ut_cmd, cwd=checkout / "tests", env=child_env, timeout=timeout)
+    if not (staging_dir / "manifest.json").is_file() and (iso_visual / "manifest.json").is_file():
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        os.replace(iso_visual, staging_dir)
+    combined_out = "\n".join(p for p in (cp_test.stdout, cp_test.stderr) if p).strip()
+    return cp_test.returncode, combined_out
+
+
+def _atomic_symlink_replace(link_path, target_str):
+    """Atomically replace link_path with a symlink pointing to target_str on POSIX."""
+    link_path = Path(link_path)
+    link_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_link = link_path.parent / f".{link_path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    try:
+        os.symlink(target_str, tmp_link)
+        os.replace(tmp_link, link_path)
+    except OSError:
+        if tmp_link.is_symlink() or tmp_link.exists():
+            tmp_link.unlink(missing_ok=True)
+        raise
+
+
+def _swap_directory_fallback(target_path, source_dir):
+    """Fallback directory swap with backup+rollback when symlinks are unavailable (Windows)."""
+    target_path = Path(target_path)
+    source_dir = Path(source_dir)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    staged_copy = target_path.parent / f".{target_path.name}.copy.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    backup_dir = target_path.parent / f".{target_path.name}.backup.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    shutil.copytree(source_dir, staged_copy)
+    moved_old = False
+    try:
+        if target_path.is_symlink():
+            target_path.unlink()
+        elif target_path.exists():
+            os.replace(target_path, backup_dir)
+            moved_old = True
+        os.replace(staged_copy, target_path)
+    except OSError:
+        if staged_copy.exists():
+            shutil.rmtree(staged_copy, ignore_errors=True)
+        if moved_old and backup_dir.exists() and not target_path.exists():
+            try:
+                os.replace(backup_dir, target_path)
+            except OSError as rb_exc:
+                sys.stderr.write(f"visual_page: rollback failed for {target_path}: {rb_exc}\n")
+        raise
+    if moved_old and backup_dir.exists():
+        shutil.rmtree(backup_dir, ignore_errors=True)
+
+
+def ensure_visual_link(store, repo_root, *, build_dir=None):
+    """Ensure <build_dir>/visual points to <store>/current without losing the previous page."""
+    store = Path(store)
+    current = store / "current"
+    if not (current / "index.html").is_file():
+        return False
+    if build_dir is None:
+        build_dir = Path(repo_root) / "build" / _host_platform()
+    else:
+        build_dir = Path(build_dir)
+    build_dir.mkdir(parents=True, exist_ok=True)
+    target = build_dir / "visual"
+
+    if os.name == "nt":
+        # Try symlink first; fall back to atomic backup+swap directory copy if symlink privilege is absent.
+        try:
+            rel = os.path.relpath(str(current), str(target.parent))
+            if target.is_symlink() and os.readlink(target) == rel:
+                return True
+            if target.exists() and not target.is_symlink():
+                _swap_directory_fallback(target, current)
+                return True
+            _atomic_symlink_replace(target, rel)
+            return True
+        except OSError:
+            _swap_directory_fallback(target, current)
+            return True
+
+    rel = os.path.relpath(str(current), str(target.parent))
+    if target.is_symlink() and os.readlink(target) == rel:
+        return True
+    if target.exists() and not target.is_symlink():
+        # Migrate legacy real directory safely: rename aside, install atomic symlink, then delete legacy.
+        legacy = target.parent / f".visual-legacy-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        os.replace(target, legacy)
+        try:
+            _atomic_symlink_replace(target, rel)
+        except OSError:
+            if not target.exists() and legacy.exists():
+                os.replace(legacy, target)
+            raise
+        shutil.rmtree(legacy, ignore_errors=True)
+        return True
+    _atomic_symlink_replace(target, rel)
+    return True
+
+
+def restore_link_if_available(repo_root=ROOT, build_dir=None, *, store=None):
+    """Restore build/<host>/visual from the external store if missing (called by tools/build.py)."""
+    try:
+        st = Path(store) if store is not None else default_store_root(repo_root)
+        if not (st / STORE_MARKER).is_file():
+            return False
+        bdir = Path(build_dir) if build_dir is not None else (Path(repo_root) / "build" / _host_platform())
+        target = bdir / "visual"
+        if target.exists() or target.is_symlink():
+            return False
+        return ensure_visual_link(st, repo_root, build_dir=bdir)
+    except OSError:
+        return False
+
+
+def recover_store(store, repo_root, *, build_dir=None):
+    """Clean incomplete staging/releases and reconcile any interrupted legacy migration."""
+    store = Path(store)
+    staging_root = store / "staging"
+    if staging_root.is_dir():
+        for child in list(staging_root.iterdir()):
+            shutil.rmtree(child, ignore_errors=True)
+    releases_root = store / "releases"
+    if releases_root.is_dir():
+        for child in list(releases_root.iterdir()):
+            if child.is_dir() and not (child / COMPLETE_MARKER).is_file():
+                shutil.rmtree(child, ignore_errors=True)
+    bdir = Path(build_dir) if build_dir is not None else (Path(repo_root) / "build" / _host_platform())
+    if bdir.is_dir():
+        target = bdir / "visual"
+        for legacy in sorted(bdir.glob(".visual-legacy-*")):
+            if not target.exists() and not target.is_symlink():
+                if (store / "current" / "index.html").is_file():
+                    ensure_visual_link(store, repo_root, build_dir=bdir)
+                    shutil.rmtree(legacy, ignore_errors=True)
+                else:
+                    os.replace(legacy, target)
+            else:
+                shutil.rmtree(legacy, ignore_errors=True)
+
+
+def prune_releases(store, *, keep=MAX_RELEASES):
+    """Retain the active current release and the newest previous complete releases up to keep."""
+    store = Path(store)
+    releases_root = store / "releases"
+    if not releases_root.is_dir():
+        return
+    current = store / "current"
+    current_real = os.path.realpath(str(current)) if current.exists() else None
+    complete = [
+        p for p in releases_root.iterdir()
+        if p.is_dir() and (p / COMPLETE_MARKER).is_file()
+    ]
+    complete.sort(key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+    kept = set()
+    if current_real:
+        kept.add(current_real)
+    for p in complete:
+        if len(kept) >= max(1, int(keep)):
+            break
+        kept.add(os.path.realpath(str(p)))
+    for p in complete:
+        if os.path.realpath(str(p)) not in kept:
+            shutil.rmtree(p, ignore_errors=True)
+
+
+def promote_staged_release(store, staging_dir, run_id, repo_root, *, build_dir=None):
+    """Mark staging_dir complete, move to releases/<run_id>, atomically swap current & visual link."""
+    store = Path(store)
+    staging_dir = Path(staging_dir)
+    releases_root = store / "releases"
+    releases_root.mkdir(parents=True, exist_ok=True)
+    release_dir = releases_root / run_id
+    (staging_dir / COMPLETE_MARKER).write_text(_utc_now() + "\n", encoding="utf-8")
+    os.replace(staging_dir, release_dir)
+
+    current = store / "current"
+    if os.name == "nt":
+        try:
+            _atomic_symlink_replace(current, os.path.relpath(str(release_dir), str(store)))
+        except OSError:
+            _swap_directory_fallback(current, release_dir)
+    else:
+        _atomic_symlink_replace(current, os.path.relpath(str(release_dir), str(store)))
+
+    ensure_visual_link(store, repo_root, build_dir=build_dir)
+    prune_releases(store, keep=MAX_RELEASES)
+    return release_dir
+
+
+def refresh_metadata_release(store, repo_root, *, main_sha, build_dir=None):
+    """Create a new immutable release copying PNGs from current with updated behind-main metadata."""
+    store = Path(store)
+    current = store / "current"
+    manifest_path = current / "manifest.json"
+    if not manifest_path.is_file():
+        return None
+    loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+    meta = dict(loaded.get("meta") or {})
+    commit = str(meta.get("commit") or "")
+    behind_main = bool(commit and main_sha and commit.lower() != main_sha.lower())
+    if meta.get("main_sha") == main_sha and bool(meta.get("behind_main")) == behind_main:
+        return None
+
+    new_run_id = f"meta-{uuid.uuid4().hex[:12]}"
+    staging_dir = store / "staging" / new_run_id
+    staging_dir.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(current, staging_dir, ignore=shutil.ignore_patterns(COMPLETE_MARKER))
+    meta["main_sha"] = main_sha
+    meta["main_short"] = main_sha[:7]
+    meta["behind_main"] = behind_main
+    frames.render_visual_index(staging_dir, meta=meta)
+    return promote_staged_release(store, staging_dir, new_run_id, repo_root, build_dir=build_dir)
+
+
+def _state_path(store):
+    return Path(store) / "state.json"
+
+
+def read_state(store):
+    path = _state_path(store)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_state(store, state):
+    path = _state_path(store)
+    payload = json.dumps(state, indent=2, sort_keys=True).encode("utf-8")
+    frames._atomic_write_bytes(path, payload)
+
+
+def read_published_meta(store):
+    manifest = Path(store) / "current" / "manifest.json"
+    if not manifest.is_file():
+        return None
+    try:
+        loaded = json.loads(manifest.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict) and isinstance(loaded.get("meta"), dict):
+            return loaded["meta"]
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"visual_page: could not read {manifest}: {exc}\n")
+    return None
+
+
+def update_visual_page(
+    repo_root=ROOT,
+    *,
+    store=None,
+    build_dir=None,
+    commit=None,
+    force=False,
+    use_bosun=True,
+    fetch_runs_fn=None,
+    run_tests_fn=None,
+    remote_url=None,
+    skip_host_check=False,
+):
+    """Run one update cycle: discover newest green main commit, build/test if needed, publish."""
+    repo_root = Path(repo_root).resolve()
+    if not skip_host_check:
+        ensure_supported_host()
+    st = validate_store_root(store if store is not None else default_store_root(repo_root), repo_root)
+    state = read_state(st)
+    now = _utc_now()
+
+    with store_lock(st, nonblocking=True):
+        recover_store(st, repo_root, build_dir=build_dir)
+        try:
+            checkout, main_sha, ancestry, resolved_remote = sync_isolated_checkout(st, repo_root, remote_url=remote_url)
+            if commit:
+                green_sha = _git_output(checkout, ["rev-parse", commit]).lower()
+                ci_run_id = None
+            else:
+                slug = parse_github_slug(resolved_remote)
+                runs = (fetch_runs_fn or fetch_green_runs)(slug)
+                green_sha, ci_run_id = select_newest_green_commit(runs, ancestry)
+
+            if not green_sha:
+                state.update({
+                    "last_attempt_at": now,
+                    "last_outcome": "no_green_commit",
+                    "last_error": "no completed successful push build.yml run found on origin/main",
+                    "main_sha": main_sha,
+                })
+                write_state(st, state)
+                return {"action": "no_green_commit", "main_sha": main_sha, "state": state}
+
+            published = read_published_meta(st) or {}
+            published_commit = str(published.get("commit") or "").lower()
+            if not force and published_commit == green_sha:
+                refreshed = refresh_metadata_release(st, repo_root, main_sha=main_sha, build_dir=build_dir)
+                ensure_visual_link(st, repo_root, build_dir=build_dir)
+                behind_main = green_sha != main_sha.lower()
+                state.update({
+                    "last_attempt_at": now,
+                    "last_outcome": "metadata_refreshed" if refreshed else "up_to_date",
+                    "last_error": "",
+                    "published_commit": green_sha,
+                    "published_status": published.get("overall_status", "PASS"),
+                    "main_sha": main_sha,
+                    "behind_main": behind_main,
+                    "ci_run_id": ci_run_id or published.get("ci_run_id"),
+                })
+                write_state(st, state)
+                return {
+                    "action": "metadata_refreshed" if refreshed else "up_to_date",
+                    "commit": green_sha,
+                    "main_sha": main_sha,
+                    "behind_main": behind_main,
+                    "state": state,
+                }
+
+            subject = checkout_clean_commit(checkout, green_sha)
+            expected = expected_visual_cases(checkout)
+            run_id = f"{green_sha[:8]}-{uuid.uuid4().hex[:8]}"
+            staging_dir = st / "staging" / run_id
+            iso_build = st / "build"
+
+            runner = run_tests_fn or run_visual_build_and_tests
+            test_rc, test_output = runner(
+                checkout,
+                iso_build,
+                staging_dir,
+                run_id,
+                use_bosun=use_bosun,
+            )
+            _, failed_cases = validate_staged_visual_dump(staging_dir, run_id, expected)
+
+            # Re-check origin/main after generation in case a newer push landed during the run.
+            try:
+                _git_output(checkout, ["fetch", "--prune", "origin", "main"], timeout=60)
+                latest_main = _git_output(checkout, ["rev-parse", "origin/main"])
+            except VisualPageError:
+                latest_main = main_sha
+
+            overall_status = "FAIL" if (test_rc != 0 or failed_cases) else "PASS"
+            failure_summary = ""
+            if overall_status == "FAIL":
+                summary_lines = []
+                if failed_cases:
+                    summary_lines.append("Failed visual cases: " + ", ".join(failed_cases))
+                if test_output:
+                    summary_lines.append(test_output[-2500:])
+                failure_summary = "\n".join(summary_lines).strip()
+
+            meta = {
+                "commit": green_sha,
+                "commit_short": green_sha[:7],
+                "commit_subject": subject,
+                "built_at": _utc_now(),
+                "ci_run_id": ci_run_id,
+                "overall_status": overall_status,
+                "test_exit_code": int(test_rc),
+                "failure_summary": failure_summary,
+                "main_sha": latest_main,
+                "main_short": latest_main[:7],
+                "behind_main": (green_sha != latest_main.lower()),
+            }
+            frames.render_visual_index(staging_dir, meta=meta)
+            release_dir = promote_staged_release(st, staging_dir, run_id, repo_root, build_dir=build_dir)
+
+            state.update({
+                "last_attempt_at": now,
+                "last_outcome": "published_fail" if overall_status == "FAIL" else "published_pass",
+                "last_error": "",
+                "published_commit": green_sha,
+                "published_status": overall_status,
+                "published_at": meta["built_at"],
+                "main_sha": latest_main,
+                "behind_main": meta["behind_main"],
+                "ci_run_id": ci_run_id,
+                "release_dir": str(release_dir),
+            })
+            write_state(st, state)
+            return {
+                "action": "published",
+                "status": overall_status,
+                "commit": green_sha,
+                "main_sha": latest_main,
+                "behind_main": meta["behind_main"],
+                "release_dir": str(release_dir),
+                "state": state,
+            }
+        except VisualPageError as exc:
+            state.update({
+                "last_attempt_at": now,
+                "last_outcome": "infra_error",
+                "last_error": str(exc),
+            })
+            write_state(st, state)
+            raise
+
+
+# --- Scheduling (WSL/POSIX user crontab & native Windows Task Scheduler) ---
+
+def _cron_markers(repo_root):
+    key = repo_key(repo_root)
+    return (
+        f"# impossible-sdk-visual-page:{key}:begin",
+        f"# impossible-sdk-visual-page:{key}:end",
+    )
+
+
+def _cron_path_value():
+    dirs = [str(Path.home() / "bin"), str(Path.home() / ".local" / "bin"), "/usr/local/bin", "/usr/bin", "/bin"]
+    py_exe = shutil.which("python.exe")
+    if py_exe:
+        pdir = str(Path(py_exe).parent)
+        if pdir not in dirs:
+            dirs.append(pdir)
+    for extra in ("/mnt/c/Windows/System32", "/mnt/c/Windows"):
+        if Path(extra).is_dir() and extra not in dirs:
+            dirs.append(extra)
+    return ":".join(dirs)
+
+
+def build_cron_block(repo_root, store, *, interval_minutes=2, python_bin=None):
+    """Build the tagged crontab block with explicit PATH and shell-quoted repo/store paths."""
+    begin, end = _cron_markers(repo_root)
+    script = Path(repo_root).resolve() / "tools" / "visual_page.py"
+    py = python_bin or sys.executable
+    log_path = Path(store) / "update.log"
+    path_val = _cron_path_value()
+    cmd = (
+        f"PATH={shlex.quote(path_val)} "
+        f"{shlex.quote(str(py))} {shlex.quote(str(script))} update --quiet "
+        f"--repo {shlex.quote(str(Path(repo_root).resolve()))} "
+        f"--store {shlex.quote(str(Path(store)))} "
+        f">> {shlex.quote(str(log_path))} 2>&1"
+    )
+    return f"{begin}\n*/{int(interval_minutes)} * * * * {cmd}\n{end}\n"
+
+
+def _strip_cron_block(text, begin, end):
+    lines = text.splitlines(keepends=True)
+    out = []
+    skipping = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped == begin:
+            skipping = True
+            continue
+        if stripped == end:
+            skipping = False
+            continue
+        if not skipping:
+            out.append(line)
+    return "".join(out)
+
+
+def _read_crontab_default():
+    cp = _run_tree_kill(["crontab", "-l"], timeout=30)
+    if cp.returncode == 0:
+        return cp.stdout
+    err = (cp.stderr or "").lower()
+    if cp.returncode == 1 and ("no crontab for" in err or not err.strip()):
+        return ""
+    raise InfraFailureError(f"crontab -l failed ({cp.returncode}): {cp.stderr.strip()}")
+
+
+def _write_crontab_default(content):
+    proc = subprocess.run(["crontab", "-"], input=content, text=True, capture_output=True, timeout=30)
+    if proc.returncode != 0:
+        raise InfraFailureError(f"crontab install failed ({proc.returncode}): {proc.stderr.strip()}")
+
+
+def _windows_task_name(repo_root):
+    return f"ImpossibleSDKVisualPage_{repo_key(repo_root)}"
+
+
+def install_schedule(
+    repo_root=ROOT,
+    *,
+    store=None,
+    interval_minutes=2,
+    backend=None,
+    read_crontab_fn=None,
+    write_crontab_fn=None,
+    schtasks_fn=None,
+):
+    """Install the per-repo local schedule idempotently and verify read-back."""
+    repo_root = Path(repo_root).resolve()
+    st = validate_store_root(store if store is not None else default_store_root(repo_root), repo_root)
+    use_schtasks = (backend == "schtasks") or (
+        backend is None and os.name == "nt" and read_crontab_fn is None and write_crontab_fn is None
+    )
+    if use_schtasks:
+        task_name = _windows_task_name(repo_root)
+        script = repo_root / "tools" / "visual_page.py"
+        tr = f'"{sys.executable}" "{script}" update --quiet --repo "{repo_root}" --store "{st}"'
+        runner = schtasks_fn or (lambda args: _run_tree_kill(["schtasks", *args], timeout=30))
+        cp = runner(["/Create", "/F", "/SC", "MINUTE", "/MO", str(int(interval_minutes)), "/TN", task_name, "/TR", tr])
+        if cp.returncode != 0:
+            raise InfraFailureError(f"schtasks /Create failed: {cp.stderr}")
+        chk = runner(["/Query", "/TN", task_name])
+        if chk.returncode != 0:
+            raise InfraFailureError(f"schtasks read-back failed for {task_name}")
+        return {"backend": "schtasks", "task_name": task_name, "installed": True}
+
+    reader = read_crontab_fn or _read_crontab_default
+    writer = write_crontab_fn or _write_crontab_default
+    begin, end = _cron_markers(repo_root)
+    existing = reader()
+    cleaned = _strip_cron_block(existing, begin, end)
+    if cleaned and not cleaned.endswith("\n"):
+        cleaned += "\n"
+    block = build_cron_block(repo_root, st, interval_minutes=interval_minutes)
+    updated = cleaned + block
+    writer(updated)
+    verified = reader()
+    if begin not in verified or end not in verified:
+        raise InfraFailureError("crontab read-back did not contain installed visual-page entry")
+    return {"backend": "crontab", "marker": begin, "installed": True}
+
+
+def uninstall_schedule(
+    repo_root=ROOT,
+    *,
+    backend=None,
+    read_crontab_fn=None,
+    write_crontab_fn=None,
+    schtasks_fn=None,
+):
+    """Remove only this repo's schedule entry and verify read-back."""
+    repo_root = Path(repo_root).resolve()
+    use_schtasks = (backend == "schtasks") or (
+        backend is None and os.name == "nt" and read_crontab_fn is None and write_crontab_fn is None
+    )
+    if use_schtasks:
+        task_name = _windows_task_name(repo_root)
+        runner = schtasks_fn or (lambda args: _run_tree_kill(["schtasks", *args], timeout=30))
+        runner(["/Delete", "/F", "/TN", task_name])
+        chk = runner(["/Query", "/TN", task_name])
+        if chk.returncode == 0:
+            raise InfraFailureError(f"schtasks task still present after delete: {task_name}")
+        return {"backend": "schtasks", "task_name": task_name, "installed": False}
+
+    reader = read_crontab_fn or _read_crontab_default
+    writer = write_crontab_fn or _write_crontab_default
+    begin, end = _cron_markers(repo_root)
+    existing = reader()
+    cleaned = _strip_cron_block(existing, begin, end)
+    writer(cleaned)
+    verified = reader()
+    if begin in verified or end in verified:
+        raise InfraFailureError("crontab read-back still contains visual-page entry after uninstall")
+    return {"backend": "crontab", "marker": begin, "installed": False}
+
+
+def get_status(repo_root=ROOT, *, store=None, build_dir=None, read_crontab_fn=None):
+    """Return structured status for the visual page store, published release, link, and schedule."""
+    repo_root = Path(repo_root).resolve()
+    st = Path(store) if store is not None else default_store_root(repo_root)
+    bdir = Path(build_dir) if build_dir is not None else (repo_root / "build" / _host_platform())
+    link_path = bdir / "visual"
+    state = read_state(st)
+    published = read_published_meta(st)
+    link_ok = (link_path / "index.html").is_file()
+    scheduled = False
+    if os.name != "nt" or read_crontab_fn is not None:
+        try:
+            begin, _ = _cron_markers(repo_root)
+            scheduled = begin in (read_crontab_fn or _read_crontab_default)()
+        except VisualPageError:
+            scheduled = False
+    healthy = bool(
+        published
+        and link_ok
+        and state.get("last_outcome") not in ("infra_error", "no_green_commit")
+    )
+    return {
+        "healthy": healthy,
+        "store": str(st),
+        "visual_link": str(link_path),
+        "link_ok": link_ok,
+        "scheduled": scheduled,
+        "published": published,
+        "state": state,
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    for name in ("update", "status", "restore-link", "install-schedule", "uninstall-schedule"):
+        sp = sub.add_parser(name)
+        sp.add_argument("--repo", type=Path, default=ROOT, help="SDK repository path")
+        sp.add_argument("--store", type=Path, default=None, help="persistent visual store outside repo and caches")
+        sp.add_argument("--build-dir", type=Path, default=None, help="override build/<host> directory for visual link")
+        if name == "update":
+            sp.add_argument("--commit", default=None, help="explicit commit SHA to build instead of polling CI")
+            sp.add_argument("--force", action="store_true", help="rebuild even if published commit matches")
+            sp.add_argument("--no-bosun", action="store_true", help="bypass bosun run -- (for unit tests)")
+            sp.add_argument("--quiet", action="store_true", help="suppress routine up-to-date output")
+            sp.add_argument("--strict-exit", action="store_true", help="exit 2 when published visual status is FAIL")
+        elif name == "status":
+            sp.add_argument("--json", action="store_true", help="emit JSON status")
+        elif name == "install-schedule":
+            sp.add_argument("--interval", type=int, default=2, help="poll interval in minutes (default 2)")
+
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "update":
+            res = update_visual_page(
+                args.repo,
+                store=args.store,
+                build_dir=args.build_dir,
+                commit=args.commit,
+                force=args.force,
+                use_bosun=not args.no_bosun,
+            )
+            if not args.quiet or res.get("action") == "published":
+                print(json.dumps(res, indent=2))
+            if args.strict_exit and res.get("status") == "FAIL":
+                return 2
+            return 0
+        if args.command == "status":
+            st = get_status(args.repo, store=args.store, build_dir=args.build_dir)
+            if args.json:
+                print(json.dumps(st, indent=2))
+            else:
+                pub = st.get("published") or {}
+                print(
+                    f"healthy={st['healthy']} link_ok={st['link_ok']} scheduled={st['scheduled']} "
+                    f"commit={pub.get('commit_short', 'none')} status={pub.get('overall_status', 'none')} "
+                    f"behind_main={pub.get('behind_main', False)} last_outcome={st['state'].get('last_outcome', 'never')}"
+                )
+                if st["state"].get("last_error"):
+                    print(f"last_error: {st['state']['last_error']}")
+            return 0 if st["healthy"] else 1
+        if args.command == "restore-link":
+            st_root = args.store if args.store is not None else default_store_root(args.repo)
+            ok = ensure_visual_link(st_root, args.repo, build_dir=args.build_dir)
+            if not ok:
+                sys.stderr.write("visual_page: no published release available to link\n")
+                return 1
+            print("visual_page: link restored")
+            return 0
+        if args.command == "install-schedule":
+            res = install_schedule(args.repo, store=args.store, interval_minutes=args.interval)
+            print(json.dumps(res))
+            return 0
+        if args.command == "uninstall-schedule":
+            res = uninstall_schedule(args.repo)
+            print(json.dumps(res))
+            return 0
+    except LockBusyError as exc:
+        if getattr(args, "quiet", False):
+            return 0
+        sys.stderr.write(f"visual_page: {exc}\n")
+        return 3
+    except VisualPageError as exc:
+        sys.stderr.write(f"visual_page: {exc}\n")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

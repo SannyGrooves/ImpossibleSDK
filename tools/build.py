@@ -75,7 +75,7 @@ def _shard_modules(tests_dir, shard):
     return sorted(bins[idx - 1])
 
 
-def build(source, out, test=True, definitions=None, check_headers=None, shard=None, visual_dump=False):
+def build(source, out, test=True, definitions=None, check_headers=None, shard=None, visual_dump=False, targets=None):
     """Configure, build and test one source folder with the pinned toolchain."""
     src_path = Path(source).resolve()
     is_sdk = src_path == ROOT.resolve()
@@ -122,13 +122,26 @@ def build(source, out, test=True, definitions=None, check_headers=None, shard=No
                     "-DCMAKE_STATIC_LINKER_FLAGS_RELEASE=",
                     *(f"-D{name}={value}" for name, value in (definitions or {}).items())],
                    check=True, env=clean_env)
-    subprocess.run([exe["cmake"], "--build", str(out)], check=True)
+    build_cmd = [exe["cmake"], "--build", str(out)]
+    if targets:
+        for t in targets:
+            build_cmd.extend(["--target", str(t)])
+    subprocess.run(build_cmd, check=True)
+    if is_sdk and not visual_dump:
+        try:
+            import visual_page
+            visual_page.restore_link_if_available(ROOT, Path(out))
+        except ImportError:
+            pass
     if test:
         test_env = {**os.environ, "IMPOSSIBLE_BUILD": str(out), "IMPOSSIBLE_SDK_DIR": str(ROOT)}
         if visual_dump:
             test_env["IMPOSSIBLE_VISUAL_DUMP"] = "1"
-        if str(test_env.get("IMPOSSIBLE_VISUAL_DUMP", "")).strip().lower() in ("1", "true", "yes", "on"):
+        want_visual = visual_dump or str(test_env.get("IMPOSSIBLE_VISUAL_DUMP", "")).strip().lower() in ("1", "true", "yes", "on")
+        if want_visual:
             test_env.setdefault("IMPOSSIBLE_VISUAL_DUMP_RUN_ID", uuid.uuid4().hex)
+            if not test_env.get("IMPOSSIBLE_VISUAL_DIR") and (Path(out) / "visual").is_symlink():
+                test_env["IMPOSSIBLE_VISUAL_DIR"] = str(Path(out) / "visual-manual")
         if shard:
             mods = _shard_modules(source / "tests", shard)
             print(f"shard {shard}: {', '.join(mods)}", flush=True)
@@ -144,8 +157,9 @@ def build(source, out, test=True, definitions=None, check_headers=None, shard=No
                 private_desktop.run(ut_cmd, check=True, env=test_env, timeout=None)
             else:
                 subprocess.run(ut_cmd, check=True, env=test_env)
-        if visual_dump or str(test_env.get("IMPOSSIBLE_VISUAL_DUMP", "")).strip().lower() in ("1", "true", "yes", "on"):
-            index_path = Path(out) / "visual" / "index.html"
+        if want_visual:
+            vroot = Path(test_env["IMPOSSIBLE_VISUAL_DIR"]) if test_env.get("IMPOSSIBLE_VISUAL_DIR") else (Path(out) / "visual")
+            index_path = vroot / "index.html"
             if index_path.is_file():
                 print(f"visual dump index: {index_path}", flush=True)
 

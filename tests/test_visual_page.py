@@ -1,0 +1,507 @@
+"""Tests for tools/visual_page.py, tests/frames.py metadata, and zero-CI-upload privacy (D07 T01 S33)."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+import frames
+import visual_page
+
+
+def _git(cwd, *args):
+    cp = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, check=True)
+    return cp.stdout.strip()
+
+
+def _init_origin_and_worktree(tmp_root):
+    """Create a bare origin repo with 3 commits and a local working copy with dirty files."""
+    origin = tmp_root / "origin.git"
+    seed = tmp_root / "seed"
+    work = tmp_root / "work"
+    _git(tmp_root, "init", "--bare", "-b", "main", str(origin))
+    _git(tmp_root, "clone", str(origin), str(seed))
+    _git(seed, "config", "user.name", "Test")
+    _git(seed, "config", "user.email", "test@example.com")
+
+    # Copy minimal tests/reference/cases.json so expected_visual_cases(checkout) works on real manifest.
+    ref_dst = seed / "tests" / "reference"
+    ref_dst.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "tests" / "reference" / "cases.json", ref_dst / "cases.json")
+
+    shas = []
+    for idx, msg in enumerate(("first commit", "second commit", "third commit <script>alert(1)</script>"), 1):
+        (seed / "README.txt").write_text(f"version {idx}\n", encoding="utf-8")
+        _git(seed, "add", ".")
+        _git(seed, "commit", "-m", msg)
+        shas.append(_git(seed, "rev-parse", "HEAD"))
+    _git(seed, "push", "origin", "main")
+    _git(tmp_root, "clone", str(origin), str(work))
+    (work / "DIRTY.txt").write_text("uncommitted operator edit\n", encoding="utf-8")
+    return origin, seed, work, shas
+
+
+def _write_fake_visual_dump(staging_dir, run_id, expected_cases, *, fail_case=None):
+    """Populate staging_dir with valid PNG triplets and manifest.json for every expected case."""
+    bgra_ok = bytes([10, 20, 30, 255] * 4)
+    bgra_bad = bytes([250, 10, 10, 255] * 4)
+    env = {
+        "IMPOSSIBLE_VISUAL_DUMP": "1",
+        "IMPOSSIBLE_VISUAL_DUMP_RUN_ID": run_id,
+        "IMPOSSIBLE_VISUAL_DIR": str(staging_dir),
+    }
+    for test_name, case_name in sorted(expected_cases):
+        is_fail = (fail_case == (test_name, case_name))
+        frames.dump_visual_case(
+            test_name,
+            case_name,
+            bgra_bad if is_fail else bgra_ok,
+            bgra_ok,
+            2,
+            2,
+            passed=not is_fail,
+            detail="worst=240 limit=1" if is_fail else "worst=0 limit=1",
+            limit=1,
+            env=env,
+        )
+
+
+class VisualPageTests(unittest.TestCase):
+    def test_ci_workflows_never_publish_or_cache_visual_store(self):
+        """Zero CI uploads, zero Pages visual publishing, and default store is outside all CI caches."""
+        wf_dir = ROOT / ".github" / "workflows"
+        for wf in sorted(wf_dir.glob("*.yml")):
+            text = wf.read_text(encoding="utf-8")
+            self.assertNotIn("IMPOSSIBLE_VISUAL_DUMP", text, f"{wf.name} must never enable visual dump")
+            self.assertNotIn("--visual-dump", text, f"{wf.name} must never pass --visual-dump")
+            self.assertNotIn("build/linux/visual", text, f"{wf.name} must not reference visual output")
+            self.assertNotIn("build/windows/visual", text, f"{wf.name} must not reference visual output")
+            if wf.name != "pages.yml":
+                self.assertNotIn("upload-artifact", text, f"{wf.name} must not upload artifacts")
+            else:
+                self.assertNotIn("tests/reference", text, "pages.yml must not publish reference frames")
+        default_store = visual_page.default_store_root(ROOT)
+        for ci_cache in (
+            Path.home() / ".cache" / "impossible-sdk",
+            Path.home() / "AppData" / "Local" / "ImpossibleSDK",
+            ROOT,
+            ROOT / "build",
+        ):
+            self.assertFalse(
+                visual_page._paths_overlap(default_store, ci_cache),
+                f"default store {default_store} must not overlap {ci_cache}",
+            )
+
+    def test_store_boundary_rejects_repo_cache_symlink_and_unowned_dir(self):
+        """validate_store_root rejects repo, build, CI cache, symlinked store, and unowned non-empty dirs."""
+        with tempfile.TemporaryDirectory(prefix="vp_bound_") as td:
+            td = Path(td)
+            fake_repo = td / "repo"
+            (fake_repo / ".git").mkdir(parents=True)
+            (fake_repo / "build").mkdir(parents=True)
+
+            for bad in (
+                fake_repo,
+                fake_repo / "sub",
+                fake_repo / ".git",
+                fake_repo / "build" / "visual-store",
+                Path.home() / ".cache" / "impossible-sdk" / "visual",
+            ):
+                with self.assertRaises(visual_page.StoreBoundaryError):
+                    visual_page.validate_store_root(bad, fake_repo)
+
+            unowned = td / "unowned"
+            unowned.mkdir()
+            (unowned / "user-file.txt").write_text("keep", encoding="utf-8")
+            with self.assertRaises(visual_page.StoreBoundaryError):
+                visual_page.validate_store_root(unowned, fake_repo)
+
+            good = td / "good-store"
+            validated = visual_page.validate_store_root(good, fake_repo)
+            self.assertTrue((validated / visual_page.STORE_MARKER).is_file())
+            if os.name != "nt":
+                sym = td / "sym-store"
+                os.symlink(str(good), sym)
+                with self.assertRaises(visual_page.StoreBoundaryError):
+                    visual_page.validate_store_root(sym, fake_repo)
+
+    def test_select_newest_green_commit_filters_and_coalesces(self):
+        """Ancestry order wins over rerun timestamps; PRs, failures, and non-main branches are ignored."""
+        ancestry = ["c4", "c3", "c2", "c1"]
+        runs = [
+            {"databaseId": 999, "headSha": "c4", "headBranch": "main", "event": "pull_request", "status": "completed", "conclusion": "success"},
+            {"databaseId": 998, "headSha": "c4", "headBranch": "main", "event": "push", "status": "completed", "conclusion": "failure"},
+            {"databaseId": 950, "headSha": "c1", "headBranch": "main", "event": "push", "status": "completed", "conclusion": "success"},
+            {"databaseId": 800, "headSha": "c3", "headBranch": "main", "event": "push", "status": "completed", "conclusion": "success"},
+            {"databaseId": 900, "headSha": "c2", "headBranch": "main", "event": "push", "status": "completed", "conclusion": "success"},
+            {"databaseId": 997, "headSha": "c4", "headBranch": "other", "event": "push", "status": "completed", "conclusion": "success"},
+        ]
+        sha, rid = visual_page.select_newest_green_commit(runs, ancestry)
+        self.assertEqual(sha, "c3")
+        self.assertEqual(rid, 800)
+
+        sha_none, rid_none = visual_page.select_newest_green_commit([], ancestry)
+        self.assertIsNone(sha_none)
+        self.assertIsNone(rid_none)
+
+    def test_html_escaping_and_csp_on_hostile_metadata(self):
+        """Hostile commit subjects and failure summaries are escaped and locked down by CSP."""
+        with tempfile.TemporaryDirectory(prefix="vp_html_") as td:
+            root = Path(td)
+            meta = {
+                "commit": "0123456789abcdef0123456789abcdef01234567",
+                "commit_short": "0123456",
+                "commit_subject": '<script>fetch("http://evil")</script>"\'&',
+                "built_at": "2026-12-19T07:00:00Z",
+                "ci_run_id": 12345,
+                "overall_status": "FAIL",
+                "test_exit_code": 1,
+                "failure_summary": '<img src=x onerror=alert(1)>',
+                "main_sha": "fedcba9876543210fedcba9876543210fedcba98",
+                "main_short": "fedcba9",
+                "behind_main": True,
+            }
+            _, idx = frames.render_visual_index(root, meta=meta)
+            doc = idx.read_text(encoding="utf-8")
+            self.assertIn("default-src 'none'; img-src 'self'; style-src 'unsafe-inline';", doc)
+            self.assertNotIn("<script>", doc)
+            self.assertNotIn("<img src=x", doc)
+            self.assertIn("&lt;script&gt;", doc)
+            self.assertIn("&lt;img src=x onerror=alert(1)&gt;", doc)
+            self.assertIn("Behind main:", doc)
+            self.assertIn("badge fail'>FAIL", doc)
+
+    def test_coalescing_isolation_fail_publish_infra_preserve_and_behind_main(self):
+        """End-to-end updater flow: coalescing, dirty-tree isolation, FAIL publish, infra rollback, behind-main refresh."""
+        with tempfile.TemporaryDirectory(prefix="vp_e2e_") as td:
+            td = Path(td)
+            origin, seed, work, shas = _init_origin_and_worktree(td)
+            store = td / "store"
+            bdir = work / "build" / ("windows" if os.name == "nt" else "linux")
+            c1, c2, c3 = shas
+            seen_commits = []
+
+            # 1. Multiple green commits [c1, c2, c3] -> coalesce to c3 only; dirty file in work untouched.
+            def runs_all_green(_slug):
+                return [
+                    {"databaseId": 10, "headSha": c1, "headBranch": "main", "event": "push", "status": "completed", "conclusion": "success"},
+                    {"databaseId": 20, "headSha": c2, "headBranch": "main", "event": "push", "status": "completed", "conclusion": "success"},
+                    {"databaseId": 30, "headSha": c3, "headBranch": "main", "event": "push", "status": "completed", "conclusion": "success"},
+                ]
+
+            def runner_pass(checkout, _iso_build, staging_dir, run_id, *, use_bosun=True):
+                self.assertNotEqual(os.path.realpath(str(checkout)), os.path.realpath(str(work)))
+                self.assertFalse((checkout / "DIRTY.txt").exists())
+                seen_commits.append(_git(checkout, "rev-parse", "HEAD"))
+                expected = visual_page.expected_visual_cases(checkout)
+                _write_fake_visual_dump(staging_dir, run_id, expected)
+                return 0, "Ran 2 tests\nOK"
+
+            res1 = visual_page.update_visual_page(
+                work,
+                store=store,
+                build_dir=bdir,
+                use_bosun=False,
+                fetch_runs_fn=runs_all_green,
+                run_tests_fn=runner_pass,
+                remote_url=str(origin),
+                skip_host_check=True,
+            )
+            self.assertEqual(res1["action"], "published")
+            self.assertEqual(res1["status"], "PASS")
+            self.assertEqual(seen_commits, [c3])
+            self.assertEqual((work / "DIRTY.txt").read_text(encoding="utf-8"), "uncommitted operator edit\n")
+            idx_path = bdir / "visual" / "index.html"
+            self.assertTrue(idx_path.is_file())
+            doc1 = idx_path.read_text(encoding="utf-8")
+            self.assertIn(c3[:7], doc1)
+            self.assertNotIn("<script>", doc1)
+            self.assertIn("Up to date with", doc1)
+
+            # 2. Push c4 (not yet green): metadata-only refresh marks page behind_main WITHOUT re-running tests.
+            (seed / "README.txt").write_text("version 4\n", encoding="utf-8")
+            _git(seed, "add", ".")
+            _git(seed, "commit", "-m", "fourth commit pending CI")
+            c4 = _git(seed, "rev-parse", "HEAD")
+            _git(seed, "push", "origin", "main")
+
+            res2 = visual_page.update_visual_page(
+                work,
+                store=store,
+                build_dir=bdir,
+                use_bosun=False,
+                fetch_runs_fn=runs_all_green,
+                run_tests_fn=runner_pass,
+                remote_url=str(origin),
+                skip_host_check=True,
+            )
+            self.assertEqual(res2["action"], "metadata_refreshed")
+            self.assertTrue(res2["behind_main"])
+            self.assertEqual(seen_commits, [c3])  # runner was NOT called again
+            doc2 = idx_path.read_text(encoding="utf-8")
+            self.assertIn("Behind main:", doc2)
+            self.assertIn(c4[:7], doc2)
+
+            # 3. c4 turns green, but visual comparison FAILS: still replaces page, marked FAIL!
+            def runs_c4_green(_slug):
+                return [
+                    *runs_all_green(_slug),
+                    {"databaseId": 40, "headSha": c4, "headBranch": "main", "event": "push", "status": "completed", "conclusion": "success"},
+                ]
+
+            def runner_visual_fail(checkout, _iso_build, staging_dir, run_id, *, use_bosun=True):
+                expected = visual_page.expected_visual_cases(checkout)
+                first_case = sorted(expected)[0]
+                _write_fake_visual_dump(staging_dir, run_id, expected, fail_case=first_case)
+                return 1, "FAIL: probe-r8 exceeded limit <tag>"
+
+            res3 = visual_page.update_visual_page(
+                work,
+                store=store,
+                build_dir=bdir,
+                use_bosun=False,
+                fetch_runs_fn=runs_c4_green,
+                run_tests_fn=runner_visual_fail,
+                remote_url=str(origin),
+                skip_host_check=True,
+            )
+            self.assertEqual(res3["action"], "published")
+            self.assertEqual(res3["status"], "FAIL")
+            doc3 = idx_path.read_text(encoding="utf-8")
+            self.assertIn(c4[:7], doc3)
+            self.assertIn("badge fail'>FAIL", doc3)
+            self.assertIn("Failed visual cases:", doc3)
+
+            # 4. Push c5 green, but infrastructure fails (incomplete dump): previous release c4 MUST remain intact!
+            (seed / "README.txt").write_text("version 5\n", encoding="utf-8")
+            _git(seed, "add", ".")
+            _git(seed, "commit", "-m", "fifth commit infra fail")
+            c5 = _git(seed, "rev-parse", "HEAD")
+            _git(seed, "push", "origin", "main")
+
+            def runs_c5_green(_slug):
+                return [
+                    *runs_c4_green(_slug),
+                    {"databaseId": 50, "headSha": c5, "headBranch": "main", "event": "push", "status": "completed", "conclusion": "success"},
+                ]
+
+            def runner_infra_fail(checkout, _iso_build, staging_dir, run_id, *, use_bosun=True):
+                # Write only 1 case out of 29 -> incomplete dump!
+                _write_fake_visual_dump(staging_dir, run_id, {("test_rounded_clips_and_group_opacity_100_to_300", "probe-r8-s1_0")})
+                return 1, "launcher crashed"
+
+            with self.assertRaises(visual_page.InfraFailureError):
+                visual_page.update_visual_page(
+                    work,
+                    store=store,
+                    build_dir=bdir,
+                    use_bosun=False,
+                    fetch_runs_fn=runs_c5_green,
+                    run_tests_fn=runner_infra_fail,
+                    remote_url=str(origin),
+                    skip_host_check=True,
+                )
+            # Previous published page (c4) must still be live and readable!
+            self.assertIn(c4[:7], idx_path.read_text(encoding="utf-8"))
+            st = visual_page.get_status(work, store=store, build_dir=bdir, read_crontab_fn=lambda: "")
+            self.assertFalse(st["healthy"])
+            self.assertEqual(st["state"]["last_outcome"], "infra_error")
+            self.assertIn("incomplete visual dump", st["state"]["last_error"])
+
+    def test_atomic_swap_legacy_migration_symlink_guard_recovery_and_retention(self):
+        """Legacy dir migration, symlink write refusal, clean+restore-link, crash recovery, and MAX_RELEASES=2."""
+        with tempfile.TemporaryDirectory(prefix="vp_atom_") as td:
+            td = Path(td)
+            fake_repo = td / "repo"
+            fake_repo.mkdir()
+            bdir = fake_repo / "build" / ("windows" if os.name == "nt" else "linux")
+            legacy_visual = bdir / "visual"
+            legacy_visual.mkdir(parents=True)
+            (legacy_visual / "index.html").write_text("old legacy page", encoding="utf-8")
+
+            store = visual_page.validate_store_root(td / "store", fake_repo)
+            # Plant abandoned staging and incomplete release to verify recovery.
+            (store / "staging" / "abandoned").mkdir(parents=True)
+            (store / "releases" / "incomplete").mkdir(parents=True)
+            visual_page.recover_store(store, fake_repo, build_dir=bdir)
+            self.assertFalse((store / "staging" / "abandoned").exists())
+            self.assertFalse((store / "releases" / "incomplete").exists())
+
+            # Promote 4 consecutive releases and verify bounded retention (max 2).
+            for i in range(1, 5):
+                rid = f"rel-{i}"
+                stg = store / "staging" / rid
+                stg.mkdir(parents=True)
+                frames.render_visual_index(stg, meta={"commit": f"{i:040d}", "commit_short": f"000000{i}", "overall_status": "PASS"})
+                visual_page.promote_staged_release(store, stg, rid, fake_repo, build_dir=bdir)
+
+            self.assertIn("0000004", (bdir / "visual" / "index.html").read_text(encoding="utf-8"))
+            remaining = sorted(p.name for p in (store / "releases").iterdir() if p.is_dir())
+            self.assertLessEqual(len(remaining), visual_page.MAX_RELEASES)
+            self.assertIn("rel-4", remaining)
+
+            # On POSIX, verify build/<host>/visual is a symlink and dump_visual_case refuses to write through it.
+            if os.name != "nt":
+                self.assertTrue((bdir / "visual").is_symlink())
+                with self.assertRaises(PermissionError):
+                    frames.dump_visual_case(
+                        "t", "c", bytes(16), bytes(16), 2, 2, passed=True,
+                        build_dir=bdir, env={"IMPOSSIBLE_VISUAL_DUMP": "1"},
+                    )
+
+            # Wiping build/<host> does not lose the external store; restore_link_if_available restores it.
+            shutil.rmtree(bdir)
+            self.assertFalse((bdir / "visual").exists())
+            self.assertTrue(visual_page.restore_link_if_available(fake_repo, bdir, store=store))
+            self.assertIn("0000004", (bdir / "visual" / "index.html").read_text(encoding="utf-8"))
+
+    def test_env_sanitization_bosun_lock_and_unsupported_host(self):
+        """Child env strips CI/visible vars, VISUAL_TESTS omits live, Bosun/lock/host errors fail closed."""
+        dirty_env = {
+            "PATH": os.environ.get("PATH", ""),
+            "CI": "true",
+            "GITHUB_ACTIONS": "true",
+            "IMPOSSIBLE_VISIBLE_DESKTOP": "1",
+            "IMPOSSIBLE_DISPLAY": "desktop",
+            "IMPOSSIBLE_PRIVATE_DESKTOP_ACTIVE": "1",
+        }
+        cleaned = visual_page.build_clean_test_env(
+            dirty_env, checkout="/c", iso_build="/b", staging_dir="/s", run_id="r1"
+        )
+        for k in ("CI", "GITHUB_ACTIONS", "IMPOSSIBLE_VISIBLE_DESKTOP", "IMPOSSIBLE_DISPLAY", "IMPOSSIBLE_PRIVATE_DESKTOP_ACTIVE"):
+            self.assertNotIn(k, cleaned)
+        self.assertEqual(cleaned["IMPOSSIBLE_VISUAL_DUMP"], "1")
+        self.assertEqual(cleaned["IMPOSSIBLE_VISUAL_DUMP_RUN_ID"], "r1")
+        for t in visual_page.VISUAL_TESTS:
+            self.assertNotIn("test_live", t)
+            self.assertNotIn("reference", t)
+
+        with tempfile.TemporaryDirectory(prefix="vp_lock_") as td:
+            td = Path(td)
+            fake_repo = td / "repo"
+            fake_repo.mkdir()
+            store = visual_page.validate_store_root(td / "store", fake_repo)
+            with visual_page.store_lock(store, nonblocking=True):
+                with self.assertRaises(visual_page.LockBusyError):
+                    with visual_page.store_lock(store, nonblocking=True):
+                        pass
+
+        with mock.patch.object(visual_page, "resolve_bosun", return_value=None):
+            with tempfile.TemporaryDirectory(prefix="vp_bosun_") as td:
+                with self.assertRaises(visual_page.MissingBosunError):
+                    visual_page.run_visual_build_and_tests(td, td, td, "r1", use_bosun=True)
+
+        if os.name != "nt":
+            with mock.patch.object(visual_page, "is_wsl_with_windows_interop", return_value=False):
+                with self.assertRaises(visual_page.UnsupportedHostError):
+                    visual_page.ensure_supported_host()
+
+    def test_schedule_preserves_unrelated_crontab_and_quotes_paths(self):
+        """install-schedule / uninstall-schedule preserve unrelated jobs, quote paths, and verify read-back."""
+        with tempfile.TemporaryDirectory(prefix="vp_cron_") as td:
+            td = Path(td)
+            fake_repo = td / "my repo"
+            fake_repo.mkdir()
+            store = td / "my store"
+            tab = {"text": "# existing job\n0 6 * * * /usr/bin/true\n"}
+
+            def read_tab():
+                return tab["text"]
+
+            def write_tab(new_text):
+                tab["text"] = new_text
+
+            r1 = visual_page.install_schedule(
+                fake_repo, store=store, interval_minutes=2, read_crontab_fn=read_tab, write_crontab_fn=write_tab
+            )
+            self.assertTrue(r1["installed"])
+            self.assertIn("0 6 * * * /usr/bin/true", tab["text"])
+            self.assertIn("PATH=", tab["text"])
+            self.assertIn("'my repo'" if "'my repo'" in tab["text"] else "my repo", tab["text"])
+
+            # Idempotent second install produces exact single block.
+            before = tab["text"]
+            visual_page.install_schedule(
+                fake_repo, store=store, interval_minutes=2, read_crontab_fn=read_tab, write_crontab_fn=write_tab
+            )
+            self.assertEqual(tab["text"], before)
+
+            r2 = visual_page.uninstall_schedule(fake_repo, read_crontab_fn=read_tab, write_crontab_fn=write_tab)
+            self.assertFalse(r2["installed"])
+            self.assertEqual(tab["text"], "# existing job\n0 6 * * * /usr/bin/true\n")
+
+            # Native Windows schtasks path tested with fake runner.
+            tasks = set()
+
+            def fake_schtasks(args):
+                if args[0] == "/Create":
+                    tasks.add(args[args.index("/TN") + 1])
+                    return subprocess.CompletedProcess(args, 0, "SUCCESS", "")
+                if args[0] == "/Query":
+                    name = args[args.index("/TN") + 1]
+                    return subprocess.CompletedProcess(args, 0 if name in tasks else 1, "", "")
+                if args[0] == "/Delete":
+                    tasks.discard(args[args.index("/TN") + 1])
+                    return subprocess.CompletedProcess(args, 0, "SUCCESS", "")
+                return subprocess.CompletedProcess(args, 1, "", "bad")
+
+            w1 = visual_page.install_schedule(fake_repo, store=store, backend="schtasks", schtasks_fn=fake_schtasks)
+            self.assertEqual(w1["backend"], "schtasks")
+            self.assertTrue(w1["installed"])
+            w2 = visual_page.uninstall_schedule(fake_repo, backend="schtasks", schtasks_fn=fake_schtasks)
+            self.assertFalse(w2["installed"])
+
+    def test_real_visual_methods_continue_dumping_after_early_failure(self):
+        """Injecting an early failure into both real visual methods still dumps every expected case."""
+        if os.name != "nt" and not visual_page.is_wsl_with_windows_interop():
+            self.skipTest("Windows/WSL host required to execute control-shots.exe")
+        build_dir = Path(os.environ.get("IMPOSSIBLE_BUILD") or (ROOT / "build" / ("windows" if os.name == "nt" else "linux")))
+        if not (build_dir / "test" / "control-shots.exe").is_file():
+            self.skipTest(f"control-shots.exe not built in {build_dir}")
+
+        import test_ui
+        with tempfile.TemporaryDirectory(prefix="vp_earlyfail_") as td:
+            dump_dir = Path(td)
+            run_id = "early-fail-proof"
+            env_patch = {
+                "IMPOSSIBLE_BUILD": str(build_dir),
+                "IMPOSSIBLE_VISUAL_DUMP": "1",
+                "IMPOSSIBLE_VISUAL_DUMP_RUN_ID": run_id,
+                "IMPOSSIBLE_VISUAL_DIR": str(dump_dir),
+            }
+            with mock.patch.dict(os.environ, env_patch, clear=False):
+                # 1. Inject crispness failure on first probe in test_buttons_match_real_winui: all 26 cases still dumped!
+                calls = {"n": 0}
+                orig_crisp = test_ui.check_probe_crispness
+
+                def fail_first_probe(case, real):
+                    calls["n"] += 1
+                    if calls["n"] == 1:
+                        raise AssertionError("planted early crispness failure")
+                    return orig_crisp(case, real)
+
+                case_obj = test_ui.Drawing("test_buttons_match_real_winui")
+                with mock.patch.object(test_ui, "check_probe_crispness", side_effect=fail_first_probe):
+                    with self.assertRaises(AssertionError) as ctx:
+                        case_obj.test_buttons_match_real_winui()
+                self.assertIn("planted early crispness failure", str(ctx.exception))
+
+                # 2. Run clip+opacity test cleanly so full 29-case inventory is present.
+                clip_obj = test_ui.Drawing("test_rounded_clips_and_group_opacity_100_to_300")
+                clip_obj.test_rounded_clips_and_group_opacity_100_to_300()
+
+            expected = visual_page.expected_visual_cases(ROOT)
+            _, failed_cases = visual_page.validate_staged_visual_dump(dump_dir, run_id, expected)
+            self.assertEqual(len(failed_cases), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
