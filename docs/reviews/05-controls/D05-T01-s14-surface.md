@@ -177,3 +177,38 @@ RECONCILIATION: gaps
 
 - Filed: D05 T02 §1 (gap 1, `tooltip-trimmed-text-integration`) because `TextBlock` trimmed-text overflow wiring to `im_tooltip_sync_from_text_layout` is explicitly recorded in D05 T02 §1 in `8136b43` at `todo/05-controls/TODO-02-more-controls.md:77`
 - Implemented: gap 2 (`tooltip-scaling-coverage`), compared real-font vs NULL-font glyph ink across 150%, 200%, and 300% DPI (strictly increasing `gdiff > prev_glyph_diff`) plus 200% `text_scale` painted glyph ink, in 8136b43 at tests/test_ui.py:12300; python3 -m unittest tests.test_ui.ToolTipTests -v -> 1/1 OK (7.1s)
+
+## Reconciliation review: astra (`gpt-6.3-astra` via `codex`)
+
+- Writer: agy
+- Writer model: gemini-4-neon-medium
+- Run: 2026-12-19T13:13:54Z
+- Candidate: 8136b439f5be208bc941765506ff65e9fa0f89a0
+- Effort: low
+- Lenses: adversarial, integration, plan-delivery, record
+- Lines: 18
+- Digest: 9fc419b419bf568f
+
+1. **closed.** Trimmed-text integration has an explicit owner.
+Class: tooltip-trimmed-text-integration
+Evidence: traced `todo/05-controls/TODO-02-more-controls.md:77`. D05 T02 §1 explicitly requires automatic tooltip wiring and full-text display.
+
+2. **open, P2.** Text scaling assertions still accept incorrectly scaled glyphs. (recurring: completion, reconciliation 1, reconciliation 2)
+Class: tooltip-scaling-coverage
+Path: A Windows user increases accessibility text size while retaining 100% display DPI.
+Evidence: traced `tests/test_ui.py:12323-12344` and `ui/controls/tooltip.c:684-688`. The 200% text-scale assertion requires only 41 changed pixels, with no comparison against normal-size glyph ink. A renderer that ignores text scaling can satisfy it. The required 150% and 300% text-scale cases remain absent under `docs/control-contract.md:23`. The DPI assertions improve coverage independently.
+
+The targeted rerun was blocked by the read-only sandbox's lack of a writable temporary directory. The supplied passing result remains independently unverified.
+
+LENS adversarial: clean
+LENS integration: clean
+LENS plan-delivery: findings
+LENS record: findings
+HIGHEST: P2
+RECURRING: 3
+RECONCILIATION: gaps
+
+## Redesign: tooltip-scaling-coverage
+
+- Mechanism replaced: ad-hoc single-point threshold (`gdiff_ts > 40` at 200% text_scale) could be satisfied by a renderer that ignores text scaling and never exercised 150% or 300% text_scale. Replaced with a 4-point monotonic glyph-ink progression test across `100%`, `150%`, `200%`, and `300%` `text_scale` at `100%` DPI (`gdiff_300 > gdiff_200 > gdiff_150 > gdiff_100`) comparing real-font against NULL-font renders, alongside the existing monotonic 150%/200%/300% DPI glyph-ink progression test.
+- Implemented: gap 2 (`tooltip-scaling-coverage`), replaced single 200% threshold with full 4-point monotonic `100%/150%/200%/300%` `text_scale` painted glyph ink comparison (`gdiff_ts > prev_ts_diff && gdiff_ts > 10`) at 100% DPI, in a75c2b8 at tests/test_ui.py:12323; python3 -m unittest tests.test_ui.ToolTipTests -v -> 1/1 OK (6.4s), python3 tools/check_control.py tooltip -> 14 of 14 points

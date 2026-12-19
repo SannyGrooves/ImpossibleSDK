@@ -167,3 +167,35 @@ RECONCILIATION: gaps
 - Filed: D05 T02 §23 (gap 1, `native-popup-opening-motion`) because per-popup native opening animation frame timer (`im_host` v5) is explicitly owned by D05 T02 §23 in `8136b43`
 - Filed: D05 T02 §23 (gap 3, `popup-reference-parity`) because operator-desktop WinUI reference store captures are explicitly owned by D05 T02 §23 in `8136b43`
 - Filed: D05 T02 §23 (gap 4, `popup-interaction-parity`) because paired WinUI dismissal/focus/automation dump comparisons are explicitly owned by D05 T02 §23 in `8136b43`
+
+## Reconciliation review: astra (`gpt-6.3-astra` via `codex`)
+
+- Writer: agy
+- Writer model: gemini-4-neon-medium
+- Run: 2026-12-19T13:13:53Z
+- Candidate: 8136b439f5be208bc941765506ff65e9fa0f89a0
+- Effort: low
+- Lenses: adversarial, integration, plan-delivery, record
+- Lines: 20
+- Digest: 3db3990ed69ef46e
+
+All three deferred obligations are explicitly owned by `D05 T02 §23` at `8136b43`, with an unchecked implementation item and acceptance criteria.
+
+1. **closed.** Per-popup native opening animation frame timer (`im_host` v5) is explicitly assigned at `todo/05-controls/TODO-02-more-controls.md:764-766`.
+Class: native-popup-opening-motion
+
+2. **closed.** Operator-desktop WinUI reference store captures, including multi-anchor flyout frames, are explicitly assigned at `todo/05-controls/TODO-02-more-controls.md:756-766`.
+Class: popup-reference-parity
+
+3. **closed.** Paired WinUI dismissal, focus and automation dump comparisons are explicitly assigned to `tests/test_live.py` at `todo/05-controls/TODO-02-more-controls.md:764-766`.
+Class: popup-interaction-parity
+
+Closure establishes recorded ownership of the deferred work. Implementation remains pending in §23. Functional verification was accepted as supplied.
+
+LENS adversarial: clean
+LENS integration: clean
+LENS plan-delivery: clean
+LENS record: clean
+HIGHEST: none
+RECURRING: none
+RECONCILIATION: complete
