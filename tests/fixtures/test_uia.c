@@ -1436,8 +1436,9 @@ static DWORD WINAPI client_full_thread(LPVOID raw) {
         fprintf(stderr, "HasKeyboardFocus property expected exact 2, got %ld\n", evc.prop_has_focus_hits); goto done;
     }
     if (fg_owned) {
-        if (evc.focus_event_hits != 1) {
-            fprintf(stderr, "Client FocusChanged event expected exact 1 on foreground desktop, got %ld\n", evc.focus_event_hits); goto done;
+        /* Foreground desktop delivers our im_peer_set_focus event (plus optional initial HWND activation focus). */
+        if (evc.focus_event_hits < 1 || evc.focus_event_hits > 2) {
+            fprintf(stderr, "Client FocusChanged event expected 1..2 on foreground desktop, got %ld\n", evc.focus_event_hits); goto done;
         }
     } else if (evc.focus_event_hits > 1) {
         fprintf(stderr, "Duplicate client FocusChanged event: %ld\n", evc.focus_event_hits); goto done;

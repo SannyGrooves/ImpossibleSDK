@@ -362,9 +362,15 @@ class VisualPageTests(unittest.TestCase):
             self.assertLessEqual(len(remaining), visual_page.MAX_RELEASES)
             self.assertIn("rel-4", remaining)
 
-            # On POSIX, verify build/<host>/visual is a symlink and dump_visual_case refuses to write through it.
+            # On non-WSL POSIX, verify build/<host>/visual is a symlink; on WSL, verify it is a real
+            # directory (Windows refuses remote-to-remote symlinks over \\wsl.localhost). In both cases,
+            # dump_visual_case refuses to overwrite the published visual release.
             if os.name != "nt":
-                self.assertTrue((bdir / "visual").is_symlink())
+                if visual_page.is_wsl_with_windows_interop():
+                    self.assertFalse((bdir / "visual").is_symlink())
+                    self.assertTrue((bdir / "visual").is_dir())
+                else:
+                    self.assertTrue((bdir / "visual").is_symlink())
                 with self.assertRaises(PermissionError):
                     frames.dump_visual_case(
                         "t", "c", bytes(16), bytes(16), 2, 2, passed=True,
@@ -835,6 +841,87 @@ class VisualPageTests(unittest.TestCase):
                 log_text = (cron_store / "update.log").read_text(encoding="utf-8")
                 parsed = json.loads(log_text)
                 self.assertIn("healthy", parsed)
+
+    def test_wsl_publishes_real_directory_skips_unchanged_and_opens_from_windows(self):
+        """On WSL, build/linux/visual is a real directory with real files, copies only on marker change, and opens from Windows."""
+        if os.name == "nt":
+            self.skipTest("WSL-specific publish and \\\\wsl.localhost interop test")
+        with tempfile.TemporaryDirectory(prefix="vp_wsl_dir_") as td:
+            td = Path(td)
+            fake_repo = td / "repo"
+            fake_repo.mkdir()
+            bdir = fake_repo / "build" / "linux"
+            bdir.mkdir(parents=True)
+            store = visual_page.validate_store_root(td / "store", fake_repo)
+
+            # Seed release 1 with a real PNG and index.html, and plant a legacy symlink at build/linux/visual.
+            stg1 = store / "staging" / "rel-wsl-1"
+            stg1.mkdir(parents=True)
+            frames.dump_visual_case(
+                "test_buttons_match_real_winui", "btn_ok", bytes([10, 20, 30, 255] * 4),
+                bytes([10, 20, 30, 255] * 4), 2, 2, passed=True,
+                env={"IMPOSSIBLE_VISUAL_DUMP": "1", "IMPOSSIBLE_VISUAL_DIR": str(stg1), "IMPOSSIBLE_VISUAL_DUMP_RUN_ID": "rel-wsl-1"},
+            )
+            frames.render_visual_index(stg1, meta={"commit": "a" * 40, "commit_short": "aaaaaaa", "overall_status": "PASS"})
+            target = bdir / "visual"
+            os.symlink(os.path.relpath(str(store / "current"), str(bdir)), target)
+            self.assertTrue(target.is_symlink())
+
+            with mock.patch.object(visual_page, "is_wsl_with_windows_interop", return_value=True):
+                visual_page.promote_staged_release(store, stg1, "rel-wsl-1", fake_repo, build_dir=bdir)
+                self.assertFalse(target.is_symlink(), "WSL visual target must be a real directory, not a symlink")
+                self.assertTrue(target.is_dir())
+                self.assertTrue((target / "index.html").is_file())
+                self.assertFalse((target / "index.html").is_symlink())
+                self.assertEqual((target / visual_page.PUBLISHED_MARKER).read_text(encoding="utf-8").strip(), "rel-wsl-1")
+
+                # Unchanged PUBLISHED_MARKER must copy nothing on repeated ensure_visual_link calls.
+                with mock.patch.object(visual_page, "_swap_directory_fallback") as spy_swap:
+                    self.assertTrue(visual_page.ensure_visual_link(store, fake_repo, build_dir=bdir))
+                    spy_swap.assert_not_called()
+
+                # New release with new PUBLISHED_MARKER must swap in the updated real directory.
+                stg2 = store / "staging" / "rel-wsl-2"
+                stg2.mkdir(parents=True)
+                frames.dump_visual_case(
+                    "test_buttons_match_real_winui", "btn_ok", bytes([40, 50, 60, 255] * 4),
+                    bytes([40, 50, 60, 255] * 4), 2, 2, passed=True,
+                    env={"IMPOSSIBLE_VISUAL_DUMP": "1", "IMPOSSIBLE_VISUAL_DIR": str(stg2), "IMPOSSIBLE_VISUAL_DUMP_RUN_ID": "rel-wsl-2"},
+                )
+                frames.render_visual_index(stg2, meta={"commit": "b" * 40, "commit_short": "bbbbbbb", "overall_status": "PASS"})
+                visual_page.promote_staged_release(store, stg2, "rel-wsl-2", fake_repo, build_dir=bdir)
+                self.assertFalse(target.is_symlink())
+                self.assertEqual((target / visual_page.PUBLISHED_MARKER).read_text(encoding="utf-8").strip(), "rel-wsl-2")
+                self.assertIn("bbbbbbb", (target / "index.html").read_text(encoding="utf-8"))
+
+            # On a real WSL host, verify Windows python.exe opens index.html and every image over \\wsl.localhost.
+            if visual_page.is_wsl_with_windows_interop():
+                win_index = subprocess.check_output(["wslpath", "-w", str(target / "index.html")], text=True).strip()
+                self.assertTrue(
+                    win_index.lower().startswith("\\\\wsl"),
+                    f"expected \\\\wsl.localhost path from wslpath -w, got {win_index!r}",
+                )
+                py_check = (
+                    "import os, re, sys; "
+                    "p = sys.argv[1]; "
+                    "assert os.path.isfile(p), f'missing {p}'; "
+                    "html = open(p, encoding='utf-8').read(); "
+                    "imgs = re.findall(r'<img[^>]+src=[\"\\']([^\"\\']+)[\"\\']', html); "
+                    "assert len(imgs) >= 3, f'expected images in {p}, got {imgs}'; "
+                    "base = os.path.dirname(p); "
+                    "missing = [i for i in imgs if not os.path.isfile(os.path.join(base, i)) or os.path.getsize(os.path.join(base, i)) == 0]; "
+                    "assert not missing, f'unreadable images from Windows: {missing}'; "
+                    "print(f'OK {len(imgs)} images')"
+                )
+                cp = subprocess.run(
+                    ["python.exe", "-c", py_check, win_index],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(cp.returncode, 0, f"Windows interop failed on {win_index}: {cp.stdout}\n{cp.stderr}")
+                self.assertIn("OK ", cp.stdout)
 
 
 if __name__ == "__main__":

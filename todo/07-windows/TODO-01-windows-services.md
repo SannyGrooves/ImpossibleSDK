@@ -39,7 +39,7 @@ title: "TODO-01 -- Windows Services"
 | 5 | §5 | Input methods | D01 T01 §7 | [ ] |
 | 6 | §6 | Dropping into a window | §1 | [ ] |
 | 7 | §7 | Dragging out of a window | §2, §6 | [ ] |
-| 8 | §8 | Screen reader bridge | D05 T01 §5 | [ ] |
+| 8 | §8 | Screen reader bridge | D05 T01 §5 | [x] |
 | 9 | §9 | Screen reader text | §8, D05 T01 §9 | [ ] |
 | 10 | §10 | Worker threads | D01 T01 §6, §17 | [x] |
 | 11 | §11 | Watching files | §10 | [ ] |
@@ -70,6 +70,7 @@ title: "TODO-01 -- Windows Services"
 | 36 | §36 | Window minimize and session lock events | §1, §22 | [x] |
 | 37 | §37 | Top-level window placement save and restore | §1, §24, §25 | [x] |
 | 38 | §38 | Visual page cron publish polish | §33 | [ ] |
+| 39 | §39 | All stored-reference controls on the visual test page | §33 | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -291,6 +292,9 @@ UI Automation providers, written in C over the engine's own automation peers, so
 - [x] Commit: `windows: the screen reader bridge`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+
+> **Verified:** 2026-12-19 | §8 | 4bf0af82e33b8f3e4022cb0da2caa7ebc2065f5e
+> **Review:** `docs/reviews/d07-t01-s8.json`
 
 ## 9. Screen reader text
 
@@ -1107,6 +1111,27 @@ Follow-up polish for `D07 T01 §33` exercising the unmodified scheduled cron `up
 - [ ] Commit: `tools: visual page scheduled cron live-publish polish`
 
 **Test checkpoint:** `python3 -m unittest tests.test_visual_page -v` exits 0.
+
+## 39. All stored-reference controls on the visual test page
+
+**Requested-by:** impossible/watcher 2026-12-19
+
+Expand the local private visual test page (`tools/visual_page.py`, `build/linux/visual/index.html`) beyond the 29 cases of buttons and rounded clips so tooltips, pop-ups, check boxes, and every other control with stored reference frames in `tests/reference/cases.json` appear beside real WinUI on the visual page.
+
+**Phase:** 3
+**Needs:** windows-host, display-session
+**Surface:** no
+
+**Build order:**
+
+1. Discover every stored-reference visual comparison test in `tests/` whose frames live in `tests/reference/cases.json` (buttons, rounded clips, tooltips, pop-ups, check boxes, toggle switches, radio buttons, sliders, progress bars, text boxes, list views, and every other control with stored reference frames), add them to `VISUAL_TESTS` and `expected_visual_cases` in `tools/visual_page.py`, and ensure each control's visual test dumps its `ours`/`real`/`diff` PNGs via `frames.dump_visual_case` when `IMPOSSIBLE_VISUAL_DUMP=1`. Done when: `tools/visual_page.py update` publishes all stored-reference controls on `build/linux/visual/index.html` and every referenced PNG opens from Windows over `\\wsl.localhost`.
+2. Add regression tests in `tests/test_visual_page.py` asserting that every control group with stored reference frames in `tests/reference/cases.json` is covered by `VISUAL_TESTS` and appears in `expected_visual_cases`. Done when: `python3 -m unittest tests.test_visual_page -v` exits 0 and fails if a stored-reference control is omitted.
+
+- [ ] Include every control with stored reference frames (tooltips, pop-ups, check boxes, and all other stored-reference controls) in `tools/visual_page.py` `VISUAL_TESTS` and `frames.dump_visual_case` output so the visual page displays every control beside WinUI. Done when: `build/linux/visual/index.html` renders all stored-reference controls with readable PNGs over `\\wsl.localhost`. Cheaper substitute: keeping only buttons and rounded clips.
+- [ ] Add coverage test in `tests/test_visual_page.py` proving no stored-reference control in `tests/reference/cases.json` is omitted from the visual page. Done when: `python3 -m unittest tests.test_visual_page -v` exits 0. Cheaper substitute: static list check without manifest cross-check.
+- [ ] Commit: `tools: include all stored-reference controls on the visual test page`
+
+**Test checkpoint:** `python3 -m unittest tests.test_visual_page -v` exits 0 and live `build/linux/visual/index.html` opens from Windows with all stored-reference control images.
 
 ## Verification
 

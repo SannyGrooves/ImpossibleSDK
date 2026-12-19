@@ -429,10 +429,6 @@ static void gallery_destroy_ui(gallery_state *st) {
     if (st->window) {
         im_uia_detach(st->window);
     }
-    if (st->has_peers) {
-        im_peer_tree_destroy(&st->peers);
-        st->has_peers = false;
-    }
     im_button_destroy(&st->button);
     im_toggle_destroy(&st->toggle);
     if (st->has_textbox) {
@@ -442,6 +438,10 @@ static void gallery_destroy_ui(gallery_state *st) {
     if (st->has_listview) {
         im_listview_destroy(&st->listview);
         st->has_listview = false;
+    }
+    if (st->has_peers) {
+        im_peer_tree_destroy(&st->peers);
+        st->has_peers = false;
     }
     if (st->has_router) {
         im_input_router_destroy(&st->router);

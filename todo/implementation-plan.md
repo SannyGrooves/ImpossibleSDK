@@ -61,127 +61,128 @@ Sections: 13 | Checklist items: 68
 
 ### Phase 3: All controls
 
-Sections: 117 | Checklist items: 1126
+Sections: 118 | Checklist items: 1129
 
-| Status | Reference   | Deliverable                                         | Needs                         | Items |
-| ------ | ----------- | --------------------------------------------------- | ----------------------------- | ----- |
-| [x]    | D01 T02 §7  | Variable fonts                                      | windows-host                  | 5     |
-| [x]    | D01 T02 §8  | Font fallback                                       | windows-host                  | 5     |
-| [ ]    | D01 T02 §9  | Right-to-left and mixed direction text              | windows-host, display-session | 6     |
-| [x]    | D01 T02 §10 | Glyph substitution                                  | windows-host                  | 6     |
-| [x]    | D01 T02 §11 | Glyph positioning                                   | windows-host                  | 5     |
-| [ ]    | D01 T02 §12 | Joining scripts                                     | windows-host                  | 5     |
-| [ ]    | D01 T02 §13 | Indic and Southeast Asian scripts                   | windows-host                  | 5     |
-| [ ]    | D01 T02 §14 | Colour glyphs and emoji                             | windows-host                  | 6     |
-| [ ]    | D01 T02 §15 | Impossible Symbols Phase B (full Segoe coverage)    | windows-host, claude-opus     | 4     |
-| [ ]    | D01 T02 §16 | Impossible Symbols Phase C (Fluent breadth)         | windows-host, claude-opus     | 2     |
-| [x]    | D01 T02 §17 | Authored optical grid selection for im_icon_draw    | windows-host                  | 3     |
-| [x]    | D05 T01 §1  | Inventory, coverage and authoring contract          | none                          | 10    |
-| [ ]    | D05 T01 §4  | Commands and data lists                             | none                          | 9     |
-| [x]    | D05 T01 §5  | Automation peers and inventory ids                  | none                          | 8     |
-| [ ]    | D05 T01 §2  | Scroll view                                         | windows-host, display-session | 14    |
-| [x]    | D05 T01 §3  | Pop-ups, flyouts and light dismissal                | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §6  | Repeat, toggle and hyperlink buttons                | windows-host, display-session | 14    |
-| [ ]    | D05 T01 §7  | Check box                                           | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §12 | Menu flyout and context menu                        | windows-host, display-session | 15    |
-| [ ]    | D05 T01 §9  | Text box fields and multi-line text                 | windows-host, display-session | 17    |
-| [ ]    | D05 T01 §10 | Number box                                          | windows-host, display-session | 13    |
-| [ ]    | D05 T01 §11 | Combo box                                           | windows-host, display-session | 14    |
-| [ ]    | D05 T01 §13 | Command bar and tool bar                            | windows-host, display-session | 13    |
-| [x]    | D05 T01 §14 | Tooltips                                            | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §8  | Slider                                              | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §15 | Content dialog                                      | windows-host, display-session | 14    |
-| [ ]    | D05 T01 §16 | Info bar                                            | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §19 | Expander                                            | windows-host, display-session | 11    |
-| [ ]    | D05 T01 §20 | Items repeater and items view                       | windows-host, display-session | 14    |
-| [ ]    | D05 T01 §22 | Flip view and pips pager                            | windows-host, display-session | 13    |
-| [ ]    | D05 T01 §23 | Split view                                          | windows-host, display-session | 11    |
-| [ ]    | D05 T01 §24 | Calendar view                                       | windows-host, display-session | 13    |
-| [ ]    | D05 T01 §25 | Colour picker                                       | windows-host, display-session | 14    |
-| [ ]    | D05 T01 §26 | Rating control                                      | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §27 | Title bar                                           | windows-host, display-session | 13    |
-| [ ]    | D05 T01 §28 | Media transport controls                            | windows-host, display-session | 13    |
-| [ ]    | D05 T01 §29 | Classic controls with no modern form                | windows-host, display-session | 10    |
-| [ ]    | D05 T01 §31 | Scroll bars                                         | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §32 | Split, toggle split and drop-down buttons           | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §33 | Radio buttons                                       | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §34 | Group box and separator                             | windows-host, display-session | 6     |
-| [ ]    | D05 T01 §35 | Progress bar                                        | windows-host, display-session | 10    |
-| [ ]    | D05 T01 §36 | Progress ring                                       | windows-host, display-session | 11    |
-| [ ]    | D05 T01 §37 | Password box                                        | windows-host, display-session | 13    |
-| [ ]    | D05 T01 §38 | Rich edit box                                       | windows-host, display-session | 14    |
-| [ ]    | D05 T01 §39 | Spelling marks                                      | windows-host, display-session | 8     |
-| [ ]    | D05 T01 §40 | Auto-suggest and search box                         | windows-host, display-session | 13    |
-| [ ]    | D05 T01 §41 | Menu bar                                            | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §42 | Command bar flyout                                  | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §43 | Teaching tip                                        | windows-host, display-session | 13    |
-| [ ]    | D05 T01 §44 | Info badge                                          | windows-host, display-session | 11    |
-| [ ]    | D05 T01 §18 | Navigation view                                     | windows-host, display-session | 15    |
-| [ ]    | D05 T01 §45 | Person picture                                      | windows-host, display-session | 10    |
-| [ ]    | D05 T01 §46 | Selector bar and segmented control                  | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §47 | Breadcrumb bar                                      | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §48 | Settings card and settings expander                 | windows-host, display-session | 9     |
-| [ ]    | D05 T01 §52 | Two-pane view and splitter                          | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §53 | Date and time pickers                               | windows-host, display-session | 13    |
-| [ ]    | D05 T01 §54 | Status bar                                          | windows-host, display-session | 8     |
-| [ ]    | D05 T01 §55 | State matrix                                        | windows-host, display-session | 8     |
-| [ ]    | D05 T01 §30 | Controls gallery                                    | windows-host, display-session | 8     |
-| [ ]    | D05 T02 §1  | Text block, rich text block and links               | windows-host, display-session | 15    |
-| [ ]    | D05 T02 §2  | Image and icon elements                             | windows-host, display-session | 11    |
-| [ ]    | D05 T02 §3  | Animated icons                                      | windows-host, display-session | 10    |
-| [ ]    | D05 T02 §4  | Animated visuals                                    | windows-host, display-session | 10    |
-| [ ]    | D05 T02 §5  | Swipe control                                       | windows-host, display-session | 11    |
-| [ ]    | D05 T02 §6  | Pull to refresh                                     | windows-host, display-session | 11    |
-| [ ]    | D05 T02 §7  | Annotated scroll bar                                | windows-host, display-session | 10    |
-| [ ]    | D05 T02 §8  | Parallax view                                       | windows-host, display-session | 9     |
-| [ ]    | D05 T02 §9  | Pager control                                       | windows-host, display-session | 10    |
-| [ ]    | D05 T02 §10 | Pivot                                               | windows-host, display-session | 11    |
-| [ ]    | D05 T02 §11 | Hub                                                 | windows-host, display-session | 11    |
-| [ ]    | D05 T02 §12 | List box                                            | windows-host, display-session | 10    |
-| [ ]    | D05 T02 §13 | Frame and page navigation                           | windows-host, display-session | 13    |
-| [ ]    | D05 T02 §14 | Table view columns and header                       | windows-host, display-session | 12    |
-| [ ]    | D05 T02 §15 | Table view rows and selection                       | windows-host, display-session | 13    |
-| [ ]    | D05 T02 §16 | Table view groups and nested rows                   | windows-host, display-session | 11    |
-| [ ]    | D05 T02 §17 | Table view editing                                  | windows-host, display-session | 13    |
-| [ ]    | D05 T02 §18 | Ink canvas                                          | windows-host, display-session | 14    |
-| [ ]    | D05 T02 §19 | Ink tool bar                                        | windows-host, display-session | 11    |
-| [ ]    | D05 T02 §20 | Resize gripper and backdrop element                 | windows-host, display-session | 11    |
-| [ ]    | D05 T02 §21 | Layout panel and monochrome overlay                 | windows-host, display-session | 5     |
-| [ ]    | D05 T02 §23 | Pop-up and tooltip store polish                     | windows-host, display-session | 2     |
-| [ ]    | D05 T03 §1  | Message box                                         | windows-host, display-session | 9     |
-| [ ]    | D05 T03 §2  | Text input dialog                                   | windows-host, display-session | 8     |
-| [ ]    | D05 T03 §7  | Colour dialog                                       | windows-host, display-session | 7     |
-| [ ]    | D05 T03 §8  | Font dialog                                         | windows-host, display-session | 7     |
-| [ ]    | D07 T01 §5  | Input methods                                       | windows-host, display-session | 7     |
-| [ ]    | D07 T01 §6  | Dropping into a window                              | windows-host, display-session | 7     |
-| [ ]    | D07 T01 §7  | Dragging out of a window                            | windows-host, display-session | 7     |
-| [ ]    | D05 T01 §17 | Tab view                                            | windows-host, display-session | 15    |
-| [ ]    | D05 T01 §21 | Tree view                                           | windows-host, display-session | 13    |
-| [ ]    | D05 T01 §49 | Grid view                                           | windows-host, display-session | 13    |
-| [ ]    | D05 T01 §50 | List view groups, reorder and columns               | windows-host, display-session | 14    |
-| [ ]    | D05 T01 §51 | Semantic zoom                                       | windows-host, display-session | 11    |
-| [ ]    | D05 T03 §9  | Property sheet and wizard                           | windows-host, display-session | 10    |
-| [ ]    | D07 T01 §8  | Screen reader bridge                                | windows-host, display-session | 8     |
-| [ ]    | D07 T01 §9  | Screen reader text                                  | windows-host, display-session | 6     |
-| [x]    | D07 T01 §17 | Threads and locks for C programs                    | windows-host                  | 15    |
-| [x]    | D07 T01 §10 | Worker threads                                      | windows-host                  | 8     |
-| [ ]    | D07 T01 §11 | Watching files                                      | windows-host                  | 6     |
-| [ ]    | D05 T03 §3  | Files and places model                              | windows-host, display-session | 11    |
-| [ ]    | D05 T03 §4  | Open file dialog                                    | windows-host, display-session | 11    |
-| [ ]    | D05 T03 §5  | Save file dialog                                    | windows-host, display-session | 9     |
-| [ ]    | D05 T03 §6  | Folder dialog                                       | windows-host, display-session | 7     |
-| [ ]    | D05 T02 §22 | All controls accepted                               | windows-host, display-session | 6     |
-| [x]    | D07 T01 §20 | Streaming file reader with sharing-violation status | windows-host                  | 5     |
-| [x]    | D07 T01 §29 | Native capture cancellation for open windows        | windows-host, display-session | 3     |
-| [x]    | D07 T01 §30 | Atomic multi-file and directory publication         | windows-host                  | 3     |
-| [x]    | D07 T01 §31 | Dark-mode native title bar                          | windows-host, display-session | 3     |
-| [x]    | D07 T01 §32 | Private desktop test launcher                       | windows-host                  | 3     |
-| [x]    | D07 T01 §33 | Local private visual test page                      | windows-host                  | 3     |
-| [x]    | D07 T01 §34 | Mouse buttons, held mask and double-click           | windows-host, display-session | 3     |
-| [x]    | D07 T01 §35 | CI-only real keyboard and mouse input tests         | windows-host, display-session | 3     |
-| [x]    | D07 T01 §36 | Window minimize and session lock events             | windows-host, display-session | 3     |
-| [x]    | D07 T01 §37 | Top-level window placement save and restore         | windows-host, display-session | 3     |
-| [ ]    | D07 T01 §38 | Visual page cron publish polish                     | windows-host, display-session | 2     |
+| Status | Reference   | Deliverable                                           | Needs                         | Items |
+| ------ | ----------- | ----------------------------------------------------- | ----------------------------- | ----- |
+| [x]    | D01 T02 §7  | Variable fonts                                        | windows-host                  | 5     |
+| [x]    | D01 T02 §8  | Font fallback                                         | windows-host                  | 5     |
+| [ ]    | D01 T02 §9  | Right-to-left and mixed direction text                | windows-host, display-session | 6     |
+| [x]    | D01 T02 §10 | Glyph substitution                                    | windows-host                  | 6     |
+| [x]    | D01 T02 §11 | Glyph positioning                                     | windows-host                  | 5     |
+| [ ]    | D01 T02 §12 | Joining scripts                                       | windows-host                  | 5     |
+| [ ]    | D01 T02 §13 | Indic and Southeast Asian scripts                     | windows-host                  | 5     |
+| [ ]    | D01 T02 §14 | Colour glyphs and emoji                               | windows-host                  | 6     |
+| [ ]    | D01 T02 §15 | Impossible Symbols Phase B (full Segoe coverage)      | windows-host, claude-opus     | 4     |
+| [ ]    | D01 T02 §16 | Impossible Symbols Phase C (Fluent breadth)           | windows-host, claude-opus     | 2     |
+| [x]    | D01 T02 §17 | Authored optical grid selection for im_icon_draw      | windows-host                  | 3     |
+| [x]    | D05 T01 §1  | Inventory, coverage and authoring contract            | none                          | 10    |
+| [ ]    | D05 T01 §4  | Commands and data lists                               | none                          | 9     |
+| [x]    | D05 T01 §5  | Automation peers and inventory ids                    | none                          | 8     |
+| [ ]    | D05 T01 §2  | Scroll view                                           | windows-host, display-session | 14    |
+| [x]    | D05 T01 §3  | Pop-ups, flyouts and light dismissal                  | windows-host, display-session | 12    |
+| [ ]    | D05 T01 §6  | Repeat, toggle and hyperlink buttons                  | windows-host, display-session | 14    |
+| [ ]    | D05 T01 §7  | Check box                                             | windows-host, display-session | 12    |
+| [ ]    | D05 T01 §12 | Menu flyout and context menu                          | windows-host, display-session | 15    |
+| [ ]    | D05 T01 §9  | Text box fields and multi-line text                   | windows-host, display-session | 17    |
+| [ ]    | D05 T01 §10 | Number box                                            | windows-host, display-session | 13    |
+| [ ]    | D05 T01 §11 | Combo box                                             | windows-host, display-session | 14    |
+| [ ]    | D05 T01 §13 | Command bar and tool bar                              | windows-host, display-session | 13    |
+| [x]    | D05 T01 §14 | Tooltips                                              | windows-host, display-session | 12    |
+| [ ]    | D05 T01 §8  | Slider                                                | windows-host, display-session | 12    |
+| [ ]    | D05 T01 §15 | Content dialog                                        | windows-host, display-session | 14    |
+| [ ]    | D05 T01 §16 | Info bar                                              | windows-host, display-session | 12    |
+| [ ]    | D05 T01 §19 | Expander                                              | windows-host, display-session | 11    |
+| [ ]    | D05 T01 §20 | Items repeater and items view                         | windows-host, display-session | 14    |
+| [ ]    | D05 T01 §22 | Flip view and pips pager                              | windows-host, display-session | 13    |
+| [ ]    | D05 T01 §23 | Split view                                            | windows-host, display-session | 11    |
+| [ ]    | D05 T01 §24 | Calendar view                                         | windows-host, display-session | 13    |
+| [ ]    | D05 T01 §25 | Colour picker                                         | windows-host, display-session | 14    |
+| [ ]    | D05 T01 §26 | Rating control                                        | windows-host, display-session | 12    |
+| [ ]    | D05 T01 §27 | Title bar                                             | windows-host, display-session | 13    |
+| [ ]    | D05 T01 §28 | Media transport controls                              | windows-host, display-session | 13    |
+| [ ]    | D05 T01 §29 | Classic controls with no modern form                  | windows-host, display-session | 10    |
+| [ ]    | D05 T01 §31 | Scroll bars                                           | windows-host, display-session | 12    |
+| [ ]    | D05 T01 §32 | Split, toggle split and drop-down buttons             | windows-host, display-session | 12    |
+| [ ]    | D05 T01 §33 | Radio buttons                                         | windows-host, display-session | 12    |
+| [ ]    | D05 T01 §34 | Group box and separator                               | windows-host, display-session | 6     |
+| [ ]    | D05 T01 §35 | Progress bar                                          | windows-host, display-session | 10    |
+| [ ]    | D05 T01 §36 | Progress ring                                         | windows-host, display-session | 11    |
+| [ ]    | D05 T01 §37 | Password box                                          | windows-host, display-session | 13    |
+| [ ]    | D05 T01 §38 | Rich edit box                                         | windows-host, display-session | 14    |
+| [ ]    | D05 T01 §39 | Spelling marks                                        | windows-host, display-session | 8     |
+| [ ]    | D05 T01 §40 | Auto-suggest and search box                           | windows-host, display-session | 13    |
+| [ ]    | D05 T01 §41 | Menu bar                                              | windows-host, display-session | 12    |
+| [ ]    | D05 T01 §42 | Command bar flyout                                    | windows-host, display-session | 12    |
+| [ ]    | D05 T01 §43 | Teaching tip                                          | windows-host, display-session | 13    |
+| [ ]    | D05 T01 §44 | Info badge                                            | windows-host, display-session | 11    |
+| [ ]    | D05 T01 §18 | Navigation view                                       | windows-host, display-session | 15    |
+| [ ]    | D05 T01 §45 | Person picture                                        | windows-host, display-session | 10    |
+| [ ]    | D05 T01 §46 | Selector bar and segmented control                    | windows-host, display-session | 12    |
+| [ ]    | D05 T01 §47 | Breadcrumb bar                                        | windows-host, display-session | 12    |
+| [ ]    | D05 T01 §48 | Settings card and settings expander                   | windows-host, display-session | 9     |
+| [ ]    | D05 T01 §52 | Two-pane view and splitter                            | windows-host, display-session | 12    |
+| [ ]    | D05 T01 §53 | Date and time pickers                                 | windows-host, display-session | 13    |
+| [ ]    | D05 T01 §54 | Status bar                                            | windows-host, display-session | 8     |
+| [ ]    | D05 T01 §55 | State matrix                                          | windows-host, display-session | 8     |
+| [ ]    | D05 T01 §30 | Controls gallery                                      | windows-host, display-session | 8     |
+| [ ]    | D05 T02 §1  | Text block, rich text block and links                 | windows-host, display-session | 15    |
+| [ ]    | D05 T02 §2  | Image and icon elements                               | windows-host, display-session | 11    |
+| [ ]    | D05 T02 §3  | Animated icons                                        | windows-host, display-session | 10    |
+| [ ]    | D05 T02 §4  | Animated visuals                                      | windows-host, display-session | 10    |
+| [ ]    | D05 T02 §5  | Swipe control                                         | windows-host, display-session | 11    |
+| [ ]    | D05 T02 §6  | Pull to refresh                                       | windows-host, display-session | 11    |
+| [ ]    | D05 T02 §7  | Annotated scroll bar                                  | windows-host, display-session | 10    |
+| [ ]    | D05 T02 §8  | Parallax view                                         | windows-host, display-session | 9     |
+| [ ]    | D05 T02 §9  | Pager control                                         | windows-host, display-session | 10    |
+| [ ]    | D05 T02 §10 | Pivot                                                 | windows-host, display-session | 11    |
+| [ ]    | D05 T02 §11 | Hub                                                   | windows-host, display-session | 11    |
+| [ ]    | D05 T02 §12 | List box                                              | windows-host, display-session | 10    |
+| [ ]    | D05 T02 §13 | Frame and page navigation                             | windows-host, display-session | 13    |
+| [ ]    | D05 T02 §14 | Table view columns and header                         | windows-host, display-session | 12    |
+| [ ]    | D05 T02 §15 | Table view rows and selection                         | windows-host, display-session | 13    |
+| [ ]    | D05 T02 §16 | Table view groups and nested rows                     | windows-host, display-session | 11    |
+| [ ]    | D05 T02 §17 | Table view editing                                    | windows-host, display-session | 13    |
+| [ ]    | D05 T02 §18 | Ink canvas                                            | windows-host, display-session | 14    |
+| [ ]    | D05 T02 §19 | Ink tool bar                                          | windows-host, display-session | 11    |
+| [ ]    | D05 T02 §20 | Resize gripper and backdrop element                   | windows-host, display-session | 11    |
+| [ ]    | D05 T02 §21 | Layout panel and monochrome overlay                   | windows-host, display-session | 5     |
+| [ ]    | D05 T02 §23 | Pop-up and tooltip store polish                       | windows-host, display-session | 2     |
+| [ ]    | D05 T03 §1  | Message box                                           | windows-host, display-session | 9     |
+| [ ]    | D05 T03 §2  | Text input dialog                                     | windows-host, display-session | 8     |
+| [ ]    | D05 T03 §7  | Colour dialog                                         | windows-host, display-session | 7     |
+| [ ]    | D05 T03 §8  | Font dialog                                           | windows-host, display-session | 7     |
+| [ ]    | D07 T01 §5  | Input methods                                         | windows-host, display-session | 7     |
+| [ ]    | D07 T01 §6  | Dropping into a window                                | windows-host, display-session | 7     |
+| [ ]    | D07 T01 §7  | Dragging out of a window                              | windows-host, display-session | 7     |
+| [ ]    | D05 T01 §17 | Tab view                                              | windows-host, display-session | 15    |
+| [ ]    | D05 T01 §21 | Tree view                                             | windows-host, display-session | 13    |
+| [ ]    | D05 T01 §49 | Grid view                                             | windows-host, display-session | 13    |
+| [ ]    | D05 T01 §50 | List view groups, reorder and columns                 | windows-host, display-session | 14    |
+| [ ]    | D05 T01 §51 | Semantic zoom                                         | windows-host, display-session | 11    |
+| [ ]    | D05 T03 §9  | Property sheet and wizard                             | windows-host, display-session | 10    |
+| [x]    | D07 T01 §8  | Screen reader bridge                                  | windows-host, display-session | 8     |
+| [ ]    | D07 T01 §9  | Screen reader text                                    | windows-host, display-session | 6     |
+| [x]    | D07 T01 §17 | Threads and locks for C programs                      | windows-host                  | 15    |
+| [x]    | D07 T01 §10 | Worker threads                                        | windows-host                  | 8     |
+| [ ]    | D07 T01 §11 | Watching files                                        | windows-host                  | 6     |
+| [ ]    | D05 T03 §3  | Files and places model                                | windows-host, display-session | 11    |
+| [ ]    | D05 T03 §4  | Open file dialog                                      | windows-host, display-session | 11    |
+| [ ]    | D05 T03 §5  | Save file dialog                                      | windows-host, display-session | 9     |
+| [ ]    | D05 T03 §6  | Folder dialog                                         | windows-host, display-session | 7     |
+| [ ]    | D05 T02 §22 | All controls accepted                                 | windows-host, display-session | 6     |
+| [x]    | D07 T01 §20 | Streaming file reader with sharing-violation status   | windows-host                  | 5     |
+| [x]    | D07 T01 §29 | Native capture cancellation for open windows          | windows-host, display-session | 3     |
+| [x]    | D07 T01 §30 | Atomic multi-file and directory publication           | windows-host                  | 3     |
+| [x]    | D07 T01 §31 | Dark-mode native title bar                            | windows-host, display-session | 3     |
+| [x]    | D07 T01 §32 | Private desktop test launcher                         | windows-host                  | 3     |
+| [x]    | D07 T01 §33 | Local private visual test page                        | windows-host                  | 3     |
+| [x]    | D07 T01 §34 | Mouse buttons, held mask and double-click             | windows-host, display-session | 3     |
+| [x]    | D07 T01 §35 | CI-only real keyboard and mouse input tests           | windows-host, display-session | 3     |
+| [x]    | D07 T01 §36 | Window minimize and session lock events               | windows-host, display-session | 3     |
+| [x]    | D07 T01 §37 | Top-level window placement save and restore           | windows-host, display-session | 3     |
+| [ ]    | D07 T01 §38 | Visual page cron publish polish                       | windows-host, display-session | 2     |
+| [ ]    | D07 T01 §39 | All stored-reference controls on the visual test page | windows-host, display-session | 3     |
 
 ### Phase 4: Formats and services
 
@@ -334,6 +335,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 95/272 verified sections, 53 ready to run now.
+Progress: 96/273 verified sections, 53 ready to run now.
 
-Checklist: 516/1945 items completed (includes Commit items).
+Checklist: 516/1948 items completed (includes Commit items).
