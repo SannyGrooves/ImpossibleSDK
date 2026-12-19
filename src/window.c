@@ -2400,7 +2400,6 @@ bool im_window_close(im_window *window) {
     window->state->closing = true;
     window->active = false;
     detach_window_worker(window->state);
-    detach_window_uia(window->state);
     window->state->dispatch_depth++;
     im_win_popup_dismiss_for_owner(window);
     window->state->dispatch_depth--;
@@ -2408,6 +2407,7 @@ bool im_window_close(im_window *window) {
         window->state->close_pending = true;
         return true;
     }
+    detach_window_uia(window->state);
     finish_window_teardown(window);
     return true;
 }

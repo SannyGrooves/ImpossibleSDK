@@ -9,6 +9,7 @@
 #include <impossible/pointer.h>
 #include <impossible/text.h>
 #include <impossible/thread.h>
+#include <impossible/uia.h>
 #include <impossible/win_host.h>
 #include <impossible/window.h>
 #include <impossible/worker.h>
