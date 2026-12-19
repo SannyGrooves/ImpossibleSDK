@@ -5,9 +5,11 @@ static uint32_t g_next_tree_token = 1u;
 
 static uint32_t next_nonzero_tree_token(void) {
     for (;;) {
-        uint32_t t = __atomic_fetch_add(&g_next_tree_token, 1u, __ATOMIC_RELAXED);
-        uint32_t tok = t & IM_PEER_TOKEN_MASK;
-        if (tok != 0u) return tok;
+        uint32_t cur = __atomic_load_n(&g_next_tree_token, __ATOMIC_RELAXED);
+        if (cur == 0u || cur >= IM_PEER_TOKEN_MASK) return 0u; /* never wrap and alias an earlier tree */
+        if (__atomic_compare_exchange_n(&g_next_tree_token, &cur, cur + 1u, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+            return cur;
+        }
     }
 }
 
@@ -105,7 +107,9 @@ im_peer_result im_peer_tree_init(im_peer_tree *tree, im_allocator alloc) {
     if (!tree || !alloc.alloc || !alloc.free) return IM_PEER_ERR_INVALID;
     im_peer_memzero(tree, sizeof(*tree));
     tree->alloc = alloc;
-    tree->tree_token = next_nonzero_tree_token();
+    uint32_t tok = next_nonzero_tree_token();
+    if (tok == 0u) return IM_PEER_ERR_NO_MEMORY;
+    tree->tree_token = tok;
     return IM_PEER_OK;
 }
 
@@ -485,57 +489,62 @@ im_peer_result im_peer_get_children(const im_peer_tree *tree, im_peer_id id,
     return IM_PEER_OK;
 }
 
-static im_peer_result update_name_affecting_str(im_peer_tree *tree, im_peer_id id, im_peer_str *field,
-                                                const char *utf8, size_t len) {
-    char old_stack[256];
-    char *old_heap = NULL;
-    size_t old_heap_cap = 0u;
-    size_t old_len = 0u;
-    old_stack[0] = '\0';
-    (void)im_peer_compute_name(tree, id, old_stack, sizeof(old_stack), &old_len);
-    const char *old_ptr = old_stack;
-    size_t old_cmp_len = im_peer_cstr_len(old_stack);
-    if (old_len >= sizeof(old_stack) && tree->alloc.alloc && old_len + 1u > old_len) {
-        old_heap = (char *)tree->alloc.alloc(tree->alloc.ctx, old_len + 1u);
-        if (old_heap) {
-            old_heap_cap = old_len + 1u;
-            old_heap[0] = '\0';
-            (void)im_peer_compute_name(tree, id, old_heap, old_heap_cap, &old_len);
-            old_ptr = old_heap;
-            old_cmp_len = im_peer_cstr_len(old_heap);
+typedef struct peer_name_snap {
+    char stack[256];
+    char *heap;
+    size_t heap_cap;
+    const char *ptr;
+    size_t cmp_len;
+    size_t full_len;
+} peer_name_snap;
+
+static void peer_snap_name(const im_peer_tree *tree, im_peer_id id, peer_name_snap *s) {
+    s->stack[0] = '\0';
+    s->heap = NULL;
+    s->heap_cap = 0u;
+    s->full_len = 0u;
+    (void)im_peer_compute_name(tree, id, s->stack, sizeof(s->stack), &s->full_len);
+    s->ptr = s->stack;
+    s->cmp_len = im_peer_cstr_len(s->stack);
+    if (s->full_len >= sizeof(s->stack) && tree->alloc.alloc && s->full_len + 1u > s->full_len) {
+        s->heap = (char *)tree->alloc.alloc(tree->alloc.ctx, s->full_len + 1u);
+        if (s->heap) {
+            s->heap_cap = s->full_len + 1u;
+            s->heap[0] = '\0';
+            (void)im_peer_compute_name(tree, id, s->heap, s->heap_cap, &s->full_len);
+            s->ptr = s->heap;
+            s->cmp_len = im_peer_cstr_len(s->heap);
         }
     }
+}
+
+static void peer_snap_free(im_allocator alloc, peer_name_snap *s) {
+    if (s && s->heap && alloc.free) {
+        alloc.free(alloc.ctx, s->heap, s->heap_cap);
+        s->heap = NULL;
+        s->heap_cap = 0u;
+    }
+}
+
+static im_peer_result update_name_affecting_str(im_peer_tree *tree, im_peer_id id, im_peer_str *field,
+                                                const char *utf8, size_t len) {
+    peer_name_snap old_s;
+    peer_snap_name(tree, id, &old_s);
 
     bool changed = false;
     im_peer_result sr = im_peer_str_set(tree->alloc, field, utf8, len, &changed);
     if (sr != IM_PEER_OK || !changed) {
-        if (old_heap) tree->alloc.free(tree->alloc.ctx, old_heap, old_heap_cap);
+        peer_snap_free(tree->alloc, &old_s);
         return sr;
     }
 
-    char new_stack[256];
-    char *new_heap = NULL;
-    size_t new_heap_cap = 0u;
-    size_t new_len = 0u;
-    new_stack[0] = '\0';
-    (void)im_peer_compute_name(tree, id, new_stack, sizeof(new_stack), &new_len);
-    const char *new_ptr = new_stack;
-    size_t new_cmp_len = im_peer_cstr_len(new_stack);
-    if (new_len >= sizeof(new_stack) && tree->alloc.alloc && new_len + 1u > new_len) {
-        new_heap = (char *)tree->alloc.alloc(tree->alloc.ctx, new_len + 1u);
-        if (new_heap) {
-            new_heap_cap = new_len + 1u;
-            new_heap[0] = '\0';
-            (void)im_peer_compute_name(tree, id, new_heap, new_heap_cap, &new_len);
-            new_ptr = new_heap;
-            new_cmp_len = im_peer_cstr_len(new_heap);
-        }
+    peer_name_snap new_s;
+    peer_snap_name(tree, id, &new_s);
+    if (old_s.full_len != new_s.full_len || !im_peer_bytes_eq(old_s.ptr, old_s.cmp_len, new_s.ptr, new_s.cmp_len)) {
+        im_peer_emit_prop_text(tree, id, IM_PEER_PROP_NAME, old_s.ptr, old_s.cmp_len, new_s.ptr, new_s.cmp_len);
     }
-    if (old_len != new_len || !im_peer_bytes_eq(old_ptr, old_cmp_len, new_ptr, new_cmp_len)) {
-        im_peer_emit_prop_text(tree, id, IM_PEER_PROP_NAME, old_ptr, old_cmp_len, new_ptr, new_cmp_len);
-    }
-    if (old_heap) tree->alloc.free(tree->alloc.ctx, old_heap, old_heap_cap);
-    if (new_heap) tree->alloc.free(tree->alloc.ctx, new_heap, new_heap_cap);
+    peer_snap_free(tree->alloc, &old_s);
+    peer_snap_free(tree->alloc, &new_s);
     return IM_PEER_OK;
 }
 
@@ -564,25 +573,26 @@ im_peer_result im_peer_set_tooltip(im_peer_tree *tree, im_peer_id id, const char
     im_peer_slot *slot = NULL;
     im_peer_result r = im_peer_resolve_slot(tree, id, &slot);
     if (r != IM_PEER_OK) return r;
-    char old_name[256];
-    size_t old_len = 0u;
-    (void)im_peer_compute_name(tree, id, old_name, sizeof(old_name), &old_len);
-    size_t old_copy = old_len < (sizeof(old_name) - 1u) ? old_len : (sizeof(old_name) - 1u);
+    peer_name_snap old_s;
+    peer_snap_name(tree, id, &old_s);
 
     bool changed = false;
     im_peer_result sr = im_peer_str_set(tree->alloc, &slot->tooltip_text, utf8, len, &changed);
-    if (sr != IM_PEER_OK) return sr;
+    if (sr != IM_PEER_OK) {
+        peer_snap_free(tree->alloc, &old_s);
+        return sr;
+    }
     bool fb_changed = (slot->use_tooltip_as_name_fallback != fallback_for_name);
     slot->use_tooltip_as_name_fallback = fallback_for_name;
     if (changed || fb_changed) {
-        char new_name[256];
-        size_t new_len = 0u;
-        (void)im_peer_compute_name(tree, id, new_name, sizeof(new_name), &new_len);
-        size_t new_copy = new_len < (sizeof(new_name) - 1u) ? new_len : (sizeof(new_name) - 1u);
-        if (!im_peer_bytes_eq(old_name, old_copy, new_name, new_copy) || old_len != new_len) {
-            im_peer_emit_prop_text(tree, id, IM_PEER_PROP_NAME, old_name, old_copy, new_name, new_copy);
+        peer_name_snap new_s;
+        peer_snap_name(tree, id, &new_s);
+        if (old_s.full_len != new_s.full_len || !im_peer_bytes_eq(old_s.ptr, old_s.cmp_len, new_s.ptr, new_s.cmp_len)) {
+            im_peer_emit_prop_text(tree, id, IM_PEER_PROP_NAME, old_s.ptr, old_s.cmp_len, new_s.ptr, new_s.cmp_len);
         }
+        peer_snap_free(tree->alloc, &new_s);
     }
+    peer_snap_free(tree->alloc, &old_s);
     return IM_PEER_OK;
 }
 
@@ -596,20 +606,18 @@ im_peer_result im_peer_set_labeled_by(im_peer_tree *tree, im_peer_id id, im_peer
         if (r != IM_PEER_OK) return r;
     }
     if (slot->labeled_by == label_peer) return IM_PEER_OK;
-    char old_name[256];
-    size_t old_len = 0u;
-    (void)im_peer_compute_name(tree, id, old_name, sizeof(old_name), &old_len);
-    size_t old_copy = old_len < (sizeof(old_name) - 1u) ? old_len : (sizeof(old_name) - 1u);
+    peer_name_snap old_s;
+    peer_snap_name(tree, id, &old_s);
 
     slot->labeled_by = label_peer;
 
-    char new_name[256];
-    size_t new_len = 0u;
-    (void)im_peer_compute_name(tree, id, new_name, sizeof(new_name), &new_len);
-    size_t new_copy = new_len < (sizeof(new_name) - 1u) ? new_len : (sizeof(new_name) - 1u);
-    if (!im_peer_bytes_eq(old_name, old_copy, new_name, new_copy) || old_len != new_len) {
-        im_peer_emit_prop_text(tree, id, IM_PEER_PROP_NAME, old_name, old_copy, new_name, new_copy);
+    peer_name_snap new_s;
+    peer_snap_name(tree, id, &new_s);
+    if (old_s.full_len != new_s.full_len || !im_peer_bytes_eq(old_s.ptr, old_s.cmp_len, new_s.ptr, new_s.cmp_len)) {
+        im_peer_emit_prop_text(tree, id, IM_PEER_PROP_NAME, old_s.ptr, old_s.cmp_len, new_s.ptr, new_s.cmp_len);
     }
+    peer_snap_free(tree->alloc, &old_s);
+    peer_snap_free(tree->alloc, &new_s);
     return IM_PEER_OK;
 }
 

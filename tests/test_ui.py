@@ -11384,6 +11384,18 @@ int main() {
     CHECK(im_toggle_create_peer(&tg_oom, &pt_oom2, oom2_root, &rebind_tp) == IM_PEER_ERR_NO_MEMORY, "rebind oom fails");
     CHECK(tg_oom.peer_tree == &pt_oom && tg_oom.peer_id == oom_tp && im_peer_is_alive(&pt_oom, oom_tp), "rebind oom preserved old binding");
     g_fail_alloc_after = -1;
+    /* ListView row creation OOM rollback leaves child_count unchanged and retry succeeds */
+    im_listview lv_oom{}; CHECK(im_listview_init(&lv_oom, alloc, &pal), "lv_oom init");
+    im_listview_set_items(&lv_oom, 3, get_row_b, nullptr);
+    im_peer_id lvo_id = IM_PEER_NONE, lvo_row = IM_PEER_NONE;
+    CHECK(im_listview_create_peer(&lv_oom, &pt_oom, oom_root, &lvo_id) == IM_PEER_OK, "lv_oom peer");
+    g_fail_alloc_after = 0;
+    CHECK(im_listview_create_row_peer(&lv_oom, &pt_oom, 0u, &lvo_row) == IM_PEER_ERR_NO_MEMORY && lvo_row == IM_PEER_NONE, "lv row oom fails cleanly");
+    im_peer_info lvoi{};
+    CHECK(im_peer_get_info(&pt_oom, lvo_id, &lvoi) == IM_PEER_OK && lvoi.child_count == 0u, "lv row oom left 0 children");
+    g_fail_alloc_after = -1;
+    CHECK(im_listview_create_row_peer(&lv_oom, &pt_oom, 0u, &lvo_row) == IM_PEER_OK && lvo_row != IM_PEER_NONE, "lv row oom retry succeeds");
+    im_listview_destroy(&lv_oom);
     im_toggle_destroy(&tg_oom);
     im_peer_tree_destroy(&pt_oom2);
     im_peer_tree_destroy(&pt_oom);
@@ -11439,20 +11451,26 @@ int main() {
         self.assertIn("PHASE1_CONTROLS_CXX23_OK", res.stdout)
 
         # Verify stored WinUI automation dump parity in tests/reference/cases.json (must exist, never skip).
-        # Compare ACTUAL compiled SDK Button peer output (SDK_BTN_EN / SDK_BTN_DIS) against every stored Button entry.
-        self.assertIn("SDK_BTN_EN=Button|1|1", res.stdout)
-        self.assertIn("SDK_BTN_DIS=Button|0|1", res.stdout)
-        sdk_en = ("Button", True, True)
-        sdk_dis = ("Button", False, True)
+        # Parse ACTUAL compiled SDK Button peer output dynamically from res.stdout and compare against all 26 Buttons + 10 Borders.
+        sdk_map = {}
+        for line in res.stdout.splitlines():
+            if line.startswith("SDK_BTN_"):
+                k, v = line.split("=", 1)
+                role, en_s, inv_s = v.split("|")
+                sdk_map[k] = (role, en_s == "1", inv_s == "1")
+        self.assertIn("SDK_BTN_EN", sdk_map)
+        self.assertIn("SDK_BTN_DIS", sdk_map)
         cases_path = ROOT / "tests" / "reference" / "cases.json"
         self.assertTrue(cases_path.is_file(), f"missing stored WinUI reference cases: {cases_path}")
         cases = json.loads(cases_path.read_text(encoding="utf-8")).get("cases", [])
         btn_cases = [c for c in cases if isinstance(c.get("automation"), dict) and c["automation"].get("ControlType") == "Button"]
-        self.assertGreaterEqual(len(btn_cases), 1, "expected stored Button automation dumps in tests/reference/cases.json")
+        border_cases = [c for c in cases if isinstance(c.get("automation"), dict) and c["automation"].get("ControlType") == "Border"]
+        self.assertEqual(len(btn_cases), 26, "expected all 26 stored Button automation dumps in tests/reference/cases.json")
+        self.assertEqual(len(border_cases), 10, "expected all 10 stored Border automation dumps in tests/reference/cases.json")
         for bc in btn_cases:
             auto = bc["automation"]
             ref_tuple = (auto.get("ControlType"), bool(auto.get("IsEnabled", True)), "Invoke" in auto.get("Patterns", []))
-            want_sdk = sdk_dis if bc.get("id") == "button-ReallyDisabled-Dark" else sdk_en
+            want_sdk = sdk_map["SDK_BTN_DIS"] if bc.get("id") == "button-ReallyDisabled-Dark" else sdk_map["SDK_BTN_EN"]
             self.assertEqual(want_sdk, ref_tuple, f"SDK Button peer mismatch against stored WinUI case {bc.get('id')}")
 
         # Negative contract check: swapping toggle's inventory ID to controls:ToggleButton must fail check_control.py.
