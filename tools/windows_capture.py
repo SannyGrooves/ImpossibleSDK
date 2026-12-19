@@ -19,6 +19,7 @@ import argparse
 import contextlib
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -106,18 +107,36 @@ def _is_local_windows_drive_dir(cand: Path) -> bool:
     return len(win) >= 2 and win[1] == ":" and win[0].isalpha()
 
 
+def _read_local_toml_scratch(local_toml: Path) -> str | None:
+    raw = local_toml.read_text(encoding="utf-8")
+    try:
+        import tomllib
+        data = tomllib.loads(raw)
+        val = (data.get("paths") or {}).get("scratch")
+        return val.strip() if isinstance(val, str) and val.strip() else None
+    except ModuleNotFoundError:
+        m = re.search(r'(?m)^\s*scratch\s*=\s*"([^"]+)"', raw)
+        return m.group(1).strip() if m and m.group(1).strip() else None
+
+
 def _scratch_base_dir() -> Path | None:
     """Return a Windows-local drive scratch directory accessible from WSL or Windows, or None."""
     if os.name == "nt":
         return Path(tempfile.gettempdir())
-    # Check .conclave/local.toml paths.scratch if present and backed by a real Windows drive (not \\wsl.localhost).
     local_toml = SDK_ROOT / ".conclave" / "local.toml"
     if local_toml.is_file():
-        import tomllib
-        raw_toml = local_toml.read_text(encoding="utf-8")
-        data = tomllib.loads(raw_toml)
-        scratch = (data.get("paths") or {}).get("scratch")
-        if isinstance(scratch, str) and scratch.strip():
+        scratch = _read_local_toml_scratch(local_toml)
+        if scratch:
+            if is_wsl() and private_desktop._is_windows_path(scratch):
+                done = subprocess.run(
+                    ["wslpath", "-u", scratch],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=True,
+                )
+                scratch = done.stdout.strip()
             cand = Path(scratch)
             if _is_local_windows_drive_dir(cand):
                 return cand
@@ -131,10 +150,12 @@ def _scratch_base_dir() -> Path | None:
 def capture_temp_dir(prefix: str = "im-capture-") -> Iterator[Path]:
     """Create a temporary directory on a Windows-local drive (never a WSL UNC path) and remove it on exit."""
     base = _scratch_base_dir()
-    if base is not None:
-        tmp = Path(tempfile.mkdtemp(prefix=prefix, dir=str(base)))
-    else:
+    if base is None:
+        if is_wsl():
+            raise RuntimeError("no writable Windows-local scratch drive available (refusing WSL UNC /tmp)")
         tmp = Path(tempfile.mkdtemp(prefix=prefix))
+    else:
+        tmp = Path(tempfile.mkdtemp(prefix=prefix, dir=str(base)))
     try:
         yield tmp
     finally:

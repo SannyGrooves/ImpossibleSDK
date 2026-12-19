@@ -386,17 +386,31 @@ def _resolve_application_windows(exe: str) -> str:
     return exe
 
 
-def _read_pipe_all(handle, chunks: list[bytes], live_stream=None, *, capture_output: bool = True) -> None:
-    """Drain handle until EOF. In streaming mode, a broken consumer discards silently with zero retention."""
+def _read_pipe_all(
+    handle,
+    chunks: list[bytes],
+    live_stream=None,
+    *,
+    capture_output: bool = True,
+    max_output_bytes: int | None = None,
+) -> None:
+    """Drain handle until EOF. In capture mode, retain at most max_output_bytes to prevent OOM."""
     buf = ctypes.create_string_buffer(8192)
     got = wintypes.DWORD(0)
+    kept = 0
     while True:
         ok = _kernel32.ReadFile(handle, buf, 8192, ctypes.byref(got), None)
         if not ok or got.value == 0:
             break
         data = buf.raw[: got.value]
         if capture_output:
-            chunks.append(data)
+            if max_output_bytes is None:
+                chunks.append(data)
+            elif kept < max_output_bytes:
+                rem = max_output_bytes - kept
+                piece = data[:rem]
+                chunks.append(piece)
+                kept += len(piece)
         elif live_stream is not None:
             try:
                 live_stream.write(data)
@@ -422,6 +436,7 @@ def _run_windows_job(
     watch_stdin_eof: bool = False,
     owner_port: int | None = None,
     owner_token: str | None = None,
+    max_output_bytes: int | None = None,
 ) -> subprocess.CompletedProcess:
     """Execute cmd on Windows inside an atomic creation-time kill-on-close Job Object,
     optionally on a brand-new private desktop."""
@@ -653,13 +668,13 @@ def _run_windows_job(
         t_out = threading.Thread(
             target=_read_pipe_all,
             args=(h_out_r, out_chunks, live_out),
-            kwargs={"capture_output": capture_output},
+            kwargs={"capture_output": capture_output, "max_output_bytes": max_output_bytes},
             daemon=True,
         )
         t_err = threading.Thread(
             target=_read_pipe_all,
             args=(h_err_r, err_chunks, live_err),
-            kwargs={"capture_output": capture_output},
+            kwargs={"capture_output": capture_output, "max_output_bytes": max_output_bytes},
             daemon=True,
         )
         t_out.start()
@@ -1079,12 +1094,14 @@ def _run_wsl_windows(
             err_val = ("".join(err_chunks) if text else b"".join(err_chunks)) if capture_output else None
             if timeout_marker_wsl and os.path.isfile(timeout_marker_wsl):
                 raise subprocess.TimeoutExpired(cmd, timeout, output=out_val, stderr=err_val)
-            returncode = proc.returncode
-            if exit_code_wsl and os.path.isfile(exit_code_wsl):
-                try:
-                    returncode = int(Path(exit_code_wsl).read_text(encoding="utf-8").strip())
-                except (OSError, ValueError):
-                    pass
+            if not exit_code_wsl or not os.path.isfile(exit_code_wsl):
+                raise RuntimeError(
+                    f"Windows sidecar exited ({proc.returncode}) without writing exit status transport file"
+                )
+            try:
+                returncode = int(Path(exit_code_wsl).read_text(encoding="utf-8").strip())
+            except (OSError, ValueError) as exc:
+                raise RuntimeError(f"Windows sidecar wrote invalid exit status transport file: {exc}") from exc
             if check and returncode != 0:
                 raise subprocess.CalledProcessError(returncode, cmd, output=out_val, stderr=err_val)
             return subprocess.CompletedProcess(cmd, returncode, out_val, err_val)
@@ -1143,7 +1160,7 @@ def run(
 
     if os.name == "nt":
         use_private = should_use_private_desktop(env, force_private=force_private)
-        res = _run_windows_job(
+        return _run_windows_job(
             str_cmd,
             use_private_desktop=use_private,
             cwd=cwd,
@@ -1154,12 +1171,8 @@ def run(
             text=text,
             check=check,
             startupinfo=startupinfo,
+            max_output_bytes=max_output_bytes,
         )
-        if capture_output and max_output_bytes is not None:
-            out_v = res.stdout[:max_output_bytes] if res.stdout is not None else None
-            err_v = res.stderr[:max_output_bytes] if res.stderr is not None else None
-            return subprocess.CompletedProcess(res.args, res.returncode, out_v, err_v)
-        return res
     if is_windows_exe(str_cmd[0]) and _is_wsl():
         use_private = should_use_private_desktop(env, force_private=force_private)
         return _run_wsl_windows(

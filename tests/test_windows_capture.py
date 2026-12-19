@@ -46,36 +46,45 @@ def _wait_pid_dead_posix(pid: int, timeout: float = 3.0) -> bool:
 
 def _win_pid_alive(win_python: list[str], pid: int) -> bool:
     code = (
-        "import ctypes, sys; "
-        "k = ctypes.WinDLL('kernel32', use_last_error=True); "
-        "h = k.OpenProcess(0x1000, False, int(sys.argv[1])); "
-        "ec = ctypes.c_ulong(0); "
-        "alive = bool(h and k.GetExitCodeProcess(h, ctypes.byref(ec)) and ec.value == 259); "
-        "if h: k.CloseHandle(h); "
-        "sys.exit(0 if alive else 1)"
+        "import ctypes, sys\n"
+        "k = ctypes.WinDLL('kernel32', use_last_error=True)\n"
+        "h = k.OpenProcess(0x1000, False, int(sys.argv[1]))\n"
+        "ec = ctypes.c_ulong(0)\n"
+        "alive = bool(h and k.GetExitCodeProcess(h, ctypes.byref(ec)) and ec.value == 259)\n"
+        "if h:\n"
+        "    k.CloseHandle(h)\n"
+        "sys.exit(0 if alive else 1)\n"
     )
     res = subprocess.run(
         [*win_python, "-c", code, str(pid)],
         stdin=subprocess.DEVNULL,
         capture_output=True,
+        text=True,
         timeout=15,
     )
+    if res.returncode not in (0, 1):
+        raise AssertionError(f"_win_pid_alive probe failed rc={res.returncode}: {res.stderr}")
     return res.returncode == 0
 
 
 def _win_kill_pid(win_python: list[str], pid: int) -> None:
     code = (
-        "import ctypes, sys; "
-        "k = ctypes.WinDLL('kernel32', use_last_error=True); "
-        "h = k.OpenProcess(0x0001, False, int(sys.argv[1])); "
-        "if h: k.TerminateProcess(h, 1); k.CloseHandle(h)"
+        "import ctypes, sys\n"
+        "k = ctypes.WinDLL('kernel32', use_last_error=True)\n"
+        "h = k.OpenProcess(0x0001, False, int(sys.argv[1]))\n"
+        "if h:\n"
+        "    k.TerminateProcess(h, 1)\n"
+        "    k.CloseHandle(h)\n"
     )
-    subprocess.run(
+    res = subprocess.run(
         [*win_python, "-c", code, str(pid)],
         stdin=subprocess.DEVNULL,
         capture_output=True,
+        text=True,
         timeout=15,
     )
+    if res.returncode != 0:
+        raise AssertionError(f"_win_kill_pid probe failed rc={res.returncode}: {res.stderr}")
 
 
 class WindowsCaptureUnitTests(unittest.TestCase):
@@ -245,9 +254,9 @@ class WindowsCaptureExecutionTests(unittest.TestCase):
                 "  'secret': os.environ.get('IM_CAPTURE_HOST_ONLY_SECRET', ''),\n"
                 "}), encoding='utf-8')\n"
             )
-            env = dict(os.environ)
-            env["IM_CAPTURE_TEST_TOKEN"] = "hello-capture"
             with mock.patch.dict(os.environ, {"IM_CAPTURE_HOST_ONLY_SECRET": "do-not-leak"}):
+                env = dict(os.environ)
+                env["IM_CAPTURE_TEST_TOKEN"] = "hello-capture"
                 res = windows_capture.run_windows_capture(
                     prog,
                     [*prefix_args, "-c", probe_code, "--extra", extra_file],
