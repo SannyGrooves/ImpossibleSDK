@@ -222,6 +222,7 @@ What a screen reader or a test can read and do, in portable C. It draws nothing;
 **Phase:** 3
 **Needs:** none
 **Surface:** no
+**Threat model:** Platforms: portable C11 and C++23 (`ui/peer.h`, `ui/peer.c`, `ui/peer_patterns.c`, `ui/peer_name.c`, `ui/peer_events.c`) built on Linux, Windows (mingw-clang), and Impossible OS with zero OS calls, zero floating point, and zero libc; Python 3.10+ for `tools/check_control.py` and `tests/test_ui.py`. Concurrent/re-entrant writers: single-threaded UI/automation tree with re-entrant pattern callbacks and event listeners that may remove peers, mutate properties, or unregister listeners mid-dispatch (defended by 64-bit generation-counted `im_peer_id` handles, recursive subtree generation bump returning `IM_PEER_ERR_REMOVED`, and tombstone-safe listener iteration). Hostile or special objects: no filesystem objects are touched by `ui/peer*`; hostile in-memory inputs include stale/forged handles, ABA slot reuse, cyclic `LabeledBy` graphs, out-of-range 16.16 fixed-point values, null/undersized output buffers, and multi-byte UTF-8 truncation boundaries (defended by generation checks, bounded visited-ID cycle detection, centralized capability/enabled/readonly guards, and UTF-8 boundary truncation). Input origin: screen readers, UI automation bridges, test harnesses, and Phase-1 controls (`button`, `toggle`, `textbox`, `listview`) whose `automation` deferral is removed from `PHASE1_DEFERRED_OBLIGATIONS` in `tools/check_control.py`.
 
 **Build order:**
 
