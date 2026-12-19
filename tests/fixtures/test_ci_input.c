@@ -565,10 +565,14 @@ int im_main(void) {
 
     rec_reset(&ra);
     rec_reset(&rb);
-    if (!send_key(VK_MENU, false) || !send_key(VK_TAB, false) || !send_key(VK_TAB, true) || !send_key(VK_MENU, true)) {
-        print_str("FAIL: Alt+Tab SendInput failed\n");
-        goto cleanup;
-    }
+    /* Give Windows' shell Alt+Tab hook real chord spacing between key-down and key-up events. */
+    if (!send_key(VK_MENU, false)) { print_str("FAIL: Alt+Tab SendInput failed\n"); goto cleanup; }
+    Sleep(40);
+    if (!send_key(VK_TAB, false)) { (void)send_key(VK_MENU, true); print_str("FAIL: Alt+Tab SendInput failed\n"); goto cleanup; }
+    Sleep(40);
+    if (!send_key(VK_TAB, true)) { (void)send_key(VK_MENU, true); print_str("FAIL: Alt+Tab SendInput failed\n"); goto cleanup; }
+    Sleep(40);
+    if (!send_key(VK_MENU, true)) { print_str("FAIL: Alt+Tab SendInput failed\n"); goto cleanup; }
     if (!wait_until(pred_activated_cb, &ra, 3000) || rb.focus_lost_count == 0) {
         print_str("FAIL: Alt+Tab did not switch activation back to A\n");
         goto cleanup;
