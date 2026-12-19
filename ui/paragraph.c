@@ -195,6 +195,7 @@ typedef struct span_item {
     uint16_t ligature_id;
     uint16_t ligature_component;
     im_fixed nominal_adv;
+    im_fixed gpos_x_advance;
     im_fixed x_offset;
     im_fixed y_offset;
     const im_font *font;
@@ -320,6 +321,9 @@ static int64_t glyph_step_advance(const span_item *a, const span_item *next_or_n
                                   const im_para_run *runs) {
     if (a->is_suppressed) return 0;
     int64_t adv = (int64_t)a->nominal_adv;
+    if (a->gpos_positioned) {
+        adv += (int64_t)a->gpos_x_advance;
+    }
     if (next_or_null) {
         if (!a->gpos_positioned && !next_or_null->gpos_positioned) {
             adv += (int64_t)pair_kern(a, next_or_null, runs);
@@ -1423,13 +1427,8 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
             } else {
                 for (size_t k = 0u; k < vis_cnt; ++k) {
                     span_item *it = &sv.items[vmap[k]];
-                    if (gp[k].x_advance != 0) {
-                        im_fixed dx_adv = im_font_scale_units(seg_rf, gp[k].x_advance, r0->font_size);
-                        int64_t na = (int64_t)it->nominal_adv + (int64_t)dx_adv;
-                        if (na < 0) na = 0;
-                        if (na > INT32_MAX) na = INT32_MAX;
-                        it->nominal_adv = (im_fixed)na;
-                    }
+                    it->gpos_x_advance = (gp[k].x_advance != 0)
+                        ? im_font_scale_units(seg_rf, gp[k].x_advance, r0->font_size) : 0;
                     it->x_offset = (gp[k].x_placement != 0)
                         ? im_font_scale_units(seg_rf, gp[k].x_placement, r0->font_size) : 0;
                     it->y_offset = (gp[k].y_placement != 0)

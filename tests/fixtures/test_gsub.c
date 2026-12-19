@@ -657,9 +657,9 @@ static void test_synthetic_all_8_lookups(void) {
     im_gsub_buffer_destroy(&buf, alloc);
 
     im_gsub_glyph mfs_in[3] = {
-        { 19u, 1u, 0u, 1u, 0u, 0u },
-        { 13u, 1u, 1u, 1u, 0u, 0u },
-        { 20u, 1u, 2u, 1u, 0u, 0u },
+        { 19u, 1u, 0u, 1u, 0u, 0u, 0u, 0u },
+        { 13u, 1u, 1u, 1u, 0u, 0u, 0u, 0u },
+        { 20u, 1u, 2u, 1u, 0u, 0u, 0u, 0u },
     };
     CHECK(im_gsub_buffer_init_from_glyphs(&buf, alloc, mfs_in, 3u), "init mfs negative");
     CHECK(im_gsub_shape(&font, IM_OT_TAG('l','a','t','n'), 0u, ov, 1u, alloc, &buf), "shape mfs negative");
@@ -667,7 +667,7 @@ static void test_synthetic_all_8_lookups(void) {
     im_gsub_buffer_destroy(&buf, alloc);
 
     im_opentype_feature disable_liga[1] = { { IM_OT_TAG('l','i','g','a'), 0u } };
-    im_gsub_glyph ov_in[2] = { { 1u, 1u, 0u, 1u, 0u, 0u }, { 2u, 1u, 1u, 1u, 0u, 0u } };
+    im_gsub_glyph ov_in[2] = { { 1u, 1u, 0u, 1u, 0u, 0u, 0u, 0u }, { 2u, 1u, 1u, 1u, 0u, 0u, 0u, 0u } };
     CHECK(im_gsub_buffer_init_from_glyphs(&buf, alloc, ov_in, 2u), "init override");
     CHECK(im_gsub_shape(&font, IM_OT_TAG('l','a','t','n'), 0u, disable_liga, 1u, alloc, &buf), "shape liga=0");
     CHECK(buf.count == 2u && buf.items[0].glyph_id == 21u && buf.items[1].glyph_id == 2u, "liga=0 disables L1 while reqFeat L0 runs");
@@ -768,7 +768,7 @@ static void test_budget_exhaustion(void) {
 
     im_gsub_glyph in_g[16];
     for (int i = 0; i < 16; ++i) {
-        in_g[i] = (im_gsub_glyph){ 1u, 1u, (uint32_t)i, 1u, 0u, 0u };
+        in_g[i] = (im_gsub_glyph){ 1u, 1u, (uint32_t)i, 1u, 0u, 0u, 0u, 0u };
     }
     im_gsub_buffer buf;
     CHECK(im_gsub_buffer_init_from_glyphs(&buf, alloc, in_g, 16u), "init budget buf");
@@ -828,10 +828,10 @@ static void test_budget_exhaustion(void) {
         CHECK(im_font_init(&fnt2, s2, s2_len), "ctx-expand & flag-prec SFNT init");
 
         im_gsub_glyph seq_in[4] = {
-            { 3u, 1u, 0u, 1u, 0u, 0u },
-            { 19u, 1u, 1u, 1u, 0u, 0u },
-            { 13u, 1u, 2u, 1u, 0u, 0u },
-            { 20u, 1u, 3u, 1u, 0u, 0u },
+            { 3u, 1u, 0u, 1u, 0u, 0u, 0u, 0u },
+            { 19u, 1u, 1u, 1u, 0u, 0u, 0u, 0u },
+            { 13u, 1u, 2u, 1u, 0u, 0u, 0u, 0u },
+            { 20u, 1u, 3u, 1u, 0u, 0u, 0u, 0u },
         };
         im_gsub_buffer b2;
         CHECK(im_gsub_buffer_init_from_glyphs(&b2, alloc, seq_in, 4u), "init ctx-expand buf");
@@ -879,9 +879,9 @@ static void test_budget_exhaustion(void) {
             size_t n_ig = 2u + 1000u;
             im_gsub_glyph *ig_in = (im_gsub_glyph *)im_alloc(n_ig * sizeof(im_gsub_glyph));
             CHECK(ig_in != NULL, "alloc mark-scan glyphs");
-            ig_in[0] = (im_gsub_glyph){ 21u, 1u, 0u, 1u, 0u, 0u };
-            ig_in[1] = (im_gsub_glyph){ 19u, 1u, 1u, 1u, 0u, 0u };
-            for (size_t k = 0; k < 1000u; ++k) ig_in[2u + k] = (im_gsub_glyph){ 13u, 1u, (uint32_t)(2u + k), 1u, 0u, 0u };
+            ig_in[0] = (im_gsub_glyph){ 21u, 1u, 0u, 1u, 0u, 0u, 0u, 0u };
+            ig_in[1] = (im_gsub_glyph){ 19u, 1u, 1u, 1u, 0u, 0u, 0u, 0u };
+            for (size_t k = 0; k < 1000u; ++k) ig_in[2u + k] = (im_gsub_glyph){ 13u, 1u, (uint32_t)(2u + k), 1u, 0u, 0u, 0u, 0u };
             im_gsub_buffer big;
             CHECK(im_gsub_buffer_init_from_glyphs(&big, alloc, ig_in, n_ig), "init mark-scan buf");
             CHECK(im_gsub_shape(&fnt_ig, IM_OT_TAG('l','a','t','n'), 0u, NULL, 0u, alloc, &big), "shape mark-scan");
@@ -920,9 +920,9 @@ static void test_budget_exhaustion(void) {
             im_font fnt_adv;
             CHECK(im_font_init(&fnt_adv, sadv, sadv_len), "ctx-advance SFNT init");
             im_gsub_glyph adv_in[3] = {
-                { 10u, 1u, 0u, 1u, 0u, 0u },
-                { 11u, 1u, 1u, 1u, 0u, 0u },
-                { 11u, 1u, 2u, 1u, 0u, 0u },
+                { 10u, 1u, 0u, 1u, 0u, 0u, 0u, 0u },
+                { 11u, 1u, 1u, 1u, 0u, 0u, 0u, 0u },
+                { 11u, 1u, 2u, 1u, 0u, 0u, 0u, 0u },
             };
             im_gsub_buffer badv;
             CHECK(im_gsub_buffer_init_from_glyphs(&badv, alloc, adv_in, 3u), "init ctx-advance buf");
@@ -1256,8 +1256,8 @@ static void test_bundled_fonts(const char *fonts_dir) {
         uint16_t gf = im_font_glyph_index(&f_lr, (uint32_t)'f');
         uint16_t gi = im_font_glyph_index(&f_lr, (uint32_t)'i');
         for (size_t k = 0u; k < 200u; ++k) {
-            fi_in[k * 2u] = (im_gsub_glyph){ gf, 1u, (uint32_t)(k * 2u), 1u, 0u, 0u };
-            fi_in[k * 2u + 1u] = (im_gsub_glyph){ gi, 1u, (uint32_t)(k * 2u + 1u), 1u, 0u, 0u };
+            fi_in[k * 2u] = (im_gsub_glyph){ gf, 1u, (uint32_t)(k * 2u), 1u, 0u, 0u, 0u, 0u };
+            fi_in[k * 2u + 1u] = (im_gsub_glyph){ gi, 1u, (uint32_t)(k * 2u + 1u), 1u, 0u, 0u, 0u, 0u };
         }
         im_gsub_buffer fibuf;
         CHECK(im_gsub_buffer_init_from_glyphs(&fibuf, alloc, fi_in, 400u), "init 200x fi");
@@ -1452,7 +1452,7 @@ static int run_fuzz_file(const char *path) {
     uint16_t max_g = (font.metrics.num_glyphs > 0u) ? font.metrics.num_glyphs : 64u;
     size_t n = (len >= 16u) ? 16u : (len ? len : 1u);
     for (size_t i = 0u; i < n; ++i) {
-        items[i] = (im_gsub_glyph){ (uint16_t)(data[len - 1u - i] % max_g), 1u, (uint32_t)i, 1u, 0u, 0u };
+        items[i] = (im_gsub_glyph){ (uint16_t)(data[len - 1u - i] % max_g), 1u, (uint32_t)i, 1u, 0u, 0u, 0u, 0u };
     }
     im_gsub_buffer buf;
     if (im_gsub_buffer_init_from_glyphs(&buf, alloc, items, n)) {

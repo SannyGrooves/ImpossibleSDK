@@ -5142,6 +5142,7 @@ class Drawing(unittest.TestCase):
                 'void im_win_popup_dismiss_for_owner(im_window *o) { (void)o; }\n'
                 'bool im_win_popup_is_owned_hwnd(const im_window *o, HWND h) { (void)o; (void)h; return false; }\n'
                 'bool im_win_popup_any_captured(void) { return false; }\n'
+                'bool im_win_popup_select_native_monitor(const im_win_popup_monitor_ops *ops, int32_t l, int32_t t, int32_t r, int32_t b, HMONITOR *om, RECT *ow) { (void)ops; (void)l; (void)t; (void)r; (void)b; (void)om; (void)ow; return false; }\n'
                 'bool im_win_pointer_decode_message(void *h, uint32_t m, uintptr_t w, intptr_t l, uint32_t mo, im_event *e) {\n'
                 '    (void)h; (void)m; (void)w; (void)l; (void)mo; (void)e; return false;\n'
                 '}\n'

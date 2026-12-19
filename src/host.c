@@ -304,11 +304,11 @@ static bool win_thread_uses_turkic_casing(void) {
     if (__atomic_load_n(&once_state, __ATOMIC_ACQUIRE) != 2) {
         int expected = 0;
         if (__atomic_compare_exchange_n(&once_state, &expected, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            HMODULE k32 = LoadLibraryW(L"kernel32.dll");
+            void *fn = k32 ? (void *)GetProcAddress(k32, "GetThreadUILanguage") : NULL;
 #ifdef IM_WORKER_TEST_HOOKS
             __atomic_add_fetch(&g_host_load_calls, 1u, __ATOMIC_RELAXED);
 #endif
-            HMODULE k32 = LoadLibraryW(L"kernel32.dll");
-            void *fn = k32 ? (void *)GetProcAddress(k32, "GetThreadUILanguage") : NULL;
             __atomic_store_n(&cached_fn, fn ? fn : (void *)(uintptr_t)1, __ATOMIC_RELEASE);
             __atomic_store_n(&once_state, 2, __ATOMIC_RELEASE);
         } else {

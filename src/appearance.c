@@ -27,11 +27,11 @@ static reg_get_value_fn resolve_reg_get_value(void) {
     if (__atomic_load_n(&once_state, __ATOMIC_ACQUIRE) != 2) {
         int expected = 0;
         if (__atomic_compare_exchange_n(&once_state, &expected, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            HMODULE advapi = LoadLibraryW(L"advapi32.dll");
+            void *fn = advapi ? (void *)GetProcAddress(advapi, "RegGetValueW") : NULL;
 #ifdef IM_WORKER_TEST_HOOKS
             __atomic_add_fetch(&g_appearance_load_calls, 1u, __ATOMIC_RELAXED);
 #endif
-            HMODULE advapi = LoadLibraryW(L"advapi32.dll");
-            void *fn = advapi ? (void *)GetProcAddress(advapi, "RegGetValueW") : NULL;
             __atomic_store_n(&cached_fn, fn ? fn : (void *)(uintptr_t)1, __ATOMIC_RELEASE);
             __atomic_store_n(&once_state, 2, __ATOMIC_RELEASE);
         } else {

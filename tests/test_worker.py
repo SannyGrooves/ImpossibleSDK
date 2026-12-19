@@ -858,7 +858,7 @@ class WorkerThreadTests(unittest.TestCase):
             self.assertEqual(chk1_ok.returncode, 0, chk1_ok.stdout + chk1_ok.stderr)
 
             if _windows_host_available():
-                r_win = private_desktop.run([str(t1_exe)], timeout=60, check=False)
+                r_win = private_desktop.run([str(t1_exe)], capture_output=True, text=True, timeout=60, check=False)
                 self.assertEqual(r_win.returncode, 0, f"Windows native worker test failed rc={r_win.returncode}: {r_win.stdout}{r_win.stderr}")
                 self.assertIn("WORKER_WIN_NATIVE_OK", r_win.stdout)
 

@@ -1401,6 +1401,13 @@ class GposPositioningTest(unittest.TestCase):
     """D01 T02 s11: OpenType GPOS LookupTypes 1..9, GDEF filtering, legacy kern, DirectWrite 300-string parity, and fuzzing."""
 
     def _find_cc(self):
+        if os.name == "nt":
+            sys.path.insert(0, str(ROOT / "tools"))
+            try:
+                import bootstrap as _bs
+                return str(_bs.ensure_llvm() / "bin" / "clang.exe")
+            finally:
+                sys.path.pop(0)
         import shutil
         cc = os.environ.get("CC") or shutil.which("clang") or shutil.which("cc") or shutil.which("gcc")
         if not cc:
