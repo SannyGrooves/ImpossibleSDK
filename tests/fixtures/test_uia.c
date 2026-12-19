@@ -695,7 +695,7 @@ typedef struct ev_counts {
     volatile LONG struct_removed_rtid_ok;
     volatile LONG prop_has_focus_hits;
     volatile LONG focus_event_hits;
-    volatile LONG auto_focus_hits;
+    volatile LONG invoke_event_hits;
     volatile LONG notify_client_hits;
     volatile LONG notify_payload_ok;
 } ev_counts;
@@ -824,7 +824,7 @@ static ULONG STDMETHODCALLTYPE ev_auto_release(IUIAutomationEventHandler *s) {
 }
 static HRESULT STDMETHODCALLTYPE ev_auto_handle(IUIAutomationEventHandler *s, IUIAutomationElement *sender, EVENTID eid) {
     (void)sender;
-    if (eid == UIA_AutomationFocusChangedEventId) InterlockedIncrement(&aev_to_c(s)->auto_focus_hits);
+    if (eid == UIA_Invoke_InvokedEventId) InterlockedIncrement(&aev_to_c(s)->invoke_event_hits);
     return S_OK;
 }
 static IUIAutomationEventHandlerVtbl g_ev_auto_vtbl = {
@@ -1377,7 +1377,12 @@ static DWORD WINAPI client_full_thread(LPVOID raw) {
     IUIAutomation_AddPropertyChangedEventHandler(uia, root, TreeScope_Subtree, NULL, &evc.prop_iface, psa);
     SafeArrayDestroy(psa);
     IUIAutomation_AddStructureChangedEventHandler(uia, root, TreeScope_Subtree, NULL, &evc.struct_iface);
-    IUIAutomation_AddFocusChangedEventHandler(uia, NULL, &evc.focus_iface);
+    if (FAILED(IUIAutomation_AddFocusChangedEventHandler(uia, NULL, &evc.focus_iface))) {
+        fprintf(stderr, "AddFocusChangedEventHandler failed\n"); goto done;
+    }
+    if (FAILED(IUIAutomation_AddAutomationEventHandler(uia, UIA_Invoke_InvokedEventId, root, TreeScope_Subtree, NULL, &evc.auto_ev_iface))) {
+        fprintf(stderr, "AddAutomationEventHandler(Invoke) failed\n"); goto done;
+    }
     IUIAutomation5 *uia5 = NULL;
     if (FAILED(IUIAutomation_QueryInterface(uia, &IID_IUIAutomation5, (void **)&uia5)) || !uia5) {
         fprintf(stderr, "IUIAutomation5 unavailable for NotificationEventHandler\n"); goto done;
@@ -1392,11 +1397,13 @@ static DWORD WINAPI client_full_thread(LPVOID raw) {
     int32_t focus_ev_before = im_uia_test_get_focus_event_count();
 #endif
     SendMessageW(ctx->hwnd, WM_UIA_TEST_MUTATE, 0, 0);
+    bool fg_owned = (GetForegroundWindow() == ctx->hwnd);
     for (int i = 0; i < 40; i++) {
         if (evc.prop_bounds_hits >= 1 && evc.prop_bounds_valid >= 1 && evc.prop_enabled_hits >= 2 &&
             evc.prop_offscreen_hits >= 4 && evc.struct_added_hits >= 3 &&
             evc.struct_removed_hits >= 3 && evc.struct_removed_rtid_ok >= 3 &&
-            evc.prop_has_focus_hits >= 2 && evc.notify_payload_ok >= 1) break;
+            evc.prop_has_focus_hits >= 2 && evc.invoke_event_hits >= 1 &&
+            (!fg_owned || evc.focus_event_hits >= 1) && evc.notify_payload_ok >= 1) break;
         Sleep(25);
     }
     Sleep(50); /* allow any spurious duplicate events to surface before exact assertions */
@@ -1417,11 +1424,22 @@ static DWORD WINAPI client_full_thread(LPVOID raw) {
         fprintf(stderr, "StructureChanged expected exact 3/3/3, got %ld/%ld/%ld\n",
                 evc.struct_added_hits, evc.struct_removed_hits, evc.struct_removed_rtid_ok); goto done;
     }
-    /* Separate exact assertions: 2 HasKeyboardFocus property transitions (T->F, F->T) AND exact 1 FocusChanged event! */
+    /* Exact client receipt of UiaRaiseAutomationEvent (Invoke_Invoked) on every desktop. */
+    if (evc.invoke_event_hits != 1) {
+        fprintf(stderr, "Client Invoke_Invoked automation event expected exact 1, got %ld\n", evc.invoke_event_hits); goto done;
+    }
+    /* Separate exact assertions: 2 HasKeyboardFocus property transitions (T->F, F->T) AND exact 1 FocusChanged event!
+       On an active input desktop (GetForegroundWindow() == hwnd), Windows delivers global FocusChanged to the client;
+       on a non-input private desktop (GetForegroundWindow() == NULL), Windows suppresses global FocusChanged delivery
+       even when UiaRaiseAutomationEvent(FocusChanged) succeeds with S_OK. */
     if (evc.prop_has_focus_hits != 2) {
         fprintf(stderr, "HasKeyboardFocus property expected exact 2, got %ld\n", evc.prop_has_focus_hits); goto done;
     }
-    if (evc.focus_event_hits > 1) {
+    if (fg_owned) {
+        if (evc.focus_event_hits != 1) {
+            fprintf(stderr, "Client FocusChanged event expected exact 1 on foreground desktop, got %ld\n", evc.focus_event_hits); goto done;
+        }
+    } else if (evc.focus_event_hits > 1) {
         fprintf(stderr, "Duplicate client FocusChanged event: %ld\n", evc.focus_event_hits); goto done;
     }
 #ifdef IM_UIA_TEST_HOOKS
@@ -1485,7 +1503,13 @@ static LRESULT CALLBACK mutate_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam,
         td.role = IM_ROLE_TEXT; td.explicit_name = "Transient"; td.state_flags = TEST_PEER_STATE_DEFAULT;
         im_peer_id tmp = make_peer(f->tree, f->root, &td);
         im_peer_remove(f->tree, tmp);
-        /* Focus + Notification */
+        /* Invoke automation event + Focus + Notification */
+        im_peer_event iev = {0};
+        iev.kind = IM_PEER_EVENT_INVOKE;
+        iev.peer = f->btn_invoke;
+        im_peer_raise_event(f->tree, &iev);
+        SetForegroundWindow(hwnd);
+        SetFocus(hwnd);
         im_peer_set_focus(f->tree, f->chk_toggle);
         im_peer_raise_notification(f->tree, f->root, IM_NOTIFY_ACTION_COMPLETED, IM_NOTIFY_CURRENT_THEN_MOST_RECENT, "Saved", 5u, "save-1");
         return 0;

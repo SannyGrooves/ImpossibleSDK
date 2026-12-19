@@ -76,9 +76,11 @@ void im_uia_peer_listener(im_peer_tree *tree, const im_peer_event *ev, IM_CONTEX
 
     switch (ev->kind) {
     case IM_PEER_EVENT_FOCUS_CHANGED: {
-        (void)api->raise_event(&prov->simple, UIA_AutomationFocusChangedEventId);
+        HRESULT hr_fc = api->raise_event(&prov->simple, UIA_AutomationFocusChangedEventId);
 #ifdef IM_UIA_TEST_HOOKS
-        im_uia_test_record_focus_event();
+        if (SUCCEEDED(hr_fc)) im_uia_test_record_focus_event();
+#else
+        (void)hr_fc;
 #endif
         VARIANT vf, vt;
         vf.vt = VT_BOOL; vf.boolVal = VARIANT_FALSE;
