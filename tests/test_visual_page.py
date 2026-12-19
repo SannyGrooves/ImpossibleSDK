@@ -413,6 +413,8 @@ class VisualPageTests(unittest.TestCase):
             fake_repo = td / "my repo"
             fake_repo.mkdir()
             store = td / "my store"
+            store_b = td / "my store b"
+            ptr_file = td / "sched.store-path"
             tab = {"text": "# existing job\n0 6 * * * /usr/bin/true\n"}
 
             def read_tab():
@@ -421,59 +423,71 @@ class VisualPageTests(unittest.TestCase):
             def write_tab(new_text):
                 tab["text"] = new_text
 
-            r1 = visual_page.install_schedule(
-                fake_repo, store=store, interval_minutes=2, read_crontab_fn=read_tab, write_crontab_fn=write_tab
-            )
-            self.assertTrue(r1["installed"])
-            self.assertIn("0 6 * * * /usr/bin/true", tab["text"])
-            self.assertIn("PATH=", tab["text"])
-            self.assertIn(shlex.quote(str(fake_repo.resolve())), tab["text"])
-            self.assertIn(shlex.quote(str(store)), tab["text"])
+            with mock.patch.object(visual_page, "_store_pointer_path", return_value=ptr_file):
+                r1 = visual_page.install_schedule(
+                    fake_repo, store=store, interval_minutes=2, read_crontab_fn=read_tab, write_crontab_fn=write_tab
+                )
+                self.assertTrue(r1["installed"])
+                self.assertEqual(ptr_file.read_text(encoding="utf-8").strip(), os.path.realpath(str(store)))
+                self.assertIn("0 6 * * * /usr/bin/true", tab["text"])
+                self.assertIn("PATH=", tab["text"])
+                self.assertIn(shlex.quote(str(fake_repo.resolve())), tab["text"])
+                self.assertIn(shlex.quote(str(store)), tab["text"])
 
-            # Unterminated begin marker must refuse instead of truncating unrelated jobs.
-            with self.assertRaises(visual_page.InfraFailureError):
-                visual_page._strip_cron_block('MAILTO=""\nbegin\n0 1 * * * backup\n', "begin", "end")
+                # Failed schedule replacement must NOT overwrite the existing store pointer!
+                def failing_writer(_new_text):
+                    raise visual_page.InfraFailureError("crontab write refused")
 
-            # Missing crontab binary must not crash get_status.
-            with mock.patch.object(visual_page, "_run_tree_kill", side_effect=FileNotFoundError("crontab")):
-                st_nocron = visual_page.get_status(fake_repo, store=store, backend="crontab")
-                self.assertFalse(st_nocron["scheduled"])
+                with self.assertRaises(visual_page.InfraFailureError):
+                    visual_page.install_schedule(
+                        fake_repo, store=store_b, interval_minutes=2, read_crontab_fn=read_tab, write_crontab_fn=failing_writer
+                    )
+                self.assertEqual(ptr_file.read_text(encoding="utf-8").strip(), os.path.realpath(str(store)))
 
-            # Idempotent second install produces exact single block.
-            before = tab["text"]
-            visual_page.install_schedule(
-                fake_repo, store=store, interval_minutes=2, read_crontab_fn=read_tab, write_crontab_fn=write_tab
-            )
-            self.assertEqual(tab["text"], before)
+                # Unterminated begin marker must refuse instead of truncating unrelated jobs.
+                with self.assertRaises(visual_page.InfraFailureError):
+                    visual_page._strip_cron_block('MAILTO=""\nbegin\n0 1 * * * backup\n', "begin", "end")
 
-            r2 = visual_page.uninstall_schedule(fake_repo, read_crontab_fn=read_tab, write_crontab_fn=write_tab)
-            self.assertFalse(r2["installed"])
-            self.assertEqual(tab["text"], "# existing job\n0 6 * * * /usr/bin/true\n")
+                # Missing crontab binary must not crash get_status.
+                with mock.patch.object(visual_page, "_run_tree_kill", side_effect=FileNotFoundError("crontab")):
+                    st_nocron = visual_page.get_status(fake_repo, store=store, backend="crontab")
+                    self.assertFalse(st_nocron["scheduled"])
 
-            # Native Windows schtasks path tested with fake runner.
-            tasks = set()
+                # Idempotent second install produces exact single block.
+                before = tab["text"]
+                visual_page.install_schedule(
+                    fake_repo, store=store, interval_minutes=2, read_crontab_fn=read_tab, write_crontab_fn=write_tab
+                )
+                self.assertEqual(tab["text"], before)
 
-            def fake_schtasks(args):
-                if args[0] == "/Create":
-                    tasks.add(args[args.index("/TN") + 1])
-                    return subprocess.CompletedProcess(args, 0, "SUCCESS", "")
-                if args[0] == "/Query":
-                    name = args[args.index("/TN") + 1]
-                    return subprocess.CompletedProcess(args, 0 if name in tasks else 1, "", "")
-                if args[0] == "/Delete":
-                    tasks.discard(args[args.index("/TN") + 1])
-                    return subprocess.CompletedProcess(args, 0, "SUCCESS", "")
-                return subprocess.CompletedProcess(args, 1, "", "bad")
+                r2 = visual_page.uninstall_schedule(fake_repo, read_crontab_fn=read_tab, write_crontab_fn=write_tab)
+                self.assertFalse(r2["installed"])
+                self.assertEqual(tab["text"], "# existing job\n0 6 * * * /usr/bin/true\n")
 
-            w1 = visual_page.install_schedule(fake_repo, store=store, backend="schtasks", schtasks_fn=fake_schtasks)
-            self.assertEqual(w1["backend"], "schtasks")
-            self.assertTrue(w1["installed"])
-            st_win = visual_page.get_status(fake_repo, store=store, backend="schtasks", schtasks_fn=fake_schtasks)
-            self.assertTrue(st_win["scheduled"])
-            w2 = visual_page.uninstall_schedule(fake_repo, backend="schtasks", schtasks_fn=fake_schtasks)
-            self.assertFalse(w2["installed"])
-            st_win2 = visual_page.get_status(fake_repo, store=store, backend="schtasks", schtasks_fn=fake_schtasks)
-            self.assertFalse(st_win2["scheduled"])
+                # Native Windows schtasks path tested with fake runner.
+                tasks = set()
+
+                def fake_schtasks(args):
+                    if args[0] == "/Create":
+                        tasks.add(args[args.index("/TN") + 1])
+                        return subprocess.CompletedProcess(args, 0, "SUCCESS", "")
+                    if args[0] == "/Query":
+                        name = args[args.index("/TN") + 1]
+                        return subprocess.CompletedProcess(args, 0 if name in tasks else 1, "", "")
+                    if args[0] == "/Delete":
+                        tasks.discard(args[args.index("/TN") + 1])
+                        return subprocess.CompletedProcess(args, 0, "SUCCESS", "")
+                    return subprocess.CompletedProcess(args, 1, "", "bad")
+
+                w1 = visual_page.install_schedule(fake_repo, store=store, backend="schtasks", schtasks_fn=fake_schtasks)
+                self.assertEqual(w1["backend"], "schtasks")
+                self.assertTrue(w1["installed"])
+                st_win = visual_page.get_status(fake_repo, store=store, backend="schtasks", schtasks_fn=fake_schtasks)
+                self.assertTrue(st_win["scheduled"])
+                w2 = visual_page.uninstall_schedule(fake_repo, backend="schtasks", schtasks_fn=fake_schtasks)
+                self.assertFalse(w2["installed"])
+                st_win2 = visual_page.get_status(fake_repo, store=store, backend="schtasks", schtasks_fn=fake_schtasks)
+                self.assertFalse(st_win2["scheduled"])
 
     def test_real_visual_methods_continue_dumping_after_early_failure(self):
         """Injecting an early failure into both real visual methods still dumps every expected case."""
@@ -746,14 +760,16 @@ class VisualPageTests(unittest.TestCase):
                 self.assertEqual(r_rec["action"], "metadata_refreshed")
                 self.assertTrue(visual_page.get_status(work, store=custom_store, build_dir=bdir, read_crontab_fn=lambda: "")["healthy"])
 
-                # 6. Disk-full / partial-copy fault during _swap_directory_fallback preserves previous dir and cleans up.
-                tgt = td / "swap_tgt"
+                # 6. Disk-full / partial-copy fault during _swap_directory_fallback leaves partial .visual.copy.*,
+                #    preserves previous build/<host>/visual, and production recover_store() cleans it before retry succeeds.
+                fb_bdir = td / "fb_build"
+                fb_bdir.mkdir()
+                tgt = fb_bdir / "visual"
                 src = td / "swap_src"
                 tgt.mkdir()
                 src.mkdir()
                 (tgt / "index.html").write_text("stable-page", encoding="utf-8")
                 (src / "index.html").write_text("new-page", encoding="utf-8")
-                orig_copytree = shutil.copytree
 
                 def partial_copy_enospc(s, d, *a, **k):
                     Path(d).mkdir(parents=True, exist_ok=True)
@@ -764,15 +780,25 @@ class VisualPageTests(unittest.TestCase):
                     with self.assertRaises(OSError):
                         visual_page._swap_directory_fallback(tgt, src)
                 self.assertEqual((tgt / "index.html").read_text(encoding="utf-8"), "stable-page")
-                # Clean recovery removes partial .copy.* artifacts.
-                for leftover in tgt.parent.glob(".swap_tgt.copy.*"):
-                    shutil.rmtree(leftover, ignore_errors=True)
-                orig_copytree(src, td / "check_ok")
+                self.assertTrue(list(fb_bdir.glob(".visual.copy.*")))
+                # Production recover_store cleans the abandoned partial copy, then retry succeeds!
+                visual_page.recover_store(custom_store, work, build_dir=fb_bdir)
+                self.assertFalse(list(fb_bdir.glob(".visual.copy.*")))
+                visual_page._swap_directory_fallback(tgt, src)
+                self.assertEqual((tgt / "index.html").read_text(encoding="utf-8"), "new-page")
 
-        # 7. Minimal-environment cron execution proof: invoke visual_page.py status under generated cron PATH.
+        # 7. Minimal-environment cron execution proof: execute generated cron PATH with minimal HOME+PATH
+        #    and verify git, gh, bosun, python.exe discovery plus real update invocation.
         if os.name != "nt":
             cron_path = visual_page._cron_path_value()
             min_env = {"HOME": os.environ.get("HOME", ""), "PATH": cron_path}
+            self.assertTrue(bool(shutil.which("git", path=cron_path)))
+            if shutil.which("gh"):
+                self.assertTrue(bool(shutil.which("gh", path=cron_path)))
+            if visual_page.resolve_bosun():
+                self.assertTrue(bool(visual_page.resolve_bosun(min_env)))
+            if visual_page.is_wsl_with_windows_interop():
+                self.assertTrue(bool(shutil.which("python.exe", path=cron_path)))
             cp = subprocess.run(
                 [sys.executable, "-B", str(ROOT / "tools" / "visual_page.py"), "status", "--json", "--store", str(ROOT.parent / "__nonexistent_vp_probe__")],
                 env=min_env,
@@ -782,7 +808,6 @@ class VisualPageTests(unittest.TestCase):
             )
             parsed = json.loads(cp.stdout)
             self.assertIn("healthy", parsed)
-            self.assertTrue(bool(shutil.which("git", path=cron_path)))
 
 
 if __name__ == "__main__":

@@ -1159,7 +1159,6 @@ def install_schedule(
     """Install the per-repo local schedule idempotently and verify read-back."""
     repo_root = Path(repo_root).resolve()
     st = validate_store_root(store if store is not None else default_store_root(repo_root), repo_root)
-    _record_configured_store(repo_root, st)
     use_schtasks = (backend == "schtasks") or (
         backend is None and os.name == "nt" and read_crontab_fn is None and write_crontab_fn is None
     )
@@ -1174,6 +1173,7 @@ def install_schedule(
         chk = runner(["/Query", "/TN", task_name])
         if chk.returncode != 0:
             raise InfraFailureError(f"schtasks read-back failed for {task_name}")
+        _record_configured_store(repo_root, st)
         return {"backend": "schtasks", "task_name": task_name, "installed": True}
 
     reader = read_crontab_fn or _read_crontab_default
@@ -1189,6 +1189,7 @@ def install_schedule(
     verified = reader()
     if begin not in verified or end not in verified:
         raise InfraFailureError("crontab read-back did not contain installed visual-page entry")
+    _record_configured_store(repo_root, st)
     return {"backend": "crontab", "marker": begin, "installed": True}
 
 
