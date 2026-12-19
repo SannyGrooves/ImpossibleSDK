@@ -225,6 +225,9 @@ bool im_text_layout_draw(im_surface *surface, im_allocator alloc,
                          const im_text_layout *layout, const im_text_style *style,
                          im_fixed x, im_fixed y) {
     if (!surface || !layout || !style || !style->font) return false;
+    const im_font *cached_src = NULL;
+    im_font cached_var;
+    const im_font *cached_use = NULL;
     for (uint32_t i = 0; i < layout->glyph_count; ++i) {
         const im_text_glyph *g = &layout->glyphs[i];
         im_fixed gx = sat_add_fx(x, g->x);
@@ -239,13 +242,17 @@ bool im_text_layout_draw(im_surface *surface, im_allocator alloc,
             /* Suppressed non-rendering scalar or trailing scalar of an already-boxed uncovered cluster. */
             continue;
         }
-        im_font var_scratch;
-        const im_font *draw_font = g->font;
-        if (draw_font->var_axis_count > 0u && !draw_font->var_opsz_explicit && style->font_size > 0) {
-            var_scratch = *draw_font;
-            if (im_font_set_optical_size(&var_scratch, style->font_size)) draw_font = &var_scratch;
+        if (g->font != cached_src) {
+            cached_src = g->font;
+            cached_use = g->font;
+            if (g->font->var_axis_count > 0u && !g->font->var_opsz_explicit && style->font_size > 0 &&
+                im_font_has_axis(g->font, IM_FONT_AXIS_OPSZ)) {
+                cached_var = *g->font;
+                if (!im_font_set_optical_size(&cached_var, style->font_size)) return false;
+                cached_use = &cached_var;
+            }
         }
-        if (!im_font_draw_glyph(surface, alloc, draw_font, g->glyph_id, gx, gy, style->font_size, style->color)) {
+        if (!im_font_draw_glyph(surface, alloc, cached_use, g->glyph_id, gx, gy, style->font_size, style->color)) {
             return false;
         }
     }

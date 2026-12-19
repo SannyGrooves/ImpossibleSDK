@@ -37,11 +37,15 @@ uint16_t im_font_axis_count(const im_font *font);
 /* Read axis metadata at index in [0, im_font_axis_count(font)). Returns false and zeroes *out on invalid input. */
 bool im_font_get_axis(const im_font *font, uint16_t index, im_font_axis *out);
 
+/* Return true if the font's fvar table declares a variation axis with the given 4-byte tag. */
+bool im_font_has_axis(const im_font *font, uint32_t tag);
+
 /* Reset all variation axes to their fvar defaults and restore base_face_id. Returns false if font is NULL. */
 bool im_font_reset_variations(im_font *font);
 
-/* Apply one or more design-space variation coordinates, normalizing via fvar and avar and updating face_id.
-   Values outside [min, max] are clamped; duplicate tags use last-write-wins; unknown tags are ignored.
+/* Replace the active variation state with design-space coordinates axes[0..count-1], normalizing via fvar and avar
+   and updating face_id. Unspecified axes reset to their fvar defaults; values outside [min, max] are clamped;
+   duplicate tags use last-write-wins; unknown tags are ignored (so an unknown-only call resets to defaults).
    Leaves *font unchanged on malformed variation tables or NULL arguments. */
 bool im_font_set_variations(im_font *font, const im_font_axis_value *axes, size_t count);
 
@@ -63,14 +67,14 @@ bool im_font_gvar_apply_simple(const im_font *font, uint16_t glyph_id,
                                int64_t *pts_x, int64_t *pts_y, uint32_t npts,
                                const uint16_t *end_pts, uint16_t ncontours,
                                int64_t phantom_x[4], int64_t phantom_y[4],
-                               uint32_t *work_budget);
+                               uint32_t *tuple_budget, uint32_t *work_budget);
 
 /* Evaluate gvar component translation and phantom-point Q14 deltas for a composite TrueType glyph. */
 bool im_font_gvar_composite_deltas(const im_font *font, uint16_t glyph_id,
                                    uint32_t comp_count,
                                    int64_t *out_dx, int64_t *out_dy,
                                    int64_t phantom_dx[4], int64_t phantom_dy[4],
-                                   uint32_t *work_budget);
+                                   uint32_t *tuple_budget, uint32_t *work_budget);
 
 /* Evaluate gvar phantom-point advance-width and LSB deltas in font design units when HVAR is absent. */
 bool im_font_gvar_phantom_deltas(const im_font *font, uint16_t glyph_id,

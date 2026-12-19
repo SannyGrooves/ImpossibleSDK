@@ -101,11 +101,17 @@ static void build_sfnt(buf *out, sfnt_table *tables, size_t count) {
 typedef struct synth_opts {
     bool include_fvar;
     bool include_opsz;
+    bool extreme_fvar_range;
     bool include_avar;
     bool bad_avar;
     bool include_gvar;
     bool over_budget_gvar;
-    int hvar_mode; /* 0=none, 1=fmt0, 2=fmt1, 3=direct, 4=overflow_clamp, 5=truncated */
+    bool shared_pts_gvar;
+    bool bad_pt_index_gvar;
+    bool repeated_pt_gvar;
+    bool iup_equal_ref_diff_delta;
+    bool composite_budget_overflow;
+    int hvar_mode; /* 0=none, 1=fmt0, 2=fmt1, 3=direct, 4=overflow_clamp, 5=truncated, 6=bad_axis_count */
 } synth_opts;
 
 /* Build a 5-glyph synthetic TrueType variable font:
@@ -227,9 +233,13 @@ static void build_synthetic_var_font(buf *out, const synth_opts *opt) {
         b_u16(&b, 16u); b_u16(&b, 2u); /* axesArrayOffset, reserved */
         b_u16(&b, naxes); b_u16(&b, 20u); /* axisCount, axisSize */
         b_u16(&b, 0u); b_u16(&b, 4u + naxes * 4u); /* instanceCount, instanceSize */
-        /* Axis 0: 'wght' 100..400..900 */
+        /* Axis 0: 'wght' 100..400..900 (or extreme INT32_MIN..0..INT32_MAX) */
         b_u32(&b, IM_FONT_AXIS_WGHT);
-        b_i32(&b, 100 * IM_ONE); b_i32(&b, 400 * IM_ONE); b_i32(&b, 900 * IM_ONE);
+        if (opt->extreme_fvar_range) {
+            b_i32(&b, INT32_MIN); b_i32(&b, 0); b_i32(&b, INT32_MAX);
+        } else {
+            b_i32(&b, 100 * IM_ONE); b_i32(&b, 400 * IM_ONE); b_i32(&b, 900 * IM_ONE);
+        }
         b_u16(&b, 0u); b_u16(&b, 256u);
         if (opt->include_opsz) {
             /* Axis 1: 'opsz' 8..12..72 */
@@ -283,18 +293,12 @@ static void build_synthetic_var_font(buf *out, const synth_opts *opt) {
         }
 
         /* gid 2 ('A', 4 contour pts + 4 phantoms = 8 pts):
-           If over_budget_gvar: 260 tuples (> IM_FONT_MAX_VAR_TUPLES=256) to verify complexity refusal.
-           Otherwise 2 tuples:
-             Tuple 0 (shared 0 = wght +1.0, private pts = [1, 2, 4, 5]):
-               Only right edge (p1=(500,0), p2=(500,700)) and phantoms (p4=lsb, p5=rsb) are touched!
-               p0=(100,0) and p3=(100,700) are UNTOUCHED -> IUP should assign them dx = +100 (same as p1/p2? Wait:
-               p1 and p2 both have orig x=500 and dx=+100, so lo_o=hi_o=500, op=100<=500 -> IUP gives dx=+100!
-               Better: touch p0 (orig x=100, dx=-20, dy=0) and p2 (orig x=500, dx=+80, dy=+40) plus phantoms p4 (dx=-10), p5 (dx=+90)!
-               Then p1=(500,0) has orig x=500==p2.x -> IUP dx=+80, orig y=0==p0.y -> IUP dy=0!
-               And p3=(100,700) has orig x=100==p0.x -> IUP dx=-20, orig y=700==p2.y -> IUP dy=+40!
-               That proves exact 2D contour IUP on both X and Y!
+           Default mode has 2 tuples:
+             Tuple 0 (shared 0 = wght +1.0, private pts = [0, 2, 4, 5]):
+               Touches p0 (orig x=100, dx=-20, dy=0) and p2 (orig x=500, dx=+80, dy=+40) plus phantoms p4 (dx=-10), p5 (dx=+90).
+               Untouched p1=(500,0) interpolates via IUP to dx=+80, dy=0; untouched p3=(100,700) to dx=-20, dy=+40.
              Tuple 1 (embedded intermediate peak=(0.5,0), start=(0,0), end=(1.0,0), all pts):
-               adds dx=+20 to p1, p2, p5 at wght=650 (norm 0.5 without avar) and 0 at wght=900 (norm 1.0)! */
+               Adds dx=+20 to p1, p2, p5 at wght=650 (norm 0.5 without avar) and 0 at wght=900 (norm 1.0). */
         if (opt->over_budget_gvar) {
             uint16_t tcnt = 260u;
             b_u16(&gdata[2], tcnt);
@@ -302,6 +306,61 @@ static void build_synthetic_var_font(buf *out, const synth_opts *opt) {
             for (uint16_t t = 0; t < tcnt; ++t) {
                 b_u16(&gdata[2], 0u); b_u16(&gdata[2], 0u);
             }
+        } else if (opt->composite_budget_overflow) {
+            /* 150 tuples on gid 2 (under 256) + 150 tuples on gid 3 composite -> aggregate 300 > 256 refused! */
+            uint16_t tcnt = 150u;
+            buf ser; b_init(&ser);
+            b_u8(&ser, 0x87u); b_u8(&ser, 0x87u); /* 8 zero dx, 8 zero dy */
+            b_u16(&gdata[2], tcnt);
+            b_u16(&gdata[2], (uint16_t)(4u + tcnt * 4u));
+            for (uint16_t t = 0; t < tcnt; ++t) {
+                b_u16(&gdata[2], (uint16_t)ser.len); b_u16(&gdata[2], 0u);
+            }
+            for (uint16_t t = 0; t < tcnt; ++t) b_bytes(&gdata[2], ser.data, ser.len);
+            b_free(&ser);
+        } else if (opt->bad_pt_index_gvar) {
+            /* Private point index 12 >= total_pts (8) -> must be refused. */
+            buf ser; b_init(&ser);
+            b_u8(&ser, 1u); b_u8(&ser, 0u); b_u8(&ser, 12u);
+            b_u8(&ser, 0u); b_i8(&ser, 10);
+            b_u8(&ser, 0u); b_i8(&ser, 0);
+            b_u16(&gdata[2], 1u); b_u16(&gdata[2], 8u);
+            b_u16(&gdata[2], (uint16_t)ser.len); b_u16(&gdata[2], 0x2000u);
+            b_bytes(&gdata[2], ser.data, ser.len);
+            b_free(&ser);
+        } else if (opt->repeated_pt_gvar) {
+            /* Repeated point 0 via zero increment: pts=[0, 0] with dx=[+15, +25] -> cumulative +40 on all contour pts via IUP. */
+            buf ser; b_init(&ser);
+            b_u8(&ser, 2u); b_u8(&ser, 1u); b_u8(&ser, 0u); b_u8(&ser, 0u);
+            b_u8(&ser, 1u); b_i8(&ser, 15); b_i8(&ser, 25);
+            b_u8(&ser, 0x81u); /* 2 zero dy */
+            b_u16(&gdata[2], 1u); b_u16(&gdata[2], 8u);
+            b_u16(&gdata[2], (uint16_t)ser.len); b_u16(&gdata[2], 0x2000u);
+            b_bytes(&gdata[2], ser.data, ser.len);
+            b_free(&ser);
+        } else if (opt->iup_equal_ref_diff_delta) {
+            /* Touch p0=(100,0) with dx=+20 and p3=(100,700) with dx=+60 (same orig X=100, different dx).
+               Untouched p1=(500,0) and p2=(500,700) between p0 and p3 MUST get IUP dx=0 per OpenType gvar spec! */
+            buf ser; b_init(&ser);
+            b_u8(&ser, 2u); b_u8(&ser, 1u); b_u8(&ser, 0u); b_u8(&ser, 3u);
+            b_u8(&ser, 1u); b_i8(&ser, 20); b_i8(&ser, 60);
+            b_u8(&ser, 0x81u);
+            b_u16(&gdata[2], 1u); b_u16(&gdata[2], 8u);
+            b_u16(&gdata[2], (uint16_t)ser.len); b_u16(&gdata[2], 0x2000u);
+            b_bytes(&gdata[2], ser.data, ser.len);
+            b_free(&ser);
+        } else if (opt->shared_pts_gvar) {
+            /* Shared packed point numbers (0x8000): pts=[0, 2, 4, 5] shared across 1 tuple with dx=[-20, +80, -10, +90]. */
+            buf shpts, ser0; b_init(&shpts); b_init(&ser0);
+            b_u8(&shpts, 4u); b_u8(&shpts, 3u); b_u8(&shpts, 0u); b_u8(&shpts, 2u); b_u8(&shpts, 2u); b_u8(&shpts, 1u);
+            b_u8(&ser0, 3u); b_i8(&ser0, -20); b_i8(&ser0, 80); b_i8(&ser0, -10); b_i8(&ser0, 90);
+            b_u8(&ser0, 3u); b_i8(&ser0, 0); b_i8(&ser0, 40); b_i8(&ser0, 0); b_i8(&ser0, 0);
+            b_u16(&gdata[2], 0x8001u); /* SHARED_POINT_NUMBERS | 1 tuple */
+            b_u16(&gdata[2], 8u);
+            b_u16(&gdata[2], (uint16_t)ser0.len); b_u16(&gdata[2], 0u); /* uses shared pts */
+            b_bytes(&gdata[2], shpts.data, shpts.len);
+            b_bytes(&gdata[2], ser0.data, ser0.len);
+            b_free(&shpts); b_free(&ser0);
         } else {
             buf ser0, ser1; b_init(&ser0); b_init(&ser1);
             /* Tuple 0 private points: count=4, run of 4 bytes: deltas [0, +2, +2, +1] -> pts [0, 2, 4, 5] */
@@ -336,9 +395,19 @@ static void build_synthetic_var_font(buf *out, const synth_opts *opt) {
             b_free(&ser0); b_free(&ser1);
         }
 
-        /* gid 3 ('B', composite with 1 component + 4 phantoms = 5 pts):
-           Tuple 0 (shared 0 = wght +1.0): all 5 pts: comp0 dx=+30, dy=+15; phantoms dx=[0, +100, 0, 0] */
-        {
+        /* gid 3 ('B', composite with 1 component + 4 phantoms = 5 pts): */
+        if (opt->composite_budget_overflow) {
+            uint16_t tcnt = 150u;
+            buf ser; b_init(&ser);
+            b_u8(&ser, 0x84u); b_u8(&ser, 0x84u); /* 5 zero dx, 5 zero dy */
+            b_u16(&gdata[3], tcnt);
+            b_u16(&gdata[3], (uint16_t)(4u + tcnt * 4u));
+            for (uint16_t t = 0; t < tcnt; ++t) {
+                b_u16(&gdata[3], (uint16_t)ser.len); b_u16(&gdata[3], 0u);
+            }
+            for (uint16_t t = 0; t < tcnt; ++t) b_bytes(&gdata[3], ser.data, ser.len);
+            b_free(&ser);
+        } else {
             buf ser; b_init(&ser);
             b_u8(&ser, 4u); b_i8(&ser, 30); b_i8(&ser, 0); b_i8(&ser, 100); b_i8(&ser, 0); b_i8(&ser, 0);
             b_u8(&ser, 4u); b_i8(&ser, 15); b_i8(&ser, 0); b_i8(&ser, 0); b_i8(&ser, 0); b_i8(&ser, 0);
@@ -433,8 +502,8 @@ static void build_synthetic_var_font(buf *out, const synth_opts *opt) {
             uint32_t ivd1_off = ivd0_off + (uint32_t)ivd0.len;
             b_u16(&ivs, 1u); b_u32(&ivs, reg_list_off); b_u16(&ivs, 2u);
             b_u32(&ivs, ivd0_off); b_u32(&ivs, ivd1_off);
-            /* VariationRegionList */
-            b_u16(&ivs, naxes); b_u16(&ivs, reg_cnt);
+            /* VariationRegionList (mode 6 writes mismatched axisCount = 0 to test refusal) */
+            b_u16(&ivs, (opt->hvar_mode == 6) ? 0u : naxes); b_u16(&ivs, reg_cnt);
             /* Region 0: wght [0, 1, 1] */
             b_i16(&ivs, 0); b_i16(&ivs, 16384); b_i16(&ivs, 16384);
             if (naxes > 1) { b_i16(&ivs, 0); b_i16(&ivs, 0); b_i16(&ivs, 0); }
@@ -552,10 +621,13 @@ static int run_self_tests(void) {
     CHECK(f.var_opsz_explicit, "var_opsz_explicit set");
     CHECK(f.face_id != bold_id && f.face_id != base_id, "opsz changes face_id");
 
-    /* A -> B -> A bit-identical restoration. */
+    /* A -> B -> A bit-identical restoration + unknown-only active-instance replacement semantics. */
     CHECK(im_font_reset_variations(&f), "reset variations");
     CHECK(!f.var_active && !f.var_opsz_explicit && f.face_id == base_id, "reset restores base_face_id");
     CHECK(im_font_set_variations(&f, req_max, 1u) && f.face_id == bold_id, "A->B->A bit-identical face_id");
+    im_font_axis_value req_unknown[1] = { { 0x5A5A5A5Au, 100 * IM_ONE } };
+    CHECK(im_font_set_variations(&f, req_unknown, 1u) && !f.var_active && f.face_id == base_id,
+          "unknown-only set_variations replaces active state with defaults");
     CHECK(im_font_reset_variations(&f) && f.face_id == base_id, "reset again");
 
     /* 2. Intermediate tuple + no-avar test + gvar phantom fallback (no HVAR). */
@@ -571,15 +643,19 @@ static int run_self_tests(void) {
           "set_optical_size returns false on non-opsz font without mutation");
     /* At wght=650 (norm=0.5): tuple 0 scalar=0.5 (p0_dx=-10, p2_dx=+40, p4_dx=-5, p5_dx=+45),
        tuple 1 (intermediate peak=0.5) scalar=1.0 (p1_dx=+20, p2_dx=+20, p5_dx=+20) ->
-       total x_max = 500 + 40 + 20 = 560, adv_delta = (45+20) - (-5) = +70 -> adv = 670! */
+       total x_min = 100-10 = 90, x_max = 500+40+20 = 560, adv_delta = (45+20)-(-5) = +70 -> adv = 670,
+       phantom0_x = (100 - 100) + (-5) = -5 -> LSB = varied_x_min - phantom0_x = 90 - (-5) = 95! */
     im_font_axis_value mid_w[1] = { { IM_FONT_AXIS_WGHT, 650 * IM_ONE } };
     CHECK(im_font_set_variations(&f_nh, mid_w, 1u), "set wght=650 on no-HVAR font");
     im_glyph_metrics gm_mid;
     CHECK(im_font_glyph_metrics(&f_nh, 2u, &gm_mid), "no-HVAR intermediate metrics");
     CHECK(gm_mid.advance_width == 670u && gm_mid.left_side_bearing == 95 && gm_mid.x_max == 560,
           "gvar phantom fallback + intermediate tuple exact");
-    /* Empty glyph 1 phantom fallback at wght=900: adv 300 + 60 = 360. */
+    /* At wght=900: varied_x_min=80, orig_phantom0_x=0, phantom0_dx=-10 -> LSB = 80 - (-10) = 90. */
     CHECK(im_font_set_variations(&f_nh, req_max, 1u), "set wght=900 on no-HVAR font");
+    CHECK(im_font_glyph_metrics(&f_nh, 2u, &gm_mid) && gm_mid.left_side_bearing == 90,
+          "no-HVAR phantom LSB = varied_x_min - varied_phantom0_x");
+    /* Empty glyph 1 phantom fallback at wght=900: adv 300 + 60 = 360. */
     CHECK(im_font_glyph_metrics(&f_nh, 1u, &gm_sp) && gm_sp.is_empty && gm_sp.advance_width == 360u,
           "empty glyph gvar phantom fallback");
     b_free(&fb_nohvar);
@@ -628,9 +704,24 @@ static int run_self_tests(void) {
         CHECK(memcmp(px_b, px_c, sizeof(px_b)) == 0, "draw_axes wght=900 matches uncached bold pixels exactly");
         CHECK(memcmp(px_a, px_b, sizeof(px_a)) != 0, "draw_axes wght=400 and wght=900 produce distinct pixels");
         im_glyph_cache_destroy(&cache);
+
+        /* Oversized cache bypass (cache holds bucket table + entry metadata, too small for 40px coverage bitmap):
+           must still draw bold pixels via use_font, never default font! */
+        uint32_t px_ov[64 * 64];
+        memset(px_ov, 0, sizeof(px_ov));
+        im_surface sov = { .pixels = px_ov, .width = 64, .height = 64, .stride = 64, .scale = IM_ONE };
+        im_glyph_cache tiny_cache;
+        CHECK(im_glyph_cache_init(&tiny_cache, T_ALLOC, 1024u), "init tiny glyph cache for oversized bypass");
+        CHECK(im_glyph_cache_draw_axes(&tiny_cache, &sov, T_ALLOC, &f, ax_bld, 1u, 2u, 4 * IM_ONE, 48 * IM_ONE, 40 * IM_ONE, 0xFFFFFFFFu),
+              "oversized draw_axes wght=900");
+        im_glyph_cache_stats st_ov;
+        im_glyph_cache_get_stats(&tiny_cache, &st_ov);
+        CHECK(st_ov.bypasses == 1u, "oversized draw triggered bypass");
+        CHECK(memcmp(px_ov, px_c, sizeof(px_ov)) == 0, "oversized cache bypass renders exact bold pixels");
+        im_glyph_cache_destroy(&tiny_cache);
     }
 
-    /* 5. im_fontset_open_exact + im_paragraph_build mixed-size runs sharing const im_font *. */
+    /* 5. im_fontset_open_exact + single multi-run im_paragraph_build/draw mixed sizes sharing const im_font *. */
     {
         im_fontset fs;
         im_fontset_init(&fs, T_ALLOC);
@@ -641,23 +732,85 @@ static int run_self_tests(void) {
         CHECK(f_open.var_active && f_open.var_design_coords[0] == 900 * IM_ONE, "fontset auto-applied wght=900");
         im_fontset_destroy(&fs);
 
-        /* Mixed sizes (12 DIP vs 40 DIP) sharing the exact same const im_font * (default f). */
+        /* Single multi-run paragraph with 12 DIP run and 40 DIP run sharing one const im_font *. */
         CHECK(!f.var_active && !f.var_opsz_explicit, "shared f starts at default");
-        im_text_style st12 = { .font = &f, .font_size = 12 * IM_ONE, .color = 0xFFFFFFFFu };
-        im_text_style st40 = { .font = &f, .font_size = 40 * IM_ONE, .color = 0xFFFFFFFFu };
-        im_fixed w12 = 0, w40 = 0;
-        CHECK(im_text_layout_measure(T_ALLOC, "A", 1u, &st12, &w12, NULL), "measure A at 12 DIP");
-        CHECK(im_text_layout_measure(T_ALLOC, "A", 1u, &st40, &w40, NULL), "measure A at 40 DIP");
-        /* At 12 DIP -> opsz=9 pt (clamped to min 8..12, norm < 0, HVAR region 1 is [0,1,1] so delta=0 -> adv=600).
-           At 40 DIP -> opsz=30 pt (norm = (30-12)/(72-12) = 0.3 -> HVAR opsz delta +50*0.3 = +15 -> adv=615).
-           So w40 / 40 > w12 / 12! */
-        CHECK((int64_t)w40 * 12 > (int64_t)w12 * 40, "mixed-size text auto-applies opsz");
+        im_para_run runs[2];
+        memset(runs, 0, sizeof(runs));
+        runs[0].byte_start = 0u; runs[0].byte_end = 1u; runs[0].font = &f; runs[0].font_size = 12 * IM_ONE; runs[0].color = 0xFFFFFFFFu;
+        runs[1].byte_start = 1u; runs[1].byte_end = 2u; runs[1].font = &f; runs[1].font_size = 40 * IM_ONE; runs[1].color = 0xFFFFFFFFu;
+        im_para_style ps;
+        memset(&ps, 0, sizeof(ps));
+        im_paragraph para;
+        CHECK(im_paragraph_build(&para, T_ALLOC, "AA", 2u, runs, 2u, &ps), "build mixed-size multi-run paragraph");
+        CHECK(para.glyph_count == 2u, "2 glyphs in mixed-size paragraph");
+        im_fixed w12 = para.glyphs[0].advance;
+        im_fixed w40 = para.glyphs[1].advance;
+        CHECK((int64_t)w40 * 12 > (int64_t)w12 * 40, "mixed-size paragraph auto-applies opsz per run");
+        uint32_t px_p[64 * 64];
+        memset(px_p, 0, sizeof(px_p));
+        im_surface sp = { .pixels = px_p, .width = 64, .height = 64, .stride = 64, .scale = IM_ONE };
+        CHECK(im_paragraph_draw(&sp, T_ALLOC, &para, 2 * IM_ONE, 4 * IM_ONE), "draw mixed-size paragraph");
+        im_paragraph_destroy(&para);
         CHECK(!f.var_active && !f.var_opsz_explicit && f.face_id == base_id, "shared const im_font * never mutated");
     }
 
-    /* 6. Malformed variation tables & complexity budget refusal. */
+    /* 6. Malformed variation tables, edge-case OpenType rules, & complexity budget refusal. */
     {
-        /* Non-monotonic avar -> set_variations returns false and leaves *font unchanged. */
+        /* Extreme fvar range [INT32_MIN, 0, INT32_MAX] must normalize without signed overflow under UBSan. */
+        buf ext_f; b_init(&ext_f);
+        synth_opts o_ext = opt; o_ext.extreme_fvar_range = true; o_ext.include_avar = false;
+        build_synthetic_var_font(&ext_f, &o_ext);
+        im_font fext;
+        CHECK(im_font_init(&fext, ext_f.data, ext_f.len), "init extreme fvar range font");
+        im_font_axis_value req_min[1] = { { IM_FONT_AXIS_WGHT, INT32_MIN } };
+        CHECK(im_font_set_variations(&fext, req_min, 1u) && fext.var_coords[0] == -16384, "extreme INT32_MIN normalizes to -16384");
+        CHECK(im_font_set_variations(&fext, req_max, 1u) && fext.var_coords[0] == 16384, "extreme INT32_MAX normalizes to +16384");
+        b_free(&ext_f);
+
+        /* Shared packed point numbers (0x8000) produce exact same varied bbox as private points. */
+        buf sh_b; b_init(&sh_b);
+        synth_opts o_sh = opt; o_sh.shared_pts_gvar = true;
+        build_synthetic_var_font(&sh_b, &o_sh);
+        im_font fsh;
+        CHECK(im_font_init(&fsh, sh_b.data, sh_b.len) && im_font_set_variations(&fsh, req_max, 1u), "init shared_pts gvar");
+        im_glyph_metrics gm_sh;
+        CHECK(im_font_glyph_metrics(&fsh, 2u, &gm_sh) && gm_sh.x_min == 80 && gm_sh.x_max == 580 && gm_sh.y_max == 740,
+              "shared packed point numbers decode and IUP correctly");
+        b_free(&sh_b);
+
+        /* Repeated packed point numbers accumulate deltas (+15 + +25 = +40). */
+        buf rep_b; b_init(&rep_b);
+        synth_opts o_rep = opt; o_rep.repeated_pt_gvar = true;
+        build_synthetic_var_font(&rep_b, &o_rep);
+        im_font frep;
+        CHECK(im_font_init(&frep, rep_b.data, rep_b.len) && im_font_set_variations(&frep, req_max, 1u), "init repeated_pt gvar");
+        im_glyph_metrics gm_rep;
+        CHECK(im_font_glyph_metrics(&frep, 2u, &gm_rep) && gm_rep.x_min == 140 && gm_rep.x_max == 540,
+              "repeated packed point numbers accumulate cumulatively");
+        b_free(&rep_b);
+
+        /* IUP equal reference coordinates with different deltas -> untouched points get 0 delta (x_max stays 500). */
+        buf eq_b; b_init(&eq_b);
+        synth_opts o_eq = opt; o_eq.iup_equal_ref_diff_delta = true;
+        build_synthetic_var_font(&eq_b, &o_eq);
+        im_font feq;
+        CHECK(im_font_init(&feq, eq_b.data, eq_b.len) && im_font_set_variations(&feq, req_max, 1u), "init iup_equal_ref gvar");
+        im_glyph_metrics gm_eq;
+        CHECK(im_font_glyph_metrics(&feq, 2u, &gm_eq) && gm_eq.x_min == 120 && gm_eq.x_max == 500,
+              "IUP equal reference coords with different deltas give 0 to untouched points");
+        b_free(&eq_b);
+
+        /* Out-of-range packed point index (>= total_pts) -> fails closed with cleared path and zeroed metrics. */
+        buf bpt_b; b_init(&bpt_b);
+        synth_opts o_bpt = opt; o_bpt.bad_pt_index_gvar = true;
+        build_synthetic_var_font(&bpt_b, &o_bpt);
+        im_font fbpt;
+        CHECK(im_font_init(&fbpt, bpt_b.data, bpt_b.len) && im_font_set_variations(&fbpt, req_max, 1u), "init bad_pt_index gvar");
+        im_glyph_metrics gm_bpt; gm_bpt.advance_width = 555u;
+        CHECK(!im_font_glyph_metrics(&fbpt, 2u, &gm_bpt) && gm_bpt.advance_width == 0u, "out-of-range packed point index refused");
+        b_free(&bpt_b);
+
+        /* Non-monotonic avar -> set_variations, fontset_open_exact, and text measure all refuse cleanly. */
         buf bad_av; b_init(&bad_av);
         synth_opts o_av = opt; o_av.bad_avar = true;
         build_synthetic_var_font(&bad_av, &o_av);
@@ -666,39 +819,72 @@ static int run_self_tests(void) {
         uint64_t fav_id = fav.face_id;
         CHECK(!im_font_set_variations(&fav, req_max, 1u), "non-monotonic avar refused");
         CHECK(!fav.var_active && fav.face_id == fav_id, "font unchanged after avar refusal");
+        im_text_style st_bad = { .font = &fav, .font_size = 40 * IM_ONE, .color = 0xFFFFFFFFu };
+        im_fixed wb = 0;
+        CHECK(!im_text_layout_measure(T_ALLOC, "A", 1u, &st_bad, &wb, NULL), "text measure propagates malformed avar failure");
+        im_fontset fs_bad;
+        im_fontset_init(&fs_bad, T_ALLOC);
+        CHECK(im_fontset_add_memory(&fs_bad, bad_av.data, bad_av.len, 1u) == 1u, "add bad avar font to fontset");
+        im_font f_bad_open;
+        CHECK(!im_fontset_open_exact(&fs_bad, "SynthVar", 700u, IM_FONT_STRETCH_NORMAL, IM_FONT_SLOPE_NORMAL, &f_bad_open, NULL),
+              "fontset_open_exact propagates malformed avar failure");
+        im_fontset_destroy(&fs_bad);
         b_free(&bad_av);
 
-        /* Truncated HVAR -> im_font_glyph_metrics fails closed with zeroed metrics. */
-        buf bad_hv; b_init(&bad_hv);
-        synth_opts o_hv = opt; o_hv.hvar_mode = 5;
-        build_synthetic_var_font(&bad_hv, &o_hv);
-        im_font fhv;
-        CHECK(im_font_init(&fhv, bad_hv.data, bad_hv.len) && im_font_set_variations(&fhv, req_max, 1u),
-              "init with truncated HVAR");
-        im_glyph_metrics gm_bad;
-        gm_bad.advance_width = 999u;
-        CHECK(!im_font_glyph_metrics(&fhv, 2u, &gm_bad) && gm_bad.advance_width == 0u,
-              "truncated HVAR fails closed with zeroed metrics");
-        b_free(&bad_hv);
+        /* Truncated HVAR & mismatched HVAR axisCount -> im_font_glyph_metrics fails closed with zeroed metrics. */
+        for (int hm = 5; hm <= 6; ++hm) {
+            buf bad_hv; b_init(&bad_hv);
+            synth_opts o_hv = opt; o_hv.hvar_mode = hm;
+            build_synthetic_var_font(&bad_hv, &o_hv);
+            im_font fhv;
+            CHECK(im_font_init(&fhv, bad_hv.data, bad_hv.len) && im_font_set_variations(&fhv, req_max, 1u),
+                  "init with bad HVAR");
+            im_glyph_metrics gm_bad;
+            gm_bad.advance_width = 999u;
+            CHECK(!im_font_glyph_metrics(&fhv, 2u, &gm_bad) && gm_bad.advance_width == 0u,
+                  "bad HVAR fails closed with zeroed metrics");
+            b_free(&bad_hv);
+        }
 
-        /* Over-budget gvar (> IM_FONT_MAX_VAR_TUPLES) -> outline & metrics fail closed with cleared path / zeroed metrics. */
-        buf bad_gv; b_init(&bad_gv);
-        synth_opts o_gv = opt; o_gv.over_budget_gvar = true;
-        build_synthetic_var_font(&bad_gv, &o_gv);
-        im_font fgv;
-        CHECK(im_font_init(&fgv, bad_gv.data, bad_gv.len) && im_font_set_variations(&fgv, req_max, 1u),
-              "init with over-budget gvar");
-        im_path path;
-        CHECK(im_path_init(&path, T_ALLOC, IM_FILL_NON_ZERO), "init path");
-        CHECK(im_path_move_to(&path, IM_ONE, IM_ONE), "seed path");
-        CHECK(!im_font_glyph_outline(&fgv, 2u, 24 * IM_ONE, &path) && path.count == 0u,
-              "over-budget gvar fails closed and clears out_path");
-        im_path_destroy(&path);
-        im_glyph_metrics gm_gv;
-        gm_gv.advance_width = 777u;
-        CHECK(!im_font_glyph_metrics(&fgv, 2u, &gm_gv) && gm_gv.advance_width == 0u,
-              "over-budget gvar fails closed in metrics with zeroed out");
-        b_free(&bad_gv);
+        /* Over-budget gvar (>256 tuples) & aggregate composite budget overflow (150 + 150 = 300 > 256)
+           plus unchanged glyph cache stats on malformed outline refusal. */
+        for (int kind = 0; kind < 2; ++kind) {
+            buf bad_gv; b_init(&bad_gv);
+            synth_opts o_gv = opt;
+            if (kind == 0) o_gv.over_budget_gvar = true;
+            else o_gv.composite_budget_overflow = true;
+            build_synthetic_var_font(&bad_gv, &o_gv);
+            im_font fgv;
+            CHECK(im_font_init(&fgv, bad_gv.data, bad_gv.len) && im_font_set_variations(&fgv, req_max, 1u),
+                  "init with over-budget gvar");
+            uint16_t target_gid = (kind == 0) ? 2u : 3u;
+            im_path path;
+            CHECK(im_path_init(&path, T_ALLOC, IM_FILL_NON_ZERO), "init path");
+            CHECK(im_path_move_to(&path, IM_ONE, IM_ONE), "seed path");
+            CHECK(!im_font_glyph_outline(&fgv, target_gid, 24 * IM_ONE, &path) && path.count == 0u,
+                  "over-budget gvar fails closed and clears out_path");
+            im_path_destroy(&path);
+            im_glyph_metrics gm_gv;
+            gm_gv.advance_width = 777u;
+            CHECK(!im_font_glyph_metrics(&fgv, target_gid, &gm_gv) && gm_gv.advance_width == 0u,
+                  "over-budget gvar fails closed in metrics with zeroed out");
+            /* Zero-capacity cache bypass must NOT increment bypasses or mutate surface when outline fails! */
+            uint32_t px_z[16 * 16];
+            memset(px_z, 0x55, sizeof(px_z));
+            uint32_t px_z_orig[16 * 16];
+            memcpy(px_z_orig, px_z, sizeof(px_z));
+            im_surface sz = { .pixels = px_z, .width = 16, .height = 16, .stride = 16, .scale = IM_ONE };
+            im_glyph_cache zc;
+            CHECK(im_glyph_cache_init(&zc, T_ALLOC, 0u), "init zero-cap cache");
+            CHECK(!im_glyph_cache_draw(&zc, &sz, T_ALLOC, &fgv, target_gid, 2 * IM_ONE, 12 * IM_ONE, 12 * IM_ONE, 0xFFFFFFFFu),
+                  "cache draw refuses over-budget gvar");
+            im_glyph_cache_stats zst;
+            im_glyph_cache_get_stats(&zc, &zst);
+            CHECK(zst.bypasses == 0u && zst.misses == 0u && zst.rasterizations == 0u, "cache stats unchanged on refusal");
+            CHECK(memcmp(px_z, px_z_orig, sizeof(px_z)) == 0, "surface unchanged on refusal");
+            im_glyph_cache_destroy(&zc);
+            b_free(&bad_gv);
+        }
     }
 
     /* 7. Static font sanity (no fvar). */

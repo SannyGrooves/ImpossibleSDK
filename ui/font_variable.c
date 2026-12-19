@@ -152,6 +152,17 @@ bool im_font_get_axis(const im_font *font, uint16_t index, im_font_axis *out) {
     return read_fvar_axis(font, &hdr, index, out);
 }
 
+bool im_font_has_axis(const im_font *font, uint32_t tag) {
+    if (!font || !font->data || font->var_axis_count == 0u) return false;
+    fvar_header hdr;
+    if (!parse_fvar_header(font, &hdr) || hdr.axis_count != font->var_axis_count) return false;
+    for (uint16_t i = 0; i < hdr.axis_count; ++i) {
+        im_font_axis ax;
+        if (read_fvar_axis(font, &hdr, i, &ax) && ax.tag == tag) return true;
+    }
+    return false;
+}
+
 /* ---- avar segment mapping ---- */
 
 static bool apply_avar(const im_font *font, uint16_t axis_count, int16_t coords[IM_FONT_MAX_AXES]) {
@@ -320,17 +331,17 @@ bool im_font_set_variations(im_font *font, const im_font_axis_value *axes, size_
     }
 
     for (uint16_t i = 0; i < hdr.axis_count; ++i) {
-        im_fixed v = design[i];
-        im_fixed mn = faxes[i].min_value;
-        im_fixed df = faxes[i].default_value;
-        im_fixed mx = faxes[i].max_value;
+        int64_t v = (int64_t)design[i];
+        int64_t mn = (int64_t)faxes[i].min_value;
+        int64_t df = (int64_t)faxes[i].default_value;
+        int64_t mx = (int64_t)faxes[i].max_value;
         int64_t n = 0;
         if (v < df && df > mn) {
-            n = -var_div_round((int64_t)(df - v) * 16384, (int64_t)(df - mn));
+            n = -var_div_round((df - v) * 16384, df - mn);
             if (n < -16384) n = -16384;
             if (n > 0) n = 0;
         } else if (v > df && mx > df) {
-            n = var_div_round((int64_t)(v - df) * 16384, (int64_t)(mx - df));
+            n = var_div_round((v - df) * 16384, mx - df);
             if (n < 0) n = 0;
             if (n > 16384) n = 16384;
         }
@@ -474,7 +485,9 @@ static bool ivs_eval_delta(const im_font *font, const uint8_t *d, size_t end,
         !var_rd_u16(d, end, reg_list_off + 2u, &reg_count)) {
         return false;
     }
-    if (reg_axis_count > IM_FONT_MAX_AXES) return false;
+    if (reg_axis_count != font->var_axis_count || reg_axis_count == 0u || reg_axis_count > IM_FONT_MAX_AXES) {
+        return false;
+    }
     if ((uint64_t)reg_count * (uint64_t)reg_axis_count * 6u > (uint64_t)(end - (reg_list_off + 4u))) {
         return false;
     }
@@ -684,13 +697,11 @@ static void gvar_iup_contour_axis(uint32_t c_start, uint32_t c_end,
                                   const int64_t *orig_q14, const uint8_t *touched,
                                   int64_t *delta_q14) {
     uint32_t first_touched = UINT32_MAX;
-    uint32_t prev_touched = UINT32_MAX;
     uint32_t touched_count = 0;
 
     for (uint32_t i = c_start; i <= c_end; ++i) {
         if (touched[i]) {
             if (first_touched == UINT32_MAX) first_touched = i;
-            prev_touched = i;
             ++touched_count;
         }
     }
@@ -720,32 +731,36 @@ static void gvar_iup_contour_axis(uint32_t c_start, uint32_t c_end,
         int64_t d1 = delta_q14[p1];
         int64_t o2 = orig_q14[p2];
         int64_t d2 = delta_q14[p2];
-        int64_t lo_o = (o1 <= o2) ? o1 : o2;
-        int64_t lo_d = (o1 <= o2) ? d1 : d2;
-        int64_t hi_o = (o1 <= o2) ? o2 : o1;
-        int64_t hi_d = (o1 <= o2) ? d2 : d1;
 
         uint32_t cur = (p1 == c_end) ? c_start : (p1 + 1u);
         while (cur != p2) {
             if (!touched[cur]) {
-                int64_t op = orig_q14[cur];
-                if (op <= lo_o) {
-                    delta_q14[cur] = lo_d;
-                } else if (op >= hi_o) {
-                    delta_q14[cur] = hi_d;
+                if (o1 == o2) {
+                    /* OpenType gvar IUP rule: equal reference coordinates with different deltas yield 0. */
+                    delta_q14[cur] = (d1 == d2) ? d1 : 0;
                 } else {
-                    /* Original glyf points are integer font units * 16384; divide by 16384 to stay in 64-bit. */
-                    int64_t num_o = (op - lo_o) / 16384;
-                    int64_t den_o = (hi_o - lo_o) / 16384;
-                    if (den_o <= 0) {
+                    int64_t lo_o = (o1 < o2) ? o1 : o2;
+                    int64_t lo_d = (o1 < o2) ? d1 : d2;
+                    int64_t hi_o = (o1 < o2) ? o2 : o1;
+                    int64_t hi_d = (o1 < o2) ? d2 : d1;
+                    int64_t op = orig_q14[cur];
+                    if (op <= lo_o) {
                         delta_q14[cur] = lo_d;
+                    } else if (op >= hi_o) {
+                        delta_q14[cur] = hi_d;
                     } else {
-                        int64_t diff_d = hi_d - lo_d;
-                        /* Clamp diff_d to prevent 64-bit multiplication overflow on hostile inputs. */
-                        int64_t max_d = INT64_MAX / (den_o + 1);
-                        if (diff_d > max_d) diff_d = max_d;
-                        if (diff_d < -max_d) diff_d = -max_d;
-                        delta_q14[cur] = lo_d + var_div_round(num_o * diff_d, den_o);
+                        /* Original glyf points are integer font units * 16384; divide by 16384 to stay in 64-bit. */
+                        int64_t num_o = (op - lo_o) / 16384;
+                        int64_t den_o = (hi_o - lo_o) / 16384;
+                        if (den_o <= 0) {
+                            delta_q14[cur] = lo_d;
+                        } else {
+                            int64_t diff_d = hi_d - lo_d;
+                            int64_t max_d = INT64_MAX / (den_o + 1);
+                            if (diff_d > max_d) diff_d = max_d;
+                            if (diff_d < -max_d) diff_d = -max_d;
+                            delta_q14[cur] = lo_d + var_div_round(num_o * diff_d, den_o);
+                        }
                     }
                 }
             }
@@ -755,7 +770,6 @@ static void gvar_iup_contour_axis(uint32_t c_start, uint32_t c_end,
         if (wrapped || p2 == first_touched) break;
         p1 = p2;
     }
-    (void)prev_touched;
 }
 
 typedef struct gvar_glyph_data {
@@ -834,7 +848,7 @@ static bool gvar_eval_tuples(const im_font *font, const gvar_glyph_data *gd,
                              const int64_t *orig_x, const int64_t *orig_y,
                              const uint16_t *end_pts, uint16_t ncontours,
                              int64_t *acc_x, int64_t *acc_y,
-                             uint32_t *work_budget) {
+                             uint32_t *tuple_budget, uint32_t *work_budget) {
     uint32_t total_pts = npts + 4u;
     if (total_pts > IM_FONT_MAX_POINTS + 4u) return false;
     for (uint32_t i = 0; i < total_pts; ++i) {
@@ -856,6 +870,10 @@ static bool gvar_eval_tuples(const im_font *font, const gvar_glyph_data *gd,
     bool has_shared_pts = (tv_count_raw & 0x8000u) != 0u;
     uint16_t tuple_count = (uint16_t)(tv_count_raw & 0x0FFFu);
     if (tuple_count > IM_FONT_MAX_VAR_TUPLES) return false;
+    if (tuple_budget) {
+        if (*tuple_budget < (uint32_t)tuple_count) return false;
+        *tuple_budget -= (uint32_t)tuple_count;
+    }
     if (data_off_rel > gd->gdata_len) return false;
 
     size_t ser_pos = gbase + (size_t)data_off_rel;
@@ -974,12 +992,12 @@ static bool gvar_eval_tuples(const im_font *font, const gvar_glyph_data *gd,
             if (scalar == 0) break;
         }
 
-        if (scalar == 0) continue;
-
-        /* Enforce aggregate per-glyph variation complexity budget. */
-        if (work_budget) {
-            if (*work_budget < total_pts) return false;
-            *work_budget -= total_pts;
+        if (scalar == 0) {
+            if (work_budget) {
+                if (*work_budget < 1u) return false;
+                *work_budget -= 1u;
+            }
+            continue;
         }
 
         const uint16_t *pt_list = shared_pts;
@@ -998,6 +1016,14 @@ static bool gvar_eval_tuples(const im_font *font, const gvar_glyph_data *gd,
         }
 
         uint32_t delta_cnt = all_pts ? total_pts : pt_count;
+        /* Enforce aggregate per-glyph variation complexity budget covering both point list and glyph points. */
+        if (work_budget) {
+            uint32_t cost = (delta_cnt > total_pts) ? delta_cnt : total_pts;
+            if (cost == 0u) cost = 1u;
+            if (*work_budget < cost) return false;
+            *work_budget -= cost;
+        }
+
         if (!gvar_read_packed_deltas(d, tup_ser_end, &tup_ser_pos, delta_cnt, raw_dx) ||
             !gvar_read_packed_deltas(d, tup_ser_end, &tup_ser_pos, delta_cnt, raw_dy)) {
             return false;
@@ -1016,11 +1042,11 @@ static bool gvar_eval_tuples(const im_font *font, const gvar_glyph_data *gd,
             }
             for (uint32_t i = 0; i < pt_count; ++i) {
                 uint32_t p = pt_list[i];
-                if (p < total_pts) {
-                    tup_dx[p] = (int64_t)raw_dx[i] * (int64_t)scalar;
-                    tup_dy[p] = (int64_t)raw_dy[i] * (int64_t)scalar;
-                    touched[p] = 1u;
-                }
+                if (p >= total_pts) return false;
+                /* OpenType packed point numbers allow repeated indices (zero increment): accumulate deltas. */
+                tup_dx[p] += (int64_t)raw_dx[i] * (int64_t)scalar;
+                tup_dy[p] += (int64_t)raw_dy[i] * (int64_t)scalar;
+                touched[p] = 1u;
             }
             if (do_iup && npts > 0u && ncontours > 0u && orig_x && orig_y && end_pts) {
                 uint32_t c_start = 0;
@@ -1045,7 +1071,7 @@ bool im_font_gvar_apply_simple(const im_font *font, uint16_t glyph_id,
                                int64_t *pts_x, int64_t *pts_y, uint32_t npts,
                                const uint16_t *end_pts, uint16_t ncontours,
                                int64_t phantom_x[4], int64_t phantom_y[4],
-                               uint32_t *work_budget) {
+                               uint32_t *tuple_budget, uint32_t *work_budget) {
     if (!font || !font->var_active || font->gvar_len == 0u) return true;
     if (npts > IM_FONT_MAX_POINTS) return false;
     if (npts > 0u && (!pts_x || !pts_y)) return false;
@@ -1056,18 +1082,18 @@ bool im_font_gvar_apply_simple(const im_font *font, uint16_t glyph_id,
     int64_t acc_x[IM_FONT_MAX_POINTS + 4u];
     int64_t acc_y[IM_FONT_MAX_POINTS + 4u];
     if (!gvar_eval_tuples(font, &gd, npts, true, pts_x, pts_y, end_pts, ncontours,
-                          acc_x, acc_y, work_budget)) {
+                          acc_x, acc_y, tuple_budget, work_budget)) {
         return false;
     }
 
     for (uint32_t i = 0; i < npts; ++i) {
-        pts_x[i] += acc_x[i];
-        pts_y[i] += acc_y[i];
+        pts_x[i] += (int64_t)var_round_q14_to_i32(acc_x[i]) * 16384;
+        pts_y[i] += (int64_t)var_round_q14_to_i32(acc_y[i]) * 16384;
     }
     if (phantom_x && phantom_y) {
         for (uint32_t k = 0; k < 4u; ++k) {
-            phantom_x[k] += acc_x[npts + k];
-            phantom_y[k] += acc_y[npts + k];
+            phantom_x[k] += (int64_t)var_round_q14_to_i32(acc_x[npts + k]) * 16384;
+            phantom_y[k] += (int64_t)var_round_q14_to_i32(acc_y[npts + k]) * 16384;
         }
     }
     return true;
@@ -1077,7 +1103,7 @@ bool im_font_gvar_composite_deltas(const im_font *font, uint16_t glyph_id,
                                    uint32_t comp_count,
                                    int64_t *out_dx, int64_t *out_dy,
                                    int64_t phantom_dx[4], int64_t phantom_dy[4],
-                                   uint32_t *work_budget) {
+                                   uint32_t *tuple_budget, uint32_t *work_budget) {
     if (out_dx && out_dy) {
         for (uint32_t i = 0; i < comp_count; ++i) {
             out_dx[i] = 0;
@@ -1099,20 +1125,20 @@ bool im_font_gvar_composite_deltas(const im_font *font, uint16_t glyph_id,
     int64_t acc_x[IM_FONT_MAX_POINTS + 4u];
     int64_t acc_y[IM_FONT_MAX_POINTS + 4u];
     if (!gvar_eval_tuples(font, &gd, comp_count, false, NULL, NULL, NULL, 0u,
-                          acc_x, acc_y, work_budget)) {
+                          acc_x, acc_y, tuple_budget, work_budget)) {
         return false;
     }
 
     if (out_dx && out_dy) {
         for (uint32_t i = 0; i < comp_count; ++i) {
-            out_dx[i] = acc_x[i];
-            out_dy[i] = acc_y[i];
+            out_dx[i] = (int64_t)var_round_q14_to_i32(acc_x[i]) * 16384;
+            out_dy[i] = (int64_t)var_round_q14_to_i32(acc_y[i]) * 16384;
         }
     }
     if (phantom_dx && phantom_dy) {
         for (uint32_t k = 0; k < 4u; ++k) {
-            phantom_dx[k] = acc_x[comp_count + k];
-            phantom_dy[k] = acc_y[comp_count + k];
+            phantom_dx[k] = (int64_t)var_round_q14_to_i32(acc_x[comp_count + k]) * 16384;
+            phantom_dy[k] = (int64_t)var_round_q14_to_i32(acc_y[comp_count + k]) * 16384;
         }
     }
     return true;
@@ -1131,9 +1157,10 @@ bool im_font_gvar_phantom_deltas(const im_font *font, uint16_t glyph_id,
 
     int64_t acc_x[IM_FONT_MAX_POINTS + 4u];
     int64_t acc_y[IM_FONT_MAX_POINTS + 4u];
-    uint32_t budget = IM_FONT_MAX_VAR_WORK;
+    uint32_t tuple_budget = IM_FONT_MAX_VAR_TUPLES;
+    uint32_t work_budget = IM_FONT_MAX_VAR_WORK;
     if (!gvar_eval_tuples(font, &gd, point_count, false, NULL, NULL, NULL, 0u,
-                          acc_x, acc_y, &budget)) {
+                          acc_x, acc_y, &tuple_budget, &work_budget)) {
         return false;
     }
     /* Phantom point 0 = left sidebearing, phantom point 1 = right sidebearing. */

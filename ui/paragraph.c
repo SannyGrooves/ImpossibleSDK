@@ -95,17 +95,21 @@ static bool validate_style(const im_para_style *style) {
     return true;
 }
 
-static const im_font *para_resolve_var_font(const im_font *font, im_fixed font_size, im_font *scratch) {
-    if (!font || font->var_axis_count == 0u || font->var_opsz_explicit || font_size <= 0) return font;
+static bool para_resolve_var_font(const im_font *font, im_fixed font_size, im_font *scratch, const im_font **out_font) {
+    *out_font = font;
+    if (!font || font->var_axis_count == 0u || font->var_opsz_explicit || font_size <= 0) return true;
+    if (!im_font_has_axis(font, IM_FONT_AXIS_OPSZ)) return true;
     *scratch = *font;
-    if (im_font_set_optical_size(scratch, font_size)) return scratch;
-    return font;
+    if (!im_font_set_optical_size(scratch, font_size)) return false;
+    *out_font = scratch;
+    return true;
 }
 
 static im_fixed resolve_default_tab(const im_para_style *style, const im_para_run *run0) {
     if (style->default_tab_width > 0) return style->default_tab_width;
     im_font vf;
-    const im_font *f0 = para_resolve_var_font(run0->font, run0->font_size, &vf);
+    const im_font *f0 = run0->font;
+    (void)para_resolve_var_font(run0->font, run0->font_size, &vf, &f0);
     uint16_t sp_gid = im_font_glyph_index(f0, 0x0020u);
     im_glyph_metrics gm;
     im_fixed sp_adv = 0;
@@ -417,7 +421,8 @@ static void measure_range(const span_item *items, uint32_t start, uint32_t end,
 static uint32_t ellipsis_glyphs(const im_para_run *run, uint16_t out_gids[3],
                                 im_fixed out_advs[3], im_fixed *out_total_w) {
     im_font vf;
-    const im_font *rf = para_resolve_var_font(run->font, run->font_size, &vf);
+    const im_font *rf = run->font;
+    (void)para_resolve_var_font(run->font, run->font_size, &vf, &rf);
     uint16_t ell = im_font_glyph_index(rf, 0x2026u);
     im_glyph_metrics gm;
     if (ell != 0 && im_font_glyph_metrics(rf, ell, &gm)) {
@@ -857,7 +862,12 @@ static bool decode_slice(im_allocator alloc, const char *text, size_t text_len,
         im_fixed adv = 0;
         if (cp != 0x00ADu) {
             im_font vf;
-            const im_font *rf = para_resolve_var_font(r->font, r->font_size, &vf);
+            const im_font *rf = r->font;
+            if (!para_resolve_var_font(r->font, r->font_size, &vf, &rf)) {
+                alloc.free(alloc.ctx, cps, max_cps * sizeof(uint32_t));
+                alloc.free(alloc.ctx, items, max_cps * sizeof(span_item));
+                return false;
+            }
             im_glyph_metrics gm;
             if (!im_font_glyph_metrics(rf, gid, &gm)) {
                 alloc.free(alloc.ctx, cps, max_cps * sizeof(uint32_t));
@@ -1106,7 +1116,11 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
                     im_fixed adv = 0;
                     if (cp_k != 0x00ADu) {
                         im_font vf;
-                        const im_font *rf = para_resolve_var_font(chosen, rk->font_size, &vf);
+                        const im_font *rf = chosen;
+                        if (!para_resolve_var_font(chosen, rk->font_size, &vf, &rf)) {
+                            ok = false;
+                            break;
+                        }
                         im_glyph_metrics gm;
                         if (!im_font_glyph_metrics(rf, gid, &gm)) {
                             ok = false;
@@ -1242,15 +1256,21 @@ static bool decode_and_shape_slice(im_allocator alloc, const char *text, size_t 
         }
 
         im_font seg_vf;
-        const im_font *seg_rf = para_resolve_var_font(seg_font, r->font_size, &seg_vf);
+        const im_font *seg_rf = seg_font;
+        if (!para_resolve_var_font(seg_font, r->font_size, &seg_vf, &seg_rf)) {
+            im_gsub_buffer_destroy(&gbuf, alloc);
+            ok = false;
+            break;
+        }
         for (size_t m = 0; m < gbuf.count; ++m) {
             const im_gsub_glyph *gg = &gbuf.items[m];
             uint32_t raw_i = (gg->flags < raw_count) ? gg->flags : (uint32_t)pos;
             im_glyph_metrics gm;
-            im_fixed adv = 0;
-            if (im_font_glyph_metrics(seg_rf, gg->glyph_id, &gm)) {
-                adv = im_font_scale_units(seg_rf, (int32_t)gm.advance_width, r->font_size);
+            if (!im_font_glyph_metrics(seg_rf, gg->glyph_id, &gm)) {
+                ok = false;
+                break;
             }
+            im_fixed adv = im_font_scale_units(seg_rf, (int32_t)gm.advance_width, r->font_size);
             uint32_t cp_out = 0xFFFDu;
             if (gg->ligature_components <= 1u && gg->byte_len == raw_items[raw_i].byte_len) {
                 cp_out = raw_items[raw_i].cp;
@@ -2449,6 +2469,10 @@ bool im_paragraph_draw(im_surface *surface, im_allocator alloc,
         }
 
         /* Pass 2: glyphs (with generous horizontal overhang margin so italic/overhanging ink is never clipped). */
+        const im_font *draw_cached_src = NULL;
+        im_fixed draw_cached_sz = 0;
+        im_font draw_cached_vf;
+        const im_font *draw_cached_use = NULL;
         for (uint32_t gi = 0; gi < ln->glyph_count; ++gi) {
             const im_para_glyph *g = &para->glyphs[ln->glyph_start + gi];
             const im_para_run *r = &para->runs[g->run_index];
@@ -2465,9 +2489,14 @@ bool im_paragraph_draw(im_surface *surface, im_allocator alloc,
                 continue;
             }
             if (!g->font) continue;
-            im_font vf;
-            const im_font *draw_font = para_resolve_var_font(g->font, r->font_size, &vf);
-            if (!im_font_draw_glyph(surface, alloc, draw_font, g->glyph_id,
+            if (g->font != draw_cached_src || r->font_size != draw_cached_sz) {
+                draw_cached_src = g->font;
+                draw_cached_sz = r->font_size;
+                if (!para_resolve_var_font(g->font, r->font_size, &draw_cached_vf, &draw_cached_use)) {
+                    return false;
+                }
+            }
+            if (!im_font_draw_glyph(surface, alloc, draw_cached_use, g->glyph_id,
                                     (im_fixed)gx, (im_fixed)gy, r->font_size, r->color)) {
                 return false;
             }

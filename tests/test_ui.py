@@ -12244,8 +12244,8 @@ class VariableFontTests(unittest.TestCase):
                 ),
                 (
                     "gvar_noop",
-                    "    for (uint32_t i = 0; i < npts; ++i) {\n        pts_x[i] += acc_x[i];",
-                    "    for (uint32_t i = 0; i < 0; ++i) {\n        pts_x[i] += acc_x[i];",
+                    "    for (uint32_t i = 0; i < npts; ++i) {\n        pts_x[i] += (int64_t)var_round_q14_to_i32(acc_x[i]) * 16384;",
+                    "    for (uint32_t i = 0; i < 0; ++i) {\n        pts_x[i] += (int64_t)var_round_q14_to_i32(acc_x[i]) * 16384;",
                 ),
                 (
                     "opsz_off",
@@ -12264,9 +12264,22 @@ class VariableFontTests(unittest.TestCase):
                     mr = subprocess.run([str(mexe)], capture_output=True, text=True, timeout=60)
                 self.assertNotEqual(mr.returncode, 0, f"planted fault {label} unexpectedly passed")
 
-            # 3. DirectWrite IDWriteFactory6 / IDWriteFontFace5 parity on SegUIVar.ttf (Windows host / WSL).
-            segui_host = Path(r"C:\Windows\Fonts\SegUIVar.ttf") if os.name == "nt" else Path("/mnt/c/Windows/Fonts/SegUIVar.ttf")
-            if segui_host.is_file():
+            # 3. DirectWrite IDWriteFactory6 / IDWriteFontFace5 parity on SegUIVar.ttf (or bahnschrift.ttf fallback).
+            if os.name == "nt":
+                candidates = [
+                    (Path(r"C:\Windows\Fonts\SegUIVar.ttf"), r"C:\Windows\Fonts\SegUIVar.ttf", True),
+                    (Path(r"C:\Windows\Fonts\bahnschrift.ttf"), r"C:\Windows\Fonts\bahnschrift.ttf", False),
+                ]
+            else:
+                candidates = [
+                    (Path("/mnt/c/Windows/Fonts/SegUIVar.ttf"), r"C:\Windows\Fonts\SegUIVar.ttf", True),
+                    (Path("/mnt/c/Windows/Fonts/bahnschrift.ttf"), r"C:\Windows\Fonts\bahnschrift.ttf", False),
+                ]
+            picked = next((c for c in candidates if c[0].is_file()), None)
+            if os.name == "nt":
+                self.assertIsNotNone(picked, "Windows host lacks both SegUIVar.ttf and bahnschrift.ttf")
+            if picked is not None:
+                host_font_path, win_font_path, has_opsz = picked
                 tc = self._ensure_llvm()
                 cxx = tc / "bin" / ("x86_64-w64-mingw32-clang++.exe" if os.name == "nt" else "x86_64-w64-mingw32-clang++")
                 dw_cpp = td / "dw_var_probe.cpp"
@@ -12282,24 +12295,53 @@ class VariableFontTests(unittest.TestCase):
 struct Pt { float x, y; };
 struct Sink : IDWriteGeometrySink {
     ULONG refs = 1;
-    std::vector<Pt> pts;
+    Pt cur = {0, 0};
+    Pt fig_start = {0, 0};
+    std::vector<Pt> samples;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **out) override { *out = this; AddRef(); return S_OK; }
     ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
     ULONG STDMETHODCALLTYPE Release() override { return --refs; }
     void STDMETHODCALLTYPE SetFillMode(D2D1_FILL_MODE) override {}
     void STDMETHODCALLTYPE SetSegmentFlags(D2D1_PATH_SEGMENT) override {}
-    void STDMETHODCALLTYPE BeginFigure(D2D1_POINT_2F p, D2D1_FIGURE_BEGIN) override { pts.push_back({p.x, p.y}); }
-    void STDMETHODCALLTYPE AddLines(const D2D1_POINT_2F *a, UINT32 n) override {
-        for (UINT32 i = 0; i < n; ++i) pts.push_back({a[i].x, a[i].y});
-    }
-    void STDMETHODCALLTYPE AddBeziers(const D2D1_BEZIER_SEGMENT *a, UINT32 n) override {
-        for (UINT32 i = 0; i < n; ++i) {
-            pts.push_back({a[i].point1.x, a[i].point1.y});
-            pts.push_back({a[i].point2.x, a[i].point2.y});
-            pts.push_back({a[i].point3.x, a[i].point3.y});
+    void sample_line(Pt a, Pt b) {
+        const int N = 8;
+        for (int i = 0; i <= N; ++i) {
+            float t = (float)i / (float)N;
+            samples.push_back({a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t});
         }
     }
-    void STDMETHODCALLTYPE EndFigure(D2D1_FIGURE_END) override {}
+    void STDMETHODCALLTYPE BeginFigure(D2D1_POINT_2F p, D2D1_FIGURE_BEGIN) override {
+        cur = {p.x, p.y};
+        fig_start = cur;
+        samples.push_back(cur);
+    }
+    void STDMETHODCALLTYPE AddLines(const D2D1_POINT_2F *a, UINT32 n) override {
+        for (UINT32 i = 0; i < n; ++i) {
+            Pt nxt = {a[i].x, a[i].y};
+            sample_line(cur, nxt);
+            cur = nxt;
+        }
+    }
+    void STDMETHODCALLTYPE AddBeziers(const D2D1_BEZIER_SEGMENT *a, UINT32 n) override {
+        const int N = 8;
+        for (UINT32 i = 0; i < n; ++i) {
+            Pt p0 = cur;
+            Pt p1 = {a[i].point1.x, a[i].point1.y};
+            Pt p2 = {a[i].point2.x, a[i].point2.y};
+            Pt p3 = {a[i].point3.x, a[i].point3.y};
+            for (int k = 1; k <= N; ++k) {
+                float t = (float)k / (float)N;
+                float u = 1.0f - t;
+                float x = u*u*u*p0.x + 3*u*u*t*p1.x + 3*u*t*t*p2.x + t*t*t*p3.x;
+                float y = u*u*u*p0.y + 3*u*u*t*p1.y + 3*u*t*t*p2.y + t*t*t*p3.y;
+                samples.push_back({x, y});
+            }
+            cur = p3;
+        }
+    }
+    void STDMETHODCALLTYPE EndFigure(D2D1_FIGURE_END end) override {
+        if (end == D2D1_FIGURE_END_CLOSED) sample_line(cur, fig_start);
+    }
     HRESULT STDMETHODCALLTYPE Close() override { return S_OK; }
 };
 
@@ -12346,14 +12388,8 @@ int main(int argc, char **argv) {
         if (gid == 0) continue;
         Sink sink;
         if (FAILED(inst->GetGlyphRunOutline((float)fm.designUnitsPerEm, &gid, nullptr, nullptr, 1, FALSE, FALSE, &sink))) continue;
-        float xmin = 1e9f, ymin = 1e9f, xmax = -1e9f, ymax = -1e9f;
-        for (const Pt &p : sink.pts) {
-            if (p.x < xmin) xmin = p.x;
-            if (p.x > xmax) xmax = p.x;
-            if (p.y < ymin) ymin = p.y;
-            if (p.y > ymax) ymax = p.y;
-        }
-        printf("BBOX %u %.2f %.2f %.2f %.2f\n", gid, xmin, ymin, xmax, ymax);
+        printf("SAMP %u %zu\n", gid, sink.samples.size());
+        for (const Pt &p : sink.samples) printf("P %.3f %.3f\n", p.x, p.y);
     }
     return 0;
 }
@@ -12368,10 +12404,72 @@ int main(int argc, char **argv) {
                 self.assertEqual(c_res.returncode, 0, c_res.stdout + c_res.stderr)
 
                 dw_win_exe = str(dw_exe) if os.name == "nt" else subprocess.check_output(["wslpath", "-w", str(dw_exe)], text=True).strip()
+
+                def _sample_sdk_outline(segs: list[tuple]) -> list[tuple[float, float]]:
+                    pts: list[tuple[float, float]] = []
+                    cur = (0.0, 0.0)
+                    start = (0.0, 0.0)
+                    n_steps = 8
+                    for seg in segs:
+                        cmd = seg[0]
+                        if cmd == "M":
+                            cur = (seg[1], seg[2])
+                            start = cur
+                            pts.append(cur)
+                        elif cmd == "L":
+                            nxt = (seg[1], seg[2])
+                            for k in range(1, n_steps + 1):
+                                t = k / n_steps
+                                pts.append((cur[0] + (nxt[0] - cur[0]) * t, cur[1] + (nxt[1] - cur[1]) * t))
+                            cur = nxt
+                        elif cmd == "Q":
+                            cx, cy, ex, ey = seg[1], seg[2], seg[3], seg[4]
+                            for k in range(1, n_steps + 1):
+                                t = k / n_steps
+                                u = 1.0 - t
+                                x = u * u * cur[0] + 2.0 * u * t * cx + t * t * ex
+                                y = u * u * cur[1] + 2.0 * u * t * cy + t * t * ey
+                                pts.append((x, y))
+                            cur = (ex, ey)
+                        elif cmd == "Z":
+                            for k in range(1, n_steps + 1):
+                                t = k / n_steps
+                                pts.append((cur[0] + (start[0] - cur[0]) * t, cur[1] + (start[1] - cur[1]) * t))
+                            cur = start
+                    return pts
+
+                def _pt_seg_linf(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
+                    vx, vy = bx - ax, by - ay
+                    l2 = vx * vx + vy * vy
+                    if l2 <= 1e-9:
+                        return max(abs(px - ax), abs(py - ay))
+                    t = ((px - ax) * vx + (py - ay) * vy) / l2
+                    if t < 0.0:
+                        t = 0.0
+                    elif t > 1.0:
+                        t = 1.0
+                    qx, qy = ax + t * vx, ay + t * vy
+                    return max(abs(px - qx), abs(py - qy))
+
+                def _hausdorff(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> float:
+                    def _one_way(src: list[tuple[float, float]], dst: list[tuple[float, float]]) -> float:
+                        worst = 0.0
+                        n_dst = len(dst)
+                        for sx, sy in src:
+                            best = min(
+                                _pt_seg_linf(sx, sy, dst[i][0], dst[i][1], dst[i + 1][0], dst[i + 1][1])
+                                for i in range(n_dst - 1)
+                            ) if n_dst >= 2 else max(abs(sx - dst[0][0]), abs(sy - dst[0][1]))
+                            if best > worst:
+                                worst = best
+                        return worst
+                    return max(_one_way(a, b), _one_way(b, a))
+
+                instances = [(400, 12), (400, 14), (400, 20), (400, 40), (700, 40), (700, 12)] if has_opsz else [(400, 0), (700, 0)]
                 sdk_adv_by_inst = {}
-                sdk_bbox_by_inst = {}
-                for wght, opsz in [(400, 12), (400, 14), (400, 20), (400, 40), (700, 40), (700, 12)]:
-                    probe_cmd = [str(exe), "--probe-font", str(segui_host), str(wght), str(opsz), "1000"]
+                sdk_samples_by_inst = {}
+                for wght, opsz in instances:
+                    probe_cmd = [str(exe), "--probe-font", str(host_font_path), str(wght), str(opsz), "1000"]
                     if exe.suffix == ".exe":
                         sr = private_desktop.run(probe_cmd, capture_output=True, text=True, timeout=60)
                     else:
@@ -12379,13 +12477,13 @@ int main(int argc, char **argv) {
                     self.assertEqual(sr.returncode, 0, sr.stdout + sr.stderr)
 
                     dr = private_desktop.run(
-                        [dw_win_exe, r"C:\Windows\Fonts\SegUIVar.ttf", str(wght), str(opsz), "1000"],
+                        [dw_win_exe, win_font_path, str(wght), str(opsz), "1000"],
                         capture_output=True, text=True, timeout=60,
                     )
                     self.assertEqual(dr.returncode, 0, dr.stdout + dr.stderr)
 
                     sdk_adv: dict[int, int] = {}
-                    sdk_pts: dict[int, list[tuple[float, float]]] = {}
+                    sdk_segs: dict[int, list[tuple]] = {}
                     cur_gid = None
                     for ln in sr.stdout.splitlines():
                         parts = ln.split()
@@ -12395,53 +12493,67 @@ int main(int argc, char **argv) {
                             sdk_adv[int(parts[1])] = int(parts[2])
                         elif parts[0] == "OUTLINE":
                             cur_gid = int(parts[1])
-                            sdk_pts[cur_gid] = []
+                            sdk_segs[cur_gid] = []
                         elif parts[0] in ("M", "L") and cur_gid is not None:
-                            sdk_pts[cur_gid].append((int(parts[1]) / 65536.0, int(parts[2]) / 65536.0))
+                            sdk_segs[cur_gid].append((parts[0], int(parts[1]) / 65536.0, int(parts[2]) / 65536.0))
                         elif parts[0] == "Q" and cur_gid is not None:
-                            sdk_pts[cur_gid].append((int(parts[1]) / 65536.0, int(parts[2]) / 65536.0))
-                            sdk_pts[cur_gid].append((int(parts[3]) / 65536.0, int(parts[4]) / 65536.0))
+                            sdk_segs[cur_gid].append((
+                                "Q",
+                                int(parts[1]) / 65536.0, int(parts[2]) / 65536.0,
+                                int(parts[3]) / 65536.0, int(parts[4]) / 65536.0,
+                            ))
+                        elif parts[0] == "Z" and cur_gid is not None:
+                            sdk_segs[cur_gid].append(("Z",))
 
                     dw_adv: dict[int, int] = {}
-                    dw_bbox: dict[int, tuple[float, float, float, float]] = {}
+                    dw_samples: dict[int, list[tuple[float, float]]] = {}
+                    cur_dw_gid = None
                     for ln in dr.stdout.splitlines():
                         parts = ln.split()
                         if not parts:
                             continue
                         if parts[0] == "ADV":
                             dw_adv[int(parts[1])] = int(parts[2])
-                        elif parts[0] == "BBOX":
-                            dw_bbox[int(parts[1])] = tuple(float(x) for x in parts[2:6])
+                        elif parts[0] == "SAMP":
+                            cur_dw_gid = int(parts[1])
+                            dw_samples[cur_dw_gid] = []
+                        elif parts[0] == "P" and cur_dw_gid is not None:
+                            dw_samples[cur_dw_gid].append((float(parts[1]), float(parts[2])))
 
                     self.assertEqual(len(sdk_adv), 1000)
                     self.assertEqual(len(dw_adv), 1000)
                     diffs = [(g, sdk_adv[g], dw_adv[g]) for g in range(1000) if sdk_adv[g] != dw_adv[g]]
                     self.assertEqual(diffs, [], f"HVAR advance diffs at wght={wght} opsz={opsz}: {diffs[:10]}")
 
-                    self.assertGreaterEqual(len(dw_bbox), 10)
-                    for g, (dx0, dy0, dx1, dy1) in dw_bbox.items():
-                        pts = sdk_pts.get(g, [])
-                        self.assertTrue(pts, f"missing SDK outline for gid {g}")
-                        sx0 = min(x for x, _ in pts)
-                        sy0 = min(y for _, y in pts)
-                        sx1 = max(x for x, _ in pts)
-                        sy1 = max(y for _, y in pts)
-                        err = max(abs(sx0 - dx0), abs(sy0 - dy0), abs(sx1 - dx1), abs(sy1 - dy1))
-                        self.assertLessEqual(err, 1.0, f"outline error {err:.3f} > 1 font unit for gid {g} at wght={wght} opsz={opsz}")
-                        sdk_bbox_by_inst[(wght, opsz, g)] = (sx0, sy0, sx1, sy1)
+                    self.assertGreaterEqual(len(dw_samples), 10)
+                    for g, dpts in dw_samples.items():
+                        spts = _sample_sdk_outline(sdk_segs.get(g, []))
+                        self.assertTrue(spts and dpts, f"missing sampled outline for gid {g}")
+                        hdist = _hausdorff(spts, dpts)
+                        self.assertLessEqual(hdist, 1.0, f"outline Hausdorff error {hdist:.3f} > 1.0 font unit for gid {g} at wght={wght} opsz={opsz}")
+                        sdk_samples_by_inst[(wght, opsz, g)] = spts
                     sdk_adv_by_inst[(wght, opsz)] = sdk_adv
 
-                # Prove non-zero advance and outline deltas vs default (400, 14) so default-instance substitutes fail.
+                # Prove non-zero advance AND curve-geometry outline deltas vs default so default-instance substitutes fail.
+                def_key = (400, 14) if has_opsz else (400, 0)
+                bold_key = (700, 40) if has_opsz else (700, 0)
                 changed_adv = sum(
                     1 for g in range(1000)
-                    if sdk_adv_by_inst[(700, 40)][g] != sdk_adv_by_inst[(400, 14)][g]
+                    if sdk_adv_by_inst[bold_key][g] != sdk_adv_by_inst[def_key][g]
                 )
-                self.assertGreater(changed_adv, 500, "wght=700 opsz=40 must change >500 glyph advances vs default")
-                opsz_changed = sum(
-                    1 for g in range(1000)
-                    if sdk_adv_by_inst[(400, 40)][g] != sdk_adv_by_inst[(400, 12)][g]
+                self.assertGreater(changed_adv, 500, "bold instance must change >500 glyph advances vs default")
+                sample_gid = next(g for (w, o, g) in sdk_samples_by_inst if (w, o) == def_key)
+                outline_shift = _hausdorff(
+                    sdk_samples_by_inst[(def_key[0], def_key[1], sample_gid)],
+                    sdk_samples_by_inst[(bold_key[0], bold_key[1], sample_gid)],
                 )
-                self.assertGreater(opsz_changed, 100, "opsz 40 DIP vs 12 DIP must change >100 glyph advances")
+                self.assertGreater(outline_shift, 5.0, f"bold vs default outline Hausdorff shift {outline_shift:.2f} too small")
+                if has_opsz:
+                    opsz_changed = sum(
+                        1 for g in range(1000)
+                        if sdk_adv_by_inst[(400, 40)][g] != sdk_adv_by_inst[(400, 12)][g]
+                    )
+                    self.assertGreater(opsz_changed, 100, "opsz 40 DIP vs 12 DIP must change >100 glyph advances")
 
 
 if __name__ == "__main__":

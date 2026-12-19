@@ -499,11 +499,12 @@ int32_t im_fontset_match_exact(const im_fontset *fs, const char *family, uint16_
     return best_slot;
 }
 
-static void fs_apply_variable_weight(im_font *font, uint16_t weight) {
-    if (!font || font->var_axis_count == 0u) return;
+static bool fs_apply_variable_weight(im_font *font, uint16_t weight) {
+    if (!font || font->var_axis_count == 0u) return true;
+    if (!im_font_has_axis(font, IM_FONT_AXIS_WGHT)) return true;
     uint16_t w = (weight < 1u) ? 400u : (weight > 999u ? 999u : weight);
     im_font_axis_value ax = { IM_FONT_AXIS_WGHT, (im_fixed)((int32_t)w * IM_ONE) };
-    (void)im_font_set_variations(font, &ax, 1u);
+    return im_font_set_variations(font, &ax, 1u);
 }
 
 bool im_fontset_open_exact(const im_fontset *fs, const char *family, uint16_t weight,
@@ -514,7 +515,10 @@ bool im_fontset_open_exact(const im_fontset *fs, const char *family, uint16_t we
     if (slot < 0) return false;
     const im_font_face_info *f = &fs->faces[slot];
     if (!im_font_init_face(out_font, f->data, f->size, f->face_index)) return false;
-    fs_apply_variable_weight(out_font, weight);
+    if (!fs_apply_variable_weight(out_font, weight)) {
+        *out_font = (im_font){0};
+        return false;
+    }
     if (out_slot) *out_slot = slot;
     return true;
 }
@@ -569,7 +573,11 @@ bool im_fontset_open_match(const im_fontset *fs, const char *family, uint16_t we
                            uint8_t stretch, im_font_slope slope, im_font *out_font, int32_t *out_slot) {
     int32_t slot = im_fontset_match(fs, family, weight, stretch, slope);
     if (!fs_open_with_slot(fs, slot, out_font, out_slot)) return false;
-    fs_apply_variable_weight(out_font, weight);
+    if (!fs_apply_variable_weight(out_font, weight)) {
+        *out_font = (im_font){0};
+        if (out_slot) *out_slot = -1;
+        return false;
+    }
     return true;
 }
 

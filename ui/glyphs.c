@@ -332,6 +332,32 @@ static bool draw_outline_direct(im_surface *surface, im_allocator scratch_alloc,
     return ok;
 }
 
+static bool resolve_axes_font(im_allocator scratch_alloc, const im_font *font,
+                              const im_glyph_axis *canon, uint32_t axis_count,
+                              im_font *out_var, const im_font **out_use) {
+    *out_use = font;
+    if (axis_count == 0u || font->var_axis_count == 0u) return true;
+    *out_var = *font;
+    im_font_axis_value stack_vaxes[IM_GLYPH_MAX_STACK_AXES];
+    im_font_axis_value *vaxes = stack_vaxes;
+    size_t vaxes_heap_bytes = 0u;
+    if (axis_count > IM_GLYPH_MAX_STACK_AXES) {
+        if ((size_t)axis_count > (SIZE_MAX / sizeof(im_font_axis_value))) return false;
+        vaxes_heap_bytes = (size_t)axis_count * sizeof(im_font_axis_value);
+        vaxes = (im_font_axis_value *)scratch_alloc.alloc(scratch_alloc.ctx, vaxes_heap_bytes);
+        if (!vaxes) return false;
+    }
+    for (uint32_t i = 0u; i < axis_count; ++i) {
+        vaxes[i].tag = canon[i].tag;
+        vaxes[i].value = canon[i].value;
+    }
+    bool ok = im_font_set_variations(out_var, vaxes, axis_count);
+    if (vaxes_heap_bytes > 0u) scratch_alloc.free(scratch_alloc.ctx, vaxes, vaxes_heap_bytes);
+    if (!ok) return false;
+    *out_use = out_var;
+    return true;
+}
+
 bool im_glyph_cache_draw_axes(im_glyph_cache *cache, im_surface *surface, im_allocator scratch_alloc,
                               const im_font *font, const im_glyph_axis *axes, uint32_t axis_count,
                               uint16_t glyph_id, im_fixed x, im_fixed y, im_fixed size_px, uint32_t argb) {
@@ -356,46 +382,19 @@ bool im_glyph_cache_draw_axes(im_glyph_cache *cache, im_surface *surface, im_all
         return false;
     }
 
-    /* Resolve explicit variation axis coordinates into a temporary im_font copy (never mutating caller's font). */
     im_font var_font;
     const im_font *use_font = font;
-    if (axis_count > 0u && font->var_axis_count > 0u) {
-        var_font = *font;
-        im_font_axis_value stack_vaxes[IM_GLYPH_MAX_STACK_AXES];
-        im_font_axis_value *vaxes = stack_vaxes;
-        size_t vaxes_heap_bytes = 0u;
-        if (axis_count > IM_GLYPH_MAX_STACK_AXES) {
-            if ((size_t)axis_count > (SIZE_MAX / sizeof(im_font_axis_value))) {
-                if (canon_heap_bytes > 0u) scratch_alloc.free(scratch_alloc.ctx, canon, canon_heap_bytes);
-                return false;
-            }
-            vaxes_heap_bytes = (size_t)axis_count * sizeof(im_font_axis_value);
-            vaxes = (im_font_axis_value *)scratch_alloc.alloc(scratch_alloc.ctx, vaxes_heap_bytes);
-            if (!vaxes) {
-                if (canon_heap_bytes > 0u) scratch_alloc.free(scratch_alloc.ctx, canon, canon_heap_bytes);
-                return false;
-            }
-        }
-        for (uint32_t i = 0u; i < axis_count; ++i) {
-            vaxes[i].tag = canon[i].tag;
-            vaxes[i].value = canon[i].value;
-        }
-        bool var_ok = im_font_set_variations(&var_font, vaxes, axis_count);
-        if (vaxes_heap_bytes > 0u) scratch_alloc.free(scratch_alloc.ctx, vaxes, vaxes_heap_bytes);
-        if (!var_ok) {
-            if (canon_heap_bytes > 0u) scratch_alloc.free(scratch_alloc.ctx, canon, canon_heap_bytes);
-            return false;
-        }
-        use_font = &var_font;
-    }
 
     int32_t cell_x = 0, cell_y = 0;
     uint8_t phase_x = 0u;
     if (!im_glyph_snap_device_origin(surface->transform, x, y, &cell_x, &phase_x, &cell_y)) {
+        bool ok = resolve_axes_font(scratch_alloc, font, canon, axis_count, &var_font, &use_font);
         if (canon_heap_bytes > 0u) scratch_alloc.free(scratch_alloc.ctx, canon, canon_heap_bytes);
-        cache->stats.bypasses++;
-        return draw_outline_direct(surface, scratch_alloc, use_font, glyph_id, x, y, size_px, argb,
-                                   false, 0, 0u, 0, &cache->stats.rasterizations);
+        if (!ok) return false;
+        ok = draw_outline_direct(surface, scratch_alloc, use_font, glyph_id, x, y, size_px, argb,
+                                 false, 0, 0u, 0, &cache->stats.rasterizations);
+        if (ok) cache->stats.bypasses++;
+        return ok;
     }
 
     /* Zero-capacity cache bypasses directly to the snapped outline path. */
@@ -404,13 +403,16 @@ bool im_glyph_cache_draw_axes(im_glyph_cache *cache, im_surface *surface, im_all
         sizeof(im_glyph_entry) > SIZE_MAX - axes_bytes ||
         cache->max_bytes < cache->bucket_bytes ||
         sizeof(im_glyph_entry) + axes_bytes > cache->max_bytes - cache->bucket_bytes) {
+        bool ok = resolve_axes_font(scratch_alloc, font, canon, axis_count, &var_font, &use_font);
         if (canon_heap_bytes > 0u) scratch_alloc.free(scratch_alloc.ctx, canon, canon_heap_bytes);
-        cache->stats.bypasses++;
-        return draw_outline_direct(surface, scratch_alloc, use_font, glyph_id, x, y, size_px, argb,
-                                   true, cell_x, phase_x, cell_y, &cache->stats.rasterizations);
+        if (!ok) return false;
+        ok = draw_outline_direct(surface, scratch_alloc, use_font, glyph_id, x, y, size_px, argb,
+                                 true, cell_x, phase_x, cell_y, &cache->stats.rasterizations);
+        if (ok) cache->stats.bypasses++;
+        return ok;
     }
 
-    /* Step 1: O(1) hash lookup BEFORE any outline extraction or rasterization. */
+    /* Step 1: O(1) hash lookup BEFORE any variation normalization, outline extraction, or rasterization. */
     uint64_t h = hash_key(font->face_id, size_px, glyph_id, phase_x, canon, axis_count);
     uint32_t bidx = (uint32_t)(h & (uint64_t)(cache->bucket_count - 1u));
     for (im_glyph_entry *e = cache->buckets[bidx]; e; e = e->hash_next) {
@@ -429,8 +431,11 @@ bool im_glyph_cache_draw_axes(im_glyph_cache *cache, im_surface *surface, im_all
         }
     }
 
-    /* Step 2: Cache miss -> extract outline at (phase_x * 0.25, 0) and rasterize unclipped coverage
-       with pre-allocation admission check against remaining cache capacity. */
+    /* Step 2: Cache miss -> resolve variation instance, extract outline, and rasterize unclipped coverage. */
+    if (!resolve_axes_font(scratch_alloc, font, canon, axis_count, &var_font, &use_font)) {
+        if (canon_heap_bytes > 0u) scratch_alloc.free(scratch_alloc.ctx, canon, canon_heap_bytes);
+        return false;
+    }
     size_t entry_meta_bytes = sizeof(im_glyph_entry) + axes_bytes;
     size_t max_cov_bytes = (cache->max_bytes - cache->bucket_bytes) - entry_meta_bytes;
 
@@ -462,9 +467,10 @@ bool im_glyph_cache_draw_axes(im_glyph_cache *cache, im_surface *surface, im_all
 
     if (oversized) {
         if (canon_heap_bytes > 0u) scratch_alloc.free(scratch_alloc.ctx, canon, canon_heap_bytes);
-        cache->stats.bypasses++;
-        return draw_outline_direct(surface, scratch_alloc, font, glyph_id, x, y, size_px, argb,
-                                   true, cell_x, phase_x, cell_y, &cache->stats.rasterizations);
+        bool ok = draw_outline_direct(surface, scratch_alloc, use_font, glyph_id, x, y, size_px, argb,
+                                      true, cell_x, phase_x, cell_y, &cache->stats.rasterizations);
+        if (ok) cache->stats.bypasses++;
+        return ok;
     }
 
     bool is_empty = (w <= 0 || h_px <= 0 || scratch_cov == NULL);

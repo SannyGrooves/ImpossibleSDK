@@ -918,6 +918,8 @@ bool im_font_glyph_metrics(const im_font *font, uint16_t glyph_id, im_glyph_metr
     zero_bytes(out, sizeof(*out));
     if (!font || !font->data || glyph_id >= font->metrics.num_glyphs) return false;
 
+    /* DirectWrite IDWriteFontFace5::GetDesignGlyphMetrics follows TrueType USE_MY_METRICS (0x0200)
+       on variable composites (e.g. SegUIVar.ttf gid 833 -> 35); match DirectWrite here. */
     uint16_t metrics_gid = glyph_id;
     if (!font->metrics.is_cff && font->var_active) {
         (void)tt_find_use_my_metrics(font, glyph_id, &metrics_gid);
@@ -948,6 +950,14 @@ bool im_font_glyph_metrics(const im_font *font, uint16_t glyph_id, im_glyph_metr
             zero_bytes(out, sizeof(*out));
             return false;
         }
+    }
+
+    int32_t gvar_phantom0_dx = 0;
+    bool used_gvar_phantom = false;
+    int16_t orig_x_min = 0;
+    int16_t orig_lsb = out->left_side_bearing;
+    if (!font->metrics.is_cff && glen >= 10u) {
+        (void)rd_i16(d, sz, goff + 2u, &orig_x_min);
     }
 
     if (font->var_active) {
@@ -993,6 +1003,8 @@ bool im_font_glyph_metrics(const im_font *font, uint16_t glyph_id, im_glyph_metr
                 zero_bytes(out, sizeof(*out));
                 return false;
             }
+            gvar_phantom0_dx = lsb_delta;
+            used_gvar_phantom = true;
         }
         int64_t varied_adv = (int64_t)out->advance_width + (int64_t)adv_delta;
         if (varied_adv < 0) varied_adv = 0;
@@ -1018,6 +1030,14 @@ bool im_font_glyph_metrics(const im_font *font, uint16_t glyph_id, im_glyph_metr
             if (!tt_measure_varied_bbox(font, glyph_id, out)) {
                 zero_bytes(out, sizeof(*out));
                 return false;
+            }
+            if (used_gvar_phantom && !out->is_empty) {
+                /* OpenType hmtx + gvar phantom-point rule: LSB = varied_x_min - (orig_phantom0_x + phantom0_dx). */
+                int64_t orig_phantom0_x = (int64_t)orig_x_min - (int64_t)orig_lsb;
+                int64_t varied_lsb = (int64_t)out->x_min - (orig_phantom0_x + (int64_t)gvar_phantom0_dx);
+                if (varied_lsb < INT16_MIN) varied_lsb = INT16_MIN;
+                if (varied_lsb > INT16_MAX) varied_lsb = INT16_MAX;
+                out->left_side_bearing = (int16_t)varied_lsb;
             }
             return true;
         }
@@ -1330,6 +1350,7 @@ typedef struct tt_buf {
     uint32_t contour_cap;
     uint32_t components;
     uint32_t ops;
+    uint32_t var_tuples;
     uint32_t var_work;
 } tt_buf;
 
@@ -1393,6 +1414,37 @@ static bool tt_count_composite_components(const im_font *font, size_t goff, size
         if (!(flags & 0x0020u)) break;
     }
     *out_count = count;
+    return true;
+}
+
+/* Non-recursive leaf helper so large simple-glyph gvar scratch arrays never inflate recursive tt_decode_glyph frames. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static bool tt_apply_simple_gvar(const im_font *font, uint16_t gid, tt_buf *out,
+                                 uint32_t base_pt, uint32_t npts, uint32_t base_contour, uint32_t nc) {
+    int64_t vx[IM_FONT_MAX_POINTS];
+    int64_t vy[IM_FONT_MAX_POINTS];
+    uint16_t local_ends[IM_FONT_MAX_POINTS];
+    for (uint32_t i = 0; i < npts; ++i) {
+        vx[i] = out->pts[base_pt + i].x;
+        vy[i] = out->pts[base_pt + i].y;
+    }
+    for (uint32_t c = 0; c < nc; ++c) {
+        local_ends[c] = (uint16_t)(out->contour_ends[base_contour + c] - base_pt);
+    }
+    if (!im_font_gvar_apply_simple(font, gid, vx, vy, npts, local_ends, (uint16_t)nc,
+                                   NULL, NULL, &out->var_tuples, &out->var_work)) {
+        return false;
+    }
+    for (uint32_t i = 0; i < npts; ++i) {
+        if (vx[i] > (int64_t)1 << 46 || vx[i] < -((int64_t)1 << 46) ||
+            vy[i] > (int64_t)1 << 46 || vy[i] < -((int64_t)1 << 46)) {
+            return false;
+        }
+        out->pts[base_pt + i].x = vx[i];
+        out->pts[base_pt + i].y = vy[i];
+    }
     return true;
 }
 
@@ -1494,27 +1546,8 @@ static bool tt_decode_glyph(const im_font *font, uint16_t gid, tt_buf *out, uint
         }
 
         if (font->var_active && font->gvar_len > 0u) {
-            int64_t vx[IM_FONT_MAX_POINTS];
-            int64_t vy[IM_FONT_MAX_POINTS];
-            uint16_t local_ends[IM_FONT_MAX_POINTS];
-            for (uint32_t i = 0; i < npts; ++i) {
-                vx[i] = out->pts[base_pt + i].x;
-                vy[i] = out->pts[base_pt + i].y;
-            }
-            for (uint32_t c = 0; c < nc; ++c) {
-                local_ends[c] = (uint16_t)(out->contour_ends[base_contour + c] - base_pt);
-            }
-            if (!im_font_gvar_apply_simple(font, gid, vx, vy, npts, local_ends, (uint16_t)nc,
-                                           NULL, NULL, &out->var_work)) {
+            if (!tt_apply_simple_gvar(font, gid, out, base_pt, npts, base_contour, nc)) {
                 return false;
-            }
-            for (uint32_t i = 0; i < npts; ++i) {
-                if (vx[i] > (int64_t)1 << 46 || vx[i] < -((int64_t)1 << 46) ||
-                    vy[i] > (int64_t)1 << 46 || vy[i] < -((int64_t)1 << 46)) {
-                    return false;
-                }
-                out->pts[base_pt + i].x = vx[i];
-                out->pts[base_pt + i].y = vy[i];
             }
         }
 
@@ -1530,7 +1563,7 @@ static bool tt_decode_glyph(const im_font *font, uint16_t gid, tt_buf *out, uint
     if (font->var_active && font->gvar_len > 0u) {
         if (!tt_count_composite_components(font, goff, glen, &comp_total)) return false;
         if (!im_font_gvar_composite_deltas(font, gid, comp_total, comp_gvar_dx, comp_gvar_dy,
-                                           NULL, NULL, &out->var_work)) {
+                                           NULL, NULL, &out->var_tuples, &out->var_work)) {
             return false;
         }
         has_comp_gvar = true;
@@ -1653,6 +1686,7 @@ static bool tt_measure_varied_bbox(const im_font *font, uint16_t gid, im_glyph_m
     buf.pt_cap = IM_FONT_MAX_POINTS;
     buf.contour_ends = ends_storage;
     buf.contour_cap = IM_FONT_MAX_POINTS;
+    buf.var_tuples = IM_FONT_MAX_VAR_TUPLES;
     buf.var_work = IM_FONT_MAX_VAR_WORK;
     if (!tt_decode_glyph(font, gid, &buf, 0)) return false;
     if (buf.pt_count == 0u) {
@@ -2196,6 +2230,7 @@ bool im_font_glyph_outline(const im_font *font, uint16_t glyph_id, im_fixed size
     tt_buf buf;
     zero_bytes(&buf, sizeof(buf));
     buf.alloc = out_path->alloc;
+    buf.var_tuples = IM_FONT_MAX_VAR_TUPLES;
     buf.var_work = IM_FONT_MAX_VAR_WORK;
     bool ok = tt_decode_glyph(font, glyph_id, &buf, 0);
     if (ok) ok = tt_emit_path(font, &buf, size_px, out_path);
