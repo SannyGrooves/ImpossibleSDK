@@ -265,7 +265,7 @@ static void popup_paint_entry(im_popup_manager *mgr, const im_popup_entry *e, im
         (im_fixed)(((int64_t)owner_bounds.right * (int64_t)dpi) >> 16),
         (im_fixed)(((int64_t)owner_bounds.bottom * (int64_t)dpi) >> 16)
     };
-    if (e->desc.draw_overlay) {
+    if (e->desc.draw_overlay && e->host_popup_handle == 0u) {
         uint32_t ov_base = im_brush_over(&surface->palette, IM_BRUSH_SmokeFillColorDefault, 0, IM_ONE, IM_ONE);
         uint32_t ov_a = (((ov_base >> 24) & 255u) * alpha_scale + 127u) / 255u;
         uint32_t ov_col = (ov_a << 24) | (ov_base & 0x00FFFFFFu);
@@ -658,7 +658,25 @@ bool im_popup_manager_paint(im_popup_manager *mgr, im_surface *surface, im_rect 
     }
     for (uint32_t i = 0u; i < mgr->count; i++) {
         const im_popup_entry *e = &mgr->stack[i];
-        if (!e->open || e->host_popup_handle != 0u) continue;
+        if (!e->open) continue;
+        if (e->host_popup_handle != 0u) {
+            /* Hosted pop-up paints its own content in its native window, but still dims the owner page when draw_overlay is true. */
+            if (e->desc.draw_overlay) {
+                im_fixed prog = im_popup_open_progress(mgr, e->id, now_ms);
+                uint32_t alpha_scale = (uint32_t)(((int64_t)prog * 255 + (IM_ONE / 2)) >> 16);
+                if (alpha_scale > 255u) alpha_scale = 255u;
+                im_rect ob_px = {
+                    (im_fixed)(((int64_t)owner_bounds.left * (int64_t)dpi) >> 16),
+                    (im_fixed)(((int64_t)owner_bounds.top * (int64_t)dpi) >> 16),
+                    (im_fixed)(((int64_t)owner_bounds.right * (int64_t)dpi) >> 16),
+                    (im_fixed)(((int64_t)owner_bounds.bottom * (int64_t)dpi) >> 16)
+                };
+                uint32_t ov_base = im_brush_over(&surface->palette, IM_BRUSH_SmokeFillColorDefault, 0, IM_ONE, IM_ONE);
+                uint32_t ov_a = (((ov_base >> 24) & 255u) * alpha_scale + 127u) / 255u;
+                im_fill_argb(surface, ob_px, (im_radii){0, 0, 0, 0}, (ov_a << 24) | (ov_base & 0x00FFFFFFu));
+            }
+            continue;
+        }
         im_rect eff_dip = e->desc.bounds;
         (void)im_popup_effective_bounds(mgr, e->id, owner_bounds, &eff_dip);
         popup_paint_entry(mgr, e, surface, owner_bounds, eff_dip, host_trans, now_ms);

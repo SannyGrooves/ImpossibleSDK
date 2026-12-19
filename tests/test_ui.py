@@ -11937,6 +11937,11 @@ int main(void) {
     iev.dev_x = 180 * IM_ONE;
     CHECK(!g_fake_hdesc.event((im_host_popup_handle)mgr.stack[0].host_popup_handle, g_fake_hdesc.user, &iev) && !im_popup_mgr_is_open(&mgr, p1) && g_fake_hclose_count == 1,
           "150% DPI outside pass-through closes without swallowing");
+    /* Scroll and focus-loss dismissal paths. */
+    CHECK(im_popup_mgr_open(&mgr, &d1, 5000u, &p1) && im_popup_handle_scroll(&mgr) && !im_popup_mgr_is_open(&mgr, p1),
+          "scroll dismisses open popup");
+    CHECK(im_popup_mgr_open(&mgr, &d1, 5100u, &p1) && im_popup_handle_focus_loss(&mgr) && !im_popup_mgr_is_open(&mgr, p1),
+          "focus loss dismisses open popup");
     im_popup_mgr_set_host(&mgr, NULL);
 
     /* 4. Premultiplied-alpha compositing over active system backdrop: driven via im_host_present_materials
@@ -12291,7 +12296,35 @@ int main(void) {
 
     free(fb_bg);
     free(fb);
+    /* Verify painting at 150%, 200%, and 300% DPI scales produces non-zero scaled glyph ink. */
+    const im_fixed dpi_scales[3] = {IM_ONE + IM_ONE / 2, 2 * IM_ONE, 3 * IM_ONE};
+    uint32_t *fb_hi = (uint32_t *)calloc(1200u * 900u, sizeof(uint32_t));
+    CHECK(fb_hi != NULL, "fb_hi alloc");
+    for (int si = 0; si < 3; si++) {
+        memset(fb_hi, 0, 1200u * 900u * sizeof(uint32_t));
+        im_surface hs; memset(&hs, 0, sizeof(hs));
+        hs.pixels = fb_hi; hs.width = 1200; hs.height = 900; hs.stride = 1200;
+        hs.scale = dpi_scales[si]; hs.palette.theme = IM_LIGHT;
+        im_tooltip_paint(&tt, &hs, 25100u);
+        int lit = 0;
+        for (size_t k = 0u; k < 1200u * 900u; k++) if (fb_hi[k] != 0u) lit++;
+        CHECK(lit > 50, "tooltip painted cleanly at 150%/200%/300% DPI");
+    }
+    free(fb_hi);
     free(fbuf);
+
+    /* Verify automation peer state (OFFSCREEN before/after open, visible + exact bounds while open). */
+    im_peer_info tinfo_s;
+    CHECK(im_peer_get_info(&pt, tip_p, &tinfo_s) == IM_PEER_OK &&
+          (tinfo_s.state_flags & IM_PEER_STATE_OFFSCREEN) == 0u &&
+          tinfo_s.bounds.left == tt.placed_rect.left && tinfo_s.bounds.right == tt.placed_rect.right &&
+          tinfo_s.bounds.top == tt.placed_rect.top && tinfo_s.bounds.bottom == tt.placed_rect.bottom,
+          "open tooltip peer clears OFFSCREEN and matches placed_rect bounds");
+    (void)im_tooltip_on_owner_focus(&tt, false, 25200u);
+    CHECK(im_peer_get_info(&pt, tip_p, &tinfo_s) == IM_PEER_OK &&
+          (tinfo_s.state_flags & IM_PEER_STATE_OFFSCREEN) != 0u,
+          "closed tooltip peer sets OFFSCREEN state");
+
     /* Rebind to owner_p2 (restores owner_p's long_help and syncs owner_p2), then test OOM rollback + destroy restore! */
     im_peer_id owner_p2 = IM_PEER_NONE, tip_p2 = IM_PEER_NONE;
     CHECK(im_peer_create(&pt, root, &rd, &owner_p2) == IM_PEER_OK, "owner_p2");
