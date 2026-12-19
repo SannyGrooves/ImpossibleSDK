@@ -5,6 +5,7 @@
    - dxaml/xcp/core/text/TextBox/TextSelection.cpp
    - dxaml/xcp/core/text/TextBox/PlainTextPosition.cpp */
 #include "controls/textbox.h"
+#include "peer_internal.h"
 #include "icon.h"
 #include "layer.h"
 #include "text.h"
@@ -779,6 +780,13 @@ void im_textbox_destroy(im_textbox *tb) {
     }
     tb->text_len = 0u;
     tb->text_cap = 0u;
+    if (tb->peer_tree && tb->peer_id != IM_PEER_NONE) {
+        im_peer_tree *pt = tb->peer_tree;
+        im_peer_id pid = tb->peer_id;
+        tb->peer_tree = NULL;
+        tb->peer_id = IM_PEER_NONE;
+        (void)im_peer_remove(pt, pid);
+    }
     tb->on_text_changed = NULL;
     tb->on_text_changed_ctx = NULL;
     tb->node = NULL;
@@ -1401,4 +1409,162 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
     if (im_engine_node_shows_focus_visual(tb->node)) {
         (void)im_engine_input_draw_focus_visual(surface, tb->node);
     }
+}
+
+static bool tb_peer_validate_utf8(const char *s, size_t len) {
+    size_t i = 0u;
+    while (i < len) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x80u) {
+            i++;
+        } else if ((c & 0xE0u) == 0xC0u) {
+            if (i + 1u >= len) return false;
+            unsigned char c1 = (unsigned char)s[i + 1u];
+            if ((c1 & 0xC0u) != 0x80u) return false;
+            uint32_t cp = ((uint32_t)(c & 0x1Fu) << 6) | (uint32_t)(c1 & 0x3Fu);
+            if (cp < 0x80u) return false;
+            i += 2u;
+        } else if ((c & 0xF0u) == 0xE0u) {
+            if (i + 2u >= len) return false;
+            unsigned char c1 = (unsigned char)s[i + 1u];
+            unsigned char c2 = (unsigned char)s[i + 2u];
+            if ((c1 & 0xC0u) != 0x80u || (c2 & 0xC0u) != 0x80u) return false;
+            uint32_t cp = ((uint32_t)(c & 0x0Fu) << 12) | ((uint32_t)(c1 & 0x3Fu) << 6) | (uint32_t)(c2 & 0x3Fu);
+            if (cp < 0x800u || (cp >= 0xD800u && cp <= 0xDFFFu)) return false;
+            i += 3u;
+        } else if ((c & 0xF8u) == 0xF0u) {
+            if (i + 3u >= len) return false;
+            unsigned char c1 = (unsigned char)s[i + 1u];
+            unsigned char c2 = (unsigned char)s[i + 2u];
+            unsigned char c3 = (unsigned char)s[i + 3u];
+            if ((c1 & 0xC0u) != 0x80u || (c2 & 0xC0u) != 0x80u || (c3 & 0xC0u) != 0x80u) return false;
+            uint32_t cp = ((uint32_t)(c & 0x07u) << 18) | ((uint32_t)(c1 & 0x3Fu) << 12) |
+                          ((uint32_t)(c2 & 0x3Fu) << 6) | (uint32_t)(c3 & 0x3Fu);
+            if (cp < 0x10000u || cp > 0x10FFFFu) return false;
+            i += 4u;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+static im_peer_result tb_peer_get_value(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                        char *buf, size_t cap, size_t *out_len) {
+    (void)tree;
+    (void)peer;
+    im_textbox *tb = (im_textbox *)ctx;
+    if (!tb) return IM_PEER_ERR_INVALID;
+    size_t len = 0u;
+    const char *txt = im_textbox_text(tb, &len);
+    (void)im_peer_copy_utf8(buf, cap, txt, len, out_len);
+    return IM_PEER_OK;
+}
+
+static im_peer_result tb_peer_value_is_readonly(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                                bool *out_readonly) {
+    (void)tree;
+    (void)peer;
+    im_textbox *tb = (im_textbox *)ctx;
+    if (!tb || !out_readonly) return IM_PEER_ERR_INVALID;
+    *out_readonly = tb->is_read_only;
+    return IM_PEER_OK;
+}
+
+static im_peer_result tb_peer_set_value(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                        const char *utf8, size_t len) {
+    (void)tree;
+    (void)peer;
+    im_textbox *tb = (im_textbox *)ctx;
+    if (!tb || (!utf8 && len > 0u)) return IM_PEER_ERR_INVALID;
+    if (!tb->is_enabled) return IM_PEER_ERR_DISABLED;
+    if (tb->is_read_only) return IM_PEER_ERR_READONLY;
+    const char *src = utf8 ? utf8 : "";
+    if (!tb_peer_validate_utf8(src, len)) return IM_PEER_ERR_INVALID;
+
+    size_t eff_len = len;
+    if (!tb->accepts_return) {
+        for (size_t i = 0u; i < eff_len; i++) {
+            if (src[i] == '\r' || src[i] == '\n') {
+                eff_len = i;
+                break;
+            }
+        }
+    }
+    if (tb->max_length > 0u) {
+        uint32_t clamped = im_textbox_utf16_to_utf8(src, eff_len, tb->max_length);
+        if ((size_t)clamped < eff_len) eff_len = (size_t)clamped;
+    }
+    if (!tb_replace_range(tb, 0u, (uint32_t)tb->text_len, src, eff_len, IM_TB_EDIT_PROGRAMMATIC, true, 0u)) {
+        return IM_PEER_ERR_NO_MEMORY;
+    }
+    return IM_PEER_OK;
+}
+
+static im_peer_result tb_peer_text_get_sel(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                           uint32_t *out_start, uint32_t *out_end) {
+    (void)tree;
+    (void)peer;
+    im_textbox *tb = (im_textbox *)ctx;
+    if (!tb || !out_start || !out_end) return IM_PEER_ERR_INVALID;
+    uint32_t a = tb->nav.anchor.byte_offset;
+    uint32_t b = tb->nav.active.byte_offset;
+    *out_start = a <= b ? a : b;
+    *out_end = a <= b ? b : a;
+    return IM_PEER_OK;
+}
+
+static im_peer_result tb_peer_text_set_sel(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                           uint32_t start, uint32_t end) {
+    (void)tree;
+    (void)peer;
+    im_textbox *tb = (im_textbox *)ctx;
+    if (!tb) return IM_PEER_ERR_INVALID;
+    if (start > (uint32_t)tb->text_len || end > (uint32_t)tb->text_len) return IM_PEER_ERR_OUT_OF_RANGE;
+    im_textbox_set_selection_utf8(tb, start, end);
+    return IM_PEER_OK;
+}
+
+static const im_peer_pattern_ops g_textbox_peer_ops = {
+    .get_value = tb_peer_get_value,
+    .set_value = tb_peer_set_value,
+    .value_is_readonly = tb_peer_value_is_readonly,
+    .text_get_document = tb_peer_get_value,
+    .text_get_selection = tb_peer_text_get_sel,
+    .text_set_selection = tb_peer_text_set_sel
+};
+
+im_peer_result im_textbox_create_peer(im_textbox *tb, im_peer_tree *tree, im_peer_id parent, im_peer_id *out_id) {
+    if (!tb || !tree || !out_id) return IM_PEER_ERR_INVALID;
+    *out_id = IM_PEER_NONE;
+    if (tb->peer_tree && tb->peer_id != IM_PEER_NONE && im_peer_is_alive(tb->peer_tree, tb->peer_id)) {
+        if (tb->peer_tree == tree) {
+            *out_id = tb->peer_id;
+            return IM_PEER_OK;
+        }
+        (void)im_peer_remove(tb->peer_tree, tb->peer_id);
+    }
+    im_peer_desc desc;
+    im_peer_memzero(&desc, sizeof(desc));
+    desc.role = IM_ROLE_EDIT;
+    desc.state_flags = IM_PEER_STATE_CONTROL_ELEMENT | IM_PEER_STATE_CONTENT_ELEMENT |
+                       IM_PEER_STATE_KEYBOARD_FOCUSABLE |
+                       (tb->is_enabled ? IM_PEER_STATE_ENABLED : 0u) |
+                       (tb->is_read_only ? IM_PEER_STATE_READONLY : 0u);
+    desc.ui_node = tb->node;
+    desc.inventory_id = IM_TEXTBOX_INVENTORY_ID;
+    desc.class_name = "TextBox";
+    desc.pattern_mask = IM_PAT_VALUE | IM_PAT_TEXT;
+    desc.pattern_ops = &g_textbox_peer_ops;
+    desc.pattern_ctx = tb;
+    im_peer_id id = IM_PEER_NONE;
+    im_peer_result r = im_peer_create(tree, parent, &desc, &id);
+    if (r != IM_PEER_OK) return r;
+    if (tb->header && tb->header_len > 0u) {
+        (void)im_peer_set_header(tree, id, tb->header, tb->header_len);
+    }
+    tb->peer_tree = tree;
+    tb->peer_id = id;
+    *out_id = id;
+    return IM_PEER_OK;
 }

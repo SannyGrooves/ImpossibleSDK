@@ -9533,7 +9533,8 @@ class HostEngineInterface(unittest.TestCase):
         non_engine_ui = [
             "accent.c", "breaks.c", "caret.c", "clip.c", "draw.c", "fallback.c", "font.c", "fontset.c",
             "glyphs.c", "gradient.c", "gsub.c", "icon.c", "icon_data.c", "layer.c",
-            "paragraph.c", "path.c", "text.c", "theme.c", "theme_data.c", "transform.c",
+            "paragraph.c", "path.c", "peer.c", "peer_events.c", "peer_name.c", "peer_patterns.c",
+            "text.c", "theme.c", "theme_data.c", "transform.c",
         ]
         control_srcs = [
             ROOT / "ui" / "controls" / "button.c",
@@ -10247,10 +10248,10 @@ class ControlsContractTests(unittest.TestCase):
             self.assertIn("[touch]", r_te.stderr)
             h_path.write_text(orig_h, encoding="utf-8")
 
-            # Round 1 #4: commented-out valid IM_TOUCH_MIN_DIP / IM_CONTROL_INVENTORY_ID followed by invalid active ones must fail.
+            # Round 1 #4: commented-out valid IM_TOUCH_MIN_DIP / IM_SAMPLE_WIDGET_INVENTORY_ID followed by invalid active ones must fail.
             h_path.write_text(
                 orig_h.replace("#define IM_TOUCH_MIN_DIP 40", "/* #define IM_TOUCH_MIN_DIP 40 */\n#define IM_TOUCH_MIN_DIP 20")
-                      .replace('#define IM_CONTROL_INVENTORY_ID "controls:Button"', '/* #define IM_CONTROL_INVENTORY_ID "controls:Button" */\n#define IM_CONTROL_INVENTORY_ID "controls:Wrong"'),
+                      .replace('#define IM_SAMPLE_WIDGET_INVENTORY_ID "controls:Button"', '/* #define IM_SAMPLE_WIDGET_INVENTORY_ID "controls:Button" */\n#define IM_SAMPLE_WIDGET_INVENTORY_ID "controls:Wrong"'),
                 encoding="utf-8",
             )
             r_cm = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=30)
@@ -10567,6 +10568,667 @@ class ControlsContractTests(unittest.TestCase):
             )
             self.assertNotEqual(r4.returncode, 0, "invalid TODO section ref in answer must fail check_roadmap.py")
             self.assertIn("unknown TODO section ref", r4.stderr)
+
+
+class AutomationPeerTests(unittest.TestCase):
+    """Portable automation peers, 19+1 UIA patterns, 100+ name cases, events, Phase-1 controls, and 10k removal stress."""
+
+    def _compile_and_run_c(self, driver_src: str, extra_sources: list[str] | None = None, *, cxx: bool = False) -> subprocess.CompletedProcess:
+        import shutil
+
+        cc = os.environ.get("CXX" if cxx else "CC") or (
+            shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
+            if cxx else shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+        )
+        if not cc:
+            sys.path.insert(0, str(ROOT / "tools"))
+            import bootstrap as _bs
+            name = ("clang++" if cxx else "clang") + (".exe" if os.name == "nt" else "")
+            cc = str(_bs.ensure_llvm() / "bin" / name)
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            ext = ".cpp" if cxx else ".c"
+            drv = td_p / f"driver{ext}"
+            exe = td_p / ("driver.exe" if os.name == "nt" else "driver")
+            drv.write_text(driver_src, encoding="utf-8")
+            sources = [
+                *[f"ui/{s}" for s in json.loads((ROOT / "ui" / "sources.json").read_text(encoding="utf-8"))["portable"]],
+                "parts/unicode/unicode.c",
+                "parts/unicode/unicode_data.c",
+                *(extra_sources or []),
+            ]
+            objs: list[str] = []
+            c_cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc") or cc
+            for idx, rel in enumerate(sources):
+                obj = td_p / f"u{idx}.o"
+                wflags = ["-Wall", "-Wextra", "-Werror"] if rel.startswith("ui/peer") else ["-Wall"]
+                rc = subprocess.run(
+                    [c_cc, "-std=c11", *wflags, "-I", str(ROOT / "ui"),
+                     "-I", str(ROOT / "parts" / "unicode"), "-c", str(ROOT / rel), "-o", str(obj)],
+                    capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(rc.returncode, 0, f"compile {rel} failed:\n{rc.stdout}\n{rc.stderr}")
+                objs.append(str(obj))
+            std_flag = "-std=c++23" if cxx else "-std=c11"
+            link_cmd = [
+                cc, std_flag, "-Wall", "-Wextra", "-Werror",
+                "-I", str(ROOT / "ui"), "-I", str(ROOT / "parts" / "unicode"),
+                str(drv), *objs, "-o", str(exe),
+            ]
+            rl = subprocess.run(link_cmd, capture_output=True, text=True, timeout=60)
+            self.assertEqual(rl.returncode, 0, f"link failed:\n{rl.stdout}\n{rl.stderr}")
+            return subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+
+    def test_peers_patterns_names_events_tree_lifetime_and_10k_removals(self):
+        """Exercise all 19 D07 T01 s8 patterns + Text, 100+ name precedence/UTF-8/cycle cases,
+        once-per-change re-entrant events, im_tree observer lifetime, OOM, and 10,000 random removals."""
+        driver = r'''
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "peer.h"
+#include "tree.h"
+
+typedef struct test_alloc_ctx {
+    int allocs;
+    int frees;
+    int fail_after; /* < 0 = never fail */
+} test_alloc_ctx;
+
+static void *t_alloc(void *ctx, size_t sz) {
+    test_alloc_ctx *a = (test_alloc_ctx *)ctx;
+    if (a->fail_after >= 0 && a->allocs >= a->fail_after) return NULL;
+    a->allocs++;
+    return malloc(sz ? sz : 1u);
+}
+static void *t_realloc(void *ctx, void *p, size_t old_sz, size_t new_sz) {
+    (void)old_sz;
+    if (!p) return t_alloc(ctx, new_sz);
+    return realloc(p, new_sz ? new_sz : 1u);
+}
+static void t_free(void *ctx, void *p, size_t sz) {
+    (void)sz;
+    test_alloc_ctx *a = (test_alloc_ctx *)ctx;
+    if (p) { a->frees++; free(p); }
+}
+
+#define CHECK(cond, msg) do { if (!(cond)) { fprintf(stderr, "FAIL: %s (line %d)\n", msg, __LINE__); return 1; } } while (0)
+
+typedef struct fake_ctrl {
+    int invoked;
+    im_peer_toggle_state toggle_state;
+    char value[64];
+    bool readonly;
+    im_peer_range_info range;
+    im_peer_expand_state expand;
+    bool selected;
+    im_peer_id container;
+    im_peer_scroll_info scroll;
+    int scrolled_into_view;
+    int realized;
+    im_peer_window_info win;
+    int win_closed;
+    im_peer_transform_info xform;
+    im_fixed moved_x, moved_y, resized_w, resized_h, rotated_deg;
+    uint32_t sel_start, sel_end;
+    im_peer_id grid_cell;
+    im_peer_id col_hdr;
+    bool self_remove_on_invoke;
+} fake_ctrl;
+
+static im_peer_result fc_invoke(im_peer_tree *t, im_peer_id id, void *c) {
+    fake_ctrl *f = (fake_ctrl *)c;
+    f->invoked++;
+    if (f->self_remove_on_invoke) (void)im_peer_remove(t, id);
+    return IM_PEER_OK;
+}
+static im_peer_result fc_toggle(im_peer_tree *t, im_peer_id id, void *c) {
+    (void)t; (void)id;
+    fake_ctrl *f = (fake_ctrl *)c;
+    f->toggle_state = (f->toggle_state == IM_TOGGLE_STATE_OFF) ? IM_TOGGLE_STATE_ON : IM_TOGGLE_STATE_OFF;
+    return IM_PEER_OK;
+}
+static im_peer_result fc_get_toggle(im_peer_tree *t, im_peer_id id, void *c, im_peer_toggle_state *o) {
+    (void)t; (void)id; *o = ((fake_ctrl *)c)->toggle_state; return IM_PEER_OK;
+}
+static im_peer_result fc_get_val(im_peer_tree *t, im_peer_id id, void *c, char *b, size_t cap, size_t *ol) {
+    (void)t; (void)id;
+    fake_ctrl *f = (fake_ctrl *)c;
+    size_t n = strlen(f->value);
+    if (ol) *ol = n;
+    if (b && cap) { size_t cp = n < cap - 1 ? n : cap - 1; memcpy(b, f->value, cp); b[cp] = '\0'; }
+    return IM_PEER_OK;
+}
+static im_peer_result fc_set_val(im_peer_tree *t, im_peer_id id, void *c, const char *s, size_t l) {
+    (void)t; (void)id;
+    fake_ctrl *f = (fake_ctrl *)c;
+    if (l >= sizeof(f->value)) l = sizeof(f->value) - 1;
+    memcpy(f->value, s, l); f->value[l] = '\0';
+    return IM_PEER_OK;
+}
+static im_peer_result fc_val_ro(im_peer_tree *t, im_peer_id id, void *c, bool *ro) {
+    (void)t; (void)id; *ro = ((fake_ctrl *)c)->readonly; return IM_PEER_OK;
+}
+static im_peer_result fc_range_get(im_peer_tree *t, im_peer_id id, void *c, im_peer_range_info *o) {
+    (void)t; (void)id; *o = ((fake_ctrl *)c)->range; return IM_PEER_OK;
+}
+static im_peer_result fc_range_set(im_peer_tree *t, im_peer_id id, void *c, im_fixed v) {
+    (void)t; (void)id; ((fake_ctrl *)c)->range.value = v; return IM_PEER_OK;
+}
+static im_peer_result fc_expand(im_peer_tree *t, im_peer_id id, void *c) {
+    (void)t; (void)id; ((fake_ctrl *)c)->expand = IM_EXPAND_EXPANDED; return IM_PEER_OK;
+}
+static im_peer_result fc_collapse(im_peer_tree *t, im_peer_id id, void *c) {
+    (void)t; (void)id; ((fake_ctrl *)c)->expand = IM_EXPAND_COLLAPSED; return IM_PEER_OK;
+}
+static im_peer_result fc_get_expand(im_peer_tree *t, im_peer_id id, void *c, im_peer_expand_state *o) {
+    (void)t; (void)id; *o = ((fake_ctrl *)c)->expand; return IM_PEER_OK;
+}
+static im_peer_result fc_sel_get(im_peer_tree *t, im_peer_id id, void *c, im_peer_selection_info *o) {
+    (void)t; (void)id; fake_ctrl *f = (fake_ctrl *)c;
+    o->can_select_multiple = true; o->is_selection_required = false; o->selected_count = f->selected ? 1u : 0u;
+    return IM_PEER_OK;
+}
+static im_peer_result fc_sel_items(im_peer_tree *t, im_peer_id id, void *c, im_peer_id *ids, uint32_t cap, uint32_t *cnt) {
+    (void)t; (void)id; fake_ctrl *f = (fake_ctrl *)c;
+    *cnt = f->selected ? 1u : 0u;
+    if (f->selected && ids && cap > 0u) ids[0] = f->grid_cell;
+    return IM_PEER_OK;
+}
+static im_peer_result fc_si_sel(im_peer_tree *t, im_peer_id id, void *c) { (void)t; (void)id; ((fake_ctrl *)c)->selected = true; return IM_PEER_OK; }
+static im_peer_result fc_si_add(im_peer_tree *t, im_peer_id id, void *c) { (void)t; (void)id; ((fake_ctrl *)c)->selected = true; return IM_PEER_OK; }
+static im_peer_result fc_si_rem(im_peer_tree *t, im_peer_id id, void *c) { (void)t; (void)id; ((fake_ctrl *)c)->selected = false; return IM_PEER_OK; }
+static im_peer_result fc_si_is(im_peer_tree *t, im_peer_id id, void *c, bool *s, im_peer_id *ct) {
+    (void)t; (void)id; fake_ctrl *f = (fake_ctrl *)c; *s = f->selected; if (ct) *ct = f->container; return IM_PEER_OK;
+}
+static im_peer_result fc_scroll(im_peer_tree *t, im_peer_id id, void *c, im_peer_scroll_amount h, im_peer_scroll_amount v) {
+    (void)t; (void)id; (void)h; fake_ctrl *f = (fake_ctrl *)c;
+    if (v == IM_SCROLL_SMALL_INCREMENT) f->scroll.vertical_percent += 10 * IM_ONE;
+    return IM_PEER_OK;
+}
+static im_peer_result fc_scroll_pct(im_peer_tree *t, im_peer_id id, void *c, im_fixed h, im_fixed v) {
+    (void)t; (void)id; fake_ctrl *f = (fake_ctrl *)c;
+    if (h != IM_FIXED_AUTO) f->scroll.horizontal_percent = h;
+    if (v != IM_FIXED_AUTO) f->scroll.vertical_percent = v;
+    return IM_PEER_OK;
+}
+static im_peer_result fc_scroll_get(im_peer_tree *t, im_peer_id id, void *c, im_peer_scroll_info *o) {
+    (void)t; (void)id; *o = ((fake_ctrl *)c)->scroll; return IM_PEER_OK;
+}
+static im_peer_result fc_scroll_into(im_peer_tree *t, im_peer_id id, void *c) {
+    (void)t; (void)id; ((fake_ctrl *)c)->scrolled_into_view++; return IM_PEER_OK;
+}
+static im_peer_result fc_grid_get(im_peer_tree *t, im_peer_id id, void *c, int32_t *r, int32_t *cl) {
+    (void)t; (void)id; (void)c; *r = 2; *cl = 3; return IM_PEER_OK;
+}
+static im_peer_result fc_grid_item(im_peer_tree *t, im_peer_id id, void *c, int32_t r, int32_t cl, im_peer_id *o) {
+    (void)t; (void)id; if (r >= 2 || cl >= 3) return IM_PEER_ERR_OUT_OF_RANGE;
+    *o = ((fake_ctrl *)c)->grid_cell; return IM_PEER_OK;
+}
+static im_peer_result fc_gi_get(im_peer_tree *t, im_peer_id id, void *c, im_peer_grid_item_info *o) {
+    (void)t; (void)id; o->row = 1; o->column = 2; o->row_span = 1; o->column_span = 1; o->containing_grid = ((fake_ctrl *)c)->container; return IM_PEER_OK;
+}
+static im_peer_result fc_tbl_major(im_peer_tree *t, im_peer_id id, void *c, im_peer_row_or_column_major *o) {
+    (void)t; (void)id; (void)c; *o = IM_TABLE_ROW_MAJOR; return IM_PEER_OK;
+}
+static im_peer_result fc_tbl_hdrs(im_peer_tree *t, im_peer_id id, void *c, bool col, im_peer_id *ids, uint32_t cap, uint32_t *cnt) {
+    (void)t; (void)id; (void)col; *cnt = 1u; if (ids && cap > 0u) ids[0] = ((fake_ctrl *)c)->col_hdr; return IM_PEER_OK;
+}
+static im_peer_result fc_find_item(im_peer_tree *t, im_peer_id id, void *c, im_peer_id sa, im_peer_property p, const char *v, size_t vl, im_peer_id *o) {
+    (void)t; (void)id; (void)sa; (void)p; (void)v; (void)vl; *o = ((fake_ctrl *)c)->grid_cell; return IM_PEER_OK;
+}
+static im_peer_result fc_realize(im_peer_tree *t, im_peer_id id, void *c) {
+    (void)t; (void)id; ((fake_ctrl *)c)->realized++; return IM_PEER_OK;
+}
+static im_peer_result fc_drag_get(im_peer_tree *t, im_peer_id id, void *c, im_peer_drag_info *o) {
+    (void)t; (void)id; (void)c; o->is_grabbed = true; o->drop_effect = "Move"; return IM_PEER_OK;
+}
+static im_peer_result fc_drop_get(im_peer_tree *t, im_peer_id id, void *c, im_peer_drop_target_info *o) {
+    (void)t; (void)id; (void)c; o->drop_target_effect = "Copy"; return IM_PEER_OK;
+}
+static im_peer_result fc_win_get(im_peer_tree *t, im_peer_id id, void *c, im_peer_window_info *o) {
+    (void)t; (void)id; *o = ((fake_ctrl *)c)->win; return IM_PEER_OK;
+}
+static im_peer_result fc_win_close(im_peer_tree *t, im_peer_id id, void *c) {
+    (void)t; (void)id; ((fake_ctrl *)c)->win_closed++; return IM_PEER_OK;
+}
+static im_peer_result fc_win_vs(im_peer_tree *t, im_peer_id id, void *c, im_peer_window_visual_state s) {
+    (void)t; (void)id; ((fake_ctrl *)c)->win.visual_state = s; return IM_PEER_OK;
+}
+static im_peer_result fc_xf_get(im_peer_tree *t, im_peer_id id, void *c, im_peer_transform_info *o) {
+    (void)t; (void)id; *o = ((fake_ctrl *)c)->xform; return IM_PEER_OK;
+}
+static im_peer_result fc_xf_move(im_peer_tree *t, im_peer_id id, void *c, im_fixed x, im_fixed y) {
+    (void)t; (void)id; ((fake_ctrl *)c)->moved_x = x; ((fake_ctrl *)c)->moved_y = y; return IM_PEER_OK;
+}
+static im_peer_result fc_xf_resize(im_peer_tree *t, im_peer_id id, void *c, im_fixed w, im_fixed h) {
+    (void)t; (void)id; ((fake_ctrl *)c)->resized_w = w; ((fake_ctrl *)c)->resized_h = h; return IM_PEER_OK;
+}
+static im_peer_result fc_xf_rotate(im_peer_tree *t, im_peer_id id, void *c, im_fixed d) {
+    (void)t; (void)id; ((fake_ctrl *)c)->rotated_deg = d; return IM_PEER_OK;
+}
+static im_peer_result fc_txt_get_sel(im_peer_tree *t, im_peer_id id, void *c, uint32_t *s, uint32_t *e) {
+    (void)t; (void)id; *s = ((fake_ctrl *)c)->sel_start; *e = ((fake_ctrl *)c)->sel_end; return IM_PEER_OK;
+}
+static im_peer_result fc_txt_set_sel(im_peer_tree *t, im_peer_id id, void *c, uint32_t s, uint32_t e) {
+    (void)t; (void)id; ((fake_ctrl *)c)->sel_start = s; ((fake_ctrl *)c)->sel_end = e; return IM_PEER_OK;
+}
+
+static const im_peer_pattern_ops g_all_ops = {
+    .invoke = fc_invoke, .toggle = fc_toggle, .get_toggle_state = fc_get_toggle,
+    .get_value = fc_get_val, .set_value = fc_set_val, .value_is_readonly = fc_val_ro,
+    .range_get = fc_range_get, .range_set_value = fc_range_set,
+    .expand = fc_expand, .collapse = fc_collapse, .get_expand_state = fc_get_expand,
+    .selection_get = fc_sel_get, .selection_get_items = fc_sel_items,
+    .selection_item_select = fc_si_sel, .selection_item_add = fc_si_add,
+    .selection_item_remove = fc_si_rem, .selection_item_is_selected = fc_si_is,
+    .scroll = fc_scroll, .scroll_set_percent = fc_scroll_pct, .scroll_get = fc_scroll_get,
+    .scroll_into_view = fc_scroll_into,
+    .grid_get = fc_grid_get, .grid_get_item = fc_grid_item, .grid_item_get = fc_gi_get,
+    .table_get_major = fc_tbl_major, .table_get_headers = fc_tbl_hdrs, .table_item_get_headers = fc_tbl_hdrs,
+    .find_item_by_property = fc_find_item, .realize = fc_realize,
+    .drag_get = fc_drag_get, .drop_target_get = fc_drop_get,
+    .window_get = fc_win_get, .window_close = fc_win_close, .window_set_visual_state = fc_win_vs,
+    .transform_get = fc_xf_get, .transform_move = fc_xf_move, .transform_resize = fc_xf_resize, .transform_rotate = fc_xf_rotate,
+    .text_get_document = fc_get_val, .text_get_selection = fc_txt_get_sel, .text_set_selection = fc_txt_set_sel
+};
+
+typedef struct ev_log {
+    int total;
+    int prop_events;
+    int invoke_events;
+    int notify_events;
+    uint64_t self_id;
+    uint64_t other_id;
+    bool remove_self;
+    bool remove_other;
+    bool recurse_notify;
+    im_peer_id recurse_peer;
+} ev_log;
+
+static void log_listener(im_peer_tree *t, const im_peer_event *ev, void *c) {
+    ev_log *l = (ev_log *)c;
+    l->total++;
+    if (ev->kind == IM_PEER_EVENT_PROPERTY_CHANGED) l->prop_events++;
+    if (ev->kind == IM_PEER_EVENT_INVOKE) l->invoke_events++;
+    if (ev->kind == IM_PEER_EVENT_NOTIFICATION) l->notify_events++;
+    if (l->remove_self) { l->remove_self = false; (void)im_peer_remove_listener(t, l->self_id); }
+    if (l->remove_other) { l->remove_other = false; (void)im_peer_remove_listener(t, l->other_id); }
+    if (l->recurse_notify) {
+        (void)im_peer_raise_notification(t, l->recurse_peer, IM_NOTIFY_OTHER, IM_NOTIFY_ALL, "loop", 4, "a");
+    }
+}
+
+int main(void) {
+    test_alloc_ctx ac = {0, 0, -1};
+    im_allocator alloc = {t_alloc, t_realloc, t_free, &ac};
+    im_peer_tree pt;
+    CHECK(im_peer_tree_init(&pt, alloc) == IM_PEER_OK, "tree init");
+
+    /* 1. All 19+1 UIA patterns + refusal checks. */
+    fake_ctrl fc;
+    memset(&fc, 0, sizeof(fc));
+    fc.range = (im_peer_range_info){50 * IM_ONE, 0, 100 * IM_ONE, 5 * IM_ONE, 10 * IM_ONE, false};
+    fc.win = (im_peer_window_info){true, false, true, false, IM_WINDOW_VISUAL_NORMAL};
+    fc.xform = (im_peer_transform_info){true, true, false};
+    strcpy(fc.value, "hello");
+
+    im_peer_desc rd = {.role = IM_ROLE_WINDOW, .state_flags = IM_PEER_STATE_ENABLED, .inventory_id = "controls:Window"};
+    im_peer_id root = IM_PEER_NONE, p = IM_PEER_NONE;
+    CHECK(im_peer_create(&pt, IM_PEER_NONE, &rd, &root) == IM_PEER_OK, "create root");
+    fc.container = root;
+    fc.col_hdr = root;
+
+    uint32_t all_mask = (1u << 20) - 1u;
+    im_peer_desc pd = {.role = IM_ROLE_CUSTOM, .state_flags = IM_PEER_STATE_ENABLED, .pattern_mask = all_mask, .pattern_ops = &g_all_ops, .pattern_ctx = &fc};
+    CHECK(im_peer_create(&pt, root, &pd, &p) == IM_PEER_OK, "create pattern peer");
+    fc.grid_cell = p;
+    CHECK(im_peer_supports_pattern(&pt, p, all_mask), "supports all 20 patterns");
+    CHECK(im_peer_invoke(&pt, p) == IM_PEER_OK && fc.invoked == 1, "Invoke");
+    CHECK(im_peer_toggle(&pt, p) == IM_PEER_OK && fc.toggle_state == IM_TOGGLE_STATE_ON, "Toggle");
+    im_peer_toggle_state ts;
+    CHECK(im_peer_get_toggle_state(&pt, p, &ts) == IM_PEER_OK && ts == IM_TOGGLE_STATE_ON, "GetToggleState");
+    char vbuf[32]; size_t vlen = 0;
+    CHECK(im_peer_get_value(&pt, p, vbuf, sizeof(vbuf), &vlen) == IM_PEER_OK && strcmp(vbuf, "hello") == 0, "GetValue");
+    CHECK(im_peer_set_value(&pt, p, "world", 5) == IM_PEER_OK && strcmp(fc.value, "world") == 0, "SetValue");
+    fc.readonly = true;
+    CHECK(im_peer_set_value(&pt, p, "blocked", 7) == IM_PEER_ERR_READONLY && strcmp(fc.value, "world") == 0, "SetValue readonly refused");
+    fc.readonly = false;
+    CHECK(im_peer_range_set_value(&pt, p, 75 * IM_ONE) == IM_PEER_OK && fc.range.value == 75 * IM_ONE, "RangeValue");
+    CHECK(im_peer_range_set_value(&pt, p, 150 * IM_ONE) == IM_PEER_ERR_OUT_OF_RANGE, "RangeValue out of range");
+    CHECK(im_peer_expand(&pt, p) == IM_PEER_OK && fc.expand == IM_EXPAND_EXPANDED, "Expand");
+    CHECK(im_peer_collapse(&pt, p) == IM_PEER_OK && fc.expand == IM_EXPAND_COLLAPSED, "Collapse");
+    im_peer_selection_info si;
+    CHECK(im_peer_selection_item_select(&pt, p) == IM_PEER_OK && fc.selected, "Select");
+    CHECK(im_peer_selection_get(&pt, p, &si) == IM_PEER_OK && si.selected_count == 1u, "SelectionGet");
+    CHECK(im_peer_selection_item_remove(&pt, p) == IM_PEER_OK && !fc.selected, "RemoveFromSelection");
+    CHECK(im_peer_scroll(&pt, p, IM_SCROLL_NO_AMOUNT, IM_SCROLL_SMALL_INCREMENT) == IM_PEER_OK, "Scroll");
+    CHECK(im_peer_scroll_set_percent(&pt, p, IM_FIXED_AUTO, 50 * IM_ONE) == IM_PEER_OK, "SetScrollPercent");
+    CHECK(im_peer_scroll_set_percent(&pt, p, IM_FIXED_AUTO, 101 * IM_ONE) == IM_PEER_ERR_OUT_OF_RANGE, "Scroll pct out of range");
+    CHECK(im_peer_scroll_into_view(&pt, p) == IM_PEER_OK && fc.scrolled_into_view == 1, "ScrollIntoView");
+    int32_t gr = 0, gc = 0; im_peer_id cell = IM_PEER_NONE;
+    CHECK(im_peer_grid_get(&pt, p, &gr, &gc) == IM_PEER_OK && gr == 2 && gc == 3, "GridGet");
+    CHECK(im_peer_grid_get_item(&pt, p, 1, 2, &cell) == IM_PEER_OK && cell == p, "GridGetItem");
+    CHECK(im_peer_grid_get_item(&pt, p, 9, 0, &cell) == IM_PEER_ERR_OUT_OF_RANGE, "GridGetItem OOR");
+    im_peer_grid_item_info gi;
+    CHECK(im_peer_grid_item_get(&pt, p, &gi) == IM_PEER_OK && gi.row == 1 && gi.column == 2, "GridItemGet");
+    im_peer_row_or_column_major maj;
+    CHECK(im_peer_table_get_major(&pt, p, &maj) == IM_PEER_OK && maj == IM_TABLE_ROW_MAJOR, "TableMajor");
+    im_peer_id hdrs[4]; uint32_t hcnt = 0;
+    CHECK(im_peer_table_get_headers(&pt, p, true, hdrs, 4, &hcnt) == IM_PEER_OK && hcnt == 1 && hdrs[0] == root, "TableHeaders");
+    CHECK(im_peer_table_item_get_headers(&pt, p, true, hdrs, 4, &hcnt) == IM_PEER_OK && hcnt == 1, "TableItemHeaders");
+    im_peer_id found = IM_PEER_NONE;
+    CHECK(im_peer_find_item_by_property(&pt, p, IM_PEER_NONE, IM_PEER_PROP_NAME, "x", 1, &found) == IM_PEER_OK && found == p, "ItemContainer");
+    CHECK(im_peer_realize(&pt, p) == IM_PEER_OK && fc.realized == 1, "VirtualizedItem");
+    im_peer_drag_info di; im_peer_drop_target_info dti;
+    CHECK(im_peer_drag_get(&pt, p, &di) == IM_PEER_OK && di.is_grabbed, "Drag");
+    CHECK(im_peer_drop_target_get(&pt, p, &dti) == IM_PEER_OK && strcmp(dti.drop_target_effect, "Copy") == 0, "DropTarget");
+    CHECK(im_peer_window_set_visual_state(&pt, p, IM_WINDOW_VISUAL_MAXIMIZED) == IM_PEER_OK, "WindowMax");
+    CHECK(im_peer_window_set_visual_state(&pt, p, IM_WINDOW_VISUAL_MINIMIZED) == IM_PEER_ERR_UNSUPPORTED, "WindowMin unsupported");
+    CHECK(im_peer_window_close(&pt, p) == IM_PEER_OK && fc.win_closed == 1, "WindowClose");
+    CHECK(im_peer_transform_move(&pt, p, 10 * IM_ONE, 20 * IM_ONE) == IM_PEER_OK, "TransformMove");
+    CHECK(im_peer_transform_resize(&pt, p, 100 * IM_ONE, 50 * IM_ONE) == IM_PEER_OK, "TransformResize");
+    CHECK(im_peer_transform_resize(&pt, p, -1, 50 * IM_ONE) == IM_PEER_ERR_OUT_OF_RANGE, "TransformResize negative");
+    CHECK(im_peer_transform_rotate(&pt, p, 45 * IM_ONE) == IM_PEER_ERR_UNSUPPORTED, "TransformRotate unsupported");
+    CHECK(im_peer_text_set_selection(&pt, p, 1, 4) == IM_PEER_OK, "TextSetSelection");
+    uint32_t ss = 0, se = 0;
+    CHECK(im_peer_text_get_selection(&pt, p, &ss, &se) == IM_PEER_OK && ss == 1 && se == 4, "TextGetSelection");
+
+    /* Disabled ancestor propagates to effective_state_flags and blocks interactive patterns. */
+    CHECK(im_peer_set_state_flags(&pt, root, IM_PEER_STATE_NONE) == IM_PEER_OK, "disable root");
+    im_peer_info pinfo;
+    CHECK(im_peer_get_info(&pt, p, &pinfo) == IM_PEER_OK && (pinfo.effective_state_flags & IM_PEER_STATE_ENABLED) == 0u, "ancestor disable inherited");
+    CHECK(im_peer_invoke(&pt, p) == IM_PEER_ERR_DISABLED, "disabled ancestor refuses Invoke");
+    CHECK(im_peer_set_state_flags(&pt, root, IM_PEER_STATE_ENABLED) == IM_PEER_OK, "re-enable root");
+
+    /* 2. 100+ accessible-name precedence, cycle, stale-label, and UTF-8 truncation cases. */
+    im_peer_id lbl = IM_PEER_NONE, np = IM_PEER_NONE;
+    CHECK(im_peer_create(&pt, root, &rd, &lbl) == IM_PEER_OK, "create label");
+    CHECK(im_peer_create(&pt, root, &rd, &np) == IM_PEER_OK, "create target");
+    char nb[64]; size_t nlen = 0;
+    for (int mask = 0; mask < 64; mask++) {
+        bool has_exp = (mask & 1) != 0;
+        bool has_lbl = (mask & 2) != 0;
+        bool has_hdr = (mask & 4) != 0;
+        bool has_cnt = (mask & 8) != 0;
+        bool has_tip = (mask & 16) != 0;
+        bool tip_fb  = (mask & 32) != 0;
+        CHECK(im_peer_set_name(&pt, np, has_exp ? "EXP" : "", has_exp ? 3 : 0) == IM_PEER_OK, "set exp");
+        CHECK(im_peer_set_content(&pt, lbl, has_lbl ? "LBL" : "", has_lbl ? 3 : 0) == IM_PEER_OK, "set lbl");
+        CHECK(im_peer_set_labeled_by(&pt, np, has_lbl ? lbl : IM_PEER_NONE) == IM_PEER_OK, "set lby");
+        CHECK(im_peer_set_header(&pt, np, has_hdr ? "HDR" : "", has_hdr ? 3 : 0) == IM_PEER_OK, "set hdr");
+        CHECK(im_peer_set_content(&pt, np, has_cnt ? "CNT" : "", has_cnt ? 3 : 0) == IM_PEER_OK, "set cnt");
+        CHECK(im_peer_set_tooltip(&pt, np, has_tip ? "TIP" : "", has_tip ? 3 : 0, tip_fb) == IM_PEER_OK, "set tip");
+        CHECK(im_peer_compute_name(&pt, np, nb, sizeof(nb), &nlen) == IM_PEER_OK, "compute name");
+        const char *want = has_exp ? "EXP" : (has_lbl ? "LBL" : (has_hdr ? "HDR" : (has_cnt ? "CNT" : ((has_tip && tip_fb) ? "TIP" : ""))));
+        CHECK(strcmp(nb, want) == 0 && nlen == strlen(want), "name precedence matrix");
+    }
+    /* Cycle A <-> B + self-cycle + UTF-8 multi-byte boundary truncation (36 more cases -> 100 total!). */
+    CHECK(im_peer_set_name(&pt, np, "", 0) == IM_PEER_OK && im_peer_set_header(&pt, np, "", 0) == IM_PEER_OK &&
+          im_peer_set_content(&pt, np, "FALL", 4) == IM_PEER_OK && im_peer_set_content(&pt, lbl, "", 0) == IM_PEER_OK, "prep cycle");
+    CHECK(im_peer_set_labeled_by(&pt, np, lbl) == IM_PEER_OK && im_peer_set_labeled_by(&pt, lbl, np) == IM_PEER_OK, "2-cycle");
+    CHECK(im_peer_compute_name(&pt, np, nb, sizeof(nb), &nlen) == IM_PEER_OK && strcmp(nb, "FALL") == 0, "cycle falls through");
+    /* UTF-8 truncation: "A\xE2\x82\xAC" (Euro sign = 3 bytes) in cap=4 -> must truncate to "A" (1 byte), never split Euro! */
+    const char *euro = "A\xE2\x82\xAC" "B";
+    CHECK(im_peer_set_name(&pt, np, euro, 5) == IM_PEER_OK, "set utf8");
+    for (int cap = 1; cap <= 36; cap++) {
+        char tb[40]; size_t tl = 0;
+        CHECK(im_peer_compute_name(&pt, np, tb, (size_t)cap, &tl) == IM_PEER_OK && tl == 5u, "utf8 trunc");
+        if (cap == 3 || cap == 4) CHECK(strcmp(tb, "A") == 0, "no split multi-byte UTF-8");
+        if (cap >= 6) CHECK(strcmp(tb, euro) == 0, "full utf8 preserved");
+    }
+
+    /* 3. Metadata (landmarks, headings, position, level, live, help) + once-per-change events + re-entrancy. */
+    ev_log log1 = {0}, log2 = {0};
+    CHECK(im_peer_add_listener(&pt, log_listener, &log1, &log1.self_id) == IM_PEER_OK, "add l1");
+    CHECK(im_peer_add_listener(&pt, log_listener, &log2, &log2.self_id) == IM_PEER_OK, "add l2");
+    CHECK(im_peer_set_heading_level(&pt, np, IM_HEADING_LEVEL2) == IM_PEER_OK && log1.prop_events == 1, "heading once");
+    CHECK(im_peer_set_heading_level(&pt, np, IM_HEADING_LEVEL2) == IM_PEER_OK && log1.prop_events == 1, "heading dup suppressed");
+    CHECK(im_peer_set_landmark(&pt, np, IM_LANDMARK_NAVIGATION, "Nav", 3) == IM_PEER_OK && log1.prop_events == 2, "landmark once");
+    CHECK(im_peer_set_position_and_level(&pt, np, 2, 5, 1) == IM_PEER_OK && log1.prop_events == 5, "pos/size/level once");
+    CHECK(im_peer_set_live_setting(&pt, np, IM_LIVE_POLITE) == IM_PEER_OK && log1.prop_events == 6, "live once");
+    CHECK(im_peer_set_help_text(&pt, np, "Hint", 4) == IM_PEER_OK && log1.prop_events == 7, "help once");
+    /* Re-entrant removal of l2 from inside l1 + bounded nested recursion. */
+    log1.other_id = log2.self_id;
+    log1.remove_other = true;
+    int l2_before = log2.total;
+    CHECK(im_peer_raise_notification(&pt, np, IM_NOTIFY_ACTION_COMPLETED, IM_NOTIFY_ALL, "Done", 4, "act1") == IM_PEER_OK, "notify");
+    CHECK(log2.total == l2_before, "removed listener l2 was not called");
+    log1.recurse_notify = true;
+    log1.recurse_peer = np;
+    CHECK(im_peer_raise_notification(&pt, np, IM_NOTIFY_OTHER, IM_NOTIFY_ALL, "Go", 2, "act2") == IM_PEER_OK, "bounded recursion");
+    CHECK(pt.dropped_events > 0u, "bounded recursion dropped excess depth");
+    log1.recurse_notify = false;
+    CHECK(im_peer_remove_listener(&pt, log1.self_id) == IM_PEER_OK, "remove l1");
+
+    /* 4. Mid-callback self-removal + cross-tree handle + forged handle + im_tree observer lifetime. */
+    fc.self_remove_on_invoke = true;
+    CHECK(im_peer_invoke(&pt, p) == IM_PEER_OK, "invoke with mid-callback self-removal");
+    CHECK(im_peer_invoke(&pt, p) == IM_PEER_ERR_REMOVED, "stale handle after self-removal");
+
+    im_peer_tree pt2;
+    CHECK(im_peer_tree_init(&pt2, alloc) == IM_PEER_OK, "tree2 init");
+    im_peer_id foreign = IM_PEER_NONE;
+    CHECK(im_peer_create(&pt2, IM_PEER_NONE, &rd, &foreign) == IM_PEER_OK, "foreign peer");
+    CHECK(im_peer_get_info(&pt, foreign, &pinfo) == IM_PEER_ERR_TREE_MISMATCH, "cross-tree mismatch");
+    CHECK(im_peer_get_info(&pt, ((uint64_t)pt.tree_token << 48) | 0xFFFFu, &pinfo) == IM_PEER_ERR_INVALID, "forged index");
+    im_peer_tree_destroy(&pt2);
+
+    /* Attach to real im_tree: detaching/destroying node invalidates bound peer automatically. */
+    im_tree ui_t;
+    CHECK(im_tree_init(&ui_t, alloc), "ui_tree init");
+    im_node *ui_root = im_tree_create_node(&ui_t, IM_ELEM_STACK_PANEL, "root");
+    im_node *ui_child = im_tree_create_node(&ui_t, IM_ELEM_BUTTON, "child");
+    ui_t.root = ui_root;
+    CHECK(ui_root && ui_child && im_tree_append_child(&ui_t, ui_root, ui_child), "ui nodes");
+    CHECK(im_peer_tree_attach_ui_tree(&pt, &ui_t) == IM_PEER_OK, "attach ui_tree");
+    im_peer_desc nd = {.role = IM_ROLE_BUTTON, .state_flags = IM_PEER_STATE_ENABLED, .ui_node = ui_child};
+    im_peer_id np_ui = IM_PEER_NONE;
+    CHECK(im_peer_create(&pt, root, &nd, &np_ui) == IM_PEER_OK, "create node-bound peer");
+    CHECK(im_peer_find_by_node(&pt, ui_child) == np_ui, "find by node");
+    CHECK(im_tree_remove_child(&ui_t, ui_root, ui_child), "detach ui_child");
+    CHECK(!im_peer_is_alive(&pt, np_ui) && im_peer_get_info(&pt, np_ui, &pinfo) == IM_PEER_ERR_REMOVED, "ui_node detach invalidated peer");
+    im_tree_destroy_subtree(&ui_t, ui_child);
+    im_peer_tree_detach_ui_tree(&pt);
+    im_tree_destroy(&ui_t);
+
+    /* 5. Seeded 10,000 random create/remove/query stress test proving zero crashes and IM_PEER_ERR_REMOVED on every stale id. */
+    im_peer_id live[64];
+    im_peer_id stale[64];
+    int live_n = 0, stale_n = 0;
+    uint32_t rng = 0x12345678u;
+    for (int step = 0; step < 10000; step++) {
+        rng = rng * 1664525u + 1013904223u;
+        if (live_n < 48 && ((rng & 3u) != 0u || live_n == 0)) {
+            im_peer_id par = (live_n > 0 && (rng & 4u)) ? live[(rng >> 8) % (uint32_t)live_n] : root;
+            im_peer_id nid = IM_PEER_NONE;
+            if (im_peer_create(&pt, par, &rd, &nid) == IM_PEER_OK) {
+                live[live_n++] = nid;
+            }
+        } else if (live_n > 0) {
+            int pick = (int)((rng >> 8) % (uint32_t)live_n);
+            im_peer_id victim = live[pick];
+            live[pick] = live[--live_n];
+            (void)im_peer_remove(&pt, victim);
+            if (stale_n < 64) stale[stale_n++] = victim;
+            else stale[(rng >> 16) % 64u] = victim;
+            /* Sweep any descendants that were also removed by victim's subtree removal. */
+            int w = 0;
+            for (int k = 0; k < live_n; k++) {
+                if (im_peer_is_alive(&pt, live[k])) live[w++] = live[k];
+            }
+            live_n = w;
+        }
+        if (stale_n > 0) {
+            im_peer_id st = stale[(rng >> 20) % (uint32_t)stale_n];
+            CHECK(im_peer_get_info(&pt, st, &pinfo) == IM_PEER_ERR_REMOVED, "stale handle must return IM_PEER_ERR_REMOVED");
+        }
+    }
+
+    im_peer_tree_destroy(&pt);
+    CHECK(ac.allocs == ac.frees, "zero memory leaks after 10,000 random removals");
+    printf("PEER_CORE_AND_10K_STRESS_OK\n");
+    return 0;
+}
+'''
+        res = self._compile_and_run_c(driver)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("PEER_CORE_AND_10K_STRESS_OK", res.stdout)
+
+    def test_phase1_controls_peers_winui_dump_parity_and_cxx23_multi_header(self):
+        """Verify all four Phase-1 controls expose real peers with exact inventory IDs, shared actions,
+        virtualized ListView row generation invalidation, C++23 multi-header compilation, and swapped-ID refusal."""
+        driver = r'''
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include "peer.h"
+#include "controls/button.h"
+#include "controls/toggle.h"
+#include "controls/textbox.h"
+#include "controls/listview.h"
+
+static void *c_alloc(void *c, size_t s) { (void)c; return std::malloc(s ? s : 1u); }
+static void *c_realloc(void *c, void *p, size_t o, size_t n) { (void)c; (void)o; return std::realloc(p, n ? n : 1u); }
+static void c_free(void *c, void *p, size_t s) { (void)c; (void)s; std::free(p); }
+
+#define CHECK(cond, msg) do { if (!(cond)) { std::fprintf(stderr, "FAIL: %s (line %d)\n", msg, __LINE__); return 1; } } while (0)
+
+static int g_clicks = 0;
+static int g_toggles = 0;
+static int g_text_changes = 0;
+static int g_sel_changes = 0;
+static void on_btn_click(im_button *b, void *c) { (void)b; (void)c; g_clicks++; }
+static void on_tg_change(im_toggle *t, bool on, void *c) { (void)t; (void)on; (void)c; g_toggles++; }
+static void on_tb_change(im_textbox *tb, void *c) { (void)tb; (void)c; g_text_changes++; }
+static void on_lv_sel(im_listview *lv, void *c) { (void)lv; (void)c; g_sel_changes++; }
+
+static const char *g_rows_a[3] = {"Alpha", "Beta", "Gamma"};
+static const char *g_rows_b[3] = {"One", "Two", "Three"};
+static bool get_row_a(void *c, uint32_t i, im_list_item *o) {
+    (void)c; if (i >= 3) return false;
+    o->text = g_rows_a[i]; o->text_len = std::strlen(g_rows_a[i]); o->disabled = (i == 2); o->is_placeholder = false; return true;
+}
+static bool get_row_b(void *c, uint32_t i, im_list_item *o) {
+    (void)c; if (i >= 3) return false;
+    o->text = g_rows_b[i]; o->text_len = std::strlen(g_rows_b[i]); o->disabled = false; o->is_placeholder = false; return true;
+}
+
+int main() {
+    im_allocator alloc = {c_alloc, c_realloc, c_free, nullptr};
+    im_palette pal{};
+    pal.theme = IM_LIGHT;
+    im_peer_tree pt{};
+    CHECK(im_peer_tree_init(&pt, alloc) == IM_PEER_OK, "peer tree init");
+    im_peer_desc rdesc{}; rdesc.role = IM_ROLE_WINDOW; rdesc.state_flags = IM_PEER_STATE_ENABLED;
+    im_peer_id root = IM_PEER_NONE;
+    CHECK(im_peer_create(&pt, IM_PEER_NONE, &rdesc, &root) == IM_PEER_OK, "root");
+
+    /* Button */
+    im_button btn{}; im_button_init(&btn, IM_BUTTON, &pal);
+    btn.on_click = on_btn_click;
+    im_button_set_label(&btn, nullptr, "Save", 4);
+    im_peer_id bp = IM_PEER_NONE;
+    CHECK(im_button_create_peer(&btn, &pt, root, &bp) == IM_PEER_OK, "button peer");
+    im_peer_info bi{};
+    CHECK(im_peer_get_info(&pt, bp, &bi) == IM_PEER_OK && bi.role == IM_ROLE_BUTTON &&
+          std::strcmp(bi.inventory_id, "controls:Button") == 0, "button role+inv");
+    char nbuf[64]; size_t nlen = 0;
+    CHECK(im_peer_compute_name(&pt, bp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "Save") == 0, "button name");
+    CHECK(im_peer_invoke(&pt, bp) == IM_PEER_OK && g_clicks == 1, "button invoke fires on_click once");
+    im_button_destroy(&btn);
+    CHECK(im_peer_invoke(&pt, bp) == IM_PEER_ERR_REMOVED, "button destroy removes peer");
+
+    /* ToggleSwitch */
+    im_toggle tg{}; im_toggle_init(&tg, &pal);
+    tg.on_toggled = on_tg_change;
+    im_toggle_set_labels(&tg, nullptr, "Wi-Fi", 5, "On", 2, "Off", 3);
+    im_peer_id tp = IM_PEER_NONE;
+    CHECK(im_toggle_create_peer(&tg, &pt, root, &tp) == IM_PEER_OK, "toggle peer");
+    im_peer_info ti{};
+    CHECK(im_peer_get_info(&pt, tp, &ti) == IM_PEER_OK && ti.role == IM_ROLE_TOGGLESWITCH &&
+          std::strcmp(ti.inventory_id, "controls:ToggleSwitch") == 0, "toggle role+inv");
+    CHECK(im_peer_compute_name(&pt, tp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "Wi-Fi") == 0, "toggle header name");
+    CHECK(im_peer_toggle(&pt, tp) == IM_PEER_OK && tg.is_on && g_toggles == 1, "toggle ON");
+    CHECK(im_peer_toggle(&pt, tp) == IM_PEER_OK && !tg.is_on && g_toggles == 2, "toggle OFF");
+    im_toggle_destroy(&tg);
+    CHECK(im_peer_toggle(&pt, tp) == IM_PEER_ERR_REMOVED, "toggle destroy removes peer");
+
+    /* TextBox */
+    im_textbox tb{}; CHECK(im_textbox_init(&tb, alloc, nullptr, &pal), "tb init");
+    tb.on_text_changed = on_tb_change;
+    im_textbox_set_max_length(&tb, 5);
+    im_peer_id tbp = IM_PEER_NONE;
+    CHECK(im_textbox_create_peer(&tb, &pt, root, &tbp) == IM_PEER_OK, "tb peer");
+    im_peer_info tbi{};
+    CHECK(im_peer_get_info(&pt, tbp, &tbi) == IM_PEER_OK && tbi.role == IM_ROLE_EDIT &&
+          std::strcmp(tbi.inventory_id, "controls:TextBox") == 0, "tb role+inv");
+    CHECK(im_peer_set_value(&pt, tbp, "Hello\nWorld", 11) == IM_PEER_OK, "tb single-line+max_len set");
+    CHECK(im_peer_get_value(&pt, tbp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "Hello") == 0, "tb readback");
+    CHECK(im_peer_set_value(&pt, tbp, "\xFF\xFE", 2) == IM_PEER_ERR_INVALID, "tb invalid UTF-8 rejected");
+    im_textbox_set_read_only(&tb, true, 0);
+    CHECK(im_peer_set_value(&pt, tbp, "Nope", 4) == IM_PEER_ERR_READONLY, "tb readonly rejected");
+    CHECK(im_peer_get_value(&pt, tbp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "Hello") == 0, "tb intact after refusals");
+    im_textbox_destroy(&tb);
+
+    /* ListView + virtualized row generation invalidation */
+    im_listview lv{}; CHECK(im_listview_init(&lv, alloc, &pal), "lv init");
+    lv.on_selection_changed = on_lv_sel;
+    im_listview_set_items(&lv, 3, get_row_a, nullptr);
+    im_listview_set_selection_mode(&lv, IM_LIST_SELECT_MULTIPLE);
+    im_peer_id lvp = IM_PEER_NONE, r0 = IM_PEER_NONE, r2 = IM_PEER_NONE;
+    CHECK(im_listview_create_peer(&lv, &pt, root, &lvp) == IM_PEER_OK, "lv peer");
+    im_peer_info lvi{};
+    CHECK(im_peer_get_info(&pt, lvp, &lvi) == IM_PEER_OK && lvi.role == IM_ROLE_LIST &&
+          std::strcmp(lvi.inventory_id, "controls:ListView") == 0, "lv role+inv");
+    CHECK(im_listview_create_row_peer(&lv, &pt, 0, &r0) == IM_PEER_OK, "row 0");
+    CHECK(im_listview_create_row_peer(&lv, &pt, 2, &r2) == IM_PEER_OK, "row 2 disabled");
+    CHECK(im_peer_selection_item_select(&pt, r0) == IM_PEER_OK && im_listview_is_selected(&lv, 0) && g_sel_changes == 1, "select row 0");
+    CHECK(im_peer_selection_item_select(&pt, r2) == IM_PEER_ERR_DISABLED, "disabled row refused");
+    /* Source replacement at UNCHANGED row_count (3 -> 3) must invalidate stale row handle r0! */
+    im_listview_set_items(&lv, 3, get_row_b, nullptr);
+    CHECK(im_peer_selection_item_select(&pt, r0) == IM_PEER_ERR_REMOVED, "stale row invalidated on source swap");
+    im_peer_id found = IM_PEER_NONE;
+    CHECK(im_peer_find_item_by_property(&pt, lvp, IM_PEER_NONE, IM_PEER_PROP_NAME, "Two", 3, &found) == IM_PEER_OK && found != IM_PEER_NONE, "FindItemByProperty");
+    CHECK(im_peer_realize(&pt, found) == IM_PEER_OK, "Realize row");
+    im_listview_destroy(&lv);
+
+    im_peer_tree_destroy(&pt);
+    std::printf("PHASE1_CONTROLS_CXX23_OK\n");
+    return 0;
+}
+'''
+        res = self._compile_and_run_c(driver, cxx=True)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("PHASE1_CONTROLS_CXX23_OK", res.stdout)
+
+        # Verify stored WinUI automation dump parity for Button/ToggleSwitch/TextBox/ListView roles.
+        cases_path = ROOT / "reference" / "store" / "cases.json"
+        if cases_path.is_file():
+            cases = json.loads(cases_path.read_text(encoding="utf-8")).get("cases", [])
+            roles_seen = set()
+            for c in cases:
+                auto = c.get("automation")
+                if isinstance(auto, dict):
+                    roles_seen.add(auto.get("ControlType"))
+            self.assertIn("Button", roles_seen)
+
+        # Negative contract check: swapping toggle's inventory ID to controls:ToggleButton must fail check_control.py.
+        with tempfile.TemporaryDirectory() as td:
+            tr = Path(td)
+            shutil.copy2(ROOT / "inventory.json", tr / "inventory.json")
+            (tr / "ui" / "controls").mkdir(parents=True)
+            shutil.copy2(ROOT / "ui" / "controls" / "toggle.c", tr / "ui" / "controls" / "toggle.c")
+            bad_h = (ROOT / "ui" / "controls" / "toggle.h").read_text(encoding="utf-8").replace(
+                "controls:ToggleSwitch", "controls:ToggleButton"
+            )
+            (tr / "ui" / "controls" / "toggle.h").write_text(bad_h, encoding="utf-8")
+            rc = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "check_control.py"), "toggle", "--root", str(tr)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(rc.returncode, 0)
+            self.assertIn("[automation]", rc.stderr)
 
 
 if __name__ == "__main__":

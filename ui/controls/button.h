@@ -11,10 +11,14 @@
 #include "../button.h"
 #include "engine.h"
 #include "font.h"
+#include "peer.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Source-qualified inventory identifier for Button (inventory.json). */
+#define IM_BUTTON_INVENTORY_ID "controls:Button"
 
 /* Default RepeatButton timings matching WinUI RepeatButton (250 ms delay, 33 ms interval). */
 #define IM_BUTTON_DEFAULT_REPEAT_DELAY_MS    250u
@@ -55,6 +59,8 @@ typedef struct im_button {
     void (*on_click)(struct im_button *btn, IM_CONTEXT void *ctx);
     IM_CONTEXT void *on_click_ctx;
     bool *in_callback_destroyed;
+    im_peer_tree *peer_tree;
+    im_peer_id peer_id;
 } im_button;
 
 /* Initialize a Button control on its compiled WinUI template (Default, Accent, or Subtle). */
@@ -103,6 +109,9 @@ im_button_state im_button_visual_state(const im_button *btn);
 /* Draw the button using its compiled template state machine, label text, and keyboard focus visual. */
 void im_button_draw(const im_button *btn, im_surface *surface, im_rect bounds,
                     im_allocator alloc, uint32_t now_ms);
+
+/* Create an on-demand automation peer for btn bound to IM_ROLE_BUTTON, IM_BUTTON_INVENTORY_ID, and InvokePattern. */
+im_peer_result im_button_create_peer(im_button *btn, im_peer_tree *tree, im_peer_id parent, im_peer_id *out_id);
 
 #ifdef __cplusplus
 }

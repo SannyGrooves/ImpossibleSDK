@@ -13,10 +13,14 @@
 #include "engine.h"
 #include "font.h"
 #include "paragraph.h"
+#include "peer.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Source-qualified inventory identifier for TextBox (inventory.json). */
+#define IM_TEXTBOX_INVENTORY_ID "controls:TextBox"
 
 /* Maximum number of bounded undo/redo snapshots retained per TextBox instance. */
 #define IM_TEXTBOX_MAX_UNDO 64u
@@ -104,6 +108,8 @@ typedef struct im_textbox {
     void (*on_text_changed)(struct im_textbox *tb, IM_CONTEXT void *ctx);
     IM_CONTEXT void *on_text_changed_ctx;
     bool *in_callback_destroyed;
+    im_peer_tree *peer_tree;
+    im_peer_id peer_id;
 } im_textbox;
 
 /* Convert a UTF-8 byte offset within utf8[0..len] into a WinUI UTF-16 code-unit index. */
@@ -176,6 +182,9 @@ im_rect im_textbox_delete_button_rect(const im_textbox *tb, im_rect bounds);
 
 /* Draw the TextBox background, border, bottom accent bar, text/placeholder, selection, caret, DeleteButton, and focus visual. */
 void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32_t now_ms);
+
+/* Create an on-demand automation peer for tb bound to IM_ROLE_EDIT, IM_TEXTBOX_INVENTORY_ID, Value, and Text patterns. */
+im_peer_result im_textbox_create_peer(im_textbox *tb, im_peer_tree *tree, im_peer_id parent, im_peer_id *out_id);
 
 #ifdef __cplusplus
 }

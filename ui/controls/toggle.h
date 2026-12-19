@@ -8,10 +8,14 @@
 #include <stdint.h>
 #include "engine.h"
 #include "font.h"
+#include "peer.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Source-qualified inventory identifier for ToggleSwitch (inventory.json). */
+#define IM_TOGGLE_INVENTORY_ID "controls:ToggleSwitch"
 
 /* WinUI ToggleSwitch track and knob constants in logical DIPs. */
 #define IM_TOGGLE_TRACK_WIDTH_DIP    40
@@ -48,6 +52,8 @@ typedef struct im_toggle {
     void (*on_toggled)(struct im_toggle *toggle, bool is_on, IM_CONTEXT void *ctx);
     IM_CONTEXT void *on_toggled_ctx;
     bool *in_callback_destroyed;
+    im_peer_tree *peer_tree;
+    im_peer_id peer_id;
 } im_toggle;
 
 /* Initialize a ToggleSwitch control on compiled IM_TEMPLATE_TOGGLE_SWITCH. */
@@ -96,6 +102,9 @@ im_fixed im_toggle_knob_offset(const im_toggle *t, uint32_t now_ms);
 /* Draw the toggle switch pill, knob, content label, and keyboard focus visual. */
 void im_toggle_draw(const im_toggle *t, im_surface *surface, im_rect bounds,
                     im_allocator alloc, uint32_t now_ms);
+
+/* Create an on-demand automation peer for t bound to IM_ROLE_TOGGLESWITCH, IM_TOGGLE_INVENTORY_ID, and TogglePattern. */
+im_peer_result im_toggle_create_peer(im_toggle *t, im_peer_tree *tree, im_peer_id parent, im_peer_id *out_id);
 
 #ifdef __cplusplus
 }

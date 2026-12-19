@@ -10,10 +10,14 @@
 #include <stdint.h>
 #include "engine.h"
 #include "font.h"
+#include "peer.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Source-qualified inventory identifier for ListView (inventory.json). */
+#define IM_LISTVIEW_INVENTORY_ID "controls:ListView"
 
 /* Default row height matching ListViewItemMinHeight (40 DIPs). */
 #define IM_LISTVIEW_DEFAULT_ROW_HEIGHT_DIP 40
@@ -89,6 +93,9 @@ typedef struct im_listview {
     void (*on_item_activated)(struct im_listview *lv, uint32_t index, IM_CONTEXT void *ctx);
     IM_CONTEXT void *on_item_activated_ctx;
     bool *in_callback_destroyed;
+    im_peer_tree *peer_tree;
+    im_peer_id peer_id;
+    uint64_t items_generation;
 } im_listview;
 
 /* Initialize a virtualized ListView control with caller allocator and palette. */
@@ -152,6 +159,12 @@ bool im_listview_handle_event(im_listview *lv, const im_input_event *ev, im_rect
 
 /* Draw ONLY the visible rows of the virtualized ListView using compiled ListViewItemExpanded states. */
 void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint32_t now_ms);
+
+/* Create an on-demand automation peer for lv bound to IM_ROLE_LIST, IM_LISTVIEW_INVENTORY_ID, Selection, Scroll, and ItemContainer. */
+im_peer_result im_listview_create_peer(im_listview *lv, im_peer_tree *tree, im_peer_id parent, im_peer_id *out_id);
+
+/* Create an on-demand generation-tagged row peer for row_index bound to SelectionItem, ScrollItem, and VirtualizedItem. */
+im_peer_result im_listview_create_row_peer(im_listview *lv, im_peer_tree *tree, uint32_t row_index, im_peer_id *out_id);
 
 #ifdef __cplusplus
 }

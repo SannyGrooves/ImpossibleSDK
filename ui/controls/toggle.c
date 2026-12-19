@@ -120,6 +120,13 @@ void im_toggle_destroy(im_toggle *t) {
     t->pointer_pressed = false;
     t->dragging = false;
     t->space_pressed = false;
+    if (t->peer_tree && t->peer_id != IM_PEER_NONE) {
+        im_peer_tree *pt = t->peer_tree;
+        im_peer_id pid = t->peer_id;
+        t->peer_tree = NULL;
+        t->peer_id = IM_PEER_NONE;
+        (void)im_peer_remove(pt, pid);
+    }
     t->on_toggled = NULL;
     t->on_toggled_ctx = NULL;
     t->node = NULL;
@@ -160,6 +167,13 @@ void im_toggle_set_enabled(im_toggle *t, bool enabled, uint32_t now_ms) {
     if (!t) return;
     t->is_enabled = enabled;
     if (t->node) im_engine_node_set_enabled(t->node, enabled);
+    if (t->peer_tree && t->peer_id != IM_PEER_NONE) {
+        im_peer_info pi;
+        if (im_peer_get_info(t->peer_tree, t->peer_id, &pi) == IM_PEER_OK) {
+            uint32_t f = enabled ? (pi.state_flags | IM_PEER_STATE_ENABLED) : (pi.state_flags & ~IM_PEER_STATE_ENABLED);
+            (void)im_peer_set_state_flags(t->peer_tree, t->peer_id, f);
+        }
+    }
     if (!enabled) {
         t->pointer_over = false;
         tg_cancel_interaction(t, now_ms, NULL);
@@ -466,4 +480,66 @@ void im_toggle_draw(const im_toggle *t, im_surface *surface, im_rect bounds,
     if (im_engine_node_shows_focus_visual(t->node)) {
         (void)im_engine_input_draw_focus_visual(surface, t->node);
     }
+}
+
+static im_peer_result tg_peer_toggle(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx) {
+    (void)tree;
+    (void)peer;
+    im_toggle *t = (im_toggle *)ctx;
+    if (!t) return IM_PEER_ERR_INVALID;
+    if (!t->is_enabled) return IM_PEER_ERR_DISABLED;
+    t->is_on = !t->is_on;
+    t->drag_offset = t->is_on ? (IM_TOGGLE_KNOB_TRAVEL_DIP * IM_ONE) : 0;
+    (void)tg_sync_common(t, 0u);
+    (void)tg_sync_toggle_and_content(t, 0u);
+    (void)tg_fire_toggled(t);
+    return IM_PEER_OK;
+}
+
+static im_peer_result tg_peer_get_state(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                        im_peer_toggle_state *out_state) {
+    (void)tree;
+    (void)peer;
+    im_toggle *t = (im_toggle *)ctx;
+    if (!t || !out_state) return IM_PEER_ERR_INVALID;
+    *out_state = t->is_on ? IM_TOGGLE_STATE_ON : IM_TOGGLE_STATE_OFF;
+    return IM_PEER_OK;
+}
+
+static const im_peer_pattern_ops g_toggle_peer_ops = {
+    .toggle = tg_peer_toggle,
+    .get_toggle_state = tg_peer_get_state
+};
+
+im_peer_result im_toggle_create_peer(im_toggle *t, im_peer_tree *tree, im_peer_id parent, im_peer_id *out_id) {
+    if (!t || !tree || !out_id) return IM_PEER_ERR_INVALID;
+    *out_id = IM_PEER_NONE;
+    if (t->peer_tree && t->peer_id != IM_PEER_NONE && im_peer_is_alive(t->peer_tree, t->peer_id)) {
+        if (t->peer_tree == tree) {
+            *out_id = t->peer_id;
+            return IM_PEER_OK;
+        }
+        (void)im_peer_remove(t->peer_tree, t->peer_id);
+    }
+    im_peer_desc desc;
+    for (size_t i = 0u; i < sizeof(desc); i++) ((unsigned char *)&desc)[i] = 0u;
+    desc.role = IM_ROLE_TOGGLESWITCH;
+    desc.state_flags = IM_PEER_STATE_CONTROL_ELEMENT | IM_PEER_STATE_CONTENT_ELEMENT |
+                       IM_PEER_STATE_KEYBOARD_FOCUSABLE | (t->is_enabled ? IM_PEER_STATE_ENABLED : 0u);
+    desc.ui_node = t->node;
+    desc.inventory_id = IM_TOGGLE_INVENTORY_ID;
+    desc.class_name = "ToggleSwitch";
+    desc.pattern_mask = IM_PAT_TOGGLE;
+    desc.pattern_ops = &g_toggle_peer_ops;
+    desc.pattern_ctx = t;
+    im_peer_id id = IM_PEER_NONE;
+    im_peer_result r = im_peer_create(tree, parent, &desc, &id);
+    if (r != IM_PEER_OK) return r;
+    if (t->header && t->header_len > 0u) {
+        (void)im_peer_set_header(tree, id, t->header, t->header_len);
+    }
+    t->peer_tree = tree;
+    t->peer_id = id;
+    *out_id = id;
+    return IM_PEER_OK;
 }

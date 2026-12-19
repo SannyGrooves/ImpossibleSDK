@@ -42,7 +42,6 @@ PHASE1_DEFERRED_OBLIGATIONS: dict[str, dict[str, str]] = {
         "pointer": "D05 T01 §6",
         "touch": "D05 T01 §6",
         "pen": "D05 T01 §6",
-        "automation": "D05 T01 §5",
         "mirroring": "D05 T01 §55",
         "density": "D05 T01 §55",
         "themes": "D05 T01 §55",
@@ -52,6 +51,14 @@ PHASE1_DEFERRED_OBLIGATIONS: dict[str, dict[str, str]] = {
         "test_file": "D05 T01 §55",
     }
     for ctrl in ("button", "listview", "textbox", "toggle")
+}
+
+# Exact expected inventory IDs for the four Phase-1 controls (prevents swapping valid IDs between controls).
+PHASE1_EXACT_INVENTORY_IDS: dict[str, str] = {
+    "button": "controls:Button",
+    "listview": "controls:ListView",
+    "textbox": "controls:TextBox",
+    "toggle": "controls:ToggleSwitch",
 }
 
 # Exact (folder -> (exclusion_category, exact_reason)) allowlist: prevents swapping category or explanation.
@@ -594,25 +601,39 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     if not _is_nonempty_body(pen_body) and not re.search(r"\bIM_POINTER_PEN\b", c_clean):
         failures.append(("pen", f"ui/controls/{name}.c missing non-empty pen handler"))
 
-    # 7. automation (active source-qualified inventory id matching a control record or eligible compiled-template id + peer)
-    inv_id_match = re.search(r'#\s*define\s+IM_CONTROL_INVENTORY_ID\s+"([^"]+)"', h_clean)
-    peer_body = find_c_func_body(c_clean, r"(?:im_peer_[A-Za-z0-9_]+|automation_peer)")
-    has_peer = _is_nonempty_body(peer_body) or bool(re.search(r"\bIM_ROLE_[A-Za-z0-9_]+\b", c_clean))
+    # 7. automation (control-specific IM_<UPPER>_INVENTORY_ID or IM_CONTROL_INVENTORY_ID matching exact control + real peer)
+    upper = name.upper()
+    inv_id_match = re.search(rf'#\s*define\s+IM_{re.escape(upper)}_INVENTORY_ID\s+"([^"]+)"', h_clean)
+    if not inv_id_match:
+        inv_id_match = re.search(r'#\s*define\s+IM_CONTROL_INVENTORY_ID\s+"([^"]+)"', h_clean)
+    if name in PHASE1_EXACT_INVENTORY_IDS:
+        peer_fn = find_c_func_body(c_clean, rf"im_{re.escape(name)}_create_peer")
+        has_peer = (
+            _is_nonempty_body(peer_fn)
+            and bool(re.search(r"\bim_peer_create\s*\(", peer_fn or ""))
+            and bool(re.search(r"\bIM_ROLE_[A-Za-z0-9_]+\b", peer_fn or ""))
+        )
+    else:
+        peer_body = find_c_func_body(c_clean, rf"(?:im_{re.escape(name)}_create_peer|im_peer_[A-Za-z0-9_]+|automation_peer)")
+        has_peer = _is_nonempty_body(peer_body) or bool(re.search(r"\bIM_ROLE_[A-Za-z0-9_]+\b", c_clean))
     if not inv_id_match or not has_peer:
-        failures.append(("automation", "missing active IM_CONTROL_INVENTORY_ID in .h or non-empty automation peer in .c"))
+        failures.append(("automation", f"missing active IM_{upper}_INVENTORY_ID in .h or real automation peer binding in .c"))
     else:
         inv_id = inv_id_match.group(1)
         camel = "".join(part.capitalize() for part in name.split("_"))
         missing_map = _load_missing_reference_controls(root)
-        if ref_mode == "compiled_template" and inv_id == f"compiled-template:{camel}" and camel in missing_map:
+        expected_p1 = PHASE1_EXACT_INVENTORY_IDS.get(name)
+        if expected_p1 is not None and inv_id != expected_p1:
+            failures.append(("automation", f"IM_{upper}_INVENTORY_ID {inv_id!r} != required {expected_p1!r}"))
+        elif ref_mode == "compiled_template" and inv_id == f"compiled-template:{camel}" and camel in missing_map:
             pass
         elif (root / "inventory.json").is_file():
             inv_data = json.loads((root / "inventory.json").read_text(encoding="utf-8"))
             recs = inv_data.get("records", {})
             if inv_id not in recs:
-                failures.append(("automation", f"unknown source-qualified IM_CONTROL_INVENTORY_ID {inv_id!r}"))
+                failures.append(("automation", f"unknown source-qualified inventory id {inv_id!r}"))
             elif not recs[inv_id].get("is_control"):
-                failures.append(("automation", f"IM_CONTROL_INVENTORY_ID {inv_id!r} references a non-control record"))
+                failures.append(("automation", f"inventory id {inv_id!r} references a non-control record"))
 
     # 8. mirroring
     has_c_rtl = bool(re.search(r"\b(IM_FLOW_RTL|flow_rtl|mirror)\b", c_clean))

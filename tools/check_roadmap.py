@@ -120,8 +120,8 @@ DETAILED_ANSWERS: dict[tuple[str, int, int], tuple[str, str]] = {
         "ui/controls/toggle.c animates knob travel using D01 T01 §4/§15 timings and snaps on reduced motion.",
     ),
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 3, 5): (
-        "need",
-        "Header slot automation name binding completes when D05 T01 §5 (automation peers and inventory ids) ships.",
+        "test",
+        "Header slot automation name binding delivered in D05 T01 §5 (ui/peer_name.c, ui/controls/toggle.c); tested in tests/test_ui.py.",
     ),
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 3, 6): (
         "test",
@@ -150,20 +150,20 @@ DETAILED_ANSWERS: dict[tuple[str, int, int], tuple[str, str]] = {
     ),
     # TODO-05 §8 (Accessibility Stubs)
     ("08-graphics-ui-TODO-05-widget-library-core.md", 8, 1): (
-        "need",
-        "Superseded by real WinUI-compatible automation peers with role, name, value, state, and inventory id in D05 T01 §5.",
+        "test",
+        "Real WinUI-compatible automation peers with role, name, value, state, patterns, and inventory id shipped in D05 T01 §5 (ui/peer.c); tested in tests/test_ui.py.",
     ),
     ("08-graphics-ui-TODO-05-widget-library-core.md", 8, 2): (
-        "need",
-        "Automation roles are exposed via ui/peer.c (D05 T01 §5) and native Windows UIA provider in src/uia.c (D07 T01 §9).",
+        "test",
+        "Automation roles are exposed via ui/peer.c (D05 T01 §5, tested in tests/test_ui.py); native Windows UIA bridge lives in src/uia.c (D07 T01 §8).",
     ),
     ("08-graphics-ui-TODO-05-widget-library-core.md", 8, 3): (
-        "need",
-        "Public peer declarations live in ui/peer.h under D05 T01 §5 rather than legacy include/desktop/controls.h.",
+        "test",
+        "Public peer declarations live in ui/peer.h under D05 T01 §5 (C11/C++23 verified in tests/test_ui.py) rather than legacy include/desktop/controls.h.",
     ),
     ("08-graphics-ui-TODO-05-widget-library-core.md", 8, 4): (
         "reason",
-        "Replaced by D05 T01 §5 automation peers and D07 T01 §9 UIA bridge; stub-only ARIA strings are not shipped.",
+        "Replaced by D05 T01 §5 automation peers and D07 T01 §8 UIA bridge; stub-only ARIA strings are not shipped.",
     ),
 }
 

@@ -172,6 +172,13 @@ void im_button_destroy(im_button *btn) {
     btn->space_pressed = false;
     btn->repeat_armed = false;
     btn->repeat_paused = false;
+    if (btn->peer_tree && btn->peer_id != IM_PEER_NONE) {
+        im_peer_tree *pt = btn->peer_tree;
+        im_peer_id pid = btn->peer_id;
+        btn->peer_tree = NULL;
+        btn->peer_id = IM_PEER_NONE;
+        (void)im_peer_remove(pt, pid);
+    }
     btn->on_click = NULL;
     btn->on_click_ctx = NULL;
     btn->node = NULL;
@@ -191,6 +198,9 @@ void im_button_set_label(im_button *btn, const im_font *font, const char *utf8, 
     btn->font = font;
     btn->label = utf8;
     btn->label_len = utf8 ? len : 0u;
+    if (btn->peer_tree && btn->peer_id != IM_PEER_NONE) {
+        (void)im_peer_set_content(btn->peer_tree, btn->peer_id, btn->label ? btn->label : "", btn->label_len);
+    }
 }
 
 void im_button_set_enabled(im_button *btn, bool enabled, uint32_t now_ms) {
@@ -198,6 +208,13 @@ void im_button_set_enabled(im_button *btn, bool enabled, uint32_t now_ms) {
     btn->is_enabled = enabled;
     if (btn->node) {
         im_engine_node_set_enabled(btn->node, enabled);
+    }
+    if (btn->peer_tree && btn->peer_id != IM_PEER_NONE) {
+        im_peer_info pi;
+        if (im_peer_get_info(btn->peer_tree, btn->peer_id, &pi) == IM_PEER_OK) {
+            uint32_t f = enabled ? (pi.state_flags | IM_PEER_STATE_ENABLED) : (pi.state_flags & ~IM_PEER_STATE_ENABLED);
+            (void)im_peer_set_state_flags(btn->peer_tree, btn->peer_id, f);
+        }
     }
     if (!enabled) {
         btn->pointer_over = false;
@@ -488,4 +505,52 @@ void im_button_draw(const im_button *btn, im_surface *surface, im_rect bounds,
     if (im_engine_node_shows_focus_visual(btn->node)) {
         (void)im_engine_input_draw_focus_visual(surface, btn->node);
     }
+}
+
+static im_peer_result btn_peer_invoke(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx) {
+    (void)tree;
+    (void)peer;
+    im_button *btn = (im_button *)ctx;
+    if (!btn) return IM_PEER_ERR_INVALID;
+    if (!btn->is_enabled) return IM_PEER_ERR_DISABLED;
+    (void)fire_click(btn);
+    return IM_PEER_OK;
+}
+
+static const im_peer_pattern_ops g_button_peer_ops = {
+    .invoke = btn_peer_invoke
+};
+
+im_peer_result im_button_create_peer(im_button *btn, im_peer_tree *tree, im_peer_id parent, im_peer_id *out_id) {
+    if (!btn || !tree || !out_id) return IM_PEER_ERR_INVALID;
+    *out_id = IM_PEER_NONE;
+    if (btn->peer_tree && btn->peer_id != IM_PEER_NONE && im_peer_is_alive(btn->peer_tree, btn->peer_id)) {
+        if (btn->peer_tree == tree) {
+            *out_id = btn->peer_id;
+            return IM_PEER_OK;
+        }
+        (void)im_peer_remove(btn->peer_tree, btn->peer_id);
+    }
+    im_peer_desc desc;
+    for (size_t i = 0u; i < sizeof(desc); i++) ((unsigned char *)&desc)[i] = 0u;
+    desc.role = IM_ROLE_BUTTON;
+    desc.state_flags = IM_PEER_STATE_CONTROL_ELEMENT | IM_PEER_STATE_CONTENT_ELEMENT |
+                       IM_PEER_STATE_KEYBOARD_FOCUSABLE | (btn->is_enabled ? IM_PEER_STATE_ENABLED : 0u);
+    desc.ui_node = btn->node;
+    desc.inventory_id = IM_BUTTON_INVENTORY_ID;
+    desc.class_name = btn->is_repeat ? "RepeatButton" : "Button";
+    desc.content_text = btn->label;
+    desc.pattern_mask = IM_PAT_INVOKE;
+    desc.pattern_ops = &g_button_peer_ops;
+    desc.pattern_ctx = btn;
+    im_peer_id id = IM_PEER_NONE;
+    im_peer_result r = im_peer_create(tree, parent, &desc, &id);
+    if (r != IM_PEER_OK) return r;
+    if (btn->label && btn->label_len > 0u) {
+        (void)im_peer_set_content(tree, id, btn->label, btn->label_len);
+    }
+    btn->peer_tree = tree;
+    btn->peer_id = id;
+    *out_id = id;
+    return IM_PEER_OK;
 }

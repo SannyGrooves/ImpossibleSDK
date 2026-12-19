@@ -514,8 +514,8 @@ typedef enum im_tree_obs_kind {
 /* Callback registered on im_tree to clean up input/focus references before detachment or state loss. */
 typedef void (*im_tree_observer_fn)(struct im_tree *tree, im_node *node, im_tree_obs_kind kind, IM_CONTEXT void *ctx);
 
-/* Maximum number of observer hooks attached to one im_tree (e.g., input + focus managers). */
-#define IM_TREE_MAX_OBSERVERS 4
+/* Maximum number of observer hooks attached to one im_tree (e.g., input, focus, transitions, peers). */
+#define IM_TREE_MAX_OBSERVERS 8
 
 /* Registered tree observer entry. */
 typedef struct im_tree_observer {

@@ -8,10 +8,10 @@ Every checklist item in `docs/os-roadmap/` is mapped below by stable item identi
 - `08-graphics-ui-TODO-05-widget-library-core.md::S7::2::6418bfa5` -> `D01 T01 §14` [reason]: CTRL_COLOR_* belonged to the legacy OS widget header; SDK controls use compiled WinUI theme tokens from D01 T01 §2/§14.
 - `08-graphics-ui-TODO-05-widget-library-core.md::S7::3::f826c719` -> `D01 T01 §14` [test]: All SDK controls draw from im_theme tokens (D01 T01 §14) checked by tools/check_control.py and live theme captures.
 - `08-graphics-ui-TODO-05-widget-library-core.md::S7::4::ed86b19f` -> `D01 T01 §14` [reason]: Audit rule enforced continuously by tools/check_control.py instead of a one-off OS commit.
-- `08-graphics-ui-TODO-05-widget-library-core.md::S8::1::5a7a45ed` -> `D05 T01 §5` [need]: Superseded by real WinUI-compatible automation peers with role, name, value, state, and inventory id in D05 T01 §5.
-- `08-graphics-ui-TODO-05-widget-library-core.md::S8::2::66ff6e9b` -> `D05 T01 §5` [need]: Automation roles are exposed via ui/peer.c (D05 T01 §5) and native Windows UIA provider in src/uia.c (D07 T01 §9).
-- `08-graphics-ui-TODO-05-widget-library-core.md::S8::3::51587124` -> `D05 T01 §5` [need]: Public peer declarations live in ui/peer.h under D05 T01 §5 rather than legacy include/desktop/controls.h.
-- `08-graphics-ui-TODO-05-widget-library-core.md::S8::4::3adfca66` -> `D05 T01 §5` [reason]: Replaced by D05 T01 §5 automation peers and D07 T01 §9 UIA bridge; stub-only ARIA strings are not shipped.
+- `08-graphics-ui-TODO-05-widget-library-core.md::S8::1::5a7a45ed` -> `D05 T01 §5` [test]: Real WinUI-compatible automation peers with role, name, value, state, patterns, and inventory id shipped in D05 T01 §5 (ui/peer.c); tested in tests/test_ui.py.
+- `08-graphics-ui-TODO-05-widget-library-core.md::S8::2::66ff6e9b` -> `D05 T01 §5` [test]: Automation roles are exposed via ui/peer.c (D05 T01 §5, tested in tests/test_ui.py); native Windows UIA bridge lives in src/uia.c (D07 T01 §8).
+- `08-graphics-ui-TODO-05-widget-library-core.md::S8::3::51587124` -> `D05 T01 §5` [test]: Public peer declarations live in ui/peer.h under D05 T01 §5 (C11/C++23 verified in tests/test_ui.py) rather than legacy include/desktop/controls.h.
+- `08-graphics-ui-TODO-05-widget-library-core.md::S8::4::3adfca66` -> `D05 T01 §5` [reason]: Replaced by D05 T01 §5 automation peers and D07 T01 §8 UIA bridge; stub-only ARIA strings are not shipped.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S1::1::57f6b5f4` -> `D05 T01 §1` [test]: docs/control-contract.md defines all 14 points and names each check; covered by tests/test_ui.py.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S1::2::b6360dd8` -> `D05 T01 §1` [test]: tools/check_control.py checks all 14 mechanical points and fails naming any removed point in tests/test_ui.py.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S1::3::6a971598` -> `D05 T01 §1` [test]: tools/new_control.py generates control files and a red-first test stub; verified in tests/test_ui.py.
@@ -22,7 +22,7 @@ Every checklist item in `docs/os-roadmap/` is mapped below by stable item identi
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S3::2::ec1707e6` -> `D01 T01 §7` [test]: ui/controls/toggle.c supports optional On/Off state content placed by flow direction; tested in tests/test_ui.py.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S3::3::97858292` -> `D01 T01 §7` [test]: ui/controls/toggle.c toggles on click, Space, and midpoint drag with return below 50%; tested in tests/test_ui.py.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S3::4::72dd72ff` -> `D01 T01 §7` [test]: ui/controls/toggle.c animates knob travel using D01 T01 §4/§15 timings and snaps on reduced motion.
-- `08-graphics-ui-TODO-19-fluent-component-library.md::S3::5::7a946772` -> `D01 T01 §7` [need]: Header slot automation name binding completes when D05 T01 §5 (automation peers and inventory ids) ships.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S3::5::7a946772` -> `D01 T01 §7` [test]: Header slot automation name binding delivered in D05 T01 §5 (ui/peer_name.c, ui/controls/toggle.c); tested in tests/test_ui.py.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S3::6::20d36d78` -> `D01 T01 §7` [test]: ui/controls/toggle.c exposes is_on state and raises the toggle callback once per change; tested in tests/test_ui.py.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S3::7::3fd35df4` -> `D01 T01 §7` [test]: Delivered in D01 T01 §7 (ui/controls/toggle.c).
 

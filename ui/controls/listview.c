@@ -4,6 +4,7 @@
    - dxaml/xcp/core/inc/ListViewBaseItem.h
    - dxaml/xcp/core/inc/ListViewItemChrome.h */
 #include "controls/listview.h"
+#include "peer_internal.h"
 #include "controls/textbox.h"
 #include "icon.h"
 #include "layer.h"
@@ -147,6 +148,13 @@ void im_listview_destroy(im_listview *lv) {
     }
     lv->sparse_count = 0u;
     lv->sparse_cap = 0u;
+    if (lv->peer_tree && lv->peer_id != IM_PEER_NONE) {
+        im_peer_tree *pt = lv->peer_tree;
+        im_peer_id pid = lv->peer_id;
+        lv->peer_tree = NULL;
+        lv->peer_id = IM_PEER_NONE;
+        (void)im_peer_remove(pt, pid);
+    }
     lv->on_selection_changed = NULL;
     lv->on_selection_changed_ctx = NULL;
     lv->on_item_activated = NULL;
@@ -168,6 +176,19 @@ void im_listview_set_font(im_listview *lv, const im_font *font) {
     lv->font = font;
 }
 
+static void lv_invalidate_row_peers(im_listview *lv) {
+    if (!lv) return;
+    lv->items_generation++;
+    if (!lv->peer_tree || lv->peer_id == IM_PEER_NONE) return;
+    im_peer_slot *ps = NULL;
+    if (im_peer_resolve_slot(lv->peer_tree, lv->peer_id, &ps) != IM_PEER_OK || !ps) return;
+    while (ps->first_child != IM_PEER_NONE) {
+        im_peer_id ch = ps->first_child;
+        (void)im_peer_remove(lv->peer_tree, ch);
+        if (im_peer_resolve_slot(lv->peer_tree, lv->peer_id, &ps) != IM_PEER_OK || !ps) break;
+    }
+}
+
 void im_listview_set_items(im_listview *lv, uint32_t row_count, im_list_get_item_fn fn, IM_CONTEXT void *ctx) {
     if (!lv) return;
     lv->get_item = fn;
@@ -177,6 +198,7 @@ void im_listview_set_items(im_listview *lv, uint32_t row_count, im_list_get_item
 
 void im_listview_set_row_count(im_listview *lv, uint32_t row_count, im_fixed viewport_height_dip) {
     if (!lv) return;
+    lv_invalidate_row_peers(lv);
     lv->row_count = row_count;
     if (row_count == 0u) {
         lv->has_range = false;
@@ -785,4 +807,328 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
     if (created_layers) {
         im_layer_destroy(&local_layers);
     }
+}
+
+static bool lv_row_is_disabled(const im_listview *lv, uint32_t index) {
+    if (!lv || !lv->get_item || index >= lv->row_count) return true;
+    im_list_item item;
+    im_peer_memzero(&item, sizeof(item));
+    if (!lv->get_item(lv->get_item_ctx, index, &item)) return true;
+    return item.disabled || item.is_placeholder;
+}
+
+static im_peer_result lv_peer_sel_get(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                      im_peer_selection_info *out_info) {
+    (void)tree;
+    (void)peer;
+    im_listview *lv = (im_listview *)ctx;
+    if (!lv || !out_info) return IM_PEER_ERR_INVALID;
+    out_info->can_select_multiple = (lv->selection_mode == IM_LIST_SELECT_MULTIPLE ||
+                                     lv->selection_mode == IM_LIST_SELECT_EXTENDED);
+    out_info->is_selection_required = false;
+    out_info->selected_count = im_listview_selected_count(lv);
+    return IM_PEER_OK;
+}
+
+static im_peer_result lv_peer_sel_get_items(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                            im_peer_id *out_ids, uint32_t cap, uint32_t *out_count) {
+    im_listview *lv = (im_listview *)ctx;
+    if (!lv || !out_count) return IM_PEER_ERR_INVALID;
+    *out_count = 0u;
+    im_peer_slot *ps = NULL;
+    im_peer_result r = im_peer_resolve_slot(tree, peer, &ps);
+    if (r != IM_PEER_OK) return r;
+    uint32_t total = 0u;
+    im_peer_id cur = ps->first_child;
+    while (cur != IM_PEER_NONE) {
+        im_peer_slot *cs = NULL;
+        if (im_peer_resolve_slot(tree, cur, &cs) != IM_PEER_OK || !cs) break;
+        if (cs->item_generation == lv->items_generation && cs->item_index < lv->row_count &&
+            im_listview_is_selected(lv, cs->item_index)) {
+            if (out_ids && total < cap) out_ids[total] = cur;
+            total++;
+        }
+        cur = cs->next_sibling;
+    }
+    *out_count = total;
+    return IM_PEER_OK;
+}
+
+static im_peer_result lv_peer_scroll_get(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                         im_peer_scroll_info *out_info) {
+    (void)tree;
+    (void)peer;
+    im_listview *lv = (im_listview *)ctx;
+    if (!lv || !out_info) return IM_PEER_ERR_INVALID;
+    im_peer_memzero(out_info, sizeof(*out_info));
+    int64_t total_h = (int64_t)lv->row_count * (int64_t)lv->row_height;
+    im_peer_info lpi;
+    int64_t view_h = (im_peer_get_info(tree, peer, &lpi) == IM_PEER_OK && lpi.bounds.bottom > lpi.bounds.top)
+                         ? (int64_t)(lpi.bounds.bottom - lpi.bounds.top)
+                         : (int64_t)(200 * IM_ONE);
+    if (view_h <= 0) view_h = (int64_t)(200 * IM_ONE);
+    int64_t max_scroll = total_h > view_h ? (total_h - view_h) : 0;
+    out_info->vertically_scrollable = (max_scroll > 0);
+    if (max_scroll > 0) {
+        int64_t pct = (lv->scroll_y * 100 * IM_ONE) / max_scroll;
+        if (pct < 0) pct = 0;
+        if (pct > 100 * IM_ONE) pct = 100 * IM_ONE;
+        out_info->vertical_percent = (im_fixed)pct;
+        int64_t vs = (view_h * 100 * IM_ONE) / total_h;
+        if (vs > 100 * IM_ONE) vs = 100 * IM_ONE;
+        out_info->vertical_view_size = (im_fixed)vs;
+    } else {
+        out_info->vertical_percent = 0;
+        out_info->vertical_view_size = 100 * IM_ONE;
+    }
+    out_info->horizontal_view_size = 100 * IM_ONE;
+    return IM_PEER_OK;
+}
+
+static im_peer_result lv_peer_scroll(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                     im_peer_scroll_amount h_amt, im_peer_scroll_amount v_amt) {
+    (void)tree;
+    (void)peer;
+    (void)h_amt;
+    im_listview *lv = (im_listview *)ctx;
+    if (!lv) return IM_PEER_ERR_INVALID;
+    int64_t step = (int64_t)lv->row_height;
+    int64_t delta = 0;
+    if (v_amt == IM_SCROLL_SMALL_INCREMENT) delta = step;
+    else if (v_amt == IM_SCROLL_LARGE_INCREMENT) delta = step * 4;
+    else if (v_amt == IM_SCROLL_SMALL_DECREMENT) delta = -step;
+    else if (v_amt == IM_SCROLL_LARGE_DECREMENT) delta = -(step * 4);
+    int64_t total_h = (int64_t)lv->row_count * step;
+    im_peer_info lpi;
+    int64_t view_h = (im_peer_get_info(tree, peer, &lpi) == IM_PEER_OK && lpi.bounds.bottom > lpi.bounds.top)
+                         ? (int64_t)(lpi.bounds.bottom - lpi.bounds.top)
+                         : (int64_t)(200 * IM_ONE);
+    if (view_h <= 0) view_h = (int64_t)(200 * IM_ONE);
+    int64_t max_scroll = total_h > view_h ? (total_h - view_h) : 0;
+    int64_t next = lv->scroll_y + delta;
+    if (next < 0) next = 0;
+    if (next > max_scroll) next = max_scroll;
+    lv->scroll_y = next;
+    return IM_PEER_OK;
+}
+
+static im_peer_result lv_peer_scroll_set_pct(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                             im_fixed h_pct, im_fixed v_pct) {
+    (void)tree;
+    (void)peer;
+    (void)h_pct;
+    im_listview *lv = (im_listview *)ctx;
+    if (!lv) return IM_PEER_ERR_INVALID;
+    if (v_pct == IM_FIXED_AUTO) return IM_PEER_OK;
+    int64_t total_h = (int64_t)lv->row_count * (int64_t)lv->row_height;
+    im_peer_info lpi;
+    int64_t view_h = (im_peer_get_info(tree, peer, &lpi) == IM_PEER_OK && lpi.bounds.bottom > lpi.bounds.top)
+                         ? (int64_t)(lpi.bounds.bottom - lpi.bounds.top)
+                         : (int64_t)(200 * IM_ONE);
+    if (view_h <= 0) view_h = (int64_t)(200 * IM_ONE);
+    int64_t max_scroll = total_h > view_h ? (total_h - view_h) : 0;
+    lv->scroll_y = (max_scroll * (int64_t)v_pct) / (int64_t)(100 * IM_ONE);
+    return IM_PEER_OK;
+}
+
+static im_peer_result lv_peer_find_item(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                        im_peer_id start_after, im_peer_property prop,
+                                        const char *value_utf8, size_t value_len, im_peer_id *out_item) {
+    (void)peer;
+    im_listview *lv = (im_listview *)ctx;
+    if (!lv || !out_item) return IM_PEER_ERR_INVALID;
+    *out_item = IM_PEER_NONE;
+    if (prop != IM_PEER_PROP_NAME || !lv->get_item) return IM_PEER_ERR_UNSUPPORTED;
+    uint32_t start_idx = 0u;
+    if (start_after != IM_PEER_NONE) {
+        im_peer_slot *sa = NULL;
+        if (im_peer_resolve_slot(tree, start_after, &sa) != IM_PEER_OK || !sa) return IM_PEER_ERR_REMOVED;
+        if (sa->item_generation != lv->items_generation) return IM_PEER_ERR_REMOVED;
+        start_idx = sa->item_index + 1u;
+    }
+    for (uint32_t i = start_idx; i < lv->row_count; i++) {
+        im_list_item item;
+        im_peer_memzero(&item, sizeof(item));
+        if (!lv->get_item(lv->get_item_ctx, i, &item)) continue;
+        if (item.text && im_peer_bytes_eq(item.text, item.text_len, value_utf8, value_len)) {
+            return im_listview_create_row_peer(lv, tree, i, out_item);
+        }
+    }
+    return IM_PEER_ERR_NOT_FOUND;
+}
+
+static im_peer_result lv_row_resolve(im_peer_tree *tree, im_peer_id peer, im_listview *lv, uint32_t *out_index) {
+    im_peer_slot *slot = NULL;
+    im_peer_result r = im_peer_resolve_slot(tree, peer, &slot);
+    if (r != IM_PEER_OK) return r;
+    if (!lv || slot->item_generation != lv->items_generation || slot->item_index >= lv->row_count) {
+        return IM_PEER_ERR_REMOVED;
+    }
+    *out_index = slot->item_index;
+    return IM_PEER_OK;
+}
+
+static im_peer_result lv_row_select(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx) {
+    im_listview *lv = (im_listview *)ctx;
+    uint32_t idx = 0u;
+    im_peer_result r = lv_row_resolve(tree, peer, lv, &idx);
+    if (r != IM_PEER_OK) return r;
+    if (!lv->is_enabled || lv_row_is_disabled(lv, idx)) return IM_PEER_ERR_DISABLED;
+    if (lv->selection_mode == IM_LIST_SELECT_NONE) return IM_PEER_ERR_UNSUPPORTED;
+    if (!im_listview_select_single(lv, idx)) return IM_PEER_ERR_NO_MEMORY;
+    (void)lv_fire_selection_changed(lv);
+    return IM_PEER_OK;
+}
+
+static im_peer_result lv_row_add_sel(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx) {
+    im_listview *lv = (im_listview *)ctx;
+    uint32_t idx = 0u;
+    im_peer_result r = lv_row_resolve(tree, peer, lv, &idx);
+    if (r != IM_PEER_OK) return r;
+    if (!lv->is_enabled || lv_row_is_disabled(lv, idx)) return IM_PEER_ERR_DISABLED;
+    if (lv->selection_mode == IM_LIST_SELECT_NONE) return IM_PEER_ERR_UNSUPPORTED;
+    if (lv->selection_mode == IM_LIST_SELECT_SINGLE) {
+        if (im_listview_selected_count(lv) > 0u && !im_listview_is_selected(lv, idx)) {
+            return IM_PEER_ERR_INVALID;
+        }
+        return lv_row_select(tree, peer, ctx);
+    }
+    if (!im_listview_is_selected(lv, idx)) {
+        if (!lv_sparse_toggle(lv, idx)) return IM_PEER_ERR_NO_MEMORY;
+        (void)lv_fire_selection_changed(lv);
+    }
+    return IM_PEER_OK;
+}
+
+static im_peer_result lv_row_remove_sel(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx) {
+    im_listview *lv = (im_listview *)ctx;
+    uint32_t idx = 0u;
+    im_peer_result r = lv_row_resolve(tree, peer, lv, &idx);
+    if (r != IM_PEER_OK) return r;
+    if (!lv->is_enabled || lv_row_is_disabled(lv, idx)) return IM_PEER_ERR_DISABLED;
+    if (lv->selection_mode == IM_LIST_SELECT_NONE) return IM_PEER_ERR_UNSUPPORTED;
+    if (im_listview_is_selected(lv, idx)) {
+        if (lv->selection_mode == IM_LIST_SELECT_SINGLE) {
+            im_listview_clear_selection(lv);
+        } else if (!lv_sparse_toggle(lv, idx)) {
+            return IM_PEER_ERR_NO_MEMORY;
+        }
+        (void)lv_fire_selection_changed(lv);
+    }
+    return IM_PEER_OK;
+}
+
+static im_peer_result lv_row_is_selected(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                         bool *out_selected, im_peer_id *out_container) {
+    im_listview *lv = (im_listview *)ctx;
+    uint32_t idx = 0u;
+    im_peer_result r = lv_row_resolve(tree, peer, lv, &idx);
+    if (r != IM_PEER_OK) return r;
+    if (out_selected) *out_selected = im_listview_is_selected(lv, idx);
+    if (out_container) *out_container = lv->peer_id;
+    return IM_PEER_OK;
+}
+
+static im_peer_result lv_row_scroll_into_view(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx) {
+    im_listview *lv = (im_listview *)ctx;
+    uint32_t idx = 0u;
+    im_peer_result r = lv_row_resolve(tree, peer, lv, &idx);
+    if (r != IM_PEER_OK) return r;
+    im_peer_info lpi;
+    im_fixed vh = (im_peer_get_info(tree, lv->peer_id, &lpi) == IM_PEER_OK && lpi.bounds.bottom > lpi.bounds.top)
+                      ? (lpi.bounds.bottom - lpi.bounds.top)
+                      : (200 * IM_ONE);
+    if (vh <= 0) vh = 200 * IM_ONE;
+    im_listview_scroll_into_view(lv, idx, vh);
+    im_peer_info pi;
+    if (im_peer_get_info(tree, peer, &pi) == IM_PEER_OK) {
+        (void)im_peer_set_state_flags(tree, peer, pi.state_flags & ~IM_PEER_STATE_OFFSCREEN);
+    }
+    return IM_PEER_OK;
+}
+
+static const im_peer_pattern_ops g_listview_peer_ops = {
+    .selection_get = lv_peer_sel_get,
+    .selection_get_items = lv_peer_sel_get_items,
+    .scroll = lv_peer_scroll,
+    .scroll_set_percent = lv_peer_scroll_set_pct,
+    .scroll_get = lv_peer_scroll_get,
+    .find_item_by_property = lv_peer_find_item
+};
+
+static const im_peer_pattern_ops g_listview_row_peer_ops = {
+    .selection_item_select = lv_row_select,
+    .selection_item_add = lv_row_add_sel,
+    .selection_item_remove = lv_row_remove_sel,
+    .selection_item_is_selected = lv_row_is_selected,
+    .scroll_into_view = lv_row_scroll_into_view,
+    .realize = lv_row_scroll_into_view
+};
+
+im_peer_result im_listview_create_peer(im_listview *lv, im_peer_tree *tree, im_peer_id parent, im_peer_id *out_id) {
+    if (!lv || !tree || !out_id) return IM_PEER_ERR_INVALID;
+    *out_id = IM_PEER_NONE;
+    if (lv->peer_tree && lv->peer_id != IM_PEER_NONE && im_peer_is_alive(lv->peer_tree, lv->peer_id)) {
+        if (lv->peer_tree == tree) {
+            *out_id = lv->peer_id;
+            return IM_PEER_OK;
+        }
+        (void)im_peer_remove(lv->peer_tree, lv->peer_id);
+    }
+    im_peer_desc desc;
+    im_peer_memzero(&desc, sizeof(desc));
+    desc.role = IM_ROLE_LIST;
+    desc.state_flags = IM_PEER_STATE_CONTROL_ELEMENT | IM_PEER_STATE_CONTENT_ELEMENT |
+                       IM_PEER_STATE_KEYBOARD_FOCUSABLE | (lv->is_enabled ? IM_PEER_STATE_ENABLED : 0u);
+    desc.ui_node = lv->node;
+    desc.inventory_id = IM_LISTVIEW_INVENTORY_ID;
+    desc.class_name = "ListView";
+    desc.pattern_mask = IM_PAT_SELECTION | IM_PAT_SCROLL | IM_PAT_ITEM_CONTAINER;
+    desc.pattern_ops = &g_listview_peer_ops;
+    desc.pattern_ctx = lv;
+    im_peer_id id = IM_PEER_NONE;
+    im_peer_result r = im_peer_create(tree, parent, &desc, &id);
+    if (r != IM_PEER_OK) return r;
+    lv->peer_tree = tree;
+    lv->peer_id = id;
+    *out_id = id;
+    return IM_PEER_OK;
+}
+
+im_peer_result im_listview_create_row_peer(im_listview *lv, im_peer_tree *tree, uint32_t row_index, im_peer_id *out_id) {
+    if (!lv || !tree || !out_id) return IM_PEER_ERR_INVALID;
+    *out_id = IM_PEER_NONE;
+    if (row_index >= lv->row_count) return IM_PEER_ERR_OUT_OF_RANGE;
+    if (lv->peer_tree != tree || lv->peer_id == IM_PEER_NONE || !im_peer_is_alive(tree, lv->peer_id)) {
+        return IM_PEER_ERR_INVALID;
+    }
+    im_list_item item;
+    im_peer_memzero(&item, sizeof(item));
+    bool avail = lv->get_item && lv->get_item(lv->get_item_ctx, row_index, &item);
+    bool enabled = lv->is_enabled && avail && !item.disabled && !item.is_placeholder;
+
+    im_peer_desc desc;
+    im_peer_memzero(&desc, sizeof(desc));
+    desc.role = IM_ROLE_LISTITEM;
+    desc.state_flags = IM_PEER_STATE_CONTROL_ELEMENT | IM_PEER_STATE_CONTENT_ELEMENT |
+                       (enabled ? IM_PEER_STATE_ENABLED : 0u) |
+                       (im_listview_is_selected(lv, row_index) ? IM_PEER_STATE_SELECTED : 0u);
+    desc.class_name = "ListViewItem";
+    desc.pattern_mask = IM_PAT_SELECTION_ITEM | IM_PAT_SCROLL_ITEM | IM_PAT_VIRTUALIZED_ITEM;
+    desc.pattern_ops = &g_listview_row_peer_ops;
+    desc.pattern_ctx = lv;
+    im_peer_id id = IM_PEER_NONE;
+    im_peer_result r = im_peer_create(tree, lv->peer_id, &desc, &id);
+    if (r != IM_PEER_OK) return r;
+    im_peer_slot *slot = NULL;
+    if (im_peer_resolve_slot(tree, id, &slot) == IM_PEER_OK && slot) {
+        slot->item_generation = lv->items_generation;
+        slot->item_index = row_index;
+    }
+    if (avail && item.text && item.text_len > 0u) {
+        (void)im_peer_set_content(tree, id, item.text, item.text_len);
+    }
+    (void)im_peer_set_position_and_level(tree, id, (int32_t)(row_index + 1u), (int32_t)lv->row_count, 1);
+    *out_id = id;
+    return IM_PEER_OK;
 }
