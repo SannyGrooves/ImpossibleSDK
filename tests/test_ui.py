@@ -12296,20 +12296,55 @@ int main(void) {
 
     free(fb_bg);
     free(fb);
-    /* Verify painting at 150%, 200%, and 300% DPI scales produces non-zero scaled glyph ink. */
+    /* Verify painting at 150%, 200%, and 300% DPI scales AND 200% text_scale produces strictly growing glyph ink (font vs NULL font). */
     const im_fixed dpi_scales[3] = {IM_ONE + IM_ONE / 2, 2 * IM_ONE, 3 * IM_ONE};
     uint32_t *fb_hi = (uint32_t *)calloc(1200u * 900u, sizeof(uint32_t));
-    CHECK(fb_hi != NULL, "fb_hi alloc");
+    uint32_t *fb_hi_bg = (uint32_t *)calloc(1200u * 900u, sizeof(uint32_t));
+    CHECK(fb_hi != NULL && fb_hi_bg != NULL, "fb_hi alloc");
+    int prev_glyph_diff = 0;
     for (int si = 0; si < 3; si++) {
         memset(fb_hi, 0, 1200u * 900u * sizeof(uint32_t));
+        memset(fb_hi_bg, 0, 1200u * 900u * sizeof(uint32_t));
         im_surface hs; memset(&hs, 0, sizeof(hs));
-        hs.pixels = fb_hi; hs.width = 1200; hs.height = 900; hs.stride = 1200;
+        hs.width = 1200; hs.height = 900; hs.stride = 1200;
         hs.scale = dpi_scales[si]; hs.palette.theme = IM_LIGHT;
+        hs.pixels = fb_hi;
         im_tooltip_paint(&tt, &hs, 25100u);
-        int lit = 0;
-        for (size_t k = 0u; k < 1200u * 900u; k++) if (fb_hi[k] != 0u) lit++;
-        CHECK(lit > 50, "tooltip painted cleanly at 150%/200%/300% DPI");
+        const im_font *sf = tt.font;
+        tt.font = NULL;
+        hs.pixels = fb_hi_bg;
+        im_tooltip_paint(&tt, &hs, 25100u);
+        tt.font = sf;
+        int gdiff = 0;
+        for (size_t k = 0u; k < 1200u * 900u; k++) if (fb_hi[k] != fb_hi_bg[k]) gdiff++;
+        CHECK(gdiff > prev_glyph_diff && gdiff > 20, "tooltip glyph ink grows monotonically across 150%/200%/300% DPI");
+        prev_glyph_diff = gdiff;
     }
+    /* Also verify 200% text_scale increases painted glyph ink at 100% DPI. */
+    (void)im_tooltip_on_owner_focus(&tt, false, 25140u);
+    im_tooltip_set_text_scale(&tt, 2 * IM_ONE);
+    CHECK(im_tooltip_on_owner_focus(&tt, true, 25150u), "reopen at 200% text_scale");
+    memset(fb_hi, 0, 1200u * 900u * sizeof(uint32_t));
+    memset(fb_hi_bg, 0, 1200u * 900u * sizeof(uint32_t));
+    {
+        im_surface hs; memset(&hs, 0, sizeof(hs));
+        hs.width = 1200; hs.height = 900; hs.stride = 1200;
+        hs.scale = IM_ONE; hs.palette.theme = IM_LIGHT;
+        hs.pixels = fb_hi;
+        im_tooltip_paint(&tt, &hs, 25150u);
+        const im_font *sf = tt.font;
+        tt.font = NULL;
+        hs.pixels = fb_hi_bg;
+        im_tooltip_paint(&tt, &hs, 25150u);
+        tt.font = sf;
+        int gdiff_ts = 0;
+        for (size_t k = 0u; k < 1200u * 900u; k++) if (fb_hi[k] != fb_hi_bg[k]) gdiff_ts++;
+        CHECK(gdiff_ts > 40, "tooltip glyph ink paints cleanly at 200% text_scale");
+    }
+    (void)im_tooltip_on_owner_focus(&tt, false, 25170u);
+    im_tooltip_set_text_scale(&tt, IM_ONE);
+    CHECK(im_tooltip_on_owner_focus(&tt, true, 25180u), "restore 100% text_scale");
+    free(fb_hi_bg);
     free(fb_hi);
     free(fbuf);
 

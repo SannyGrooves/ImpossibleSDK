@@ -121,3 +121,45 @@ COMPLETION: gaps
 - Implemented: gap 2 (`native-popup-owner-overlay`), `im_popup_manager_paint` draws the modal overlay on the owner surface for hosted modal pop-ups while `popup_paint_entry` skips drawing the overlay inside the hosted pop-up window, in 0cae63c at ui/popup.c:660; python3 -m unittest tests.test_ui.PopupAndFlyoutTests -v -> 1/1 OK
 - Filed: D05 T02 §23 (gap 3, `popup-reference-parity`) because operator-desktop WinUI reference store captures are tracked in D05 T02 §23
 - Implemented: gap 4 (`popup-interaction-parity`), added scroll (`im_popup_handle_scroll`) and focus-loss (`im_popup_handle_focus_loss`) dismissal assertions in `PopupAndFlyoutTests` (operator-desktop WinUI interaction capture polish tracked in D05 T02 §23), in 0cae63c at tests/test_ui.py:11942; python3 -m unittest tests.test_ui.PopupAndFlyoutTests -v -> 1/1 OK
+
+## Reconciliation review: astra (`gpt-6.3-astra` via `codex`)
+
+- Writer: agy
+- Writer model: gemini-4-neon-medium
+- Run: 2026-12-19T13:11:06Z
+- Candidate: 0cae63c41174481ce49a21ff23488b12dcd598da
+- Effort: low
+- Lenses: adversarial, integration, plan-delivery, record
+- Lines: 30
+- Digest: 1678470a200a5075
+
+Three P2 gaps remain open at `0cae63c`. The owner overlay fix is present. The follow-up section does not own all the claimed deferrals.
+
+1. **open, P2.** Native opening motion remains unimplemented and unassigned. (recurring: completion, reconciliation 1)
+Class: native-popup-opening-motion
+Path: An application opens a native flyout.
+Evidence: traced `ui/popup.c:325-330`. Native painting still forces settled progress. `todo/05-controls/TODO-02-more-controls.md:754-766` specifies reference captures but contains no native animation timer implementation obligation.
+
+2. **closed.** Hosted modal pop-ups now dim the owner without duplicating the overlay.
+Class: native-popup-owner-overlay
+Evidence: traced `ui/popup.c:268,660-680`. The owner paints the overlay and the hosted content painter excludes it.
+
+3. **open, P2.** Deferred visual parity remains recorded as delivered. (recurring: completion, reconciliation 1)
+Class: popup-reference-parity
+Path: A flyout opens near a monitor edge or over an active backdrop.
+Evidence: traced `todo/05-controls/TODO-01-controls.md:190,194,196` and `todo/05-controls/TODO-02-more-controls.md:754-766`. The follow-up owns the captures, but §3 still marks the unverified WinUI comparisons complete.
+
+4. **open, P2.** Interaction parity remains incomplete. (recurring: completion, reconciliation 1)
+Class: popup-interaction-parity
+Path: A user dismisses a flyout, transfers focus or inspects modal accessibility state.
+Evidence: traced `tests/test_ui.py:11940-11944` and `tests/test_live.py:4743-4756`. The new assertions exercise both dismissal paths. Paired WinUI dismissal logs, focus logs and automation dumps remain absent, and §23 does not explicitly own them.
+
+The supplied 1/1 result could not be independently reproduced because the read-only sandbox provided no writable temporary directory.
+
+LENS adversarial: clean
+LENS integration: clean
+LENS plan-delivery: findings
+LENS record: findings
+HIGHEST: P2
+RECURRING: 2
+RECONCILIATION: gaps

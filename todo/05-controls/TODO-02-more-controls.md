@@ -74,7 +74,7 @@ Text that is read: styles, runs, links, overflow and selection.
 - [ ] Compile into `ui/template_data.c` the TextBlock styles of `controls/dev/CommonStyles/TextBlock_themeresources.xaml` and `BaseRichTextBlockStyle` with those based on it in `dxaml/xcp/dxaml/themes/generic.xaml`. Done when: the listing names every state and part, and an unknown property is refused. Cheaper substitute: drawing by hand.
 - [ ] Draw every state from the theme data in `ui/controls/text_block.c`, with its cases in `reference/cases/text_block.json`. Done when: frames equal real WinUI at 100, 150, 200 and 300 percent in light, dark and contrast. Cheaper substitute: one theme.
 - [ ] Apply the named type styles and any run's own in `ui/controls/text_block.c`. Done when: frames and line boxes match. Cheaper substitute: one size.
-- [ ] Wrap, trim, limit lines and set line height in `ui/controls/text_block.c`. Done when: 100 widths equal real WinUI. Cheaper substitute: wrapping.
+- [ ] Wrap, trim, limit lines and set line height in `ui/controls/text_block.c`, and automatically wire trimmed text overflow to `im_tooltip_sync_from_text_layout` (`D05 T01 §14` handoff). Done when: 100 widths equal real WinUI and trimmed text automatically equips a tooltip with the full text. Cheaper substitute: wrapping.
 - [ ] Hold inline links that focus and open in `ui/controls/text_block.c`. Done when: Tab reaches each and Enter opens it once. Cheaper substitute: a button.
 - [ ] Select and copy by pointer, touch and key when allowed in `ui/controls/text_block.c`. Done when: the copied text equals real WinUI's. Cheaper substitute: none.
 - [ ] Flow rich text over several columns and blocks in `ui/controls/text_block.c`. Done when: line breaks equal real WinUI. Cheaper substitute: one block.
@@ -753,7 +753,7 @@ The gallery, the matrix, the screen reader and the speed budgets over everything
 
 ## 23. Pop-up and tooltip store polish
 
-Follow-up polish for `D05 T01 §5` (automation peer live control-type/event parity, long-value OOM suffix notification, and stored-button `AutomationId`), `D05 T01 §3` (multi-anchor WinUI flyout rectangle/opening/backdrop store captures), and `D05 T01 §14` (high-contrast tooltip WinUI reference frame equality).
+Follow-up polish for `D05 T01 §5` (automation peer live control-type/event parity, long-value OOM suffix notification, and stored-button `AutomationId`), `D05 T01 §3` (native pop-up opening animation frame timer via `im_host` v5, paired WinUI dismissal/focus/automation dump comparisons, and multi-anchor WinUI flyout rectangle/opening/backdrop store captures), and `D05 T01 §14` (high-contrast tooltip WinUI reference frame equality).
 
 **Phase:** 3
 **Needs:** windows-host, display-session
@@ -761,9 +761,9 @@ Follow-up polish for `D05 T01 §5` (automation peer live control-type/event pari
 
 **Build order:**
 
-1. Capture operator-desktop WinUI reference frames (including HighContrast tooltip frames and multi-anchor flyout frames) via `reference/run.py --update-store`, preserve per-control-type peer parity and automation event checks in `tests/test_live.py`, and remove equal-truncated suppression on long-value OOM in `ui/peer_events.c`. Done when: `tests/test_live.py` and `tests/test_ui.py` verify every captured frame and edge case.
+1. Add per-popup native animation frame scheduling in `im_host` v5 for `D05 T01 §3`, capture operator-desktop WinUI reference frames (including HighContrast tooltip frames and multi-anchor flyout frames) via `reference/run.py --update-store`, add paired WinUI dismissal/focus/automation dump comparisons in `tests/test_live.py`, preserve per-control-type peer parity in `tests/test_live.py`, and remove equal-truncated suppression on long-value OOM in `ui/peer_events.c`. Done when: `tests/test_live.py` and `tests/test_ui.py` verify every captured frame, native opening animation, and paired interaction dump.
 
-- [ ] Capture and verify operator-desktop WinUI reference frames for flyout placement/opening/backdrop (`D05 T01 §3`) and high-contrast tooltip states (`D05 T01 §14`), and finish automation peer control-type parity and OOM suffix notification (`D05 T01 §5`). Done when: `tests/test_live.py` and `tests/test_ui.py` pass against the updated store. Cheaper substitute: synthetic oracle only.
+- [ ] Implement per-popup native opening animation frame timer (`im_host` v5), paired WinUI dismissal/focus/automation dump comparisons, and operator-desktop WinUI reference store captures for flyouts (`D05 T01 §3`), high-contrast tooltip states (`D05 T01 §14`), and automation peer control-type parity and OOM suffix notification (`D05 T01 §5`). Done when: `tests/test_live.py` and `tests/test_ui.py` pass against the updated store. Cheaper substitute: synthetic oracle only.
 - [ ] Commit: `controls: pop-up, tooltip, and peer store parity polish`
 
 **Test checkpoint:** `tests/test_ui.py` and `build.yml` exit 0.

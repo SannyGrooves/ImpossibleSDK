@@ -137,3 +137,40 @@ COMPLETION: gaps
 - Filed: D05 T02 §1 (gap 1, `tooltip-trimmed-text-integration`) because `TextBlock` is built in D05 T02 §1 which will call `im_tooltip_sync_from_text_layout` automatically
 - Implemented: gap 2 (`tooltip-scaling-coverage`), added 150%, 200%, and 300% DPI rendering assertions in `ToolTipTests`, in 0cae63c at tests/test_ui.py:12301; python3 -m unittest tests.test_ui.ToolTipTests -v -> 1/1 OK
 - Implemented: gap 3 (`tooltip-peer-state-coverage`), added automation peer `IM_PEER_STATE_OFFSCREEN` open/closed transitions and exact `placed_rect` bounds assertions in `ToolTipTests`, in 0cae63c at tests/test_ui.py:12316; python3 -m unittest tests.test_ui.ToolTipTests -v -> 1/1 OK
+
+## Reconciliation review: astra (`gpt-6.3-astra` via `codex`)
+
+- Writer: agy
+- Writer model: gemini-4-neon-medium
+- Run: 2026-12-19T13:11:10Z
+- Candidate: 0cae63c41174481ce49a21ff23488b12dcd598da
+- Effort: low
+- Lenses: adversarial, integration, plan-delivery, record
+- Lines: 25
+- Digest: 715434a676bf504a
+
+**Two P2 gaps remain at `0cae63c`.** The automation coverage is resolved.
+
+1. **open, P2.** Trimmed-text integration lacks a recorded handoff. (recurring: completion, reconciliation 1)
+Class: tooltip-trimmed-text-integration
+Path: An application displays truncated text without configuring an explicit tooltip.
+Evidence: traced `todo/05-controls/TODO-01-controls.md:572` and `todo/05-controls/TODO-02-more-controls.md:77`. The destination covers trimming but contains no tooltip integration obligation. `git grep` against the candidate confirms only the helper definition and declaration exist. Record the explicit handoff in D05 T02 §1.
+
+2. **open, P2.** Scaling assertions accept missing or incorrectly scaled glyphs. (recurring: completion, reconciliation 1)
+Class: tooltip-scaling-coverage
+Path: A Windows user selects 150%, 200% or 300% display scaling.
+Evidence: traced `tests/test_ui.py:12253-12256,12303-12311`. The new assertion counts all nonzero pixels. Background and border alone can satisfy it, even when glyphs disappear or DPI scaling is ignored. Text scale also resets before painting. This leaves `docs/control-contract.md:23` unproved.
+
+3. **closed.** Automation peer state and bounds coverage is present.
+Class: tooltip-peer-state-coverage
+Evidence: traced `tests/test_ui.py:12316-12326`. The assertions verify visible state, all four placed rectangle coordinates and OFFSCREEN after dismissal.
+
+The supplied passing checks were not independently reproduced. The read-only environment prevented temporary-directory creation for the control checker.
+
+LENS adversarial: clean
+LENS integration: findings
+LENS plan-delivery: findings
+LENS record: findings
+HIGHEST: P2
+RECURRING: 2
+RECONCILIATION: gaps
