@@ -12297,7 +12297,7 @@ struct Sink : IDWriteGeometrySink {
     ULONG refs = 1;
     Pt cur = {0, 0};
     Pt fig_start = {0, 0};
-    std::vector<Pt> samples;
+    std::vector<std::vector<Pt>> contours;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **out) override { *out = this; AddRef(); return S_OK; }
     ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
     ULONG STDMETHODCALLTYPE Release() override { return --refs; }
@@ -12305,15 +12305,17 @@ struct Sink : IDWriteGeometrySink {
     void STDMETHODCALLTYPE SetSegmentFlags(D2D1_PATH_SEGMENT) override {}
     void sample_line(Pt a, Pt b) {
         const int N = 8;
-        for (int i = 0; i <= N; ++i) {
+        auto &c = contours.back();
+        for (int i = 1; i <= N; ++i) {
             float t = (float)i / (float)N;
-            samples.push_back({a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t});
+            c.push_back({a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t});
         }
     }
     void STDMETHODCALLTYPE BeginFigure(D2D1_POINT_2F p, D2D1_FIGURE_BEGIN) override {
         cur = {p.x, p.y};
         fig_start = cur;
-        samples.push_back(cur);
+        contours.emplace_back();
+        contours.back().push_back(cur);
     }
     void STDMETHODCALLTYPE AddLines(const D2D1_POINT_2F *a, UINT32 n) override {
         for (UINT32 i = 0; i < n; ++i) {
@@ -12324,6 +12326,7 @@ struct Sink : IDWriteGeometrySink {
     }
     void STDMETHODCALLTYPE AddBeziers(const D2D1_BEZIER_SEGMENT *a, UINT32 n) override {
         const int N = 8;
+        auto &c = contours.back();
         for (UINT32 i = 0; i < n; ++i) {
             Pt p0 = cur;
             Pt p1 = {a[i].point1.x, a[i].point1.y};
@@ -12334,7 +12337,7 @@ struct Sink : IDWriteGeometrySink {
                 float u = 1.0f - t;
                 float x = u*u*u*p0.x + 3*u*u*t*p1.x + 3*u*t*t*p2.x + t*t*t*p3.x;
                 float y = u*u*u*p0.y + 3*u*u*t*p1.y + 3*u*t*t*p2.y + t*t*t*p3.y;
-                samples.push_back({x, y});
+                c.push_back({x, y});
             }
             cur = p3;
         }
@@ -12388,8 +12391,11 @@ int main(int argc, char **argv) {
         if (gid == 0) continue;
         Sink sink;
         if (FAILED(inst->GetGlyphRunOutline((float)fm.designUnitsPerEm, &gid, nullptr, nullptr, 1, FALSE, FALSE, &sink))) continue;
-        printf("SAMP %u %zu\n", gid, sink.samples.size());
-        for (const Pt &p : sink.samples) printf("P %.3f %.3f\n", p.x, p.y);
+        printf("SAMP %u %zu\n", gid, sink.contours.size());
+        for (const auto &c : sink.contours) {
+            printf("F %zu\n", c.size());
+            for (const Pt &p : c) printf("P %.3f %.3f\n", p.x, p.y);
+        }
     }
     return 0;
 }
@@ -12405,8 +12411,8 @@ int main(int argc, char **argv) {
 
                 dw_win_exe = str(dw_exe) if os.name == "nt" else subprocess.check_output(["wslpath", "-w", str(dw_exe)], text=True).strip()
 
-                def _sample_sdk_outline(segs: list[tuple]) -> list[tuple[float, float]]:
-                    pts: list[tuple[float, float]] = []
+                def _sample_sdk_outline(segs: list[tuple]) -> list[list[tuple[float, float]]]:
+                    contours: list[list[tuple[float, float]]] = []
                     cur = (0.0, 0.0)
                     start = (0.0, 0.0)
                     n_steps = 8
@@ -12415,28 +12421,28 @@ int main(int argc, char **argv) {
                         if cmd == "M":
                             cur = (seg[1], seg[2])
                             start = cur
-                            pts.append(cur)
-                        elif cmd == "L":
+                            contours.append([cur])
+                        elif cmd == "L" and contours:
                             nxt = (seg[1], seg[2])
                             for k in range(1, n_steps + 1):
                                 t = k / n_steps
-                                pts.append((cur[0] + (nxt[0] - cur[0]) * t, cur[1] + (nxt[1] - cur[1]) * t))
+                                contours[-1].append((cur[0] + (nxt[0] - cur[0]) * t, cur[1] + (nxt[1] - cur[1]) * t))
                             cur = nxt
-                        elif cmd == "Q":
+                        elif cmd == "Q" and contours:
                             cx, cy, ex, ey = seg[1], seg[2], seg[3], seg[4]
                             for k in range(1, n_steps + 1):
                                 t = k / n_steps
                                 u = 1.0 - t
                                 x = u * u * cur[0] + 2.0 * u * t * cx + t * t * ex
                                 y = u * u * cur[1] + 2.0 * u * t * cy + t * t * ey
-                                pts.append((x, y))
+                                contours[-1].append((x, y))
                             cur = (ex, ey)
-                        elif cmd == "Z":
+                        elif cmd == "Z" and contours:
                             for k in range(1, n_steps + 1):
                                 t = k / n_steps
-                                pts.append((cur[0] + (start[0] - cur[0]) * t, cur[1] + (start[1] - cur[1]) * t))
+                                contours[-1].append((cur[0] + (start[0] - cur[0]) * t, cur[1] + (start[1] - cur[1]) * t))
                             cur = start
-                    return pts
+                    return contours
 
                 def _pt_seg_linf(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
                     vx, vy = bx - ax, by - ay
@@ -12451,17 +12457,22 @@ int main(int argc, char **argv) {
                     qx, qy = ax + t * vx, ay + t * vy
                     return max(abs(px - qx), abs(py - qy))
 
-                def _hausdorff(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> float:
-                    def _one_way(src: list[tuple[float, float]], dst: list[tuple[float, float]]) -> float:
+                def _hausdorff(a: list[list[tuple[float, float]]], b: list[list[tuple[float, float]]]) -> float:
+                    def _segs(contours: list[list[tuple[float, float]]]) -> list[tuple[float, float, float, float]]:
+                        out = []
+                        for c in contours:
+                            for i in range(len(c) - 1):
+                                out.append((c[i][0], c[i][1], c[i + 1][0], c[i + 1][1]))
+                        return out
+
+                    def _one_way(src_c: list[list[tuple[float, float]]], dst_c: list[list[tuple[float, float]]]) -> float:
+                        dsegs = _segs(dst_c)
                         worst = 0.0
-                        n_dst = len(dst)
-                        for sx, sy in src:
-                            best = min(
-                                _pt_seg_linf(sx, sy, dst[i][0], dst[i][1], dst[i + 1][0], dst[i + 1][1])
-                                for i in range(n_dst - 1)
-                            ) if n_dst >= 2 else max(abs(sx - dst[0][0]), abs(sy - dst[0][1]))
-                            if best > worst:
-                                worst = best
+                        for c in src_c:
+                            for sx, sy in c:
+                                best = min(_pt_seg_linf(sx, sy, ax, ay, bx, by) for ax, ay, bx, by in dsegs)
+                                if best > worst:
+                                    worst = best
                         return worst
                     return max(_one_way(a, b), _one_way(b, a))
 
@@ -12506,7 +12517,7 @@ int main(int argc, char **argv) {
                             sdk_segs[cur_gid].append(("Z",))
 
                     dw_adv: dict[int, int] = {}
-                    dw_samples: dict[int, list[tuple[float, float]]] = {}
+                    dw_samples: dict[int, list[list[tuple[float, float]]]] = {}
                     cur_dw_gid = None
                     for ln in dr.stdout.splitlines():
                         parts = ln.split()
@@ -12517,8 +12528,10 @@ int main(int argc, char **argv) {
                         elif parts[0] == "SAMP":
                             cur_dw_gid = int(parts[1])
                             dw_samples[cur_dw_gid] = []
-                        elif parts[0] == "P" and cur_dw_gid is not None:
-                            dw_samples[cur_dw_gid].append((float(parts[1]), float(parts[2])))
+                        elif parts[0] == "F" and cur_dw_gid is not None:
+                            dw_samples[cur_dw_gid].append([])
+                        elif parts[0] == "P" and cur_dw_gid is not None and dw_samples[cur_dw_gid]:
+                            dw_samples[cur_dw_gid][-1].append((float(parts[1]), float(parts[2])))
 
                     self.assertEqual(len(sdk_adv), 1000)
                     self.assertEqual(len(dw_adv), 1000)
