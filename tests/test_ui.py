@@ -11506,7 +11506,10 @@ class PopupAndFlyoutTests(unittest.TestCase):
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "accent.h"
+#include "button.h"
 #include "draw.h"
+#include "font.h"
 #include "layer.h"
 #include "placement.h"
 #include "popup.h"
@@ -11551,11 +11554,20 @@ int main(void) {
         CHECK(pr.rect.left >= w.left && pr.rect.top >= w.top &&
               pr.rect.right <= w.right && pr.rect.bottom <= w.bottom, "placement wholly inside work area");
     }
-    /* Flipping check: anchor at bottom edge with IM_PLACE_BOTTOM must flip to IM_PLACE_TOP. */
+    /* Flipping, disabled-flip, disabled-slide, RTL, and IM_PLACE_FULL exact rectangle checks. */
     im_placement_options flip_o = {IM_PLACE_BOTTOM, 4, 0, false, true, true};
     im_placement_result flip_r;
     CHECK(im_placement_compute((im_popup_rect){400, 990, 480, 1030}, 160, 120, &flip_o, mons, 1, &flip_r), "flip ok");
-    CHECK(flip_r.flipped && flip_r.actual_mode == IM_PLACE_TOP && flip_r.rect.bottom <= 990, "bottom flipped to top");
+    CHECK(flip_r.flipped && flip_r.actual_mode == IM_PLACE_TOP && flip_r.rect.bottom == 986 && flip_r.rect.top == 866, "bottom flipped to exact top");
+    im_placement_options noflip_o = {IM_PLACE_BOTTOM, 4, 8, false, false, false};
+    CHECK(im_placement_compute((im_popup_rect){400, 990, 480, 1030}, 160, 120, &noflip_o, mons, 1, &flip_r), "noflip ok");
+    CHECK(!flip_r.flipped && !flip_r.slid && flip_r.rect.bottom <= 1032, "disabled flip/slide respects margin without reporting slid");
+    im_placement_options full_o = {IM_PLACE_FULL, 0, 10, false, true, true};
+    CHECK(im_placement_compute((im_popup_rect){100, 100, 140, 130}, 200, 100, &full_o, mons, 1, &flip_r), "full ok");
+    CHECK(flip_r.actual_mode == IM_PLACE_FULL && flip_r.rect.left == 860 && flip_r.rect.top == 470, "IM_PLACE_FULL centered");
+    im_placement_options rtl_o = {IM_PLACE_LEFT, 4, 0, true, false, true};
+    CHECK(im_placement_compute((im_popup_rect){500, 300, 560, 340}, 120, 80, &rtl_o, mons, 1, &flip_r), "rtl ok");
+    CHECK(flip_r.actual_mode == IM_PLACE_RIGHT && flip_r.rect.left == 564 && flip_r.rect.right == 684, "RTL mirrors LEFT->RIGHT");
 
     /* 2. Peer tree + Popup manager: own-window unclipped, 3-level nested Escape, focus return, Window peer. */
     im_peer_tree pt;
@@ -11611,9 +11623,13 @@ int main(void) {
     CHECK(im_popup_handle_key_down(&mgr, 0x1B) && !im_popup_mgr_is_open(&mgr, p1) && mgr.count == 0u, "Escape 3 closes p1");
     CHECK(pt.focused_peer == opener, "focus returned to opener on close");
 
-    /* 3. Outside press swallow vs pass-through + shared im_shadow_cache zero new blurs on frame 2 + 10 opening instants. */
+    /* 3. Outside press swallow vs pass-through + simultaneous pop-ups sharing one im_shadow_cache + detached focus fallback. */
     d1.bounds = (im_rect){40 * IM_ONE, 30 * IM_ONE, 180 * IM_ONE, 120 * IM_ONE};
     CHECK(im_popup_mgr_open(&mgr, &d1, 2000u, &p1), "reopen p1");
+    im_popup_desc d_sib = d1; d_sib.parent_popup = IM_POPUP_NONE; d_sib.draw_overlay = false;
+    d_sib.bounds = (im_rect){180 * IM_ONE, 40 * IM_ONE, 280 * IM_ONE, 130 * IM_ONE};
+    im_popup_id p_sib = IM_POPUP_NONE;
+    CHECK(im_popup_mgr_open(&mgr, &d_sib, 2000u, &p_sib), "open simultaneous sibling p_sib");
     uint32_t *fb = (uint32_t *)calloc(320u * 240u, sizeof(uint32_t));
     CHECK(fb != NULL, "fb alloc");
     im_surface surf; memset(&surf, 0, sizeof(surf));
@@ -11626,29 +11642,47 @@ int main(void) {
         CHECK(prog > prev_prog, "opening motion monotonic across 10 instants");
         prev_prog = prog;
     }
-    CHECK(im_popup_manager_paint(&mgr, &surf, (im_rect){0, 0, 320 * IM_ONE, 240 * IM_ONE}, 2200u), "paint frame 1");
+    CHECK(im_popup_manager_paint(&mgr, &surf, (im_rect){0, 0, 320 * IM_ONE, 240 * IM_ONE}, 2200u), "paint frame 1 (2 simultaneous popups)");
     uint32_t blurs_f1 = mgr.shadow_cache.blur_computations;
     CHECK(blurs_f1 > 0u, "frame 1 computed shadow blur");
-    CHECK(im_popup_manager_paint(&mgr, &surf, (im_rect){0, 0, 320 * IM_ONE, 240 * IM_ONE}, 2216u), "paint frame 2");
-    CHECK(mgr.shadow_cache.blur_computations == blurs_f1, "frame 2 recorded ZERO new blurs through production paint path");
+    CHECK(im_popup_manager_paint(&mgr, &surf, (im_rect){0, 0, 320 * IM_ONE, 240 * IM_ONE}, 2216u), "paint frame 2 (2 simultaneous popups)");
+    CHECK(mgr.shadow_cache.blur_computations == blurs_f1, "frame 2 recorded ZERO new blurs across simultaneous popups");
+    /* Closing p1 must leave unrelated sibling p_sib open! */
+    CHECK(im_popup_mgr_close(&mgr, p1, IM_POPUP_CLOSE_PROGRAMMATIC) && !im_popup_mgr_is_open(&mgr, p1) && im_popup_mgr_is_open(&mgr, p_sib),
+          "closing p1 leaves unrelated sibling p_sib open");
+    CHECK(im_popup_mgr_close(&mgr, p_sib, IM_POPUP_CLOSE_PROGRAMMATIC) && mgr.count == 0u, "close p_sib");
+    /* Detached focus target fallback: remove opener while popup is open -> close sets focus to IM_PEER_NONE cleanly */
+    CHECK(im_popup_mgr_open(&mgr, &d1, 2500u, &p1), "open for detached focus test");
+    CHECK(im_peer_remove(&pt, opener) == IM_PEER_OK, "detach opener peer");
     bool swallowed = false;
     CHECK(im_popup_handle_pointer_down(&mgr, 5 * IM_ONE, 5 * IM_ONE, &swallowed) && swallowed && mgr.count == 0u,
           "outside press dismissed and swallowed");
+    CHECK(pt.focused_peer == IM_PEER_NONE, "detached opener falls back to IM_PEER_NONE");
     d1.light_dismiss = IM_LIGHT_DISMISS_PASS_THROUGH;
     CHECK(im_popup_mgr_open(&mgr, &d1, 3000u, &p1), "reopen pass-through");
     CHECK(im_popup_handle_pointer_down(&mgr, 5 * IM_ONE, 5 * IM_ONE, &swallowed) && !swallowed && mgr.count == 0u,
           "pass-through outside press dismissed without swallowing");
 
-    /* 4. Premultiplied-alpha compositing over active system backdrop (alpha 0 outside, 255 interior, partial at AA edge). */
+    /* 4. Premultiplied-alpha compositing over active system backdrop: button + real glyph text + shadow! */
     memset(fb, 0, 320u * 240u * sizeof(uint32_t));
+    im_accent_fill_palette(&surf.palette, 0xFF0078D4u);
     surf.premul_alpha = true;
-    im_radii cr = {8 * IM_ONE, 8 * IM_ONE, 8 * IM_ONE, 8 * IM_ONE};
-    im_fill_argb(&surf, (im_rect){40 * IM_ONE, 40 * IM_ONE, 140 * IM_ONE, 100 * IM_ONE}, cr, 0xFF2060C0u);
-    CHECK((fb[0] >> 24) == 0u, "backdrop premul alpha 0 outside shape");
-    CHECK((fb[70 * 320 + 90] >> 24) == 255u, "backdrop premul alpha 255 inside opaque shape");
+    im_draw_button(&surf, (im_rect){40 * IM_ONE, 40 * IM_ONE, 160 * IM_ONE, 72 * IM_ONE}, IM_BUTTON_ACCENT, IM_REST);
+    FILE *ff = fopen("fonts/selawk.ttf", "rb");
+    CHECK(ff != NULL, "open selawk.ttf for backdrop text");
+    fseek(ff, 0, SEEK_END); long fsz = ftell(ff); fseek(ff, 0, SEEK_SET);
+    uint8_t *fbuf = (uint8_t *)malloc((size_t)fsz);
+    CHECK(fbuf != NULL && fread(fbuf, 1u, (size_t)fsz, ff) == (size_t)fsz, "read selawk.ttf");
+    fclose(ff);
+    im_font sfont; CHECK(im_font_init(&sfont, fbuf, (size_t)fsz), "init selawk");
+    uint16_t gid = im_font_glyph_index(&sfont, 'A');
+    CHECK(im_font_draw_glyph(&surf, alloc, &sfont, gid, 50 * IM_ONE, 120 * IM_ONE, 20 * IM_ONE, 0xFFFFFFFFu), "draw glyph over backdrop");
+    free(fbuf);
+    CHECK((fb[0] >> 24) == 0u, "backdrop premul alpha 0 outside button/text");
+    CHECK((fb[56 * 320 + 100] >> 24) == 255u, "backdrop premul alpha 255 inside accent button");
     int partial_edges = 0;
-    for (int y = 40; y < 50; y++) {
-        for (int x = 40; x < 50; x++) {
+    for (int y = 40; y < 125; y++) {
+        for (int x = 40; x < 160; x++) {
             uint32_t px = fb[y * 320 + x];
             uint32_t a = px >> 24;
             if (a > 0u && a < 255u) {
@@ -11657,7 +11691,7 @@ int main(void) {
             }
         }
     }
-    CHECK(partial_edges > 0, "backdrop premul partial alpha on anti-aliased rounded corner");
+    CHECK(partial_edges > 0, "backdrop premul partial alpha on anti-aliased button/glyph edges");
 
     free(fb);
     im_popup_manager_destroy(&mgr);
@@ -11724,15 +11758,42 @@ int main(void) {
         im_fixed ox = (im_fixed)(((rng >> 8) % 740u) * (uint32_t)IM_ONE);
         im_fixed oy = (im_fixed)(((rng >> 18) % 540u) * (uint32_t)IM_ONE);
         im_rect own = {ox, oy, ox + 60 * IM_ONE, oy + 32 * IM_ONE};
+        im_fixed px_in = ox + 10 * IM_ONE, py_in = oy + 10 * IM_ONE;
+        im_tooltip_placement pref = (im_tooltip_placement)(i % 5);
+        bool rtl = (i & 1) != 0;
         im_rect placed;
-        CHECK(im_tooltip_place(own, ox + 10 * IM_ONE, oy + 10 * IM_ONE,
-                               140 * IM_ONE, 30 * IM_ONE,
-                               (im_tooltip_placement)(i % 5), (i & 1) != 0,
-                               work, &placed), "tooltip place ok");
-        CHECK(placed.left >= work.left && placed.top >= work.top &&
-              placed.right <= work.right && placed.bottom <= work.bottom &&
-              (placed.right - placed.left) == 140 * IM_ONE &&
-              (placed.bottom - placed.top) == 30 * IM_ONE, "tooltip wholly inside work area with exact size");
+        CHECK(im_tooltip_place(own, px_in, py_in, 140 * IM_ONE, 30 * IM_ONE, pref, rtl, work, &placed), "tooltip place ok");
+        /* Independent exact reference calculation for all 200 positions */
+        im_tooltip_placement m = pref;
+        if (rtl && m == IM_TOOLTIP_PLACE_LEFT) m = IM_TOOLTIP_PLACE_RIGHT;
+        else if (rtl && m == IM_TOOLTIP_PLACE_RIGHT) m = IM_TOOLTIP_PLACE_LEFT;
+        int64_t tw = 140 * (int64_t)IM_ONE, th = 30 * (int64_t)IM_ONE;
+        int64_t off_e = 4 * (int64_t)IM_ONE, off_p = 20 * (int64_t)IM_ONE;
+        int64_t ex = 0, ey = 0;
+        if (m == IM_TOOLTIP_PLACE_MOUSE) {
+            ex = rtl ? ((int64_t)px_in - tw) : (int64_t)px_in;
+            ey = py_in + off_p;
+            if (ey + th > work.bottom && (int64_t)py_in - th - off_e >= work.top) ey = py_in - th - off_e;
+        } else if (m == IM_TOOLTIP_PLACE_TOP) {
+            ex = ((int64_t)own.left + (int64_t)own.right - tw) / 2; ey = (int64_t)own.top - th - off_e;
+            if (ey < work.top) ey = (int64_t)own.bottom + off_e;
+        } else if (m == IM_TOOLTIP_PLACE_BOTTOM) {
+            ex = ((int64_t)own.left + (int64_t)own.right - tw) / 2; ey = (int64_t)own.bottom + off_e;
+            if (ey + th > work.bottom) ey = (int64_t)own.top - th - off_e;
+        } else if (m == IM_TOOLTIP_PLACE_LEFT) {
+            ex = (int64_t)own.left - tw - off_e; ey = ((int64_t)own.top + (int64_t)own.bottom - th) / 2;
+            if (ex < work.left) ex = (int64_t)own.right + off_e;
+        } else {
+            ex = (int64_t)own.right + off_e; ey = ((int64_t)own.top + (int64_t)own.bottom - th) / 2;
+            if (ex + tw > work.right) ex = (int64_t)own.left - tw - off_e;
+        }
+        if (ex + tw > work.right) ex = (int64_t)work.right - tw;
+        if (ex < work.left) ex = work.left;
+        if (ey + th > work.bottom) ey = (int64_t)work.bottom - th;
+        if (ey < work.top) ey = work.top;
+        CHECK(placed.left == (im_fixed)ex && placed.top == (im_fixed)ey &&
+              placed.right == (im_fixed)(ex + tw) && placed.bottom == (im_fixed)(ey + th),
+              "tooltip exact rectangle match across all 200 positions");
     }
 
     /* 3. Timing: 1000 ms delay, auto-close paused over owner or tooltip, cross-owner reshow within 400 ms, 32-bit wraparound */
@@ -11907,7 +11968,25 @@ int main(void) {
     free(fb_bg);
     free(fb);
     free(fbuf);
-    /* External peer removal restores owner's full >280-byte original HelpText */
+    /* Rebind to owner_p2 (restores owner_p's long_help and syncs owner_p2), then test OOM rollback + destroy restore! */
+    im_peer_id owner_p2 = IM_PEER_NONE, tip_p2 = IM_PEER_NONE;
+    CHECK(im_peer_create(&pt, root, &rd, &owner_p2) == IM_PEER_OK, "owner_p2");
+    CHECK(im_peer_set_help_text(&pt, owner_p2, "Owner2 help", 11u) == IM_PEER_OK, "owner_p2 original help");
+    CHECK(im_tooltip_create_peer(&tt, &pt, root, owner_p2, &tip_p2) == IM_PEER_OK && tip_p2 == tip_p, "rebind to owner_p2");
+    CHECK(im_peer_get_info(&pt, owner_p, &opi) == IM_PEER_OK &&
+          opi.help_text && strcmp(opi.help_text, long_help) == 0, "rebind restored owner_p long_help");
+    CHECK(im_peer_get_info(&pt, owner_p2, &opi) == IM_PEER_OK &&
+          opi.help_text && strcmp(opi.help_text, "Updated Tip") == 0, "rebind synced owner_p2 HelpText");
+    /* Destroy while bound to owner_p2 restores owner_p2's original HelpText */
+    im_tooltip_destroy(&tt);
+    CHECK(im_peer_get_info(&pt, owner_p2, &opi) == IM_PEER_OK &&
+          opi.help_text && strcmp(opi.help_text, "Owner2 help") == 0, "destroy while bound restored owner_p2 HelpText");
+
+    /* Re-attach to owner_p and verify external peer removal also restores full >280-byte long_help */
+    im_tooltip_init(&tt, &pal, &svc);
+    im_tooltip_set_allocator(&tt, alloc);
+    im_tooltip_set_text(&tt, NULL, "External Test", 13u);
+    CHECK(im_tooltip_create_peer(&tt, &pt, root, owner_p, &tip_p) == IM_PEER_OK, "reattach to owner_p");
     CHECK(im_peer_remove(&pt, tip_p) == IM_PEER_OK, "external remove tip_p");
     CHECK(im_peer_get_info(&pt, owner_p, &opi) == IM_PEER_OK &&
           opi.help_text && strcmp(opi.help_text, long_help) == 0, "external peer removal restored full >280-byte HelpText");

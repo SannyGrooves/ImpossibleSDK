@@ -336,8 +336,21 @@ static bool popup_host_on_event(im_host_popup_handle handle, IM_CONTEXT void *us
         return im_popup_handle_key_down(mgr, event->key);
     }
     if (event->kind == IM_INPUT_POINTER_DOWN) {
+        /* Translate window-local device coordinates into owner-relative DIPs for the target pop-up. */
+        im_fixed px = event->dev_x;
+        im_fixed py = event->dev_y;
+        for (uint32_t i = 0u; i < mgr->count; i++) {
+            if (mgr->stack[i].open && mgr->stack[i].host_popup_handle == (uint64_t)handle) {
+                im_fixed scale = (event->new_scale > 0) ? event->new_scale : IM_ONE;
+                im_fixed local_x = (im_fixed)(((int64_t)event->dev_x * (int64_t)IM_ONE) / (int64_t)scale);
+                im_fixed local_y = (im_fixed)(((int64_t)event->dev_y * (int64_t)IM_ONE) / (int64_t)scale);
+                px = mgr->stack[i].desc.bounds.left + local_x;
+                py = mgr->stack[i].desc.bounds.top + local_y;
+                break;
+            }
+        }
         bool swallow = false;
-        (void)im_popup_handle_pointer_down(mgr, event->dev_x, event->dev_y, &swallow);
+        (void)im_popup_handle_pointer_down(mgr, px, py, &swallow);
         return swallow;
     }
     if (event->kind == IM_INPUT_POINTER_WHEEL) {

@@ -2,7 +2,7 @@
   "pending_store_capture": true,
   "cases": [
     {
-      "id": "tooltip-Closed-Dark",
+      "id": "tooltip-Closed-Dark-100",
       "case_group": "tooltip",
       "control": "ToolTip",
       "theme": "Dark",
@@ -13,7 +13,29 @@
       "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
     },
     {
-      "id": "tooltip-Opened-Dark",
+      "id": "tooltip-Closed-Light-150",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Light",
+      "scale": 1.5,
+      "flow_direction": "LeftToRight",
+      "state": "Closed",
+      "frame": { "width": 200, "height": 80 },
+      "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
+    },
+    {
+      "id": "tooltip-Closed-Default-200",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Default",
+      "scale": 2.0,
+      "flow_direction": "LeftToRight",
+      "state": "Closed",
+      "frame": { "width": 200, "height": 80 },
+      "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
+    },
+    {
+      "id": "tooltip-Opened-Dark-100",
       "case_group": "tooltip",
       "control": "ToolTip",
       "theme": "Dark",
@@ -46,7 +68,18 @@
       "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
     },
     {
-      "id": "tooltip-Opened-RTL-300",
+      "id": "tooltip-Opened-Dark-300",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Dark",
+      "scale": 3.0,
+      "flow_direction": "LeftToRight",
+      "state": "Opened",
+      "frame": { "width": 200, "height": 80 },
+      "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
+    },
+    {
+      "id": "tooltip-Opened-RTL-Light-300",
       "case_group": "tooltip",
       "control": "ToolTip",
       "theme": "Light",
