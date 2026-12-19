@@ -16,6 +16,7 @@ static int64_t g_live_tokens = 0;
 static int64_t g_live_targets = 0;
 static uint64_t g_wake_calls = 0;
 static int g_fail_alloc_countdown = 0;
+static int g_fail_thread_start_countdown = 0;
 #endif
 
 static void *wk_alloc_zero(size_t size) {
@@ -67,6 +68,10 @@ void im_worker_test_reset_wake_count(void) {
 
 void im_worker_test_fail_next_alloc(int fail_after) {
     __atomic_store_n(&g_fail_alloc_countdown, fail_after > 0 ? fail_after : 0, __ATOMIC_RELEASE);
+}
+
+void im_worker_test_fail_next_thread_start(int fail_after) {
+    __atomic_store_n(&g_fail_thread_start_countdown, fail_after > 0 ? fail_after : 0, __ATOMIC_RELEASE);
 }
 #endif
 
@@ -310,7 +315,19 @@ im_status im_worker_pool_start(im_worker_pool **out_pool, uint32_t thread_count)
 
     im_status st = IM_STATUS_OK;
     for (uint32_t i = 0u; i < thread_count; i++) {
+#ifdef IM_WORKER_TEST_HOOKS
+        bool injected_fail = false;
+        int prev_ts = __atomic_load_n(&g_fail_thread_start_countdown, __ATOMIC_ACQUIRE);
+        while (prev_ts > 0) {
+            if (__atomic_compare_exchange_n(&g_fail_thread_start_countdown, &prev_ts, prev_ts - 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                if (prev_ts == 1) injected_fail = true;
+                break;
+            }
+        }
+        st = injected_fail ? IM_ERR_NO_RESOURCES : im_thread_start(&pool->threads[i], wk_thread_main, pool);
+#else
         st = im_thread_start(&pool->threads[i], wk_thread_main, pool);
+#endif
         if (st != IM_STATUS_OK) {
             /* Roll back partially started threads; only free pool if every started worker joined cleanly. */
             (void)im_mutex_lock(&pool->lock);
@@ -576,6 +593,8 @@ void im_worker_target_drain(IM_CONTEXT void *target_ptr) {
     t->draining = true;
     t->wake_posted = false;
 
+    uint32_t fallback_batches = 0u;
+    const uint32_t max_fallback_batches = 8u;
     for (;;) {
         /* Pop at most IM_WORKER_DRAIN_BATCH_MAX items so floods never starve UI input or paint. */
         wk_result_node *batch_head = t->head;
@@ -617,8 +636,13 @@ void im_worker_target_drain(IM_CONTEXT void *target_ptr) {
                 t->wake_posted = true;
                 break;
             }
-            /* Continuation wake failed: keep draining so accepted items are never stranded. */
-            continue;
+            /* Continuation wake failed: drain up to max_fallback_batches to handle transient wake failure
+               without stranding accepted items, then yield so persistent wake failure never starves the UI pump. */
+            if (fallback_batches < max_fallback_batches) {
+                fallback_batches++;
+                continue;
+            }
+            break;
         }
         break;
     }

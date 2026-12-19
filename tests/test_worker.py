@@ -191,6 +191,16 @@ typedef struct cancel_task_ctx {
 } cancel_task_ctx;
 
 static _Atomic int g_cancel_observed = 0;
+static _Atomic int g_cancel_running = 0;
+static void cancel_wait_work(void *ctx, const im_cancel_token *cancel) {
+    (void)ctx;
+    atomic_store(&g_cancel_running, 1);
+    while (!im_cancel_token_is_cancelled(cancel)) {
+        struct timespec ts = {0, 200000};
+        nanosleep(&ts, NULL);
+    }
+    atomic_fetch_add(&g_cancel_observed, 1);
+}
 static void cancel_work(void *ctx, const im_cancel_token *cancel) {
     (void)ctx;
     for (int i = 0; i < 64; i++) {
@@ -281,10 +291,13 @@ int main(void) {
     CHECK(im_worker_pool_start(&pool, IM_WORKER_MAX_THREADS) == IM_STATUS_OK && pool != NULL, "64 workers ok");
     CHECK(im_worker_pool_stop(&pool) == IM_STATUS_OK && pool == NULL, "stop 64 ok");
 
-    /* OOM on pool start returns IM_ERR_NO_MEMORY with zero leaks. */
+    /* OOM on pool start + partial-start rollback after 2 workers already started -> zero leaks. */
     im_worker_test_fail_next_alloc(1);
     CHECK(im_worker_pool_start(&pool, 2u) == IM_ERR_NO_MEMORY && pool == NULL, "OOM start rollback");
     im_worker_test_fail_next_alloc(0);
+    im_worker_test_fail_next_thread_start(3);
+    CHECK(im_worker_pool_start(&pool, 4u) == IM_ERR_NO_RESOURCES && pool == NULL, "partial-start rollback after 2 threads started");
+    im_worker_test_fail_next_thread_start(0);
 
     /* Self-stop refusal returns IM_ERR_DEADLOCK. */
     CHECK(im_worker_pool_start(&pool, 1u) == IM_STATUS_OK, "start 1 for self-stop");
@@ -325,7 +338,7 @@ int main(void) {
         pool = NULL;
     }
 
-    /* Continuation wake failure with > 64 items never strands accepted items. */
+    /* Continuation wake failure with > 64 items never strands accepted items; persistent failure stays bounded. */
     fake_ui_loop clp = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER, .wake_pending = 0, .fail_wakes = 0, .stop = 0};
     struct im_window cwin = {.magic = 0x5151};
     im_window_target *ctgt = NULL;
@@ -341,6 +354,25 @@ int main(void) {
     clp.fail_wakes = 1; /* force continuation wake after batch 64 to fail */
     im_worker_target_drain(ctgt);
     CHECK(atomic_load(&g_delivered_total) == 80, "failed continuation wake drained all 80 items without stranding");
+
+    /* Persistent continuation wake failure must bound batches per drain so the UI pump is never starved. */
+    prod_item pitems[700];
+    memset(pitems, 0, sizeof(pitems));
+    atomic_store(&g_delivered_total, 0);
+    memset(g_last_seq_per_prod, 0, sizeof(g_last_seq_per_prod));
+    for (int i = 0; i < 700; i++) {
+        pitems[i].producer = 0; pitems[i].seq = i + 1;
+        CHECK(im_window_target_post(ctgt, deliver_item, drop_item, &pitems[i]) == IM_STATUS_OK, "post persist item");
+    }
+    clp.fail_wakes = 99;
+    im_worker_target_drain(ctgt);
+    int after_first = atomic_load(&g_delivered_total);
+    CHECK(after_first > 64 && after_first < 700, "persistent wake failure bounded UI drain instead of starving pump");
+    clp.fail_wakes = 0;
+    while (atomic_load(&g_delivered_total) < 700) {
+        im_worker_target_drain(ctgt);
+    }
+    CHECK(atomic_load(&g_delivered_total) == 700, "subsequent drains completed remaining items");
     im_worker_target_detach(ctgt);
     im_window_target_release(&ctgt);
 
@@ -439,8 +471,18 @@ int main(void) {
     free(reused);
     free(all_items);
 
-    /* Random cancellations + immediate token release -> zero leaked tokens/allocs. */
+    /* Deterministic running cancellation + 500 random cancellations -> observed cancellation + zero leaks. */
     CHECK(im_worker_pool_start(&pool, 4u) == IM_STATUS_OK, "start cancel pool");
+    atomic_store(&g_cancel_observed, 0);
+    atomic_store(&g_cancel_running, 0);
+    {
+        im_cancel_token *wtok = NULL;
+        CHECK(im_cancel_token_create(&wtok) == IM_STATUS_OK, "wtok create");
+        CHECK(im_worker_submit(pool, wtok, cancel_wait_work, NULL, NULL) == IM_STATUS_OK, "submit cancel_wait");
+        while (!atomic_load(&g_cancel_running)) { struct timespec ts = {0, 200000}; nanosleep(&ts, NULL); }
+        im_cancel_token_cancel(wtok);
+        im_cancel_token_release(&wtok);
+    }
     _Atomic int c_cleanups = 0;
     uint32_t rng = 0x12345678u;
     for (int i = 0; i < 500; i++) {
@@ -454,7 +496,8 @@ int main(void) {
         im_cancel_token_release(&tok);
     }
     CHECK(im_worker_pool_stop(&pool) == IM_STATUS_OK && pool == NULL, "stop cancel pool");
-    CHECK(atomic_load(&c_cleanups) == 500, "all 500 cancelled/completed tasks cleaned up");
+    CHECK(atomic_load(&c_cleanups) == 500 && atomic_load(&g_cancel_observed) >= 1,
+          "all 500 tasks cleaned up and worker observed cancellation");
 
     /* Concurrent single-load DLL spin-once verification (success + cached failure). */
     pthread_t dt[8];
@@ -556,8 +599,80 @@ static void prod_job_work(void *ctx, const im_cancel_token *cancel) {
     }
 }
 
+extern uint32_t im_appearance_test_probe_resolver(void);
+extern uint32_t im_host_test_probe_resolver(void);
+
+static int g_win_dll_err = 0;
+static void win_dll_probe_work(void *ctx, const im_cancel_token *cancel) {
+    (void)ctx; (void)cancel;
+    if (im_appearance_test_probe_resolver() != 1u) __atomic_store_n(&g_win_dll_err, 1, __ATOMIC_RELAXED);
+    if (im_host_test_probe_resolver() != 1u) __atomic_store_n(&g_win_dll_err, 2, __ATOMIC_RELAXED);
+}
+
+static int g_win_cancel_obs = 0;
+static int g_win_cancel_running = 0;
+static int g_win_cancel_cleanups = 0;
+static void win_cancel_wait_work(void *ctx, const im_cancel_token *cancel) {
+    (void)ctx;
+    __atomic_store_n(&g_win_cancel_running, 1, __ATOMIC_RELEASE);
+    while (!im_cancel_token_is_cancelled(cancel)) { Sleep(1); }
+    __atomic_add_fetch(&g_win_cancel_obs, 1, __ATOMIC_RELAXED);
+}
+static void win_cancel_rand_work(void *ctx, const im_cancel_token *cancel) {
+    (void)ctx;
+    for (int i = 0; i < 64; i++) {
+        if (im_cancel_token_is_cancelled(cancel)) {
+            __atomic_add_fetch(&g_win_cancel_obs, 1, __ATOMIC_RELAXED);
+            return;
+        }
+    }
+}
+static void win_cancel_cleanup(void *ctx) {
+    (void)ctx;
+    __atomic_add_fetch(&g_win_cancel_cleanups, 1, __ATOMIC_RELAXED);
+}
+
 int im_main(void) {
     DWORD ui_tid = GetCurrentThreadId();
+    im_worker_pool *pool = NULL;
+
+    /* 0. Concurrent production DLL resolvers (src/appearance.c + src/host.c) across 8 threads -> 1 LoadLibraryW each. */
+    if (im_worker_pool_start(&pool, 8u) != IM_STATUS_OK) return 14;
+    for (int i = 0; i < 8; i++) {
+        if (im_worker_submit(pool, NULL, win_dll_probe_work, NULL, NULL) != IM_STATUS_OK) return 15;
+    }
+    if (im_worker_pool_stop(&pool) != IM_STATUS_OK || pool != NULL) return 16;
+    if (__atomic_load_n(&g_win_dll_err, __ATOMIC_ACQUIRE) != 0) return 17;
+
+    /* 0b. 1,000 start/stop cycles on Windows threads with zero leaks. */
+    for (int cyc = 0; cyc < 1000; cyc++) {
+        if (im_worker_pool_start(&pool, 1u) != IM_STATUS_OK) return 18;
+        if (im_worker_pool_stop(&pool) != IM_STATUS_OK || pool != NULL) return 19;
+    }
+
+    /* 0c. Deterministic running cancellation + 200 random cancellations on native Windows pool. */
+    if (im_worker_pool_start(&pool, 4u) != IM_STATUS_OK) return 20;
+    {
+        im_cancel_token *wtok = NULL;
+        if (im_cancel_token_create(&wtok) != IM_STATUS_OK) return 21;
+        if (im_worker_submit(pool, wtok, win_cancel_wait_work, NULL, NULL) != IM_STATUS_OK) return 22;
+        while (!__atomic_load_n(&g_win_cancel_running, __ATOMIC_ACQUIRE)) { Sleep(1); }
+        im_cancel_token_cancel(wtok);
+        im_cancel_token_release(&wtok);
+    }
+    uint32_t rng = 0x12345678u;
+    for (int i = 0; i < 200; i++) {
+        im_cancel_token *tok = NULL;
+        if (im_cancel_token_create(&tok) != IM_STATUS_OK) return 23;
+        if (im_worker_submit(pool, tok, win_cancel_rand_work, win_cancel_cleanup, NULL) != IM_STATUS_OK) return 24;
+        rng = rng * 1664525u + 1013904223u;
+        if ((rng & 1u) != 0u) im_cancel_token_cancel(tok);
+        im_cancel_token_release(&tok);
+    }
+    if (im_worker_pool_stop(&pool) != IM_STATUS_OK || pool != NULL) return 25;
+    if (__atomic_load_n(&g_win_cancel_cleanups, __ATOMIC_ACQUIRE) != 200 ||
+        __atomic_load_n(&g_win_cancel_obs, __ATOMIC_ACQUIRE) < 1) return 26;
+
     im_window *w = (im_window *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(im_window));
     if (!w) return 1;
     w->title = L"WorkerWin"; w->width = 200; w->height = 120; w->paint = wk_paint;
@@ -567,20 +682,19 @@ int im_main(void) {
     if (im_window_target_create(w, &tgt) != IM_STATUS_OK || !tgt) return 3;
 
     /* 1. Failed PostMessageW wake rolls back cleanly without stranding subsequent posts. */
-    int last_seq[4] = {0, 0, 0, 0};
+    int last_seq[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     int delivered = 0, dropped = 0, err = 0;
     win_post_ctx fail_item = {0, 1, ui_tid, last_seq, &delivered, &dropped, &err, false};
     im_win_worker_test_fail_next_wake(1);
     if (im_window_target_post(tgt, on_win_deliver, on_win_drop, &fail_item) != IM_ERR_NO_RESOURCES) return 4;
     if (delivered != 0 || dropped != 0) return 5;
 
-    /* 2. 4 worker threads post 4,000 results -> all delivered on UI thread in strict per-producer FIFO order. */
-    im_worker_pool *pool = NULL;
-    if (im_worker_pool_start(&pool, 4u) != IM_STATUS_OK) return 6;
-    const int per_p = 1000;
-    win_post_ctx *items = (win_post_ctx *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 4u * (size_t)per_p * sizeof(win_post_ctx));
-    prod_job jobs[4];
-    for (int p = 0; p < 4; p++) {
+    /* 2. 8 worker threads post 100,000 results -> all delivered on UI thread in strict per-producer FIFO order. */
+    if (im_worker_pool_start(&pool, 8u) != IM_STATUS_OK) return 6;
+    const int per_p = 12500;
+    win_post_ctx *items = (win_post_ctx *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 8u * (size_t)per_p * sizeof(win_post_ctx));
+    prod_job jobs[8];
+    for (int p = 0; p < 8; p++) {
         for (int i = 0; i < per_p; i++) {
             items[p * per_p + i] = (win_post_ctx){p, i + 1, ui_tid, last_seq, &delivered, &dropped, &err, false};
         }
@@ -588,7 +702,7 @@ int im_main(void) {
         if (im_worker_submit(pool, NULL, prod_job_work, NULL, &jobs[p]) != IM_STATUS_OK) return 7;
     }
     MSG msg;
-    while (delivered < 4 * per_p) {
+    while (delivered < 8 * per_p) {
         if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -596,19 +710,20 @@ int im_main(void) {
             Sleep(1);
         }
     }
-    if (err != 0 || delivered != 4 * per_p || dropped != 0) return 8;
-    if (im_worker_pool_stop(&pool) != IM_STATUS_OK || pool != NULL) return 9;
+    if (err != 0 || delivered != 8 * per_p || dropped != 0) return 8;
 
-    /* 3. Close window from first callback -> remaining queued results dropped, immediate HeapFree(w) + late post drops cleanly. */
-    delivered = 0; dropped = 0; err = 0; last_seq[0] = 0;
-    win_post_ctx close_items[3] = {
-        {0, 1, ui_tid, last_seq, &delivered, &dropped, &err, true},
-        {0, 2, ui_tid, last_seq, &delivered, &dropped, &err, false},
-        {0, 3, ui_tid, last_seq, &delivered, &dropped, &err, false},
-    };
-    for (int i = 0; i < 3; i++) {
-        if (im_window_target_post(tgt, on_win_deliver, on_win_drop, &close_items[i]) != IM_STATUS_OK) return 10;
+    /* 3. Close window while 8 producers actively post, immediately HeapFree(w) and reuse address -> 100% delivered+dropped, zero UAF. */
+    delivered = 0; dropped = 0; err = 0;
+    for (int p = 0; p < 8; p++) last_seq[p] = 0;
+    const int race_p = 500;
+    for (int p = 0; p < 8; p++) {
+        for (int i = 0; i < race_p; i++) {
+            items[p * race_p + i] = (win_post_ctx){p, i + 1, ui_tid, last_seq, &delivered, &dropped, &err, false};
+        }
+        jobs[p] = (prod_job){tgt, items + p * race_p, race_p};
+        if (im_worker_submit(pool, NULL, prod_job_work, NULL, &jobs[p]) != IM_STATUS_OK) return 10;
     }
+    im_window_close(w);
     while (w->state != NULL) {
         if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
@@ -618,10 +733,14 @@ int im_main(void) {
         }
     }
     HeapFree(GetProcessHeap(), 0, w);
-    /* Late post after window freed must invoke drop without touching freed window. */
-    win_post_ctx late_item = {0, 4, ui_tid, last_seq, &delivered, &dropped, &err, false};
+    void *reused_mem = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(im_window));
+    if (im_worker_pool_stop(&pool) != IM_STATUS_OK || pool != NULL) return 9;
+    /* Late post after window freed and address reused must invoke drop without touching freed window. */
+    win_post_ctx late_item = {0, race_p + 1, ui_tid, last_seq, &delivered, &dropped, &err, false};
     if (im_window_target_post(tgt, on_win_deliver, on_win_drop, &late_item) != IM_STATUS_OK) return 11;
-    if (delivered != 1 || dropped != 3 || err != 0) return 12;
+    int total_accounted = delivered + __atomic_load_n(&dropped, __ATOMIC_ACQUIRE);
+    if (total_accounted != 8 * race_p + 1 || err != 0) return 12;
+    if (reused_mem) HeapFree(GetProcessHeap(), 0, reused_mem);
 
     im_window_target_release(&tgt);
     HeapFree(GetProcessHeap(), 0, items);

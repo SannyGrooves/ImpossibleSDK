@@ -11,6 +11,7 @@
 #include <impossible/thread.h>
 #include <impossible/win_host.h>
 #include <impossible/window.h>
+#include <impossible/worker.h>
 #include "bmp.h"
 #include "checksum.h"
 #include "deflate.h"

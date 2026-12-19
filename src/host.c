@@ -294,12 +294,19 @@ void im_win_host_init(im_host *host, im_window *window) {
 
 typedef LANGID (WINAPI *get_thread_ui_lang_fn)(void);
 
+#ifdef IM_WORKER_TEST_HOOKS
+static uint32_t g_host_load_calls = 0u;
+#endif
+
 static bool win_thread_uses_turkic_casing(void) {
     static int once_state = 0; /* 0 = uninit, 1 = loading, 2 = done */
     static void *cached_fn = NULL;
     if (__atomic_load_n(&once_state, __ATOMIC_ACQUIRE) != 2) {
         int expected = 0;
         if (__atomic_compare_exchange_n(&once_state, &expected, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+#ifdef IM_WORKER_TEST_HOOKS
+            __atomic_add_fetch(&g_host_load_calls, 1u, __ATOMIC_RELAXED);
+#endif
             HMODULE k32 = LoadLibraryW(L"kernel32.dll");
             void *fn = k32 ? (void *)GetProcAddress(k32, "GetThreadUILanguage") : NULL;
             __atomic_store_n(&cached_fn, fn ? fn : (void *)(uintptr_t)1, __ATOMIC_RELEASE);
@@ -317,6 +324,13 @@ static bool win_thread_uses_turkic_casing(void) {
     uint16_t primary = (uint16_t)(((get_thread_ui_lang_fn)p)() & 0x3FFu);
     return primary == 0x1Fu /* LANG_TURKISH */ || primary == 0x2Cu /* LANG_AZERI */;
 }
+
+#ifdef IM_WORKER_TEST_HOOKS
+uint32_t im_host_test_probe_resolver(void) {
+    (void)win_thread_uses_turkic_casing();
+    return __atomic_load_n(&g_host_load_calls, __ATOMIC_ACQUIRE);
+}
+#endif
 
 static bool win_gesture_request_frame(IM_CONTEXT void *ctx, uint32_t delay_ms) {
     im_window *window = (im_window *)ctx;

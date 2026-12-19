@@ -40,6 +40,7 @@ typedef struct im_worker_test_stats {
 void im_worker_test_get_stats(im_worker_test_stats *out);
 void im_worker_test_reset_wake_count(void);
 void im_worker_test_fail_next_alloc(int fail_after);
+void im_worker_test_fail_next_thread_start(int fail_after);
 #endif
 
 #ifdef __cplusplus
