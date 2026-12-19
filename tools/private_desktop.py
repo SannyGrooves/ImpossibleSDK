@@ -645,6 +645,7 @@ def _run_windows_job(
 
             try:
                 owner_sock = _socket.create_connection(("127.0.0.1", int(owner_port)), timeout=5.0)
+                owner_sock.settimeout(None)
             except OSError:
                 owner_lost.set()
                 _kernel32.TerminateJobObject(hjob, 137)
@@ -1090,6 +1091,30 @@ def _start_owner_liveness_server() -> tuple[int, list]:
     return port, held
 
 
+def _close_owner_sockets(held: list) -> None:
+    for s in list(held):
+        try:
+            s.close()
+        except OSError:
+            pass
+    held.clear()
+
+
+def _attach_owner_sockets(proc: subprocess.Popen, held: list) -> None:
+    import weakref as _weakref
+
+    proc._im_owner_sockets = held
+    orig_wait = proc.wait
+
+    def _wait_and_close(*args, **kwargs):
+        rc = orig_wait(*args, **kwargs)
+        _close_owner_sockets(held)
+        return rc
+
+    proc.wait = _wait_and_close
+    _weakref.finalize(proc, _close_owner_sockets, held)
+
+
 def popen(
     cmd: list[str | Path],
     *,
@@ -1135,7 +1160,7 @@ def popen(
             text=text,
             creationflags=flags,
         )
-        proc._im_owner_sockets = held_socks
+        _attach_owner_sockets(proc, held_socks)
         return proc
 
     if is_windows_exe(str_cmd[0]) and _is_wsl():
@@ -1190,7 +1215,7 @@ def popen(
             text=text,
             start_new_session=True,
         )
-        proc._im_owner_sockets = held_socks
+        _attach_owner_sockets(proc, held_socks)
         pgid_fd_str = os.environ.get("IMPOSSIBLE_TREE_PGID_FD")
         if pgid_fd_str:
             try:

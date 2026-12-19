@@ -531,6 +531,19 @@ class PrivateDesktopWindowsExecutionTests(unittest.TestCase):
             "print(p.stdout.readline().strip(), flush=True)\n"
             "time.sleep(60)\n"
         )
+        # Also verify a popen() child survives past the 5s connect timeout (regression for owner_sock.settimeout(None)).
+        long_proc = private_desktop.popen(
+            [self._win_py(), "-c", "import time; time.sleep(6); print('SURVIVED_6S', flush=True)"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, force_private=True,
+        )
+        try:
+            lout, lerr = long_proc.communicate(timeout=20)
+            self.assertEqual(long_proc.returncode, 0, f"popen child killed before 6s: rc={long_proc.returncode} err={lerr}")
+            self.assertEqual(lout.strip(), "SURVIVED_6S")
+        finally:
+            if long_proc.poll() is None:
+                long_proc.kill()
+                long_proc.wait(timeout=10)
         owner_sub = subprocess.Popen(
             [sys.executable, "-B", "-c", owner_script],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
