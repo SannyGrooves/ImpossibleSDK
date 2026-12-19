@@ -3304,6 +3304,7 @@ public partial class App : Application
                     double sz = double.Parse(sp[3]);
                     string text = HexToUtf8(sp[4]);
                     tb.FlowDirection = flow == 1 ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+                    tb.TextReadingOrder = TextReadingOrder.UseFlowDirection;
                     tb.FontFamily = new FontFamily("Segoe UI");
                     tb.FontSize = sz;
                     tb.TextWrapping = w > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
@@ -3361,6 +3362,7 @@ public partial class App : Application
                     int bByte = int.Parse(sp[5]);
                     string text = HexToUtf8(sp[6]);
                     tb.FlowDirection = flow == 1 ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+                    tb.TextReadingOrder = TextReadingOrder.UseFlowDirection;
                     tb.FontFamily = new FontFamily("Segoe UI");
                     tb.FontSize = sz;
                     tb.TextWrapping = w > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
@@ -3438,6 +3440,7 @@ public partial class App : Application
                     double sz = double.Parse(sp[3]);
                     string text = HexToUtf8(sp[4]);
                     tb.FlowDirection = flow == 1 ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+                    tb.TextReadingOrder = TextReadingOrder.UseFlowDirection;
                     tb.FontFamily = new FontFamily("Segoe UI");
                     tb.FontSize = sz;
                     tb.TextWrapping = w > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
@@ -3499,6 +3502,7 @@ public partial class App : Application
                 string text = HexToUtf8(sp[4]);
                 string[] acts = sp[5].Split(',');
                 reb.FlowDirection = flow == 1 ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+                reb.TextReadingOrder = TextReadingOrder.UseFlowDirection;
                 reb.TextWrapping = w > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
                 reb.Width = w > 0 ? w : 420;
                 reb.Height = 160;
