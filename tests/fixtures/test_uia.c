@@ -693,7 +693,8 @@ typedef struct ev_counts {
     volatile LONG struct_added_hits;
     volatile LONG struct_removed_hits;
     volatile LONG struct_removed_rtid_ok;
-    volatile LONG focus_hits;
+    volatile LONG prop_has_focus_hits;
+    volatile LONG focus_event_hits;
     volatile LONG auto_focus_hits;
     volatile LONG notify_client_hits;
     volatile LONG notify_payload_ok;
@@ -731,7 +732,7 @@ static HRESULT STDMETHODCALLTYPE ev_prop_handle(IUIAutomationPropertyChangedEven
     }
     if (pid == UIA_IsEnabledPropertyId) InterlockedIncrement(&c->prop_enabled_hits);
     if (pid == UIA_IsOffscreenPropertyId) InterlockedIncrement(&c->prop_offscreen_hits);
-    if (pid == UIA_HasKeyboardFocusPropertyId) InterlockedIncrement(&c->focus_hits);
+    if (pid == UIA_HasKeyboardFocusPropertyId) InterlockedIncrement(&c->prop_has_focus_hits);
     if (pid == UIA_ValueValuePropertyId) {
         InterlockedIncrement(&c->prop_value_hits);
         if (newVal.vt == VT_BSTR && newVal.bstrVal && wcsstr(newVal.bstrVal, L"Secret") != NULL) {
@@ -798,7 +799,7 @@ static ULONG STDMETHODCALLTYPE ev_focus_release(IUIAutomationFocusChangedEventHa
 }
 static HRESULT STDMETHODCALLTYPE ev_focus_handle(IUIAutomationFocusChangedEventHandler *s, IUIAutomationElement *sender) {
     (void)sender;
-    InterlockedIncrement(&focus_to_c(s)->focus_hits);
+    InterlockedIncrement(&focus_to_c(s)->focus_event_hits);
     return S_OK;
 }
 static IUIAutomationFocusChangedEventHandlerVtbl g_ev_focus_vtbl = {
@@ -1387,12 +1388,15 @@ static DWORD WINAPI client_full_thread(LPVOID raw) {
     }
 
     /* Trigger mutations on UI thread (including unchanged-state no-ops to prove silence!) */
+#ifdef IM_UIA_TEST_HOOKS
+    int32_t focus_ev_before = im_uia_test_get_focus_event_count();
+#endif
     SendMessageW(ctx->hwnd, WM_UIA_TEST_MUTATE, 0, 0);
     for (int i = 0; i < 40; i++) {
         if (evc.prop_bounds_hits >= 1 && evc.prop_bounds_valid >= 1 && evc.prop_enabled_hits >= 2 &&
             evc.prop_offscreen_hits >= 4 && evc.struct_added_hits >= 3 &&
             evc.struct_removed_hits >= 3 && evc.struct_removed_rtid_ok >= 3 &&
-            evc.focus_hits >= 2 && evc.notify_payload_ok >= 1) break;
+            evc.prop_has_focus_hits >= 2 && evc.notify_payload_ok >= 1) break;
         Sleep(25);
     }
     Sleep(50); /* allow any spurious duplicate events to surface before exact assertions */
@@ -1413,8 +1417,19 @@ static DWORD WINAPI client_full_thread(LPVOID raw) {
         fprintf(stderr, "StructureChanged expected exact 3/3/3, got %ld/%ld/%ld\n",
                 evc.struct_added_hits, evc.struct_removed_hits, evc.struct_removed_rtid_ok); goto done;
     }
-    /* Exact 2 HasKeyboardFocus property transitions: old focused btn_invoke (T->F) + new chk_toggle (F->T). */
-    if (evc.focus_hits != 2) { fprintf(stderr, "FocusChanged HasKeyboardFocus expected exact 2, got %ld\n", evc.focus_hits); goto done; }
+    /* Separate exact assertions: 2 HasKeyboardFocus property transitions (T->F, F->T) AND exact 1 FocusChanged event! */
+    if (evc.prop_has_focus_hits != 2) {
+        fprintf(stderr, "HasKeyboardFocus property expected exact 2, got %ld\n", evc.prop_has_focus_hits); goto done;
+    }
+    if (evc.focus_event_hits > 1) {
+        fprintf(stderr, "Duplicate client FocusChanged event: %ld\n", evc.focus_event_hits); goto done;
+    }
+#ifdef IM_UIA_TEST_HOOKS
+    if ((im_uia_test_get_focus_event_count() - focus_ev_before) != 1) {
+        fprintf(stderr, "UiaRaiseAutomationEvent(FocusChanged) expected exact 1, got %d\n",
+                im_uia_test_get_focus_event_count() - focus_ev_before); goto done;
+    }
+#endif
     if (evc.notify_client_hits != 1 || evc.notify_payload_ok != 1) {
         fprintf(stderr, "Client Notification expected exact 1/1, got %ld/%ld\n", evc.notify_client_hits, evc.notify_payload_ok); goto done;
     }
@@ -1556,54 +1571,59 @@ static int run_mode_gallery_spawn(const char *gallery_path) {
             if (SUCCEEDED(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia)) && uia) {
                 IUIAutomationElement *root = NULL;
                 if (SUCCEEDED(IUIAutomation_ElementFromHandle(uia, hwnd, &root)) && root) {
+                    /* Walk exact direct children of gallery root via ControlViewWalker and verify exact sequence,
+                       exact count (4 SDK peers excluding Win32 non-client TitleBar), non-empty rects, and focus readback. */
+                    static const wchar_t *k_gal_ids[4] = {
+                        L"GalleryButton", L"GalleryToggle", L"GalleryTextBox", L"GalleryListView"
+                    };
                     IUIAutomationTreeWalker *walker = NULL;
                     IUIAutomation_get_ControlViewWalker(uia, &walker);
                     IUIAutomationElement *child = NULL;
-                    int count = 0;
+                    int sdk_count = 0;
+                    bool tree_exact = true;
+                    BOOL focus_readback_ok = FALSE;
                     if (walker && SUCCEEDED(IUIAutomationTreeWalker_GetFirstChildElement(walker, root, &child))) {
                         while (child) {
-                            count++;
+                            CONTROLTYPEID ct = 0;
+                            IUIAutomationElement_get_CurrentControlType(child, &ct);
+                            if (ct != UIA_TitleBarControlTypeId) {
+                                BSTR aid = NULL;
+                                IUIAutomationElement_get_CurrentAutomationId(child, &aid);
+                                if (sdk_count >= 4 || !aid || wcscmp(aid, k_gal_ids[sdk_count]) != 0) {
+                                    fprintf(stderr, "gallery child[%d] mismatch: got %ls\n", sdk_count, aid ? aid : L"(null)");
+                                    tree_exact = false;
+                                }
+                                if (aid) SysFreeString(aid);
+                                RECT grc = {0};
+                                if (FAILED(IUIAutomationElement_get_CurrentBoundingRectangle(child, &grc)) ||
+                                    (grc.right - grc.left) <= 0 || (grc.bottom - grc.top) <= 0) {
+                                    fprintf(stderr, "gallery child[%d] empty bounding rect\n", sdk_count);
+                                    tree_exact = false;
+                                }
+                                if (sdk_count == 0) {
+                                    HRESULT hr_sf = IUIAutomationElement_SetFocus(child);
+                                    BOOL has_focus = FALSE;
+                                    (void)IUIAutomationElement_get_CurrentHasKeyboardFocus(child, &has_focus);
+                                    if (SUCCEEDED(hr_sf) && has_focus) focus_readback_ok = TRUE;
+                                }
+                                sdk_count++;
+                            }
                             IUIAutomationElement *next = NULL;
                             IUIAutomationTreeWalker_GetNextSiblingElement(walker, child, &next);
                             IUIAutomationElement_Release(child);
                             child = next;
                         }
-                    }
-                    /* Verify exact gallery peer tree equivalence: GalleryButton, GalleryToggle, GalleryTextBox, GalleryListView */
-                    static const wchar_t *k_gal_ids[4] = {
-                        L"GalleryButton", L"GalleryToggle", L"GalleryTextBox", L"GalleryListView"
-                    };
-                    bool all_found = true;
-                    BOOL focus_readback_ok = FALSE;
-                    for (int gi = 0; gi < 4; gi++) {
-                        IUIAutomationElement *gel = find_by_aid(uia, root, k_gal_ids[gi]);
-                        if (!gel) {
-                            fprintf(stderr, "gallery missing peer %ls\n", k_gal_ids[gi]);
-                            all_found = false;
-                            break;
-                        }
-                        RECT grc = {0};
-                        if (FAILED(IUIAutomationElement_get_CurrentBoundingRectangle(gel, &grc)) ||
-                            (grc.right - grc.left) <= 0 || (grc.bottom - grc.top) <= 0) {
-                            fprintf(stderr, "gallery peer %ls has empty bounding rect\n", k_gal_ids[gi]);
-                            all_found = false;
-                        }
-                        if (gi == 0) {
-                            HRESULT hr_sf = IUIAutomationElement_SetFocus(gel);
-                            BOOL has_focus = FALSE;
-                            (void)IUIAutomationElement_get_CurrentHasKeyboardFocus(gel, &has_focus);
-                            if (SUCCEEDED(hr_sf) && has_focus) focus_readback_ok = TRUE;
-                        }
-                        IUIAutomationElement_Release(gel);
+                    } else {
+                        tree_exact = false;
                     }
                     if (walker) IUIAutomationTreeWalker_Release(walker);
                     IUIAutomationElement_Release(root);
-                    if (count >= 4 && all_found && focus_readback_ok) {
-                        printf("GALLERY_UIA_OK children=%d\n", count);
+                    if (sdk_count == 4 && tree_exact && focus_readback_ok) {
+                        printf("GALLERY_UIA_OK children=%d\n", sdk_count);
                         rc = 0;
                     } else {
-                        fprintf(stderr, "gallery UIA tree incomplete: children=%d all_found=%d focus_ok=%d\n",
-                                count, (int)all_found, (int)focus_readback_ok);
+                        fprintf(stderr, "gallery UIA tree mismatch: sdk_count=%d tree_exact=%d focus_ok=%d\n",
+                                sdk_count, (int)tree_exact, (int)focus_readback_ok);
                     }
                 }
                 IUIAutomation_Release(uia);

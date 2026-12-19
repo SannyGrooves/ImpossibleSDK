@@ -31,6 +31,7 @@ static im_uia_test_hooks g_uia_hooks;
 static int32_t g_uia_bstr_calls = 0;
 static int32_t g_uia_sa_calls = 0;
 static LONG g_uia_notify_count = 0;
+static LONG g_uia_focus_event_count = 0;
 
 void im_uia_set_test_hooks(const im_uia_test_hooks *hooks) {
     if (hooks) {
@@ -41,6 +42,7 @@ void im_uia_set_test_hooks(const im_uia_test_hooks *hooks) {
     g_uia_bstr_calls = 0;
     g_uia_sa_calls = 0;
     __atomic_store_n(&g_uia_notify_count, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_uia_focus_event_count, 0, __ATOMIC_RELEASE);
 }
 
 void im_uia_reset_api_for_test(void) {
@@ -58,6 +60,14 @@ void im_uia_test_record_notify(void) {
 
 int32_t im_uia_test_get_notify_count(void) {
     return (int32_t)__atomic_load_n(&g_uia_notify_count, __ATOMIC_ACQUIRE);
+}
+
+void im_uia_test_record_focus_event(void) {
+    __atomic_add_fetch(&g_uia_focus_event_count, 1, __ATOMIC_RELAXED);
+}
+
+int32_t im_uia_test_get_focus_event_count(void) {
+    return (int32_t)__atomic_load_n(&g_uia_focus_event_count, __ATOMIC_ACQUIRE);
 }
 #endif
 

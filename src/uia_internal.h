@@ -225,6 +225,8 @@ void im_uia_set_test_hooks(const im_uia_test_hooks *hooks);
 void im_uia_reset_api_for_test(void);
 void im_uia_test_record_notify(void);
 int32_t im_uia_test_get_notify_count(void);
+void im_uia_test_record_focus_event(void);
+int32_t im_uia_test_get_focus_event_count(void);
 uint32_t im_uia_test_deferred_disc_pending(void);
 uint32_t im_uia_test_deferred_disc_completed(void);
 #endif
