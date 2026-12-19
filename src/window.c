@@ -245,8 +245,10 @@ static void wts_register_window(im_window *window, HWND handle) {
     if (!window || !window->state || !handle) return;
     im_window_state *st = window->state;
     if (st->wts_registered || st->closing || st->close_pending) return;
+    if (st->wts_attempt_count >= 1u + IM_WTS_MAX_RETRIES) return;
     wts_probe_once();
     if (!g_wts_register || !g_wts_unregister) return;
+    st->wts_attempt_count++;
     g_wts_stats.register_calls++;
     g_wts_stats.last_register_hwnd = handle;
     g_wts_stats.last_register_flags = IM_NOTIFY_FOR_THIS_SESSION;
@@ -1035,12 +1037,20 @@ static bool send(im_window *window, HWND handle, im_event event) {
     im_window_state *st = window->state;
     uint64_t sid = st->instance_id;
     uint32_t entry_epoch = st->activation_epoch;
+    uint32_t entry_min_epoch = st->minimize_epoch;
+    uint32_t entry_sess_epoch = st->session_lock_epoch;
     if (event.kind != IM_THEME_CHANGED && st->palette_retry_pending) {
         sync_window_palette(window, handle, true);
         if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) {
             return false;
         }
         if (event.kind == IM_WINDOW_ACTIVE_CHANGED && st->activation_epoch != entry_epoch) {
+            return false;
+        }
+        if (event.kind == IM_WINDOW_MINIMIZED_CHANGED && st->minimize_epoch != entry_min_epoch) {
+            return false;
+        }
+        if (event.kind == IM_SESSION_LOCK_CHANGED && st->session_lock_epoch != entry_sess_epoch) {
             return false;
         }
     }
@@ -1296,9 +1306,9 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         im_window_close(window);
         break;
     case WM_TIMER:
-        KillTimer(handle, wide);
         if (wide == IM_WTS_RETRY_TIMER_ID) {
-            if (window->state == st && st && st->instance_id == sid) {
+            if (window->state == st && st && st->instance_id == sid && st->wts_retry_timer_active) {
+                KillTimer(handle, wide);
                 st->wts_retry_timer_active = false;
                 if (window_is_live(window) && !st->wts_registered) {
                     wts_register_window(window, handle);
@@ -1306,6 +1316,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
             }
             break;
         }
+        KillTimer(handle, wide);
         if (window_is_live(window) && window->frame_timer_active && !window->frame_timer_is_posted &&
             wide == (WPARAM)window->frame_token) {
             window->frame_timer_active = false;
@@ -1316,6 +1327,11 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         if (window_is_live(window) && !st->opening &&
             (wide == IM_WTS_SESSION_LOCK || wide == IM_WTS_SESSION_UNLOCK)) {
             bool locked = (wide == IM_WTS_SESSION_LOCK);
+            if (st->has_session_lock_state && st->session_locked == locked) {
+                break;
+            }
+            st->has_session_lock_state = true;
+            st->session_locked = locked;
             st->session_lock_epoch++;
             uint32_t s_epoch = st->session_lock_epoch;
             if (locked) {

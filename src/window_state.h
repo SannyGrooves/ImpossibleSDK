@@ -42,10 +42,13 @@ typedef struct im_window_state {
     uint32_t activation_epoch;
     bool is_minimized;
     uint32_t minimize_epoch;
+    bool has_session_lock_state;
+    bool session_locked;
     uint32_t session_lock_epoch;
     bool wts_registered;
     bool wts_retry_timer_active;
     uint32_t wts_retry_count;
+    uint32_t wts_attempt_count;
     uint32_t painted_epoch;
     bool has_full_paint;
     bool painted_active;

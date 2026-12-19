@@ -5383,6 +5383,8 @@ typedef struct ms_rec {
     bool close_on_sess;
     bool restore_on_dismiss;
     bool unlock_on_dismiss;
+    bool restore_on_theme;
+    bool unlock_on_theme;
     HWND target_hwnd;
 } ms_rec;
 
@@ -5390,6 +5392,14 @@ static bool ms_on_event(im_window *w, const im_event *ev) {
     ms_rec *r = (ms_rec *)w->user;
     if (!r || !ev) return false;
     if (r->count < 64) r->events[r->count++] = *ev;
+    if (r->restore_on_theme && ev->kind == IM_THEME_CHANGED && r->target_hwnd) {
+        r->restore_on_theme = false;
+        SendMessageW(r->target_hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(200, 120));
+    }
+    if (r->unlock_on_theme && ev->kind == IM_THEME_CHANGED && r->target_hwnd) {
+        r->unlock_on_theme = false;
+        SendMessageW(r->target_hwnd, 0x02B1u, 0x8u, 0);
+    }
     if (r->close_on_min && ev->kind == IM_WINDOW_MINIMIZED_CHANGED) {
         r->close_on_min = false;
         im_window_close(w);
@@ -5601,17 +5611,18 @@ static int test_minimize_and_session_lock_events(void) {
     }
 
     /* 10. Session lock & unlock while active, inactive, and minimized: never alters active, dismisses pop-up, ignores other WTS codes, delivers initial unlock. */
-    /* Initial unlock on a window that never received lock (opened while locked). */
+    /* Initial unlock on a window that never received lock (opened while locked), plus consecutive unlock dedup. */
     rec.count = 0;
     w.active = true;
     SendMessageW(h, 0x02B1u, 0x8u /* WTS_SESSION_UNLOCK */, 0);
+    SendMessageW(h, 0x02B1u, 0x8u /* duplicate unlock */, 0);
     if (rec.count != 1 || rec.events[0].kind != IM_SESSION_LOCK_CHANGED ||
         rec.events[0].session_locked != false || w.active != true) {
-        write_str("min_sess: initial WTS_SESSION_UNLOCK dropped or altered active\n");
+        write_str("min_sess: initial WTS_SESSION_UNLOCK dropped, duplicated, or altered active\n");
         im_window_close(&w);
         return 1;
     }
-    /* Active lock with open pop-up + unrelated WTS codes. */
+    /* Active lock with open pop-up + unrelated WTS codes + consecutive lock dedup. */
     im_popup_handle pop3 = im_popup_open(&w, &pcfg);
     if (pop3 == 0u) {
         write_str("min_sess: popup open 3 failed\n");
@@ -5625,6 +5636,7 @@ static int test_minimize_and_session_lock_events(void) {
     SendMessageW(h, 0x02B1u, 0x5u /* WTS_SESSION_LOGON */, 0);
     SendMessageW(h, 0x02B1u, 0x6u /* WTS_SESSION_LOGOFF */, 0);
     SendMessageW(h, 0x02B1u, 0x7u /* WTS_SESSION_LOCK */, 0);
+    SendMessageW(h, 0x02B1u, 0x7u /* duplicate lock */, 0);
     if (rec.count != 1 || rec.events[0].kind != IM_SESSION_LOCK_CHANGED ||
         rec.events[0].session_locked != true || w.active != true ||
         rec.popup_dismisses != 1 || rec.popup_events != 0 || im_popup_is_open(pop3)) {
@@ -5660,6 +5672,7 @@ static int test_minimize_and_session_lock_events(void) {
     SendMessageW(h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(200, 120));
 
     /* 11. Re-entrant supersession on session lock: pop-up on_dismiss sends nested WTS_SESSION_UNLOCK -> no stale lock after unlock. */
+    SendMessageW(h, 0x02B1u, 0x8u, 0); /* ensure unlocked before testing lock */
     rec.count = 0;
     rec.target_hwnd = h;
     rec.unlock_on_dismiss = true;
@@ -5676,6 +5689,37 @@ static int test_minimize_and_session_lock_events(void) {
         return 1;
     }
 
+    /* 11b. Palette re-entry inside send(): pending palette retry triggers IM_THEME_CHANGED which restores or unlocks -> outer stale event suppressed. */
+    w.active = false;
+    w.state->palette_retry_pending = true;
+    w.state->last_appearance.palette.theme = (w.state->last_appearance.palette.theme == IM_DARK) ? IM_LIGHT : IM_DARK;
+    rec.count = 0;
+    rec.target_hwnd = h;
+    rec.restore_on_theme = true;
+    SendMessageW(h, WM_SIZE, SIZE_MINIMIZED, 0);
+    if (ms_count_kind(&rec, IM_THEME_CHANGED) != 1 ||
+        ms_count_kind(&rec, IM_WINDOW_MINIMIZED_CHANGED) != 1 ||
+        rec.events[rec.count - 1].kind != IM_WINDOW_MINIMIZED_CHANGED ||
+        rec.events[rec.count - 1].minimized != false) {
+        write_str("min_sess: palette re-entry restore during minimize published stale minimized=true\n");
+        im_window_close(&w);
+        return 1;
+    }
+    w.state->palette_retry_pending = true;
+    w.state->last_appearance.palette.theme = (w.state->last_appearance.palette.theme == IM_DARK) ? IM_LIGHT : IM_DARK;
+    rec.count = 0;
+    rec.target_hwnd = h;
+    rec.unlock_on_theme = true;
+    SendMessageW(h, 0x02B1u, 0x7u, 0);
+    if (ms_count_kind(&rec, IM_THEME_CHANGED) != 1 ||
+        ms_count_kind(&rec, IM_SESSION_LOCK_CHANGED) != 1 ||
+        rec.events[rec.count - 1].kind != IM_SESSION_LOCK_CHANGED ||
+        rec.events[rec.count - 1].session_locked != false) {
+        write_str("min_sess: palette re-entry unlock during session lock published stale lock=true\n");
+        im_window_close(&w);
+        return 1;
+    }
+
     /* Normal close unregisters WTS exactly once. */
     im_window_close(&w);
     im_win_test_get_wts_stats(&st);
@@ -5684,7 +5728,7 @@ static int test_minimize_and_session_lock_events(void) {
         return 1;
     }
 
-    /* 12. Minimized startup: zero pre-return events during open, first restore emits minimized=false once. */
+    /* 12. Minimized startup: zero pre-return events during open, first restore to normal OR maximized emits minimized=false once. */
     ms_rec rec_min = {0};
     im_window w_min = {.title = L"MinStart", .width = 200, .height = 120, .paint = tm_paint, .event = ms_on_event, .user = &rec_min};
     im_win_test_set_after_show_hook(ms_before_show_minimize, NULL);
@@ -5700,11 +5744,32 @@ static int test_minimize_and_session_lock_events(void) {
     SendMessageW(w_min.state->native, WM_SIZE, SIZE_RESTORED, MAKELPARAM(200, 120));
     if (ms_count_kind(&rec_min, IM_WINDOW_MINIMIZED_CHANGED) != 1 ||
         rec_min.events[rec_min.count - 1].minimized != false) {
-        write_str("min_sess: minimized startup first restore failed\n");
+        write_str("min_sess: minimized startup first restore to normal failed\n");
         im_window_close(&w_min);
         return 1;
     }
     im_window_close(&w_min);
+
+    ms_rec rec_min_max = {0};
+    im_window w_min_max = {.title = L"MinStartMax", .width = 200, .height = 120, .paint = tm_paint, .event = ms_on_event, .user = &rec_min_max};
+    im_win_test_set_after_show_hook(ms_before_show_minimize, NULL);
+    if (!im_window_open(&w_min_max, false)) {
+        write_str("min_sess: minimized startup max open failed\n");
+        return 1;
+    }
+    if (rec_min_max.count != 0 || im_window_get_state(&w_min_max) != IM_WINDOW_MINIMIZED) {
+        write_str("min_sess: minimized startup max emitted pre-return event or wrong state\n");
+        im_window_close(&w_min_max);
+        return 1;
+    }
+    SendMessageW(w_min_max.state->native, WM_SIZE, SIZE_MAXIMIZED, MAKELPARAM(800, 600));
+    if (ms_count_kind(&rec_min_max, IM_WINDOW_MINIMIZED_CHANGED) != 1 ||
+        rec_min_max.events[rec_min_max.count - 1].minimized != false) {
+        write_str("min_sess: minimized startup first restore to maximized failed\n");
+        im_window_close(&w_min_max);
+        return 1;
+    }
+    im_window_close(&w_min_max);
 
     /* 13. Deferred close from inside minimize callback and session-lock callback unregisters once with zero follow-up events. */
     im_win_test_reset_wts_stats();
@@ -5836,12 +5901,40 @@ static int test_minimize_and_session_lock_events(void) {
         return 1;
     }
 
-    /* 18. Permanent registration failure (mode 5) bounds retries and closes cleanly with zero unregisters. */
+    /* 18. Permanent registration failure (mode 5) pumps through bounded exhaustion (9 attempts = 1 + 8 retries),
+       ignores unsolicited WM_TIMER after exhaustion, and closes cleanly with zero unregisters. */
     im_win_test_set_wts_fault(5, 0, 5u);
     im_win_test_reset_wts_stats();
     im_window w_perm = {.title = L"WtsPermFail", .width = 200, .height = 120, .paint = tm_paint};
     if (!im_window_open(&w_perm, false)) {
         write_str("min_sess: permanent WTS failure blocked window open\n");
+        im_win_test_set_wts_fault(0, 0, 0u);
+        return 1;
+    }
+    QueryPerformanceCounter(&t0);
+    while (w_perm.state && w_perm.state->wts_retry_timer_active) {
+        QueryPerformanceCounter(&t1);
+        if (freq.QuadPart > 0 && ((t1.QuadPart - t0.QuadPart) * 1000LL / freq.QuadPart) >= 2000LL) break;
+        if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        } else {
+            Sleep(5);
+        }
+    }
+    im_win_test_get_wts_stats(&st);
+    if ((w_perm.state && w_perm.state->wts_retry_timer_active) || st.register_calls != 9 || st.register_ok != 0) {
+        write_str("min_sess: permanent WTS failure did not exhaust at exact bounded attempt count 9\n");
+        im_window_close(&w_perm);
+        im_win_test_set_wts_fault(0, 0, 0u);
+        return 1;
+    }
+    /* Unsolicited WM_TIMER for the retry ID after exhaustion must not trigger another attempt. */
+    SendMessageW(w_perm.state->native, WM_TIMER, (WPARAM)((UINT_PTR)0x100000001ULL), 0);
+    im_win_test_get_wts_stats(&st);
+    if (st.register_calls != 9) {
+        write_str("min_sess: unsolicited WM_TIMER bypassed WTS retry bound\n");
+        im_window_close(&w_perm);
         im_win_test_set_wts_fault(0, 0, 0u);
         return 1;
     }

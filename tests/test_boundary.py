@@ -1848,6 +1848,21 @@ class UntypedPointerMarkers(unittest.TestCase):
                     "    st->is_minimized = (GetWindowLongPtrW(handle, GWL_STYLE) & WS_MINIMIZE) != 0;",
                     "    st->is_minimized = false;",
                 ),
+                (
+                    "drop_wts_retry_bound",
+                    "#define IM_WTS_MAX_RETRIES 8u",
+                    "#define IM_WTS_MAX_RETRIES 30u",
+                ),
+                (
+                    "drop_wts_dup_dedup",
+                    "            if (st->has_session_lock_state && st->session_locked == locked) {\n                break;\n            }",
+                    "            if (false && st->has_session_lock_state && st->session_locked == locked) {\n                break;\n            }",
+                ),
+                (
+                    "drop_send_palette_min_epoch",
+                    "        if (event.kind == IM_WINDOW_MINIMIZED_CHANGED && st->minimize_epoch != entry_min_epoch) {\n            return false;\n        }",
+                    "        if (false && event.kind == IM_WINDOW_MINIMIZED_CHANGED && st->minimize_epoch != entry_min_epoch) {\n            return false;\n        }",
+                ),
             ]
             for tag, old, new in mutations:
                 mut = win_orig.replace(old, new, 1)
