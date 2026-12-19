@@ -301,6 +301,25 @@ static bool copy_str_checked(char *dst, size_t cap, const char *src) {
     return true;
 }
 
+/* Decode lossless escaped strings (\\, \n, \r) used by --control-file for multiline/special text. */
+static bool copy_str_unescaped_checked(char *dst, size_t cap, const char *src) {
+    size_t o = 0;
+    for (size_t i = 0; src[i]; ++i) {
+        char ch = src[i];
+        if (ch == '\\') {
+            char nxt = src[i + 1u];
+            if (nxt == 'n') { ch = '\n'; ++i; }
+            else if (nxt == 'r') { ch = '\r'; ++i; }
+            else if (nxt == '\\') { ch = '\\'; ++i; }
+            else return false;
+        }
+        if (o + 1u >= cap) return false;
+        dst[o++] = ch;
+    }
+    dst[o] = '\0';
+    return true;
+}
+
 static bool utf8_to_utf16_checked(const char *s, wchar_t *out, size_t cap) {
     size_t n = 0;
     const unsigned char *p = (const unsigned char *)s;
@@ -632,15 +651,15 @@ static int emit_control_file(HANDLE out) {
         else if (str_eq_c(k, "is_on")) { if (!parse_int_c(v, &is_on) || (is_on != 0 && is_on != 1)) return 3; }
         else if (str_eq_c(k, "is_checked")) { if (!parse_int_c(v, &is_checked) || (is_checked != 0 && is_checked != 1)) return 3; }
         else if (str_eq_c(k, "shadow_elevation")) { if (!parse_int_c(v, &shadow_elev) || shadow_elev < 0 || shadow_elev > 128) return 3; }
-        else if (str_eq_c(k, "content")) { if (!copy_str_checked(content, sizeof(content), v)) return 3; }
-        else if (str_eq_c(k, "on_content")) { if (!copy_str_checked(on_content, sizeof(on_content), v)) return 3; }
-        else if (str_eq_c(k, "off_content")) { if (!copy_str_checked(off_content, sizeof(off_content), v)) return 3; }
-        else if (str_eq_c(k, "text")) { if (!copy_str_checked(text_val, sizeof(text_val), v)) return 3; }
-        else if (str_eq_c(k, "placeholder")) { if (!copy_str_checked(placeholder, sizeof(placeholder), v)) return 3; }
+        else if (str_eq_c(k, "content")) { if (!copy_str_unescaped_checked(content, sizeof(content), v)) return 3; }
+        else if (str_eq_c(k, "on_content")) { if (!copy_str_unescaped_checked(on_content, sizeof(on_content), v)) return 3; }
+        else if (str_eq_c(k, "off_content")) { if (!copy_str_unescaped_checked(off_content, sizeof(off_content), v)) return 3; }
+        else if (str_eq_c(k, "text")) { if (!copy_str_unescaped_checked(text_val, sizeof(text_val), v)) return 3; }
+        else if (str_eq_c(k, "placeholder")) { if (!copy_str_unescaped_checked(placeholder, sizeof(placeholder), v)) return 3; }
         else if (str_eq_c(k, "font")) { if (!copy_str_checked(font_path, sizeof(font_path), v)) return 3; }
         else if (str_eq_c(k, "item")) {
             if (lv_items.count >= 16u) return 3;
-            if (!copy_str_checked(lv_items.items[lv_items.count], sizeof(lv_items.items[0]), v)) return 3;
+            if (!copy_str_unescaped_checked(lv_items.items[lv_items.count], sizeof(lv_items.items[0]), v)) return 3;
             ++lv_items.count;
         } else if (str_eq_c(k, "accents")) {
             const char *ap = v;
@@ -772,20 +791,58 @@ static int emit_control_file(HANDLE out) {
             return 3;
         }
     } else if (str_eq_c(kind, "CheckBox")) {
-        if (!str_eq_c(state_s, "Normal") && !str_eq_c(state_s, "PointerOver") &&
-            !str_eq_c(state_s, "Pressed") && !str_eq_c(state_s, "Disabled")) return 3;
+        int cb_st = -1;
+        if (str_eq_c(state_s, "Normal")) cb_st = 0;
+        else if (str_eq_c(state_s, "PointerOver")) cb_st = 1;
+        else if (str_eq_c(state_s, "Pressed")) cb_st = 2;
+        else if (str_eq_c(state_s, "Disabled")) cb_st = 3;
+        else return 3;
         im_fixed box_sz = (im_fixed)(20LL * sc);
         im_fixed bx = rtl ? (bounds_px.right - box_sz) : bounds_px.left;
         im_fixed by = bounds_px.top + ((bounds_px.bottom - bounds_px.top) - box_sz) / 2;
         im_rect cb_box = {bx, by, bx + box_sz, by + box_sz};
         im_radii r4 = {(im_fixed)(4LL * sc), (im_fixed)(4LL * sc), (im_fixed)(4LL * sc), (im_fixed)(4LL * sc)};
+        static const enum im_brush_id fill_checked[4] = {
+            IM_BRUSH_CheckBoxCheckBackgroundFillChecked,
+            IM_BRUSH_CheckBoxCheckBackgroundFillCheckedPointerOver,
+            IM_BRUSH_CheckBoxCheckBackgroundFillCheckedPressed,
+            IM_BRUSH_CheckBoxCheckBackgroundFillCheckedDisabled,
+        };
+        static const enum im_brush_id fill_unchecked[4] = {
+            IM_BRUSH_CheckBoxCheckBackgroundFillUnchecked,
+            IM_BRUSH_CheckBoxCheckBackgroundFillUncheckedPointerOver,
+            IM_BRUSH_CheckBoxCheckBackgroundFillUncheckedPressed,
+            IM_BRUSH_CheckBoxCheckBackgroundFillUncheckedDisabled,
+        };
+        static const enum im_brush_id stroke_checked[4] = {
+            IM_BRUSH_CheckBoxCheckBackgroundStrokeChecked,
+            IM_BRUSH_CheckBoxCheckBackgroundStrokeCheckedPointerOver,
+            IM_BRUSH_CheckBoxCheckBackgroundStrokeCheckedPressed,
+            IM_BRUSH_CheckBoxCheckBackgroundStrokeCheckedDisabled,
+        };
+        static const enum im_brush_id stroke_unchecked[4] = {
+            IM_BRUSH_CheckBoxCheckBackgroundStrokeUnchecked,
+            IM_BRUSH_CheckBoxCheckBackgroundStrokeUncheckedPointerOver,
+            IM_BRUSH_CheckBoxCheckBackgroundStrokeUncheckedPressed,
+            IM_BRUSH_CheckBoxCheckBackgroundStrokeUncheckedDisabled,
+        };
         if (is_checked) {
-            im_fill(&s, cb_box, r4, IM_BRUSH_AccentFillColorDefaultBrush);
-            im_rect mark = {bx + (im_fixed)(5LL * sc), by + (im_fixed)(9LL * sc), bx + (im_fixed)(15LL * sc), by + (im_fixed)(12LL * sc)};
-            im_fill(&s, mark, (im_radii){0, 0, 0, 0}, IM_BRUSH_TextOnAccentFillColorPrimaryBrush);
+            im_fill(&s, cb_box, r4, fill_checked[cb_st]);
+            im_stroke(&s, cb_box, r4, sc, stroke_checked[cb_st]);
+            im_path cp;
+            if (im_path_init(&cp, alloc, IM_FILL_EVEN_ODD)) {
+                im_path_move_to(&cp, bx + (im_fixed)(4LL * sc), by + (im_fixed)(10LL * sc));
+                im_path_line_to(&cp, bx + (im_fixed)(8LL * sc), by + (im_fixed)(14LL * sc));
+                im_path_line_to(&cp, bx + (im_fixed)(16LL * sc), by + (im_fixed)(6LL * sc));
+                im_stroke_style ss = {(im_fixed)(2LL * sc), IM_CAP_ROUND, IM_CAP_ROUND, IM_CAP_FLAT, IM_JOIN_ROUND, 4 * IM_ONE, NULL, 0u, 0};
+                im_path_data pd = im_path_view(&cp);
+                uint32_t fg = im_brush_over(&pal, IM_BRUSH_TextOnAccentFillColorPrimaryBrush, 0, IM_ONE, sc);
+                (void)im_path_stroke_argb(&s, alloc, &pd, &ss, fg);
+                im_path_destroy(&cp);
+            }
         } else {
-            im_fill(&s, cb_box, r4, IM_BRUSH_ControlAltFillColorSecondaryBrush);
-            im_stroke(&s, cb_box, r4, sc, IM_BRUSH_ControlStrongStrokeColorDefaultBrush);
+            im_fill(&s, cb_box, r4, fill_unchecked[cb_st]);
+            im_stroke(&s, cb_box, r4, sc, stroke_unchecked[cb_st]);
         }
     } else if (str_eq_c(kind, "Popup")) {
         if (!str_eq_c(state_s, "Normal")) return 3;

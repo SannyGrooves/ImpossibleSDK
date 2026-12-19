@@ -1,5 +1,6 @@
 """Tests for tools/visual_page.py, tests/frames.py metadata, and zero-CI-upload privacy (D07 T01 S33)."""
 import errno
+import hashlib
 import json
 import os
 import shlex
@@ -995,37 +996,77 @@ class VisualPageTests(unittest.TestCase):
             with self.assertRaises(visual_page.InfraFailureError):
                 visual_page._verify_png_file(bad_f_path, expected_dims=(1, 1))
 
-            # 4. Recoverable pending_store_capture transition in reference/run.py (hash check, failure rollback, and journal recovery).
+            # 4. Multi-file recoverable pending_store_capture transaction in reference/run.py:
+            #    edited/removed spec refusal, failure on 2nd of 2 files rollback, pre-swap/mid-swap/post-swap recovery.
             sys.path.insert(0, str(ROOT / "reference"))
             import run as ref_run
             cdir = td / "cases"
             cdir.mkdir()
-            orig_case = {"id": "c-pend-1", "control": "Button", "theme": "Dark"}
-            pfile = cdir / "pending.json"
-            pfile.write_text(json.dumps({"pending_store_capture": True, "cases": [orig_case]}), encoding="utf-8")
+            case_a = {"id": "c-pend-a", "control": "Button", "theme": "Dark"}
+            case_b = {"id": "c-pend-b", "control": "ToolTip", "theme": "Light"}
+            pa = cdir / "pending_a.json"
+            pb = cdir / "pending_b.json"
+            pa.write_text(json.dumps({"pending_store_capture": True, "cases": [case_a]}), encoding="utf-8")
+            pb.write_text(json.dumps({"pending_store_capture": True, "cases": [case_b]}), encoding="utf-8")
             sdir = td / "ref_store"
             sdir.mkdir()
-            (sdir / "cases.json").write_text("{}", encoding="utf-8")
-            # Modified spec on disk during capture MUST be refused:
-            drifted = {"c-pend-1": {**orig_case, "theme": "Light"}}
+            old_manifest_bytes = b'{"version": 1, "gen": "old", "cases": []}\n'
+            new_manifest_bytes = b'{"version": 1, "gen": "new", "cases": []}\n'
+            (sdir / "cases.json").write_text(old_manifest_bytes.decode("utf-8"), encoding="utf-8")
+            (sdir / ref_run.STORE_MARKER).write_text("impossible-sdk-reference-store\n", encoding="utf-8")
+            new_msha = hashlib.sha256(new_manifest_bytes).hexdigest()
+
+            expected_specs = {"c-pend-a": case_a, "c-pend-b": case_b}
+            # 4a. Modified spec on disk during capture MUST be refused:
             with self.assertRaises(ValueError):
-                ref_run._stage_pending_spec_clears(cdir, drifted, sdir)
-            # Matching canonical hash stages cleanly:
-            expected_specs = {"c-pend-1": orig_case}
-            entries = ref_run._stage_pending_spec_clears(cdir, expected_specs, sdir)
-            self.assertEqual(len(entries), 1)
-            ref_run._write_pending_journal(entries, sdir)
-            # Simulate failure during os.replace -> original pending flag preserved and journal cleaned.
-            with mock.patch.object(ref_run.os, "replace", side_effect=OSError("simulated disk full")):
+                ref_run._stage_pending_spec_clears(cdir, {"c-pend-a": {**case_a, "theme": "Light"}, "c-pend-b": case_b}, sdir, expected_pending_ids={"c-pend-a", "c-pend-b"})
+            # 4b. Removed pending case/file mid-capture MUST be refused:
+            with self.assertRaises(ValueError):
+                ref_run._stage_pending_spec_clears(cdir, expected_specs, sdir, expected_pending_ids={"c-pend-a", "c-pend-b", "c-pend-removed"})
+
+            # 4c. Failure on 2nd of 2 os.replace calls rolls back the 1st file too:
+            entries = ref_run._stage_pending_spec_clears(cdir, expected_specs, sdir, expected_pending_ids={"c-pend-a", "c-pend-b"})
+            self.assertEqual(len(entries), 2)
+            ref_run._write_pending_journal(entries, sdir, store_manifest_sha256=new_msha)
+            orig_replace = ref_run.os.replace
+            call_n = {"n": 0}
+            def fail_second_replace(src, dst):
+                call_n["n"] += 1
+                if call_n["n"] == 2:
+                    raise OSError("sharing violation on 2nd pending spec")
+                return orig_replace(src, dst)
+            with mock.patch.object(ref_run.os, "replace", side_effect=fail_second_replace):
                 with self.assertRaises(OSError):
                     ref_run._commit_pending_spec_clears(entries, sdir)
-            self.assertTrue(json.loads(pfile.read_text(encoding="utf-8")).get("pending_store_capture"))
+            self.assertTrue(json.loads(pa.read_text(encoding="utf-8")).get("pending_store_capture"))
+            self.assertTrue(json.loads(pb.read_text(encoding="utf-8")).get("pending_store_capture"))
             self.assertFalse(ref_run._pending_journal_path(sdir).exists())
-            # Simulate crash after journal written -> recover_pending_spec_commit completes forward recovery.
-            entries2 = ref_run._stage_pending_spec_clears(cdir, expected_specs, sdir)
-            ref_run._write_pending_journal(entries2, sdir)
+
+            # 4d. Interruption BEFORE store swap (old cases.json still in place): recovery MUST NOT clear pending flags!
+            entries_pre = ref_run._stage_pending_spec_clears(cdir, expected_specs, sdir, expected_pending_ids={"c-pend-a", "c-pend-b"})
+            ref_run._write_pending_journal(entries_pre, sdir, store_manifest_sha256=new_msha)
             self.assertTrue(ref_run.recover_pending_spec_commit(sdir))
-            self.assertNotIn("pending_store_capture", json.loads(pfile.read_text(encoding="utf-8")))
+            self.assertTrue(json.loads(pa.read_text(encoding="utf-8")).get("pending_store_capture"))
+            self.assertTrue(json.loads(pb.read_text(encoding="utf-8")).get("pending_store_capture"))
+
+            # 4e. Interruption BETWEEN store.rename(backup) and stage.rename(store): recovery restores backup -> store!
+            bak_store = td / ".ref_store.backup"
+            entries_mid = ref_run._stage_pending_spec_clears(cdir, expected_specs, sdir, expected_pending_ids={"c-pend-a", "c-pend-b"})
+            ref_run._write_pending_journal(entries_mid, sdir, store_manifest_sha256=new_msha, backup_store=bak_store)
+            sdir.rename(bak_store)
+            self.assertFalse(sdir.exists())
+            self.assertTrue(ref_run.recover_pending_spec_commit(sdir))
+            self.assertTrue((sdir / "cases.json").is_file())
+            self.assertEqual((sdir / "cases.json").read_bytes(), old_manifest_bytes)
+            self.assertTrue(json.loads(pa.read_text(encoding="utf-8")).get("pending_store_capture"))
+
+            # 4f. Interruption AFTER store swap (new cases.json matches store_manifest_sha256): forward recovery clears both files!
+            entries_post = ref_run._stage_pending_spec_clears(cdir, expected_specs, sdir, expected_pending_ids={"c-pend-a", "c-pend-b"})
+            ref_run._write_pending_journal(entries_post, sdir, store_manifest_sha256=new_msha)
+            (sdir / "cases.json").write_bytes(new_manifest_bytes)
+            self.assertTrue(ref_run.recover_pending_spec_commit(sdir))
+            self.assertNotIn("pending_store_capture", json.loads(pa.read_text(encoding="utf-8")))
+            self.assertNotIn("pending_store_capture", json.loads(pb.read_text(encoding="utf-8")))
             self.assertFalse(ref_run._pending_journal_path(sdir).exists())
 
             # 5. Same-commit, different ci_run_id refreshes published manifest meta.ci_run_id.

@@ -3590,18 +3590,21 @@ class Drawing(unittest.TestCase):
             f"shadow_elevation={int(props.get('TranslationZ', 32))}",
             f"accents={','.join(accent_args)}",
         ]
+        def _esc(val):
+            return str(val).replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")
+
         if "Content" in props and isinstance(props["Content"], str):
-            kv.append(f"content={props['Content']}")
+            kv.append(f"content={_esc(props['Content'])}")
         if "OnContent" in props:
-            kv.append(f"on_content={props['OnContent']}")
+            kv.append(f"on_content={_esc(props['OnContent'])}")
         if "OffContent" in props:
-            kv.append(f"off_content={props['OffContent']}")
+            kv.append(f"off_content={_esc(props['OffContent'])}")
         if "PlaceholderText" in props:
-            kv.append(f"placeholder={props['PlaceholderText']}")
+            kv.append(f"placeholder={_esc(props['PlaceholderText'])}")
         if "Text" in props:
-            kv.append(f"text={props['Text']}")
+            kv.append(f"text={_esc(props['Text'])}")
         for it in spec.get("items") or []:
-            kv.append(f"item={it}")
+            kv.append(f"item={_esc(it)}")
         kv.extend(font_kv)
         return kv
 
@@ -3767,12 +3770,16 @@ class Drawing(unittest.TestCase):
         if font_kv:
             self.assertNotEqual(tg_on_a, tg_on_b, "ToggleSwitch distinct OnContent labels must differ")
 
-        # CheckBox: Unchecked vs Checked and LTR vs RTL must produce distinct frames.
+        # CheckBox: Unchecked vs Checked, all 4 visual states (Normal/PointerOver/Pressed/Disabled), and LTR vs RTL.
         cb_base = {"control": "CheckBox", "theme": "Dark", "scale": 1.0, "flow_direction": "LeftToRight", "state": "Normal", "frame": {"width": 160, "height": 64}, "properties": {"Width": 120, "Height": 32, "IsChecked": False}}
         cb_off = _run_spec(cb_base)
         cb_on = _run_spec({**cb_base, "properties": {**cb_base["properties"], "IsChecked": True}})
+        cb_on_over = _run_spec({**cb_base, "state": "PointerOver", "properties": {**cb_base["properties"], "IsChecked": True}})
+        cb_on_press = _run_spec({**cb_base, "state": "Pressed", "properties": {**cb_base["properties"], "IsChecked": True}})
+        cb_on_dis = _run_spec({**cb_base, "state": "Disabled", "properties": {**cb_base["properties"], "IsChecked": True}})
         cb_rtl = _run_spec({**cb_base, "flow_direction": "RightToLeft", "properties": {**cb_base["properties"], "IsChecked": True}})
         self.assertNotEqual(cb_off, cb_on, "CheckBox Unchecked vs Checked must differ")
+        self.assertEqual(len({cb_on, cb_on_over, cb_on_press, cb_on_dis}), 4, "CheckBox Normal/PointerOver/Pressed/Disabled must all render distinctly")
         self.assertNotEqual(cb_on, cb_rtl, "CheckBox LTR vs RTL must differ")
 
         # ToolTip: 300% 600x240 pending spec dimensions, Default theme (#F3F3F3 background), Closed vs Opened, LTR vs RTL.
@@ -3789,12 +3796,12 @@ class Drawing(unittest.TestCase):
         pop_high = _run_spec({**pop_base, "properties": {**pop_base["properties"], "TranslationZ": 32}})
         self.assertNotEqual(pop_low, pop_high, "Popup shadow_elevation 8 vs 32 must differ")
 
-        # TextBox: placeholder vs text must differ.
+        # TextBox: placeholder vs text (including multiline with '#' and 'kind=Bogus' escaped losslessly) must differ.
         tb_base = {"control": "TextBox", "theme": "Dark", "scale": 1.0, "flow_direction": "LeftToRight", "state": "Normal", "frame": {"width": 240, "height": 64}, "properties": {"Width": 200, "Height": 32, "PlaceholderText": "Hint"}}
         tb_ph = _run_spec(tb_base)
-        tb_tx = _run_spec({**tb_base, "properties": {"Width": 200, "Height": 32, "Text": "Typed"}})
+        tb_tx = _run_spec({**tb_base, "properties": {"Width": 200, "Height": 32, "Text": "Typed\n#not-a-comment\nkind=Bogus"}})
         if font_kv:
-            self.assertNotEqual(tb_ph, tb_tx, "TextBox placeholder vs text must differ")
+            self.assertNotEqual(tb_ph, tb_tx, "TextBox placeholder vs multiline text must differ")
 
         # ListView: equal-length item lists with different strings must differ.
         lv_base = {"control": "ListView", "theme": "Dark", "scale": 1.0, "flow_direction": "LeftToRight", "state": "Normal", "frame": {"width": 240, "height": 160}, "properties": {"Width": 200, "Height": 120}}
