@@ -463,6 +463,23 @@ static uint32_t ellipsis_glyphs(const im_para_run *run, uint16_t out_gids[3],
     return 3u;
 }
 
+/* Resolve UAX #9 paragraph levels over [src, src+len), normalizing ASCII whitespace when collapse is active. */
+static bool resolve_para_bidi_normalized(im_allocator alloc, const char *src, size_t len,
+                                         bool collapse, im_bidi_base_dir base_dir, im_bidi_para *out) {
+    if (!collapse || len == 0u) {
+        return im_bidi_para_resolve(alloc, src, len, base_dir, out);
+    }
+    char *norm = (char *)alloc.alloc(alloc.ctx, len);
+    if (!norm) return false;
+    for (size_t k = 0u; k < len; ++k) {
+        char ch = src[k];
+        norm[k] = (ch == '\n' || ch == '\r' || ch == '\t') ? ' ' : ch;
+    }
+    bool ok = im_bidi_para_resolve(alloc, norm, len, base_dir, out);
+    alloc.free(alloc.ctx, norm, len);
+    return ok;
+}
+
 /* Reorder glyphs on a finalized line per UAX #9 L1/L2 (keeping para->glyphs in logical order)
    and optionally return the visual glyph index permutation for decoration emission. */
 static bool reorder_line_glyphs(im_allocator alloc, const char *text, size_t text_len,
@@ -508,15 +525,16 @@ static bool reorder_line_glyphs(im_allocator alloc, const char *text, size_t tex
         } else {
             size_t next_gr = (size_t)g0->byte_offset + (size_t)g0->byte_len;
             if (text && g0->byte_offset < text_len) {
-                size_t rem = text_len - (size_t)g0->byte_offset;
-                if (rem > 64u) rem = 64u;
+                size_t line_lim = (ln->byte_end <= text_len && ln->byte_end > g0->byte_offset)
+                    ? (size_t)ln->byte_end : text_len;
+                size_t rem = line_lim - (size_t)g0->byte_offset;
                 next_gr = (size_t)g0->byte_offset + im_breaks_next_grapheme(text + g0->byte_offset, rem, 0u);
             }
             while (ce < n) {
                 const im_para_glyph *gc = &glyphs[ln->glyph_start + ce];
                 if (gc->is_ellipsis || gc->bidi_level != g0->bidi_level) break;
                 bool same_cluster = (gc->byte_offset == g0->byte_offset) ||
-                                    (gc->advance == 0 && gc->font != NULL && (size_t)gc->byte_offset < next_gr);
+                                    ((size_t)gc->byte_offset < next_gr);
                 if (!same_cluster) break;
                 ++ce;
             }
@@ -1036,25 +1054,8 @@ static bool decode_slice(im_allocator alloc, const char *text, size_t text_len,
             }
             local_para_start = off;
             scan_hard_para_bounds(text, slice_end, off, collapse, &local_para_end, &local_para_next);
-            const char *bidi_src = text + local_para_start;
-            size_t bidi_len = (size_t)(local_para_end - local_para_start);
-            char *norm_buf = NULL;
-            if (collapse && bidi_len > 0u) {
-                norm_buf = (char *)alloc.alloc(alloc.ctx, bidi_len);
-                if (!norm_buf) {
-                    alloc.free(alloc.ctx, cps, max_cps * sizeof(uint32_t));
-                    alloc.free(alloc.ctx, items, max_cps * sizeof(span_item));
-                    return false;
-                }
-                for (size_t k = 0u; k < bidi_len; ++k) {
-                    char ch = bidi_src[k];
-                    norm_buf[k] = (ch == '\n' || ch == '\r' || ch == '\t') ? ' ' : ch;
-                }
-                bidi_src = norm_buf;
-            }
-            bool res_ok = im_bidi_para_resolve(alloc, bidi_src, bidi_len, style->base_dir, &local_bp);
-            if (norm_buf) alloc.free(alloc.ctx, norm_buf, bidi_len);
-            if (!res_ok) {
+            if (!resolve_para_bidi_normalized(alloc, text + local_para_start, (size_t)(local_para_end - local_para_start),
+                                              collapse, style->base_dir, &local_bp)) {
                 alloc.free(alloc.ctx, cps, max_cps * sizeof(uint32_t));
                 alloc.free(alloc.ctx, items, max_cps * sizeof(span_item));
                 return false;
@@ -1885,8 +1886,9 @@ static bool layout_slice(im_allocator alloc, const char *text, uint32_t text_len
         uint32_t frun = items[line_start].run_idx;
         im_bidi_para blk_bidi;
         zero_bytes(&blk_bidi, sizeof(blk_bidi));
-        if (!im_bidi_para_resolve(alloc, text + blk_bstart, (size_t)(blk_bend - blk_bstart),
-                                  style->base_dir, &blk_bidi)) {
+        if (!resolve_para_bidi_normalized(alloc, text + blk_bstart, (size_t)(blk_bend - blk_bstart),
+                                          style->whitespace == IM_PARA_WS_COLLAPSE,
+                                          style->base_dir, &blk_bidi)) {
             ok = false;
             break;
         }

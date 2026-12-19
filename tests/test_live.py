@@ -4873,7 +4873,7 @@ int main(void) {{
             # Parse SDK output per case (preserving line byte bounds, visual glyph positions, selection rects, and caret walks).
             sdk_cases: list[list[tuple[int, int, list[tuple[int, int]]]]] = []
             sdk_sels: list[list[tuple[int, int, int]]] = []
-            sdk_carets: list[tuple[int, int, list[int]]] = []
+            sdk_carets: list[tuple[int, int, list[tuple[int, int]]]] = []
             cur_lines: list[tuple[int, int, list[tuple[int, int]]]] | None = None
             for line in sdk_res.stdout.splitlines():
                 sp = line.split()
@@ -4899,7 +4899,11 @@ int main(void) {{
                 elif sp[0] == "CARET":
                     hx = int(sp[1].split("=")[1])
                     ex = int(sp[2].split("=")[1])
-                    walk = [int(v) for v in sp[3].split("=")[1].split(",") if v]
+                    walk = []
+                    for tok in sp[3].split("=")[1].split(","):
+                        if tok:
+                            b_s, a_s = tok.split(":")
+                            walk.append((int(b_s), int(a_s)))
                     sdk_carets.append((hx, ex, walk))
 
             self.assertEqual(len(sdk_cases), 200)

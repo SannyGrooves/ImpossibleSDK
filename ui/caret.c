@@ -254,20 +254,22 @@ static void enumerate_line_clusters(const im_paragraph *para, uint32_t line_idx,
 
         if (!all_invis && g0->ligature_components >= 2u && para->text && cl_end > cl_start) {
             uint32_t limit = (cl_end <= para->text_len) ? cl_end : para->text_len;
+            const char *cl_txt = para->text + cl_start;
+            size_t cl_len = (size_t)(limit - cl_start);
             uint32_t comp_total = 0u;
-            uint32_t cur = cl_start;
-            while (cur < limit) {
-                size_t nxt = im_breaks_next_grapheme(para->text, (size_t)limit, (size_t)cur);
-                if (nxt <= (size_t)cur) break;
+            size_t cur_loc = 0u;
+            while (cur_loc < cl_len) {
+                size_t nxt_loc = im_breaks_next_grapheme(cl_txt, cl_len, cur_loc);
+                if (nxt_loc <= cur_loc) break;
                 ++comp_total;
-                cur = (uint32_t)nxt;
+                cur_loc = nxt_loc;
             }
             if (comp_total >= 2u) {
-                cur = cl_start;
+                cur_loc = 0u;
                 for (uint32_t c = 0u; c < comp_total; ++c) {
-                    size_t nxt = im_breaks_next_grapheme(para->text, (size_t)limit, (size_t)cur);
-                    uint32_t sub_b0 = cur;
-                    uint32_t sub_b1 = (nxt > (size_t)cur) ? (uint32_t)nxt : limit;
+                    size_t nxt_loc = im_breaks_next_grapheme(cl_txt, cl_len, cur_loc);
+                    uint32_t sub_b0 = cl_start + (uint32_t)cur_loc;
+                    uint32_t sub_b1 = cl_start + (uint32_t)((nxt_loc > cur_loc) ? nxt_loc : cl_len);
                     int64_t sx0 = ligature_caret_pos_x(para, g0, cl_x0, cl_x1, c, comp_total, is_rtl);
                     int64_t sx1 = ligature_caret_pos_x(para, g0, cl_x0, cl_x1, c + 1u, comp_total, is_rtl);
                     caret_cluster sc;
@@ -278,7 +280,7 @@ static void enumerate_line_clusters(const im_paragraph *para, uint32_t line_idx,
                     sc.is_rtl = is_rtl;
                     sc.is_invisible = false;
                     if (!cb(&sc, ctx)) return;
-                    cur = sub_b1;
+                    cur_loc = (nxt_loc > cur_loc) ? nxt_loc : cl_len;
                 }
                 i = j;
                 continue;
@@ -753,6 +755,27 @@ static bool bidi_hit_cb(const caret_cluster *cl, void *vctx) {
     return true;
 }
 
+typedef struct bidi_edge_ctx {
+    bool have_left;
+    caret_cluster left_cl;
+    bool have_right;
+    caret_cluster right_cl;
+} bidi_edge_ctx;
+
+static bool bidi_edge_cb(const caret_cluster *cl, void *vctx) {
+    bidi_edge_ctx *c = (bidi_edge_ctx *)vctx;
+    if (cl->is_invisible || cl->x1 <= cl->x0) return true;
+    if (!c->have_left || cl->x0 < c->left_cl.x0) {
+        c->left_cl = *cl;
+        c->have_left = true;
+    }
+    if (!c->have_right || cl->x1 > c->right_cl.x1) {
+        c->right_cl = *cl;
+        c->have_right = true;
+    }
+    return true;
+}
+
 bool im_caret_hit_test(const im_paragraph *para, int64_t x, int64_t y, im_caret_hit *out_hit) {
     if (!para || !out_hit || para->line_count == 0u) return false;
 
@@ -807,28 +830,33 @@ bool im_caret_hit_test(const im_paragraph *para, int64_t x, int64_t y, im_caret_
     if (!line_is_pure_ltr(para, ln)) {
         bool is_soft_wrap_end = (!ln->trimmed && vis_b_end == ln->byte_end && !ln->hard_break_after &&
                                  li + 1u < lc && para->lines[li + 1u].byte_start == vis_b_end);
-        if (x < vis_min) {
-            if (ln->base_level != 0u) {
-                out_hit->pos.byte_offset = vis_b_end;
-                out_hit->pos.affinity = is_soft_wrap_end ? IM_CARET_TRAILING : IM_CARET_LEADING;
-                out_hit->is_trailing = true;
+        if (x < vis_min || x >= vis_max) {
+            bidi_edge_ctx ectx = { false, {0}, false, {0} };
+            enumerate_line_clusters(para, li, bidi_edge_cb, &ectx);
+            if (x < vis_min && ectx.have_left) {
+                if (ectx.left_cl.is_rtl) {
+                    out_hit->pos.byte_offset = ectx.left_cl.byte_end;
+                    out_hit->pos.affinity = (is_soft_wrap_end || ln->base_level == 0u) ? IM_CARET_TRAILING : IM_CARET_LEADING;
+                    out_hit->is_trailing = true;
+                } else {
+                    out_hit->pos.byte_offset = ectx.left_cl.byte_start;
+                    out_hit->pos.affinity = IM_CARET_LEADING;
+                    out_hit->is_trailing = false;
+                }
+            } else if (x >= vis_max && ectx.have_right) {
+                if (ectx.right_cl.is_rtl) {
+                    out_hit->pos.byte_offset = ectx.right_cl.byte_start;
+                    out_hit->pos.affinity = IM_CARET_LEADING;
+                    out_hit->is_trailing = false;
+                } else {
+                    out_hit->pos.byte_offset = ectx.right_cl.byte_end;
+                    out_hit->pos.affinity = (is_soft_wrap_end || ln->base_level != 0u) ? IM_CARET_TRAILING : IM_CARET_LEADING;
+                    out_hit->is_trailing = true;
+                }
             } else {
-                out_hit->pos.byte_offset = para->glyphs[ln->glyph_start].byte_offset;
+                out_hit->pos.byte_offset = ln->byte_start;
                 out_hit->pos.affinity = IM_CARET_LEADING;
                 out_hit->is_trailing = false;
-            }
-            out_hit->inside_line = y_inside && (x >= painted_min && x < painted_max);
-            return true;
-        }
-        if (x >= vis_max) {
-            if (ln->base_level != 0u) {
-                out_hit->pos.byte_offset = para->glyphs[ln->glyph_start].byte_offset;
-                out_hit->pos.affinity = IM_CARET_LEADING;
-                out_hit->is_trailing = false;
-            } else {
-                out_hit->pos.byte_offset = vis_b_end;
-                out_hit->pos.affinity = is_soft_wrap_end ? IM_CARET_TRAILING : IM_CARET_LEADING;
-                out_hit->is_trailing = true;
             }
             out_hit->inside_line = y_inside && (x >= painted_min && x < painted_max);
             return true;
@@ -1307,33 +1335,17 @@ bool im_caret_move(const im_paragraph *para, im_caret_nav *nav, im_caret_move_ki
 
         case IM_CARET_MOVE_WORD_LEFT: {
             uint32_t li = find_line_for_pos(para, nav->active);
-            const im_para_line *ln = &para->lines[li];
-            bool run_rtl = (ln->base_level != 0u);
-            if (!line_is_pure_ltr(para, ln)) {
-                x_for_pos_ctx wctx = { nav->active, false, {0}, false, {0}, false, {0}, false, {0}, false, {0} };
-                enumerate_line_clusters(para, li, x_for_pos_cb, &wctx);
-                if (nav->active.affinity == IM_CARET_TRAILING && wctx.have_prev) run_rtl = wctx.prev_cl.is_rtl;
-                else if (wctx.have_inside) run_rtl = wctx.inside_cl.is_rtl;
-                else if (wctx.have_next) run_rtl = wctx.next_cl.is_rtl;
-                else if (wctx.have_prev) run_rtl = wctx.prev_cl.is_rtl;
-            }
-            next = run_rtl ? move_word_right(para, nav->active) : move_word_left(para, nav->active);
+            next = (para->lines[li].base_level != 0u)
+                ? move_word_right(para, nav->active)
+                : move_word_left(para, nav->active);
             break;
         }
 
         case IM_CARET_MOVE_WORD_RIGHT: {
             uint32_t li = find_line_for_pos(para, nav->active);
-            const im_para_line *ln = &para->lines[li];
-            bool run_rtl = (ln->base_level != 0u);
-            if (!line_is_pure_ltr(para, ln)) {
-                x_for_pos_ctx wctx = { nav->active, false, {0}, false, {0}, false, {0}, false, {0}, false, {0} };
-                enumerate_line_clusters(para, li, x_for_pos_cb, &wctx);
-                if (nav->active.affinity == IM_CARET_TRAILING && wctx.have_prev) run_rtl = wctx.prev_cl.is_rtl;
-                else if (wctx.have_inside) run_rtl = wctx.inside_cl.is_rtl;
-                else if (wctx.have_next) run_rtl = wctx.next_cl.is_rtl;
-                else if (wctx.have_prev) run_rtl = wctx.prev_cl.is_rtl;
-            }
-            next = run_rtl ? move_word_left(para, nav->active) : move_word_right(para, nav->active);
+            next = (para->lines[li].base_level != 0u)
+                ? move_word_left(para, nav->active)
+                : move_word_right(para, nav->active);
             break;
         }
 

@@ -12913,9 +12913,9 @@ class BidiTests(unittest.TestCase):
 
             # 7. Planted fault F: skip IM_PARA_WS_COLLAPSE newline normalization before bidi in ui/paragraph.c.
             mut_para2 = td / "paragraph_nocollapse.c"
-            target_f = "if (collapse && bidi_len > 0u) {"
+            target_f = "if (!collapse || len == 0u) {"
             self.assertIn(target_f, para_src)
-            mut_para2.write_text(para_src.replace(target_f, "if (false && collapse && bidi_len > 0u) {", 1), encoding="utf-8")
+            mut_para2.write_text(para_src.replace(target_f, "if (true || !collapse || len == 0u) {", 1), encoding="utf-8")
             ff = self._compile_and_run_bidi(td, "test_bidi_ff", {"paragraph.c": mut_para2})
             self.assertNotEqual(ff.returncode, 0, "planted fault (collapse before bidi skipped) must fail")
 

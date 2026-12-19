@@ -750,10 +750,14 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
             im_fill_argb(surface, pill, (im_radii){ pr, pr, pr, pr }, pill_col);
         }
 
+        bool rtl_item = im_engine_node_is_rtl(lv->node);
         im_fixed text_left = item_r.left + lv_scaled(12 * IM_ONE, s);
+        im_fixed text_right = item_r.right - lv_scaled(8 * IM_ONE, s);
         if (multi) {
             im_fixed cb_sz = lv_scaled(20 * IM_ONE, s);
-            im_fixed cb_x = item_r.left + lv_scaled(10 * IM_ONE, s);
+            im_fixed cb_x = rtl_item
+                ? (item_r.right - lv_scaled(10 * IM_ONE, s) - cb_sz)
+                : (item_r.left + lv_scaled(10 * IM_ONE, s));
             im_fixed cb_y = item_r.top + ((item_r.bottom - item_r.top) - cb_sz) / 2;
             im_rect cb = { cb_x, cb_y, cb_x + cb_sz, cb_y + cb_sz };
             im_fixed bthick = lv_whole(lv_scaled(IM_ONE, s));
@@ -768,13 +772,17 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
                 uint32_t ck = im_brush_over(&surface->palette, IM_BRUSH_ListViewItemCheckBrush, 0, IM_ONE, s);
                 (void)im_icon_draw(surface, lv->alloc, IM_ICON_CHECKMARK, IM_ICON_REGULAR, ir, ck, ck, false);
             }
-            text_left = cb.right + lv_scaled(10 * IM_ONE, s);
+            if (rtl_item) {
+                text_right = cb.left - lv_scaled(10 * IM_ONE, s);
+            } else {
+                text_left = cb.right + lv_scaled(10 * IM_ONE, s);
+            }
         }
 
         if (is_ph) {
             uint32_t ph_col = im_brush_over(&surface->palette, IM_BRUSH_ListViewItemPlaceholderBackground, 0, IM_ONE, s);
             im_rect pr = { text_left, item_r.top + lv_scaled(10 * IM_ONE, s),
-                           item_r.right - lv_scaled(20 * IM_ONE, s), item_r.bottom - lv_scaled(10 * IM_ONE, s) };
+                           text_right - lv_scaled(12 * IM_ONE, s), item_r.bottom - lv_scaled(10 * IM_ONE, s) };
             if (pr.right > pr.left && pr.bottom > pr.top) {
                 im_fill_argb(surface, pr, item_radii, ph_col);
             }
@@ -784,9 +792,8 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
                                          im_brush_over(&surface->palette, IM_BRUSH_ListViewItemForeground, 0, IM_ONE, s))
                 : im_brush_over(&surface->palette, IM_BRUSH_TextFillColorDisabledBrush, 0, IM_ONE, s);
             im_fixed fs = lv_scaled(14 * IM_ONE, s);
-            im_fixed avail_w = item_r.right - text_left - lv_scaled(8 * IM_ONE, s);
+            im_fixed avail_w = text_right - text_left;
             if (avail_w > 0) {
-                bool rtl_item = im_engine_node_is_rtl(lv->node);
                 im_text_style tst = {
                     .font = lv->font,
                     .font_size = fs,

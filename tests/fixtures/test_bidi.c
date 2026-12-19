@@ -704,7 +704,42 @@ static bool test_caret_and_selection_bidi(const im_font *f) {
         im_paragraph_destroy(&ph);
         return fail("visual Left step count != 2 on Hebrew-in-LTR");
     }
+    /* Outside-left hit-test on Hebrew-in-LTR must land on visual left edge (byte 4, trailing), NOT jump to right! */
+    im_caret_hit h_out_l;
+    if (!im_caret_hit_test(&ph, -20 * IM_ONE, ph.lines[0].y + (int64_t)ph.lines[0].height / 2, &h_out_l)) {
+        im_paragraph_destroy(&ph);
+        return fail("outside-left hit_test on he_ltr failed");
+    }
+    im_caret_rect r_out_l;
+    im_caret_rect_for_pos(&ph, h_out_l.pos, IM_ONE, &r_out_l);
+    if (h_out_l.pos.byte_offset != 4u || r_out_l.x != ph.lines[0].x) {
+        im_paragraph_destroy(&ph);
+        return fail("outside-left hit_test on Hebrew-in-LTR jumped to wrong edge");
+    }
     im_paragraph_destroy(&ph);
+
+    /* Ctrl+Right across mixed LTR+Hebrew+LTR ("abc \u05D0\u05D1\u05D2 def") must advance monotonically to end without cycling. */
+    const char *mix_words = "abc \xD7\x90\xD7\x91\xD7\x92 def";
+    im_para_run rmw = { 0u, (uint32_t)s_len(mix_words), f, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_NONE, false, 0, NULL, 0, 0, 0, NULL };
+    im_paragraph pmw;
+    if (!im_paragraph_build(&pmw, alloc, mix_words, s_len(mix_words), &rmw, 1u, &sth)) return fail("mix_words build");
+    im_caret_nav nmw;
+    im_caret_nav_init(&nmw, (im_caret_pos){ 0u, IM_CARET_LEADING });
+    uint32_t prev_off = 0u;
+    for (int s = 0; s < 16; ++s) {
+        im_caret_move(&pmw, &nmw, IM_CARET_MOVE_WORD_RIGHT, false, 0);
+        if (nmw.active.byte_offset < prev_off) {
+            im_paragraph_destroy(&pmw);
+            return fail("Ctrl+Right cycled backward on mixed words");
+        }
+        prev_off = nmw.active.byte_offset;
+        if (prev_off == pmw.text_len) break;
+    }
+    if (prev_off != pmw.text_len) {
+        im_paragraph_destroy(&pmw);
+        return fail("Ctrl+Right did not reach end of mixed words");
+    }
+    im_paragraph_destroy(&pmw);
 
     /* Invisible LRM inside LTR ("a\u200Eb") must not create a phantom extra caret stop. */
     const char *lrm_s = "a\xE2\x80\x8E" "b";
@@ -1104,13 +1139,13 @@ static int run_bidi_batch(const char *font_path, const char *batch_path) {
                 put_s(" walk=");
                 im_caret_rect prev_r;
                 (void)im_caret_rect_for_pos(&p, nav.active, IM_ONE, &prev_r);
-                put_i64((int64_t)nav.active.byte_offset);
+                put_i64((int64_t)nav.active.byte_offset); put_s(":"); put_i64((int64_t)nav.active.affinity);
                 for (int s = 0; s < 128; ++s) {
                     (void)im_caret_move(&p, &nav, IM_CARET_MOVE_RIGHT, false, 0);
                     im_caret_rect cur_r;
                     (void)im_caret_rect_for_pos(&p, nav.active, IM_ONE, &cur_r);
                     if (cur_r.x == prev_r.x && cur_r.line_index == prev_r.line_index) break;
-                    put_s(","); put_i64((int64_t)nav.active.byte_offset);
+                    put_s(","); put_i64((int64_t)nav.active.byte_offset); put_s(":"); put_i64((int64_t)nav.active.affinity);
                     prev_r = cur_r;
                 }
                 put_s("\n");
