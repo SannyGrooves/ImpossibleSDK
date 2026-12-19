@@ -304,16 +304,22 @@ A character missing from the chosen font is drawn from another that has it. Incl
 
 ## 9. Right-to-left and mixed direction text
 
+> **Started:** 2026-12-19T15:52Z
+
 UAX 9 order for drawing, the caret and selection.
 
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** no
 
+**Corrected 2026-12-19:** Portable `ui/bidi.h` and `ui/bidi.c` (added to the `ui` part in `parts.json` and `ImpossibleUI` in `cmake/ImpossibleSDK.cmake`; zero OS calls, zero floating point, zero libc) delegate all UAX #9 paragraph embedding resolution, per-line L1/L2 reordering, and Bidi_Mirroring_Glyph lookup directly to `parts/unicode/unicode.h` (`im_unicode_bidi_scratch_size`, `im_unicode_bidi_resolve`, `im_unicode_bidi_reorder_line`, `im_unicode_bidi_mirror`) with zero duplicate UAX #9 tables. `ui/paragraph.h` adds `im_bidi_base_dir base_dir` (`IM_BIDI_BASE_LTR = 0`, `IM_BIDI_BASE_RTL = 1`, `IM_BIDI_BASE_AUTO = -1`) to `im_para_style` (zero-init remains LTR), `uint8_t bidi_level` to `im_para_glyph`, and `uint8_t base_level` to `im_para_line`; `ui/paragraph.c` resolves paragraph levels once per hard paragraph via `ui/bidi.c`, reorders visual runs and mirrors paired brackets (`level & 1`) per wrapped line (never once per paragraph), and keeps `IM_PARA_ALIGN_LEFT`/`RIGHT` alignment and ellipsis trimming coherent with the line's visual order. `ui/caret.c` uses per-glyph `bidi_level` so RTL glyphs place `IM_CARET_LEADING` on the right edge (`x + advance`) and `IM_CARET_TRAILING` on the left edge (`x`), hit-tests RTL cluster midpoints in reversed visual direction, moves `IM_CARET_MOVE_LEFT`/`RIGHT` visually across LTR<->RTL boundaries (with `IM_CARET_MOVE_LINE_HOME`/`END` jumping to logical line start/end), and emits multiple disjoint `im_caret_sel_rect` boxes per line whenever a logical selection spans non-contiguous visual runs. `ui/layout.c` already implements `im_node_set_flow_direction` / `im_node_effective_flow_direction` and RTL child mirroring (`ui/layout.c:1017-1021`); this section audits and verifies per-element flow-direction inheritance and mirrored control frames across nested panels, padding/margin, and alignment.
+
+**Threat model:** Portable freestanding C23 (`ui/bidi.c`, `ui/paragraph.c`, `ui/caret.c`, `ui/layout.c` compiled with `-Wall -Wextra -Werror`, no OS calls, no floating point, no libc, no heap leaks under OOM). Hostile or malformed text inputs: invalid UTF-8 byte sequences, zero-length/NULL paragraphs, deep isolate/override nesting (UAX #9 max depth 125 enforced by `parts/unicode`), trailing whitespace resets (L1), wrapped lines splitting RTL runs across line breaks, mirrored brackets at odd vs even levels, synthetic ellipsis glyphs (`byte_len == 0`), and multi-component ligatures inside RTL runs. Caret/selection hazards: NULL/empty/zero-capacity callers to `im_caret_selection_rects` (must report exact required rect count without writing past `cap`), integer overflow on 48.16 coordinates, and direction-boundary infinite loops during visual Left/Right navigation (bounded by line glyph count).
+
 **Build order:**
 
-1. Write `ui/bidi.c` with its first item. Done when: the first item below passes.
-2. Cover it in `tests/test_ui.py`. Done when: the checks fail on a planted fault.
+1. Add `ui/bidi.h` and `ui/bidi.c` over `parts/unicode/unicode.h` (UTF-8 paragraph level resolution, per-line L1/L2 visual run ordering, and odd-level bracket mirroring), wire them into `parts.json` and `cmake/ImpossibleSDK.cmake`, and integrate per-line bidi run ordering, bracket mirroring, `bidi_level`, and `base_level` into `ui/paragraph.h` and `ui/paragraph.c`. Done when: `ImpossibleUI` builds cleanly and 200+ mixed LTR/RTL/numeric/bracket/isolate paragraphs and multi-line wrapped lines match UAX #9 / WinUI visual order.
+2. Update `ui/caret.c` for visual bidi caret geometry (`im_caret_rect_for_pos`), RTL midpoint hit-testing (`im_caret_hit_test`), visual Left/Right + Home/End keyboard navigation (`im_caret_move`), and multi-rectangle disjoint selection (`im_caret_selection_rects`), and verify per-element `im_flow_dir` mirroring in `ui/layout.c`; add comprehensive tests in `tests/fixtures/test_bidi.c` wired into `tests/test_ui.py` (with planted-fault mutations breaking per-line reordering, bracket mirroring, RTL caret hit-test/move, multi-rect selection, and layout mirroring). Done when: `tests/test_ui.py` bidi tests pass and every planted fault fails.
 
 - [ ] Use the levels of `parts/unicode/` in `ui/bidi.c`. Done when: 200 mixed paragraphs equal real WinUI's order. Cheaper substitute: a second copy of UAX 9.
 - [ ] Order runs and mirror brackets per line in `ui/bidi.c`. Done when: lines equal real WinUI's order. Cheaper substitute: once per paragraph.
