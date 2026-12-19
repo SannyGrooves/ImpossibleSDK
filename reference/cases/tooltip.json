@@ -9,30 +9,54 @@
       "scale": 1.0,
       "flow_direction": "LeftToRight",
       "state": "Closed",
-      "frame": { "width": 200, "height": 80 },
-      "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
     },
     {
-      "id": "tooltip-Closed-Light-150",
+      "id": "tooltip-Closed-Dark-150",
       "case_group": "tooltip",
       "control": "ToolTip",
-      "theme": "Light",
+      "theme": "Dark",
       "scale": 1.5,
       "flow_direction": "LeftToRight",
       "state": "Closed",
-      "frame": { "width": 200, "height": 80 },
-      "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
     },
     {
-      "id": "tooltip-Closed-Default-200",
+      "id": "tooltip-Closed-Dark-200",
       "case_group": "tooltip",
       "control": "ToolTip",
-      "theme": "Default",
+      "theme": "Dark",
       "scale": 2.0,
       "flow_direction": "LeftToRight",
       "state": "Closed",
-      "frame": { "width": 200, "height": 80 },
-      "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
     },
     {
       "id": "tooltip-Closed-Dark-300",
@@ -42,8 +66,168 @@
       "scale": 3.0,
       "flow_direction": "LeftToRight",
       "state": "Closed",
-      "frame": { "width": 200, "height": 80 },
-      "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Closed-Light-100",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "state": "Closed",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Closed-Light-150",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Light",
+      "scale": 1.5,
+      "flow_direction": "LeftToRight",
+      "state": "Closed",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Closed-Light-200",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Light",
+      "scale": 2.0,
+      "flow_direction": "LeftToRight",
+      "state": "Closed",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Closed-Light-300",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Light",
+      "scale": 3.0,
+      "flow_direction": "LeftToRight",
+      "state": "Closed",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Closed-Default-100",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Default",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "state": "Closed",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Closed-Default-150",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Default",
+      "scale": 1.5,
+      "flow_direction": "LeftToRight",
+      "state": "Closed",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Closed-Default-200",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Default",
+      "scale": 2.0,
+      "flow_direction": "LeftToRight",
+      "state": "Closed",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Closed-Default-300",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Default",
+      "scale": 3.0,
+      "flow_direction": "LeftToRight",
+      "state": "Closed",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
     },
     {
       "id": "tooltip-Opened-Dark-100",
@@ -53,30 +237,54 @@
       "scale": 1.0,
       "flow_direction": "LeftToRight",
       "state": "Opened",
-      "frame": { "width": 200, "height": 80 },
-      "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
     },
     {
-      "id": "tooltip-Opened-Light-150",
+      "id": "tooltip-Opened-Dark-150",
       "case_group": "tooltip",
       "control": "ToolTip",
-      "theme": "Light",
+      "theme": "Dark",
       "scale": 1.5,
       "flow_direction": "LeftToRight",
       "state": "Opened",
-      "frame": { "width": 200, "height": 80 },
-      "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
     },
     {
-      "id": "tooltip-Opened-Default-200",
+      "id": "tooltip-Opened-Dark-200",
       "case_group": "tooltip",
       "control": "ToolTip",
-      "theme": "Default",
+      "theme": "Dark",
       "scale": 2.0,
       "flow_direction": "LeftToRight",
       "state": "Opened",
-      "frame": { "width": 200, "height": 80 },
-      "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
     },
     {
       "id": "tooltip-Opened-Dark-300",
@@ -86,8 +294,168 @@
       "scale": 3.0,
       "flow_direction": "LeftToRight",
       "state": "Opened",
-      "frame": { "width": 200, "height": 80 },
-      "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Opened-Light-100",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "state": "Opened",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Opened-Light-150",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Light",
+      "scale": 1.5,
+      "flow_direction": "LeftToRight",
+      "state": "Opened",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Opened-Light-200",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Light",
+      "scale": 2.0,
+      "flow_direction": "LeftToRight",
+      "state": "Opened",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Opened-Light-300",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Light",
+      "scale": 3.0,
+      "flow_direction": "LeftToRight",
+      "state": "Opened",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Opened-Default-100",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Default",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "state": "Opened",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Opened-Default-150",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Default",
+      "scale": 1.5,
+      "flow_direction": "LeftToRight",
+      "state": "Opened",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Opened-Default-200",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Default",
+      "scale": 2.0,
+      "flow_direction": "LeftToRight",
+      "state": "Opened",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
+    },
+    {
+      "id": "tooltip-Opened-Default-300",
+      "case_group": "tooltip",
+      "control": "ToolTip",
+      "theme": "Default",
+      "scale": 3.0,
+      "flow_direction": "LeftToRight",
+      "state": "Opened",
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
     },
     {
       "id": "tooltip-Opened-RTL-Light-300",
@@ -97,8 +465,16 @@
       "scale": 3.0,
       "flow_direction": "RightToLeft",
       "state": "Opened",
-      "frame": { "width": 200, "height": 80 },
-      "properties": { "Width": 120, "Height": 32, "HorizontalAlignment": "Center", "VerticalAlignment": "Center" }
+      "frame": {
+        "width": 200,
+        "height": 80
+      },
+      "properties": {
+        "Width": 120,
+        "Height": 32,
+        "HorizontalAlignment": "Center",
+        "VerticalAlignment": "Center"
+      }
     }
   ]
 }
