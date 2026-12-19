@@ -12320,30 +12320,37 @@ int main(void) {
         CHECK(gdiff > prev_glyph_diff && gdiff > 20, "tooltip glyph ink grows monotonically across 150%/200%/300% DPI");
         prev_glyph_diff = gdiff;
     }
-    /* Also verify 200% text_scale increases painted glyph ink at 100% DPI. */
-    (void)im_tooltip_on_owner_focus(&tt, false, 25140u);
-    im_tooltip_set_text_scale(&tt, 2 * IM_ONE);
-    CHECK(im_tooltip_on_owner_focus(&tt, true, 25150u), "reopen at 200% text_scale");
-    memset(fb_hi, 0, 1200u * 900u * sizeof(uint32_t));
-    memset(fb_hi_bg, 0, 1200u * 900u * sizeof(uint32_t));
-    {
+    /* Verify 100%, 150%, 200%, and 300% text_scale grow painted glyph ink monotonically at 100% DPI. */
+    const im_fixed text_scales[4] = {IM_ONE, IM_ONE + IM_ONE / 2, 2 * IM_ONE, 3 * IM_ONE};
+    int prev_ts_diff = 0;
+    uint32_t ts_now = 25140u;
+    for (int ti = 0; ti < 4; ti++) {
+        (void)im_tooltip_on_owner_focus(&tt, false, ts_now);
+        ts_now += 5u;
+        im_tooltip_set_text_scale(&tt, text_scales[ti]);
+        CHECK(im_tooltip_on_owner_focus(&tt, true, ts_now), "reopen at text_scale step");
+        memset(fb_hi, 0, 1200u * 900u * sizeof(uint32_t));
+        memset(fb_hi_bg, 0, 1200u * 900u * sizeof(uint32_t));
         im_surface hs; memset(&hs, 0, sizeof(hs));
         hs.width = 1200; hs.height = 900; hs.stride = 1200;
         hs.scale = IM_ONE; hs.palette.theme = IM_LIGHT;
         hs.pixels = fb_hi;
-        im_tooltip_paint(&tt, &hs, 25150u);
+        im_tooltip_paint(&tt, &hs, ts_now);
         const im_font *sf = tt.font;
         tt.font = NULL;
         hs.pixels = fb_hi_bg;
-        im_tooltip_paint(&tt, &hs, 25150u);
+        im_tooltip_paint(&tt, &hs, ts_now);
         tt.font = sf;
         int gdiff_ts = 0;
         for (size_t k = 0u; k < 1200u * 900u; k++) if (fb_hi[k] != fb_hi_bg[k]) gdiff_ts++;
-        CHECK(gdiff_ts > 40, "tooltip glyph ink paints cleanly at 200% text_scale");
+        CHECK(gdiff_ts > prev_ts_diff && gdiff_ts > 10,
+              "tooltip glyph ink grows monotonically across 100%/150%/200%/300% text_scale");
+        prev_ts_diff = gdiff_ts;
+        ts_now += 5u;
     }
-    (void)im_tooltip_on_owner_focus(&tt, false, 25170u);
+    (void)im_tooltip_on_owner_focus(&tt, false, ts_now);
     im_tooltip_set_text_scale(&tt, IM_ONE);
-    CHECK(im_tooltip_on_owner_focus(&tt, true, 25180u), "restore 100% text_scale");
+    CHECK(im_tooltip_on_owner_focus(&tt, true, ts_now + 5u), "restore 100% text_scale");
     free(fb_hi_bg);
     free(fb_hi);
     free(fbuf);
