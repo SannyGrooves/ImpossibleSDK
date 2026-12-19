@@ -4770,7 +4770,7 @@ int main(void) {{
 
     def test_bidi_200_paragraphs_live_parity(self):
         """D01 T02 s9: 200 distinct mixed-direction paragraphs, wrapped lines, and multi-rect selection vs real WinUI."""
-        from reference import run as ref_run
+        import run as ref_run
 
         test_bidi_exe = _test_binary("test-bidi.exe")
         self.assertTrue(test_bidi_exe.exists(), f"missing {test_bidi_exe}")
