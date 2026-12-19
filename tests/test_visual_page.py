@@ -443,8 +443,8 @@ class VisualPageTests(unittest.TestCase):
                 self.assertEqual(ptr_file.read_text(encoding="utf-8").strip(), os.path.realpath(str(store)))
                 self.assertIn("0 6 * * * /usr/bin/true", tab["text"])
                 self.assertIn("PATH=", tab["text"])
-                self.assertIn(shlex.quote(str(fake_repo.resolve())), tab["text"])
-                self.assertIn(shlex.quote(str(store)), tab["text"])
+                self.assertIn(shlex.quote(os.path.realpath(str(fake_repo))), tab["text"])
+                self.assertIn(shlex.quote(os.path.realpath(str(store))), tab["text"])
 
                 # Failed schedule replacement must NOT overwrite the existing store pointer!
                 def failing_writer(_new_text):

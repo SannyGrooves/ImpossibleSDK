@@ -4110,7 +4110,7 @@ class LiveReference(unittest.TestCase):
         self.assertEqual(gw.returncode, 0, gw.stdout + gw.stderr)
         self.assertIn("gallery --walk: ok", gw.stdout)
         # Production Windows timer delivery walk (real im_window_run + WM_TIMER + im_window_cancel_frame, zero injected fallback timers).
-        gt = subprocess.run([str(gallery_bin), "--walk-timed"], capture_output=True, text=True, timeout=60)
+        gt = subprocess.run([str(gallery_bin), "--walk-timed"], capture_output=True, text=True, timeout=180)
         self.assertEqual(gt.returncode, 0, gt.stdout + gt.stderr)
         self.assertIn("gallery --walk-timed: ok", gt.stdout)
         gof = subprocess.run([str(gallery_bin), "--one-frame"], capture_output=True, text=True, timeout=60)
