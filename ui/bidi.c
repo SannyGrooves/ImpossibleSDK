@@ -1,5 +1,6 @@
 /* Impossible UI: portable UAX #9 bidirectional text resolution, per-line reordering, and bracket mirroring. Portable. */
 #include "bidi.h"
+#include "text.h"
 #include "unicode.h"
 
 static void bidi_memzero(void *dst, size_t n) {
@@ -24,60 +25,12 @@ uint32_t im_bidi_mirror_cp(uint32_t cp, uint8_t level) {
     return m != 0u ? m : cp;
 }
 
-/* Decode one UTF-8 scalar value using WHATWG / Unicode maximal-subpart U+FFFD replacement. */
+/* Decode one UTF-8 scalar value via the shared maximal-subpart decoder in ui/text.c. */
 static uint32_t bidi_decode_utf8_one(const uint8_t *s, size_t rem, uint8_t *out_len) {
-    uint8_t b0 = s[0];
-    if (b0 < 0x80u) {
-        *out_len = 1u;
-        return b0;
-    }
-    if (b0 >= 0xC2u && b0 <= 0xDFu) {
-        if (rem >= 2u && (s[1] & 0xC0u) == 0x80u) {
-            *out_len = 2u;
-            return ((uint32_t)(b0 & 0x1Fu) << 6) | (uint32_t)(s[1] & 0x3Fu);
-        }
-        *out_len = 1u;
-        return 0xFFFDu;
-    }
-    if (b0 >= 0xE0u && b0 <= 0xEFu) {
-        uint8_t lo1 = (b0 == 0xE0u) ? 0xA0u : 0x80u;
-        uint8_t hi1 = (b0 == 0xEDu) ? 0x9Fu : 0xBFu;
-        if (rem >= 2u && s[1] >= lo1 && s[1] <= hi1) {
-            if (rem >= 3u && (s[2] & 0xC0u) == 0x80u) {
-                *out_len = 3u;
-                return ((uint32_t)(b0 & 0x0Fu) << 12) |
-                       ((uint32_t)(s[1] & 0x3Fu) << 6) |
-                       (uint32_t)(s[2] & 0x3Fu);
-            }
-            *out_len = 2u;
-            return 0xFFFDu;
-        }
-        *out_len = 1u;
-        return 0xFFFDu;
-    }
-    if (b0 >= 0xF0u && b0 <= 0xF4u) {
-        uint8_t lo1 = (b0 == 0xF0u) ? 0x90u : 0x80u;
-        uint8_t hi1 = (b0 == 0xF4u) ? 0x8Fu : 0xBFu;
-        if (rem >= 2u && s[1] >= lo1 && s[1] <= hi1) {
-            if (rem >= 3u && (s[2] & 0xC0u) == 0x80u) {
-                if (rem >= 4u && (s[3] & 0xC0u) == 0x80u) {
-                    *out_len = 4u;
-                    return ((uint32_t)(b0 & 0x07u) << 18) |
-                           ((uint32_t)(s[1] & 0x3Fu) << 12) |
-                           ((uint32_t)(s[2] & 0x3Fu) << 6) |
-                           (uint32_t)(s[3] & 0x3Fu);
-                }
-                *out_len = 3u;
-                return 0xFFFDu;
-            }
-            *out_len = 2u;
-            return 0xFFFDu;
-        }
-        *out_len = 1u;
-        return 0xFFFDu;
-    }
-    *out_len = 1u;
-    return 0xFFFDu;
+    uint32_t cp = 0xFFFDu;
+    size_t n = im_utf8_decode((const char *)s, rem, &cp);
+    *out_len = (n > 0u && n <= 4u) ? (uint8_t)n : 1u;
+    return cp;
 }
 
 void im_bidi_para_free(im_allocator alloc, im_bidi_para *para) {

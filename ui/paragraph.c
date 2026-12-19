@@ -506,9 +506,12 @@ static bool reorder_line_glyphs(im_allocator alloc, const char *text, size_t tex
         if (g0->is_ellipsis) {
             while (ce < n && glyphs[ln->glyph_start + ce].is_ellipsis) ++ce;
         } else {
-            size_t next_gr = (text && g0->byte_offset < text_len)
-                ? im_breaks_next_grapheme(text, text_len, g0->byte_offset)
-                : ((size_t)g0->byte_offset + (size_t)g0->byte_len);
+            size_t next_gr = (size_t)g0->byte_offset + (size_t)g0->byte_len;
+            if (text && g0->byte_offset < text_len) {
+                size_t rem = text_len - (size_t)g0->byte_offset;
+                if (rem > 64u) rem = 64u;
+                next_gr = (size_t)g0->byte_offset + im_breaks_next_grapheme(text + g0->byte_offset, rem, 0u);
+            }
             while (ce < n) {
                 const im_para_glyph *gc = &glyphs[ln->glyph_start + ce];
                 if (gc->is_ellipsis || gc->bidi_level != g0->bidi_level) break;
@@ -1033,8 +1036,25 @@ static bool decode_slice(im_allocator alloc, const char *text, size_t text_len,
             }
             local_para_start = off;
             scan_hard_para_bounds(text, slice_end, off, collapse, &local_para_end, &local_para_next);
-            if (!im_bidi_para_resolve(alloc, text + local_para_start, (size_t)(local_para_end - local_para_start),
-                                      style->base_dir, &local_bp)) {
+            const char *bidi_src = text + local_para_start;
+            size_t bidi_len = (size_t)(local_para_end - local_para_start);
+            char *norm_buf = NULL;
+            if (collapse && bidi_len > 0u) {
+                norm_buf = (char *)alloc.alloc(alloc.ctx, bidi_len);
+                if (!norm_buf) {
+                    alloc.free(alloc.ctx, cps, max_cps * sizeof(uint32_t));
+                    alloc.free(alloc.ctx, items, max_cps * sizeof(span_item));
+                    return false;
+                }
+                for (size_t k = 0u; k < bidi_len; ++k) {
+                    char ch = bidi_src[k];
+                    norm_buf[k] = (ch == '\n' || ch == '\r' || ch == '\t') ? ' ' : ch;
+                }
+                bidi_src = norm_buf;
+            }
+            bool res_ok = im_bidi_para_resolve(alloc, bidi_src, bidi_len, style->base_dir, &local_bp);
+            if (norm_buf) alloc.free(alloc.ctx, norm_buf, bidi_len);
+            if (!res_ok) {
                 alloc.free(alloc.ctx, cps, max_cps * sizeof(uint32_t));
                 alloc.free(alloc.ctx, items, max_cps * sizeof(span_item));
                 return false;

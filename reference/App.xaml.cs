@@ -3113,6 +3113,7 @@ public partial class App : Application
         var trim = new List<Dictionary<string, object?>>();
         var bidi = new List<Dictionary<string, object?>>();
         var bidiSel = new List<Dictionary<string, object?>>();
+        var bidiCaret = new List<Dictionary<string, object?>>();
         string? paraPath = spec.ParaFile;
         if (!string.IsNullOrEmpty(paraPath) && File.Exists(paraPath))
         {
@@ -3407,6 +3408,45 @@ public partial class App : Application
                         ["rects"] = rects,
                     });
                 }
+                else if (kind == "BIDI_CARET")
+                {
+                    int flow = int.Parse(sp[1]);
+                    double w = double.Parse(sp[2]);
+                    double sz = double.Parse(sp[3]);
+                    string text = HexToUtf8(sp[4]);
+                    tb.FlowDirection = flow == 1 ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+                    tb.FontFamily = new FontFamily("Segoe UI");
+                    tb.FontSize = sz;
+                    tb.TextWrapping = w > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
+                    tb.Width = w > 0 ? w : double.NaN;
+                    tb.Text = text;
+                    double mw = w > 0 ? w : double.PositiveInfinity;
+                    tb.Measure(new Windows.Foundation.Size(mw, double.PositiveInfinity));
+                    double arrangeW = w > 0 ? w : Math.Max(tb.DesiredSize.Width, 1.0);
+                    tb.Arrange(new Windows.Foundation.Rect(0, 0, arrangeW, Math.Max(tb.DesiredSize.Height, 1.0)));
+                    tb.UpdateLayout();
+                    double homeX = 0.0, endX = 0.0;
+                    if (tb.Inlines.Count == 1 && tb.Inlines[0] is Microsoft.UI.Xaml.Documents.Run crun && text.Length > 0)
+                    {
+                        var p0 = crun.ContentStart.GetPositionAtOffset(0, Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
+                        var pe = crun.ContentStart.GetPositionAtOffset(text.Length - 1, Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
+                        if (p0 != null)
+                        {
+                            var r0 = p0.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
+                            homeX = flow == 1 ? (r0.Left + r0.Width) : r0.Left;
+                        }
+                        if (pe != null)
+                        {
+                            var re = pe.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
+                            endX = flow == 1 ? re.Left : (re.Left + re.Width);
+                        }
+                    }
+                    bidiCaret.Add(new Dictionary<string, object?>
+                    {
+                        ["home_x"] = Math.Round(homeX, 3),
+                        ["end_x"] = Math.Round(endX, 3),
+                    });
+                }
             }
             await Task.Yield();
         }
@@ -3417,6 +3457,7 @@ public partial class App : Application
             ["trim"] = trim,
             ["bidi"] = bidi,
             ["bidi_sel"] = bidiSel,
+            ["bidi_caret"] = bidiCaret,
         };
     }
 

@@ -287,13 +287,13 @@ static bool tb_fire_text_changed(im_textbox *tb) {
     return true;
 }
 
-static void tb_rebuild_paragraph(im_textbox *tb, im_fixed max_width, im_fixed scale, uint32_t fg_argb) {
-    if (!tb->font) return;
+static bool tb_rebuild_paragraph(im_textbox *tb, im_fixed max_width, im_fixed scale, uint32_t fg_argb) {
+    if (!tb->font) return false;
     if (scale <= 0) scale = IM_ONE;
     bool rtl = im_engine_node_is_rtl(tb->node);
     im_bidi_base_dir base_dir = rtl ? IM_BIDI_BASE_RTL : IM_BIDI_BASE_LTR;
     if (tb->para_valid && tb->last_layout_width == max_width && tb->last_layout_scale == scale &&
-        tb->last_layout_base_dir == base_dir) return;
+        tb->last_layout_base_dir == base_dir) return true;
     im_para_run run;
     for (size_t i = 0; i < sizeof(run); i++) ((uint8_t *)&run)[i] = 0u;
     run.byte_start = 0u;
@@ -319,7 +319,9 @@ static void tb_rebuild_paragraph(im_textbox *tb, im_fixed max_width, im_fixed sc
         tb->last_layout_width = max_width;
         tb->last_layout_scale = scale;
         tb->last_layout_base_dir = base_dir;
+        return true;
     }
+    return false;
 }
 
 static void tb_invalidate_para(im_textbox *tb) {
@@ -746,8 +748,8 @@ static void tb_move(im_textbox *tb, im_caret_move_kind kind, bool extend, im_rec
     im_fixed pad_r = (!rtl && tb->delete_btn_visible) ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[2], scale);
     im_fixed inner_w = tb_scaled(bounds.right - bounds.left, scale) - pad_l - pad_r;
     if (inner_w < 16 * IM_ONE) inner_w = 16 * IM_ONE;
-    tb_rebuild_paragraph(tb, inner_w, scale, im_brush_over(&safe_pal, IM_BRUSH_TextControlForeground, 0, IM_ONE, scale));
-    if (tb->para_valid) {
+    bool layout_current = tb_rebuild_paragraph(tb, inner_w, scale, im_brush_over(&safe_pal, IM_BRUSH_TextControlForeground, 0, IM_ONE, scale));
+    if (layout_current) {
         int64_t vp_h = (int64_t)(bounds.bottom - bounds.top);
         if (!im_caret_move(&tb->para, &tb->nav, kind, extend, vp_h)) {
             tb_move_fallback(tb, kind, extend);
@@ -1023,8 +1025,8 @@ static bool tb_hit_pos(im_textbox *tb, im_rect bounds, im_fixed scale, im_fixed 
     im_fixed pad_r = (!rtl && tb->delete_btn_visible) ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[2], scale);
     im_fixed inner_w = tb_scaled(bounds.right - bounds.left, scale) - pad_l - pad_r;
     if (inner_w < 16 * IM_ONE) inner_w = 16 * IM_ONE;
-    tb_rebuild_paragraph(tb, inner_w, scale, im_brush_over(&safe_pal, IM_BRUSH_TextControlForeground, 0, IM_ONE, scale));
-    if (tb->para_valid) {
+    bool layout_current = tb_rebuild_paragraph(tb, inner_w, scale, im_brush_over(&safe_pal, IM_BRUSH_TextControlForeground, 0, IM_ONE, scale));
+    if (layout_current) {
         im_caret_hit hit;
         int64_t px = (int64_t)(tb_scaled(lx - bounds.left, scale) - pad_l) + tb->scroll_x;
         int64_t py = (int64_t)(tb_scaled(ly - bounds.top, scale) - pad_t) + tb->scroll_y;
@@ -1034,7 +1036,7 @@ static bool tb_hit_pos(im_textbox *tb, im_rect bounds, im_fixed scale, im_fixed 
         }
         return false;
     } else if (tb->font) {
-        /* Font-backed TextBox whose paragraph rebuild failed under OOM: refuse geometry hit-test safely. */
+        /* Font-backed TextBox whose paragraph rebuild failed under OOM (or stale config): refuse geometry hit-test safely. */
         return false;
     }
     /* Headless fallback when no font is attached: proportional estimate across bytes. */
@@ -1439,7 +1441,14 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
                     if (cr.x - tb->scroll_x < 0) {
                         tb->scroll_x = cr.x;
                     }
-                    int64_t min_scroll = (tb->para.line_count > 0u && tb->para.lines[0].x < 0) ? tb->para.lines[0].x : 0;
+                    int64_t line_min_x = 0;
+                    if (tb->para.line_count > 0u) {
+                        const im_para_line *l0 = &tb->para.lines[0];
+                        int64_t trail_w = (l0->base_level != 0u && l0->full_width > l0->width) ? (l0->full_width - l0->width) : 0;
+                        line_min_x = l0->x - trail_w;
+                    }
+                    if (cr.x < line_min_x) line_min_x = cr.x;
+                    int64_t min_scroll = (line_min_x < 0) ? line_min_x : 0;
                     if (tb->scroll_x < min_scroll) tb->scroll_x = min_scroll;
                 }
                 int64_t ox = (int64_t)(bounds.left + pad_l) - tb->scroll_x;

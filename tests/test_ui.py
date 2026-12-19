@@ -12888,20 +12888,36 @@ class BidiTests(unittest.TestCase):
             # 4. Planted fault C: cap selection to 1 rect per line in ui/caret.c.
             caret_src = (ROOT / "ui" / "caret.c").read_text(encoding="utf-8")
             mut_caret = td / "caret_onesel.c"
-            target_c = "++emitted;\n        }"
+            target_c = "++emitted;\n            }"
             self.assertIn(target_c, caret_src)
-            mut_caret.write_text(caret_src.replace(target_c, "++emitted;\n            break;\n        }", 1), encoding="utf-8")
+            mut_caret.write_text(caret_src.replace(target_c, "++emitted;\n                break;\n            }", 1), encoding="utf-8")
             fc = self._compile_and_run_bidi(td, "test_bidi_fc", {"caret.c": mut_caret})
             self.assertNotEqual(fc.returncode, 0, "planted fault (single selection rect) must fail")
 
             # 5. Planted fault D: drop base_dir cache invalidation in ui/controls/textbox.c.
             tb_src = (ROOT / "ui" / "controls" / "textbox.c").read_text(encoding="utf-8")
             mut_tb = td / "textbox_nocacheinv.c"
-            target_d = "tb->last_layout_base_dir == base_dir) return;"
+            target_d = "tb->last_layout_base_dir == base_dir) return true;"
             self.assertIn(target_d, tb_src)
-            mut_tb.write_text(tb_src.replace(target_d, "true) return;", 1), encoding="utf-8")
+            mut_tb.write_text(tb_src.replace(target_d, "true) return true;", 1), encoding="utf-8")
             fd = self._compile_and_run_bidi(td, "test_bidi_fd", {"controls/textbox.c": mut_tb})
             self.assertNotEqual(fd.returncode, 0, "planted fault (no FlowDirection cache invalidation) must fail")
+
+            # 6. Planted fault E: break opposite-base trailing affinity on visual Left in ui/caret.c.
+            mut_caret2 = td / "caret_cycle.c"
+            target_e = "bool end_opposite_base = (sctx.best_cl.is_rtl != (ln->base_level != 0u));"
+            self.assertIn(target_e, caret_src)
+            mut_caret2.write_text(caret_src.replace(target_e, "bool end_opposite_base = false;", 1), encoding="utf-8")
+            fe = self._compile_and_run_bidi(td, "test_bidi_fe", {"caret.c": mut_caret2})
+            self.assertNotEqual(fe.returncode, 0, "planted fault (visual Left cycle on Hebrew-in-LTR) must fail")
+
+            # 7. Planted fault F: skip IM_PARA_WS_COLLAPSE newline normalization before bidi in ui/paragraph.c.
+            mut_para2 = td / "paragraph_nocollapse.c"
+            target_f = "if (collapse && bidi_len > 0u) {"
+            self.assertIn(target_f, para_src)
+            mut_para2.write_text(para_src.replace(target_f, "if (false && collapse && bidi_len > 0u) {", 1), encoding="utf-8")
+            ff = self._compile_and_run_bidi(td, "test_bidi_ff", {"paragraph.c": mut_para2})
+            self.assertNotEqual(ff.returncode, 0, "planted fault (collapse before bidi skipped) must fail")
 
 
 if __name__ == "__main__":

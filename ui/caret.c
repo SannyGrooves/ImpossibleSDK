@@ -9,6 +9,13 @@ static im_fixed caret_clamp_fx(int64_t v) {
     return (im_fixed)v;
 }
 
+/* Saturating 64-bit signed addition to prevent signed overflow on extreme 48.16 origins. */
+static int64_t caret_sat_add64(int64_t a, int64_t b) {
+    if (b > 0 && a > INT64_MAX - b) return INT64_MAX;
+    if (b < 0 && a < INT64_MIN - b) return INT64_MIN;
+    return a + b;
+}
+
 /* Binary search for the im_para_block owning byte_offset (inclusive of its trailing separator). */
 static uint32_t find_block_for_offset(const im_paragraph *para, uint32_t byte_offset) {
     if (!para || para->block_count == 0u) return 0u;
@@ -25,11 +32,13 @@ static uint32_t find_block_for_offset(const im_paragraph *para, uint32_t byte_of
     return lo;
 }
 
-/* Return true if line ln has purely LTR base direction and all glyphs at level 0. */
+/* Return true if line ln has purely LTR base direction, all glyphs at level 0, and no invisible format controls. */
 static bool line_is_pure_ltr(const im_paragraph *para, const im_para_line *ln) {
     if (ln->base_level != 0u) return false;
     for (uint32_t i = 0u; i < ln->glyph_count; ++i) {
-        if (para->glyphs[ln->glyph_start + i].bidi_level != 0u) return false;
+        const im_para_glyph *g = &para->glyphs[ln->glyph_start + i];
+        if (g->bidi_level != 0u) return false;
+        if (!g->is_ellipsis && g->font == NULL && g->missing_cp == 0u && g->advance == 0) return false;
     }
     return true;
 }
@@ -526,8 +535,44 @@ static bool sel_grow_cb(const caret_cluster *cl, void *vctx) {
     return true;
 }
 
+typedef struct sel_fast_span {
+    int64_t x0;
+    int64_t x1;
+} sel_fast_span;
+
+typedef struct sel_fast_ctx {
+    uint32_t a;
+    uint32_t b;
+    sel_fast_span spans[64];
+    uint32_t count;
+    bool overflow;
+} sel_fast_ctx;
+
+static bool sel_fast_cb(const caret_cluster *cl, void *vctx) {
+    sel_fast_ctx *c = (sel_fast_ctx *)vctx;
+    if (cl->is_invisible || cl->x1 <= cl->x0) return true;
+    if (!(cl->byte_start < c->b && cl->byte_end > c->a)) return true;
+    /* Coalesce immediately with the most recent span (O(1) for both LTR and contiguous RTL runs!). */
+    if (c->count > 0u) {
+        sel_fast_span *prev = &c->spans[c->count - 1u];
+        if (cl->x0 <= prev->x1 && cl->x1 >= prev->x0) {
+            if (cl->x0 < prev->x0) prev->x0 = cl->x0;
+            if (cl->x1 > prev->x1) prev->x1 = cl->x1;
+            return true;
+        }
+    }
+    if (c->count >= 64u) {
+        c->overflow = true;
+        return false;
+    }
+    c->spans[c->count].x0 = cl->x0;
+    c->spans[c->count].x1 = cl->x1;
+    ++c->count;
+    return true;
+}
+
 /* Shared per-line selection rectangle enumerator used by both im_caret_selection_rects and im_caret_draw_selection.
-   Emits one or more disjoint visual rectangles in strict left-to-right order without heap allocation. */
+   Uses an O(N) single-pass coalescing buffer for <= 64 disjoint runs and falls back to O(1)-space sweep beyond 64. */
 static bool enumerate_line_selection_rects(const im_paragraph *para, uint32_t li, uint32_t a, uint32_t b,
                                            sel_rect_emit_fn emit_fn, void *ctx) {
     const im_para_line *ln = &para->lines[li];
@@ -553,27 +598,61 @@ static bool enumerate_line_selection_rects(const im_paragraph *para, uint32_t li
     }
 
     uint32_t emitted = 0u;
-    int64_t min_x = 0;
-    bool have_min_x = false;
-    for (;;) {
-        sel_sweep_ctx sw = { a, b, min_x, have_min_x, false, 0, 0 };
-        enumerate_line_clusters(para, li, sel_find_next_cb, &sw);
-        if (!sw.found) break;
-
-        sel_grow_ctx gr = { a, b, sw.best_x0, sw.best_x1, false };
-        do {
-            gr.grew = false;
-            enumerate_line_clusters(para, li, sel_grow_cb, &gr);
-        } while (gr.grew);
-
-        if (gr.x1 > gr.x0) {
-            im_caret_sel_rect sr = { gr.x0, ln->y, gr.x1 - gr.x0, ln->height, li };
-            if (!emit_fn(&sr, ctx)) return false;
-            ++emitted;
+    sel_fast_ctx fctx;
+    fctx.a = a;
+    fctx.b = b;
+    fctx.count = 0u;
+    fctx.overflow = false;
+    enumerate_line_clusters(para, li, sel_fast_cb, &fctx);
+    if (!fctx.overflow) {
+        /* Sort <= 64 spans left-to-right by x0 (insertion sort) and merge overlapping/touching spans. */
+        for (uint32_t i = 1u; i < fctx.count; ++i) {
+            sel_fast_span key = fctx.spans[i];
+            uint32_t j = i;
+            while (j > 0u && fctx.spans[j - 1u].x0 > key.x0) {
+                fctx.spans[j] = fctx.spans[j - 1u];
+                --j;
+            }
+            fctx.spans[j] = key;
         }
-        if (have_min_x && gr.x1 <= min_x) break;
-        min_x = gr.x1;
-        have_min_x = true;
+        uint32_t i = 0u;
+        while (i < fctx.count) {
+            int64_t sx0 = fctx.spans[i].x0;
+            int64_t sx1 = fctx.spans[i].x1;
+            ++i;
+            while (i < fctx.count && fctx.spans[i].x0 <= sx1) {
+                if (fctx.spans[i].x1 > sx1) sx1 = fctx.spans[i].x1;
+                ++i;
+            }
+            if (sx1 > sx0) {
+                im_caret_sel_rect sr = { sx0, ln->y, sx1 - sx0, ln->height, li };
+                if (!emit_fn(&sr, ctx)) return false;
+                ++emitted;
+            }
+        }
+    } else {
+        int64_t min_x = 0;
+        bool have_min_x = false;
+        for (;;) {
+            sel_sweep_ctx sw = { a, b, min_x, have_min_x, false, 0, 0 };
+            enumerate_line_clusters(para, li, sel_find_next_cb, &sw);
+            if (!sw.found) break;
+
+            sel_grow_ctx gr = { a, b, sw.best_x0, sw.best_x1, false };
+            do {
+                gr.grew = false;
+                enumerate_line_clusters(para, li, sel_grow_cb, &gr);
+            } while (gr.grew);
+
+            if (gr.x1 > gr.x0) {
+                im_caret_sel_rect sr = { gr.x0, ln->y, gr.x1 - gr.x0, ln->height, li };
+                if (!emit_fn(&sr, ctx)) return false;
+                ++emitted;
+            }
+            if (have_min_x && gr.x1 <= min_x) break;
+            min_x = gr.x1;
+            have_min_x = true;
+        }
     }
 
     if (emitted == 0u && hard_break_selected) {
@@ -783,7 +862,8 @@ bool im_caret_hit_test(const im_paragraph *para, int64_t x, int64_t y, im_caret_
             out_hit->pos.byte_offset = target.byte_end;
             bool soft_end = (target.byte_end == ln->byte_end && !ln->hard_break_after &&
                              li + 1u < lc && para->lines[li + 1u].byte_start == target.byte_end);
-            bool dir_boundary = (hctx.have_next && hctx.next_cl.is_rtl != target.is_rtl);
+            bool dir_boundary = (hctx.have_next && hctx.next_cl.is_rtl != target.is_rtl) ||
+                                (!hctx.have_next && target.is_rtl != (ln->base_level != 0u));
             out_hit->pos.affinity = (soft_end || dir_boundary) ? IM_CARET_TRAILING : IM_CARET_LEADING;
             out_hit->is_trailing = true;
         }
@@ -1138,7 +1218,8 @@ static im_caret_pos move_visual_horiz(const im_paragraph *para, im_caret_pos pos
             out.byte_offset = sctx.best_cl.byte_end;
             bool soft_end = (!ln->hard_break_after && li + 1u < para->line_count &&
                              para->lines[li + 1u].byte_start == out.byte_offset);
-            out.affinity = (soft_end || sctx.next_diff_dir) ? IM_CARET_TRAILING : IM_CARET_LEADING;
+            bool end_opposite_base = (sctx.best_cl.is_rtl != (ln->base_level != 0u));
+            out.affinity = (soft_end || sctx.next_diff_dir || end_opposite_base) ? IM_CARET_TRAILING : IM_CARET_LEADING;
         }
         return out;
     }
@@ -1226,17 +1307,33 @@ bool im_caret_move(const im_paragraph *para, im_caret_nav *nav, im_caret_move_ki
 
         case IM_CARET_MOVE_WORD_LEFT: {
             uint32_t li = find_line_for_pos(para, nav->active);
-            next = (para->lines[li].base_level != 0u)
-                ? move_word_right(para, nav->active)
-                : move_word_left(para, nav->active);
+            const im_para_line *ln = &para->lines[li];
+            bool run_rtl = (ln->base_level != 0u);
+            if (!line_is_pure_ltr(para, ln)) {
+                x_for_pos_ctx wctx = { nav->active, false, {0}, false, {0}, false, {0}, false, {0}, false, {0} };
+                enumerate_line_clusters(para, li, x_for_pos_cb, &wctx);
+                if (nav->active.affinity == IM_CARET_TRAILING && wctx.have_prev) run_rtl = wctx.prev_cl.is_rtl;
+                else if (wctx.have_inside) run_rtl = wctx.inside_cl.is_rtl;
+                else if (wctx.have_next) run_rtl = wctx.next_cl.is_rtl;
+                else if (wctx.have_prev) run_rtl = wctx.prev_cl.is_rtl;
+            }
+            next = run_rtl ? move_word_right(para, nav->active) : move_word_left(para, nav->active);
             break;
         }
 
         case IM_CARET_MOVE_WORD_RIGHT: {
             uint32_t li = find_line_for_pos(para, nav->active);
-            next = (para->lines[li].base_level != 0u)
-                ? move_word_left(para, nav->active)
-                : move_word_right(para, nav->active);
+            const im_para_line *ln = &para->lines[li];
+            bool run_rtl = (ln->base_level != 0u);
+            if (!line_is_pure_ltr(para, ln)) {
+                x_for_pos_ctx wctx = { nav->active, false, {0}, false, {0}, false, {0}, false, {0}, false, {0} };
+                enumerate_line_clusters(para, li, x_for_pos_cb, &wctx);
+                if (nav->active.affinity == IM_CARET_TRAILING && wctx.have_prev) run_rtl = wctx.prev_cl.is_rtl;
+                else if (wctx.have_inside) run_rtl = wctx.inside_cl.is_rtl;
+                else if (wctx.have_next) run_rtl = wctx.next_cl.is_rtl;
+                else if (wctx.have_prev) run_rtl = wctx.prev_cl.is_rtl;
+            }
+            next = run_rtl ? move_word_left(para, nav->active) : move_word_right(para, nav->active);
             break;
         }
 
@@ -1416,9 +1513,11 @@ typedef struct sel_draw_ctx {
 
 static bool sel_draw_cb(const im_caret_sel_rect *sr, void *vctx) {
     sel_draw_ctx *c = (sel_draw_ctx *)vctx;
-    return fill_clipped_rect(c->surface, sr->x + c->origin_x, sr->y + c->origin_y,
-                             sr->x + sr->width + c->origin_x, sr->y + (int64_t)sr->height + c->origin_y,
-                             c->argb);
+    int64_t x0 = caret_sat_add64(sr->x, c->origin_x);
+    int64_t y0 = caret_sat_add64(sr->y, c->origin_y);
+    int64_t x1 = caret_sat_add64(x0, sr->width);
+    int64_t y1 = caret_sat_add64(y0, (int64_t)sr->height);
+    return fill_clipped_rect(c->surface, x0, y0, x1, y1, c->argb);
 }
 
 bool im_caret_draw_selection(im_surface *surface, const im_paragraph *para,
@@ -1435,8 +1534,8 @@ bool im_caret_draw_selection(im_surface *surface, const im_paragraph *para,
     int64_t vh = (int64_t)surface->height * (int64_t)IM_ONE;
     for (uint32_t li = 0u; li < para->line_count; ++li) {
         const im_para_line *ln = &para->lines[li];
-        int64_t ly0 = ln->y + origin_y;
-        int64_t ly1 = ly0 + (int64_t)ln->height;
+        int64_t ly0 = caret_sat_add64(ln->y, origin_y);
+        int64_t ly1 = caret_sat_add64(ly0, (int64_t)ln->height);
         if (surface->transform == NULL && (ly1 <= 0 || ly0 >= vh)) continue;
 
         if (!enumerate_line_selection_rects(para, li, a, b, sel_draw_cb, &dctx)) {
@@ -1452,10 +1551,10 @@ bool im_caret_draw_caret(im_surface *surface, const im_paragraph *para,
     if (!surface || !para) return false;
     im_caret_rect r;
     if (!im_caret_rect_for_pos(para, pos, caret_width, &r)) return false;
-    int64_t x0 = r.x + origin_x;
-    int64_t y0 = r.y + origin_y;
-    int64_t x1 = x0 + (int64_t)r.width;
-    int64_t y1 = y0 + (int64_t)r.height;
+    int64_t x0 = caret_sat_add64(r.x, origin_x);
+    int64_t y0 = caret_sat_add64(r.y, origin_y);
+    int64_t x1 = caret_sat_add64(x0, (int64_t)r.width);
+    int64_t y1 = caret_sat_add64(y0, (int64_t)r.height);
     return fill_clipped_rect(surface, x0, y0, x1, y1, argb);
 }
 

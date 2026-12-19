@@ -535,6 +535,29 @@ static bool test_paragraph_bidi_and_edits(const im_font *f) {
         }
     }
     im_paragraph_destroy(&inc);
+
+    /* 8. IM_PARA_WS_COLLAPSE collapses '\n' BEFORE bidi resolution so "\u05D0\u05D1\n\u05D2\u05D3" matches "\u05D0\u05D1 \u05D2\u05D3". */
+    const char *col_nl = "\xD7\x90\xD7\x91\n\xD7\x92\xD7\x93";
+    const char *col_sp = "\xD7\x90\xD7\x91 \xD7\x92\xD7\x93";
+    im_para_run rc1 = { 0u, (uint32_t)s_len(col_nl), f, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_NONE, false, 0, NULL, 0, 0, 0, NULL };
+    im_para_run rc2 = { 0u, (uint32_t)s_len(col_sp), f, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_NONE, false, 0, NULL, 0, 0, 0, NULL };
+    im_para_style stc = { 0 };
+    stc.base_dir = IM_BIDI_BASE_LTR;
+    stc.whitespace = IM_PARA_WS_COLLAPSE;
+    im_paragraph pc1, pc2;
+    if (!im_paragraph_build(&pc1, alloc, col_nl, s_len(col_nl), &rc1, 1u, &stc) ||
+        !im_paragraph_build(&pc2, alloc, col_sp, s_len(col_sp), &rc2, 1u, &stc)) {
+        im_paragraph_destroy(&pc1);
+        im_paragraph_destroy(&pc2);
+        return fail("collapse bidi build failed");
+    }
+    if (!para_equal(&pc1, &pc2)) {
+        im_paragraph_destroy(&pc1);
+        im_paragraph_destroy(&pc2);
+        return fail("IM_PARA_WS_COLLAPSE newline diverged from space bidi layout");
+    }
+    im_paragraph_destroy(&pc1);
+    im_paragraph_destroy(&pc2);
     if (ta.live_blocks != 0) return fail("leak after paragraph bidi/OOM tests");
     return true;
 }
@@ -652,6 +675,61 @@ static bool test_caret_and_selection_bidi(const im_font *f) {
     }
 
     im_paragraph_destroy(&p);
+
+    /* Visual Left on Hebrew in an LTR paragraph ("\u05D0\u05D1") must reach visual left edge cleanly without cycling! */
+    const char *he_ltr = "\xD7\x90\xD7\x91";
+    im_para_run rh = { 0u, (uint32_t)s_len(he_ltr), f, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_NONE, false, 0, NULL, 0, 0, 0, NULL };
+    im_para_style sth = { 0 };
+    sth.base_dir = IM_BIDI_BASE_LTR;
+    im_paragraph ph;
+    if (!im_paragraph_build(&ph, alloc, he_ltr, s_len(he_ltr), &rh, 1u, &sth)) return fail("he_ltr build");
+    im_caret_nav nh;
+    im_caret_nav_init(&nh, (im_caret_pos){ 0u, IM_CARET_LEADING }); /* visual right edge of Hebrew in LTR */
+    im_caret_rect rh_prev;
+    im_caret_rect_for_pos(&ph, nh.active, IM_ONE, &rh_prev);
+    int left_steps = 0;
+    for (int s = 0; s < 8; ++s) {
+        im_caret_move(&ph, &nh, IM_CARET_MOVE_LEFT, false, 0);
+        im_caret_rect rh_cur;
+        im_caret_rect_for_pos(&ph, nh.active, IM_ONE, &rh_cur);
+        if (rh_cur.x == rh_prev.x) break;
+        if (rh_cur.x > rh_prev.x) {
+            im_paragraph_destroy(&ph);
+            return fail("visual Left cycled back to visual right on Hebrew-in-LTR");
+        }
+        rh_prev = rh_cur;
+        ++left_steps;
+    }
+    if (left_steps != 2) {
+        im_paragraph_destroy(&ph);
+        return fail("visual Left step count != 2 on Hebrew-in-LTR");
+    }
+    im_paragraph_destroy(&ph);
+
+    /* Invisible LRM inside LTR ("a\u200Eb") must not create a phantom extra caret stop. */
+    const char *lrm_s = "a\xE2\x80\x8E" "b";
+    im_para_run rl = { 0u, (uint32_t)s_len(lrm_s), f, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_NONE, false, 0, NULL, 0, 0, 0, NULL };
+    im_paragraph pl;
+    if (!im_paragraph_build(&pl, alloc, lrm_s, s_len(lrm_s), &rl, 1u, &sth)) return fail("lrm_s build");
+    im_caret_nav nl;
+    im_caret_nav_init(&nl, (im_caret_pos){ 0u, IM_CARET_LEADING });
+    im_caret_rect rl_prev;
+    im_caret_rect_for_pos(&pl, nl.active, IM_ONE, &rl_prev);
+    int lrm_steps = 0;
+    for (int s = 0; s < 8; ++s) {
+        im_caret_move(&pl, &nl, IM_CARET_MOVE_RIGHT, false, 0);
+        im_caret_rect rl_cur;
+        im_caret_rect_for_pos(&pl, nl.active, IM_ONE, &rl_cur);
+        if (rl_cur.x == rl_prev.x) break;
+        rl_prev = rl_cur;
+        ++lrm_steps;
+    }
+    if (lrm_steps != 2) {
+        im_paragraph_destroy(&pl);
+        return fail("invisible LRM created phantom caret stop");
+    }
+    im_paragraph_destroy(&pl);
+
     if (ta.live_blocks != 0) return fail("leak in caret bidi test");
     return true;
 }

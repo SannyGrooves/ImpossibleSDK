@@ -4859,8 +4859,10 @@ int main(void) {{
             manifest = json.loads((out / "cases.json").read_text(encoding="utf-8"))
             winui_bidi = manifest["cases"][0]["paragraph_live_batch"]["bidi"]
             winui_sel = manifest["cases"][0]["paragraph_live_batch"]["bidi_sel"]
+            winui_caret = manifest["cases"][0]["paragraph_live_batch"]["bidi_caret"]
             self.assertEqual(len(winui_bidi), 200)
             self.assertEqual(len(winui_sel), len(sel_cases))
+            self.assertEqual(len(winui_caret), len(caret_cases))
 
             sdk_res = subprocess.run(
                 [str(test_bidi_exe), "--bidi-batch", str(segoe), str(bf)],
@@ -4912,7 +4914,15 @@ int main(void) {{
                 self.assertEqual(len(s_lines), len(w_lines), f"case {idx} line count mismatch: SDK={len(s_lines)} WinUI={len(w_lines)}")
                 if mw > 0:
                     wrapped_checked += 1
-                lam_alef_count = txt.count("\u0644\u0627")
+                # Collect exact UTF-8 byte offsets of Alef following Lam (U+0644 U+0627) that DirectWrite may ligate.
+                lam_alef_offsets: set[int] = set()
+                utf8_pos = 0
+                prev_ch = ""
+                for ch in txt:
+                    if prev_ch == "\u0644" and ch == "\u0627":
+                        lam_alef_offsets.add(utf8_pos)
+                    utf8_pos += len(ch.encode("utf-8"))
+                    prev_ch = ch
                 for li in range(len(w_lines)):
                     w_chars = [c for c in w_lines[li]["chars"] if c["w"] > 0.0]
                     w_order = [c["u8"] for c in sorted(w_chars, key=lambda c: (c["x"], c["u8"]))]
@@ -4920,9 +4930,10 @@ int main(void) {{
                     extra_sdk = set(s_order) - set(w_order)
                     self.assertEqual(extra_sdk, set(), f"case {idx} line {li} unexpected SDK offsets: {extra_sdk}")
                     missing_sdk = set(w_order) - set(s_order)
-                    self.assertLessEqual(
-                        len(missing_sdk), lam_alef_count,
-                        f"case {idx} line {li} missing clusters beyond Lam-Alef ligatures ({len(missing_sdk)} > {lam_alef_count})",
+                    unexplained_missing = missing_sdk - lam_alef_offsets
+                    self.assertEqual(
+                        unexplained_missing, set(),
+                        f"case {idx} line {li} unexplained missing clusters (non-Lam-Alef): {unexplained_missing}",
                     )
                     common = set(w_order) & set(s_order)
                     self.assertGreater(len(common), 0, f"case {idx} line {li} had empty offset overlap")
@@ -4950,11 +4961,18 @@ int main(void) {{
                     if r0[0] == r1[0]:
                         self.assertLess(r0[1] + r0[2], r1[1], f"sel case {sidx} same-line rects not disjoint left-to-right")
 
-            # Verify mixed-direction caret logical Home/End visual placement and visual Right traversal bounds.
+            # Verify mixed-direction caret logical Home/End visual placement vs WinUI and acyclic visual Right traversal.
             for cidx, (flow, mw, txt) in enumerate(caret_cases):
                 hx, ex, walk = sdk_carets[cidx]
+                wc = winui_caret[cidx]
                 if flow == 0:
                     self.assertLess(hx, ex, f"LTR caret case {cidx}: Home must be visually left of End")
+                    self.assertLess(wc["home_x"], wc["end_x"], f"WinUI LTR caret case {cidx} inverted")
                 else:
                     self.assertGreater(hx, ex, f"RTL caret case {cidx}: Home must be visually right of End")
+                    self.assertGreater(wc["home_x"], wc["end_x"], f"WinUI RTL caret case {cidx} inverted")
+                self.assertAlmostEqual(hx / 65536.0, wc["home_x"], delta=6.0, msg=f"caret case {cidx} home_x vs WinUI")
+                self.assertAlmostEqual(ex / 65536.0, wc["end_x"], delta=6.0, msg=f"caret case {cidx} end_x vs WinUI")
+                self.assertLess(len(walk), 100, f"caret case {cidx} hit ceiling (possible cycle): {len(walk)}")
+                self.assertEqual(len(walk), len(set(walk)), f"caret case {cidx} revisited offset (cycle): {walk}")
                 self.assertGreaterEqual(len(walk), 6, f"caret case {cidx} visual walk too short: {walk}")
