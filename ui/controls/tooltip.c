@@ -77,11 +77,27 @@ static im_fixed tt_measure_utf8_dip(const im_font *font, const char *s, size_t l
     return (im_fixed)total;
 }
 
+static im_fixed tt_clamp_i32(int64_t v) {
+    if (v < (int64_t)INT32_MIN) return (im_fixed)INT32_MIN;
+    if (v > (int64_t)INT32_MAX) return (im_fixed)INT32_MAX;
+    return (im_fixed)v;
+}
+
+static void tt_free_prev_help(im_tooltip *tt) {
+    if (tt && tt->prev_owner_help_heap) {
+        if (tt->alloc.free) tt->alloc.free(tt->alloc.ctx, tt->prev_owner_help_heap, tt->prev_owner_help_cap);
+        tt->prev_owner_help_heap = NULL;
+        tt->prev_owner_help_cap = 0u;
+    }
+}
+
 static void tt_restore_owner_help_text(im_tooltip *tt) {
     if (!tt || !tt->owns_owner_help_text) return;
     if (tt->peer_tree && tt->owner_peer_id != IM_PEER_NONE && im_peer_is_alive(tt->peer_tree, tt->owner_peer_id)) {
-        (void)im_peer_set_help_text(tt->peer_tree, tt->owner_peer_id, tt->prev_owner_help, tt->prev_owner_help_len);
+        const char *prev = tt->prev_owner_help_heap ? tt->prev_owner_help_heap : tt->prev_owner_help;
+        (void)im_peer_set_help_text(tt->peer_tree, tt->owner_peer_id, prev, tt->prev_owner_help_len);
     }
+    tt_free_prev_help(tt);
     tt->owns_owner_help_text = false;
     tt->prev_owner_help_len = 0u;
     tt->prev_owner_help[0] = '\0';
@@ -117,29 +133,40 @@ static void tt_sync_visual_state(im_tooltip *tt, uint32_t now_ms) {
     }
 }
 
-static void tt_open_now(im_tooltip *tt, bool by_keyboard, uint32_t now_ms) {
-    if (!tt || !tt->text || tt->text_len == 0u) return;
+static bool tt_recompute_placement(im_tooltip *tt, bool by_keyboard) {
     im_fixed tw = 0, th = 0;
     im_tooltip_measure(tt, &tw, &th);
+    if (tw <= 0 || th <= 0) return false;
     im_tooltip_placement mode = by_keyboard && tt->placement == IM_TOOLTIP_PLACE_MOUSE
                                     ? IM_TOOLTIP_PLACE_TOP
                                     : tt->placement;
     if (tt->work_area.right > tt->work_area.left && tt->work_area.bottom > tt->work_area.top) {
-        (void)im_tooltip_place(tt->owner_rect, tt->pointer_x, tt->pointer_y, tw, th,
-                               mode, tt->flow_rtl, tt->work_area, &tt->placed_rect);
-    } else {
-        tt->placed_rect = (im_rect){
-            tt->owner_rect.left,
-            tt->owner_rect.top - th - (IM_TOOLTIP_DEFAULT_ELEMENT_OFFSET_DIP * IM_ONE),
-            tt->owner_rect.left + tw,
-            tt->owner_rect.top - (IM_TOOLTIP_DEFAULT_ELEMENT_OFFSET_DIP * IM_ONE)
-        };
+        return im_tooltip_place(tt->owner_rect, tt->pointer_x, tt->pointer_y, tw, th,
+                                mode, tt->flow_rtl, tt->work_area, &tt->placed_rect);
+    }
+    int64_t off = (int64_t)IM_TOOLTIP_DEFAULT_ELEMENT_OFFSET_DIP * (int64_t)IM_ONE;
+    int64_t left = (int64_t)tt->owner_rect.left;
+    int64_t bot = (int64_t)tt->owner_rect.top - off;
+    int64_t top = bot - (int64_t)th;
+    int64_t right = left + (int64_t)tw;
+    tt->placed_rect = (im_rect){
+        tt_clamp_i32(left), tt_clamp_i32(top), tt_clamp_i32(right), tt_clamp_i32(bot)
+    };
+    return tt->placed_rect.right > tt->placed_rect.left && tt->placed_rect.bottom > tt->placed_rect.top;
+}
+
+static bool tt_open_now(im_tooltip *tt, bool by_keyboard, uint32_t now_ms) {
+    if (!tt || !tt->text || tt->text_len == 0u) return false;
+    if (!tt_recompute_placement(tt, by_keyboard)) {
+        tt->is_pending = false;
+        return false;
     }
     tt->is_open = true;
     tt->is_pending = false;
     tt->opened_by_keyboard = by_keyboard;
     tt->opened_ms = now_ms;
     tt_sync_visual_state(tt, now_ms);
+    return true;
 }
 
 static void tt_close_now(im_tooltip *tt, uint32_t now_ms) {
@@ -193,15 +220,26 @@ static void tt_apply_text_internal(im_tooltip *tt, const im_font *font, const ch
     tt->font = font;
     tt->text = utf8;
     tt->text_len = utf8 ? len : 0u;
+    if (!tt->text || tt->text_len == 0u) {
+        if (tt->is_open || tt->is_pending) {
+            tt_close_now(tt, 0u);
+        }
+    } else if (tt->is_open) {
+        if (tt_recompute_placement(tt, tt->opened_by_keyboard)) {
+            tt_sync_visual_state(tt, tt->opened_ms);
+        } else {
+            tt_close_now(tt, tt->opened_ms);
+        }
+    }
     if (tt->peer_tree) {
         if (tt->peer_id != IM_PEER_NONE && im_peer_is_alive(tt->peer_tree, tt->peer_id)) {
-            (void)im_peer_set_name(tt->peer_tree, tt->peer_id, tt->text ? tt->text : "", tt->text_len);
             (void)im_peer_set_content(tt->peer_tree, tt->peer_id, tt->text ? tt->text : "", tt->text_len);
         }
         if (tt->owner_peer_id != IM_PEER_NONE && im_peer_is_alive(tt->peer_tree, tt->owner_peer_id)) {
             if (tt->text && tt->text_len > 0u) {
-                (void)im_peer_set_help_text(tt->peer_tree, tt->owner_peer_id, tt->text, tt->text_len);
-                tt->owns_owner_help_text = true;
+                if (im_peer_set_help_text(tt->peer_tree, tt->owner_peer_id, tt->text, tt->text_len) == IM_PEER_OK) {
+                    tt->owns_owner_help_text = true;
+                }
             } else {
                 tt_restore_owner_help_text(tt);
             }
@@ -344,17 +382,36 @@ bool im_tooltip_place(im_rect owner_rect, im_fixed pointer_x, im_fixed pointer_y
     return true;
 }
 
+static bool tt_in_bridge_corridor(im_rect owner, im_rect tip, im_fixed x, im_fixed y) {
+    /* Allow continuous mouse traversal across the small gap between owner_rect and placed_rect. */
+    int64_t l = (owner.left < tip.left ? owner.left : tip.left);
+    int64_t t = (owner.top < tip.top ? owner.top : tip.top);
+    int64_t r = (owner.right > tip.right ? owner.right : tip.right);
+    int64_t b = (owner.bottom > tip.bottom ? owner.bottom : tip.bottom);
+    if ((int64_t)x < l || (int64_t)x >= r || (int64_t)y < t || (int64_t)y >= b) return false;
+    /* Restrict to the perpendicular overlap corridor between the two rectangles. */
+    int64_t ox_l = owner.left > tip.left ? owner.left : tip.left;
+    int64_t ox_r = owner.right < tip.right ? owner.right : tip.right;
+    if (ox_r > ox_l && (int64_t)x >= ox_l && (int64_t)x < ox_r) return true;
+    int64_t oy_t = owner.top > tip.top ? owner.top : tip.top;
+    int64_t oy_b = owner.bottom < tip.bottom ? owner.bottom : tip.bottom;
+    if (oy_b > oy_t && (int64_t)y >= oy_t && (int64_t)y < oy_b) return true;
+    return false;
+}
+
 bool im_tooltip_on_pointer_move(im_tooltip *tt, im_fixed x, im_fixed y, uint32_t now_ms) {
     if (!tt || !tt->is_enabled || !tt->text || tt->text_len == 0u) return false;
     tt->pointer_x = x;
     tt->pointer_y = y;
     bool in_owner = tt_rect_contains(tt->owner_rect, x, y);
     bool in_tip = tt->is_open && tt_rect_contains(tt->placed_rect, x, y);
+    bool in_gap = tt->is_open && !in_owner && !in_tip &&
+                  tt_in_bridge_corridor(tt->owner_rect, tt->placed_rect, x, y);
     tt->pointer_over_owner = in_owner;
-    tt->pointer_over_tip = in_tip;
+    tt->pointer_over_tip = in_tip || in_gap;
 
-    if (in_tip) {
-        /* Stay open while pointer is over the tooltip so it can be read and left. */
+    if (in_tip || in_gap) {
+        /* Stay open while pointer is over the tooltip or crossing the gap to read it. */
         return false;
     }
     if (in_owner) {
@@ -363,12 +420,10 @@ bool im_tooltip_on_pointer_move(im_tooltip *tt, im_fixed x, im_fixed y, uint32_t
         uint32_t reshow = tt->service ? tt->service->reshow_window_ms : IM_TOOLTIP_DEFAULT_RESHOW_WINDOW_MS;
         if (tt->service && tt->service->has_recent_show &&
             tt_elapsed_within(now_ms, tt->service->last_close_ms, reshow)) {
-            tt_open_now(tt, false, now_ms);
-            return true;
+            return tt_open_now(tt, false, now_ms);
         }
         if (delay == 0u) {
-            tt_open_now(tt, false, now_ms);
-            return true;
+            return tt_open_now(tt, false, now_ms);
         }
         if (!tt->is_pending) {
             tt->is_pending = true;
@@ -406,27 +461,30 @@ bool im_tooltip_on_pointer_leave(im_tooltip *tt, uint32_t now_ms) {
 
 bool im_tooltip_on_touch_hold(im_tooltip *tt, im_fixed x, im_fixed y, uint32_t now_ms) {
     if (!tt || !tt->is_enabled || !tt->text || tt->text_len == 0u) return false;
-    im_rect target = tt->owner_rect;
-    im_fixed min_dim = IM_TOUCH_MIN_DIP * IM_ONE;
-    im_fixed cur_w = target.right - target.left;
-    im_fixed cur_h = target.bottom - target.top;
+    if (tt->owner_rect.right < tt->owner_rect.left || tt->owner_rect.bottom < tt->owner_rect.top) return false;
+    int64_t tl = (int64_t)tt->owner_rect.left;
+    int64_t tr = (int64_t)tt->owner_rect.right;
+    int64_t tt_top = (int64_t)tt->owner_rect.top;
+    int64_t tb = (int64_t)tt->owner_rect.bottom;
+    int64_t min_dim = (int64_t)IM_TOUCH_MIN_DIP * (int64_t)IM_ONE;
+    int64_t cur_w = tr - tl;
+    int64_t cur_h = tb - tt_top;
     if (cur_w < min_dim) {
-        im_fixed pad = (min_dim - cur_w) / 2;
-        target.left -= pad;
-        target.right = target.left + min_dim;
+        int64_t pad = (min_dim - cur_w) / 2;
+        tl -= pad;
+        tr = tl + min_dim;
     }
     if (cur_h < min_dim) {
-        im_fixed pad = (min_dim - cur_h) / 2;
-        target.top -= pad;
-        target.bottom = target.top + min_dim;
+        int64_t pad = (min_dim - cur_h) / 2;
+        tt_top -= pad;
+        tb = tt_top + min_dim;
     }
-    if (!tt_rect_contains(target, x, y)) return false;
+    if ((int64_t)x < tl || (int64_t)x >= tr || (int64_t)y < tt_top || (int64_t)y >= tb) return false;
     tt->pointer_x = x;
     tt->pointer_y = y;
     tt->pointer_over_owner = true;
     if (!tt->is_open) {
-        tt_open_now(tt, false, now_ms);
-        return true;
+        return tt_open_now(tt, false, now_ms);
     }
     return false;
 }
@@ -480,10 +538,13 @@ bool im_tooltip_step_timers(im_tooltip *tt, uint32_t now_ms) {
     if (!tt) return false;
     uint32_t delay = tt->service ? tt->service->initial_delay_ms : IM_TOOLTIP_DEFAULT_INITIAL_DELAY_MS;
     uint32_t auto_close = tt->service ? tt->service->auto_close_ms : IM_TOOLTIP_DEFAULT_AUTO_CLOSE_MS;
+    if (tt->is_pending && (!tt->text || tt->text_len == 0u)) {
+        tt->is_pending = false;
+        return false;
+    }
     if (tt->is_pending && tt->pointer_over_owner &&
         tt_elapsed_at_least(now_ms, tt->pending_since_ms, delay)) {
-        tt_open_now(tt, false, now_ms);
-        return true;
+        return tt_open_now(tt, false, now_ms);
     }
     /* Pause auto-close while the pointer hovers over either the owner or the tooltip. */
     if (tt->is_open && !tt->pointer_over_owner && !tt->pointer_over_tip && auto_close > 0u &&
@@ -544,7 +605,11 @@ void im_tooltip_measure(const im_tooltip *tt, im_fixed *out_w, im_fixed *out_h) 
     im_fixed w = max_line_w + pad_x;
     if (w < 32 * IM_ONE) w = 32 * IM_ONE;
     if (w > max_w) w = max_w;
-    im_fixed h = (im_fixed)((int64_t)line_count * (int64_t)line_h) + pad_y;
+    int64_t h64 = (int64_t)line_count * (int64_t)line_h + (int64_t)pad_y;
+    int64_t max_h64 = (int64_t)(INT32_MAX / 2);
+    if (h64 > max_h64) h64 = max_h64;
+    if (h64 < (int64_t)line_h) h64 = (int64_t)line_h;
+    im_fixed h = (im_fixed)h64;
     if (out_w) *out_w = w;
     if (out_h) *out_h = h;
 }
@@ -597,27 +662,38 @@ void im_tooltip_paint(const im_tooltip *tt, im_surface *surface, uint32_t now_ms
         if (tt->font && tt->alloc.alloc) {
             im_font_metrics fm = im_font_get_metrics(tt->font);
             im_fixed ascent_px = im_font_scale_units(tt->font, fm.ascent, font_px);
-            im_fixed cur_x = inner_left;
             im_fixed base_y = inner_top + ascent_px;
             size_t pos = 0u;
-            while (pos < tt->text_len) {
-                uint32_t cp = tt_next_cp(tt->text, tt->text_len, &pos);
-                if (cp == '\n') {
-                    cur_x = inner_left;
-                    base_y += line_h_px;
-                    continue;
+            while (pos < tt->text_len && base_y <= pr.bottom) {
+                /* Collect one wrapped line first so RTL right-aligns the line without reversing LTR glyph order. */
+                size_t line_start = pos;
+                size_t line_end = pos;
+                im_fixed line_w_px = 0;
+                while (pos < tt->text_len) {
+                    size_t prev_pos = pos;
+                    uint32_t cp = tt_next_cp(tt->text, tt->text_len, &pos);
+                    if (cp == '\n') { line_end = prev_pos; break; }
+                    if (cp == '\r') { line_end = pos; continue; }
+                    im_fixed adv_px = (im_fixed)(((int64_t)tt_glyph_advance_dip(tt->font, cp, font_dip) * (int64_t)dpi) >> 16);
+                    if (line_w_px > 0 && (int64_t)line_w_px + (int64_t)adv_px > (int64_t)inner_w) {
+                        pos = prev_pos;
+                        line_end = prev_pos;
+                        break;
+                    }
+                    line_w_px += adv_px;
+                    line_end = pos;
                 }
-                if (cp == '\r') continue;
-                uint16_t gid = im_font_glyph_index(tt->font, cp);
-                im_fixed adv_px = (im_fixed)(((int64_t)tt_glyph_advance_dip(tt->font, cp, font_dip) * (int64_t)dpi) >> 16);
-                if (cur_x > inner_left && (int64_t)cur_x + (int64_t)adv_px > (int64_t)inner_right) {
-                    cur_x = inner_left;
-                    base_y += line_h_px;
+                im_fixed cur_x = tt->flow_rtl ? (inner_right - line_w_px) : inner_left;
+                size_t dp = line_start;
+                while (dp < line_end) {
+                    uint32_t cp = tt_next_cp(tt->text, line_end, &dp);
+                    if (cp == '\r' || cp == '\n') continue;
+                    uint16_t gid = im_font_glyph_index(tt->font, cp);
+                    im_fixed adv_px = (im_fixed)(((int64_t)tt_glyph_advance_dip(tt->font, cp, font_dip) * (int64_t)dpi) >> 16);
+                    (void)im_font_draw_glyph(surface, tt->alloc, tt->font, gid, cur_x, base_y, font_px, fg);
+                    cur_x += adv_px;
                 }
-                if (base_y > pr.bottom) break;
-                im_fixed draw_x = tt->flow_rtl ? (inner_right - (cur_x - inner_left) - adv_px) : cur_x;
-                (void)im_font_draw_glyph(surface, tt->alloc, tt->font, gid, draw_x, base_y, font_px, fg);
-                cur_x += adv_px;
+                base_y += line_h_px;
             }
         }
     }
@@ -626,12 +702,14 @@ void im_tooltip_paint(const im_tooltip *tt, im_surface *surface, uint32_t now_ms
 static void tt_peer_on_removed(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx) {
     im_tooltip *tt = (im_tooltip *)ctx;
     if (tt && tt->peer_tree == tree && tt->peer_id == peer) {
+        tt_restore_owner_help_text(tt);
         tt->peer_tree = NULL;
         tt->peer_id = IM_PEER_NONE;
+        tt->owner_peer_id = IM_PEER_NONE;
     }
 }
 
-static void tt_bind_owner_help_text(im_tooltip *tt, im_peer_tree *tree, im_peer_id owner_peer) {
+static im_peer_result tt_bind_owner_help_text(im_tooltip *tt, im_peer_tree *tree, im_peer_id owner_peer) {
     if (tt->peer_tree != tree || tt->owner_peer_id != owner_peer) {
         tt_restore_owner_help_text(tt);
     }
@@ -639,23 +717,46 @@ static void tt_bind_owner_help_text(im_tooltip *tt, im_peer_tree *tree, im_peer_
     if (tree && owner_peer != IM_PEER_NONE && im_peer_is_alive(tree, owner_peer)) {
         if (!tt->owns_owner_help_text) {
             im_peer_info oinfo;
+            tt_free_prev_help(tt);
             tt->prev_owner_help_len = 0u;
             tt->prev_owner_help[0] = '\0';
             if (im_peer_get_info(tree, owner_peer, &oinfo) == IM_PEER_OK && oinfo.help_text && oinfo.help_text[0] != '\0') {
-                size_t hlen = 0u;
-                while (oinfo.help_text[hlen] != '\0' && hlen < (sizeof(tt->prev_owner_help) - 1u)) {
-                    tt->prev_owner_help[hlen] = oinfo.help_text[hlen];
-                    hlen++;
+                size_t full_len = 0u;
+                while (oinfo.help_text[full_len] != '\0') full_len++;
+                if (full_len < sizeof(tt->prev_owner_help)) {
+                    for (size_t i = 0u; i < full_len; i++) tt->prev_owner_help[i] = oinfo.help_text[i];
+                    tt->prev_owner_help[full_len] = '\0';
+                    tt->prev_owner_help_len = full_len;
+                } else if (tt->alloc.alloc) {
+                    char *buf = (char *)tt->alloc.alloc(tt->alloc.ctx, full_len + 1u);
+                    if (!buf) return IM_PEER_ERR_NO_MEMORY;
+                    for (size_t i = 0u; i < full_len; i++) buf[i] = oinfo.help_text[i];
+                    buf[full_len] = '\0';
+                    tt->prev_owner_help_heap = buf;
+                    tt->prev_owner_help_cap = full_len + 1u;
+                    tt->prev_owner_help_len = full_len;
+                } else {
+                    /* Without allocator, trim cleanly at a UTF-8 lead-byte boundary. */
+                    size_t cap = sizeof(tt->prev_owner_help) - 1u;
+                    while (cap > 0u && (((unsigned char)oinfo.help_text[cap]) & 0xC0u) == 0x80u) cap--;
+                    for (size_t i = 0u; i < cap; i++) tt->prev_owner_help[i] = oinfo.help_text[i];
+                    tt->prev_owner_help[cap] = '\0';
+                    tt->prev_owner_help_len = cap;
                 }
-                tt->prev_owner_help[hlen] = '\0';
-                tt->prev_owner_help_len = hlen;
             }
         }
         if (tt->text && tt->text_len > 0u) {
-            (void)im_peer_set_help_text(tree, owner_peer, tt->text, tt->text_len);
+            im_peer_result hr = im_peer_set_help_text(tree, owner_peer, tt->text, tt->text_len);
+            if (hr != IM_PEER_OK) {
+                tt_free_prev_help(tt);
+                tt->prev_owner_help_len = 0u;
+                tt->prev_owner_help[0] = '\0';
+                return hr;
+            }
             tt->owns_owner_help_text = true;
         }
     }
+    return IM_PEER_OK;
 }
 
 im_peer_result im_tooltip_create_peer(im_tooltip *tt, im_peer_tree *tree, im_peer_id parent,
@@ -666,7 +767,8 @@ im_peer_result im_tooltip_create_peer(im_tooltip *tt, im_peer_tree *tree, im_pee
     im_peer_id old_id = IM_PEER_NONE;
     if (tt->peer_tree && tt->peer_id != IM_PEER_NONE && im_peer_is_alive(tt->peer_tree, tt->peer_id)) {
         if (tt->peer_tree == tree) {
-            tt_bind_owner_help_text(tt, tree, owner_peer);
+            im_peer_result hr = tt_bind_owner_help_text(tt, tree, owner_peer);
+            if (hr != IM_PEER_OK) return hr;
             *out_id = tt->peer_id;
             return IM_PEER_OK;
         }
@@ -691,10 +793,19 @@ im_peer_result im_tooltip_create_peer(im_tooltip *tt, im_peer_tree *tree, im_pee
     im_peer_id id = IM_PEER_NONE;
     im_peer_result r = im_peer_create(tree, parent, &desc, &id);
     if (r != IM_PEER_OK) return r;
-    tt_restore_owner_help_text(tt);
+    im_peer_tree *prev_tree = tt->peer_tree;
+    im_peer_id prev_id = tt->peer_id;
+    im_peer_id prev_owner = tt->owner_peer_id;
     tt->peer_tree = tree;
     tt->peer_id = id;
-    tt_bind_owner_help_text(tt, tree, owner_peer);
+    im_peer_result hr = tt_bind_owner_help_text(tt, tree, owner_peer);
+    if (hr != IM_PEER_OK) {
+        tt->peer_tree = prev_tree;
+        tt->peer_id = prev_id;
+        tt->owner_peer_id = prev_owner;
+        (void)im_peer_remove(tree, id);
+        return hr;
+    }
     if (old_tree && old_id != IM_PEER_NONE) {
         (void)im_peer_remove(old_tree, old_id);
         if (!im_peer_is_alive(tree, id)) {

@@ -11748,7 +11748,11 @@ int main(void) {
     CHECK(im_tooltip_step_timers(&tt, 2000u) && tt.is_open, "opened at t=2000 (1000 ms delay)");
     /* Auto-close paused while pointer stays over owner */
     CHECK(!im_tooltip_step_timers(&tt, 7500u) && tt.is_open, "auto-close paused over owner");
-    /* Move pointer onto tooltip itself -> must also stay open past 5000 ms */
+    /* Move pointer continuously across the 4-DIP gap from owner onto tooltip -> must stay open! */
+    im_fixed gap_x = (tt.owner_rect.left + tt.owner_rect.right) / 2;
+    im_fixed gap_y = tt.owner_rect.top - 2 * IM_ONE;
+    (void)im_tooltip_on_pointer_move(&tt, gap_x, gap_y, 7550u);
+    CHECK(tt.is_open, "stays open while crossing 4-DIP gap toward tooltip");
     im_fixed mid_x = (tt.placed_rect.left + tt.placed_rect.right) / 2;
     im_fixed mid_y = (tt.placed_rect.top + tt.placed_rect.bottom) / 2;
     (void)im_tooltip_on_pointer_move(&tt, mid_x, mid_y, 7600u);
@@ -11797,8 +11801,9 @@ int main(void) {
     CHECK(ttrim.text && strcmp(ttrim.text, "Explicit tip") == 0, "explicit tip unchanged");
     im_tooltip_destroy(&ttrim);
 
-    /* 6. Automation peer: IM_ROLE_TOOLTIP, name, controls:ToolTip, owner HelpText sync + save/restore on destroy */
+    /* 6. Automation peer: IM_ROLE_TOOLTIP, name, controls:ToolTip, >127-byte owner HelpText save/restore + external removal */
     im_allocator alloc = {c_alloc, c_realloc, c_free, NULL};
+    im_tooltip_set_allocator(&tt, alloc);
     im_peer_tree pt; CHECK(im_peer_tree_init(&pt, alloc) == IM_PEER_OK, "pt init");
     im_peer_desc rd; memset(&rd, 0, sizeof(rd));
     rd.role = IM_ROLE_WINDOW; rd.state_flags = IM_PEER_STATE_ENABLED;
@@ -11806,7 +11811,12 @@ int main(void) {
     CHECK(im_peer_create(&pt, IM_PEER_NONE, &rd, &root) == IM_PEER_OK, "root");
     rd.role = IM_ROLE_BUTTON;
     CHECK(im_peer_create(&pt, root, &rd, &owner_p) == IM_PEER_OK, "owner");
-    CHECK(im_peer_set_help_text(&pt, owner_p, "Original help", 13u) == IM_PEER_OK, "owner original help");
+    const char *long_help =
+        "Original accessible description exceeding 128 UTF-8 bytes so we prove zero truncation on restore "
+        "when a tooltip is attached, updated, removed externally, or destroyed cleanly.";
+    size_t long_help_len = strlen(long_help);
+    CHECK(long_help_len > 150u, "long_help > 150 bytes");
+    CHECK(im_peer_set_help_text(&pt, owner_p, long_help, long_help_len) == IM_PEER_OK, "owner long original help");
     CHECK(im_tooltip_create_peer(&tt, &pt, root, owner_p, &tip_p) == IM_PEER_OK, "tooltip peer");
     im_peer_info tpi, opi;
     char tname[64]; size_t tname_len = 0u;
@@ -11820,7 +11830,25 @@ int main(void) {
     CHECK(im_peer_get_info(&pt, owner_p, &opi) == IM_PEER_OK &&
           opi.help_text && strcmp(opi.help_text, "Updated Tip") == 0, "owner HelpText updated");
 
-    /* 7. Density, text_scale, normal vs reduced animation progress, and Light/Dark/HighContrast painting */
+    /* 6b. 2048-line oversized text saturates cleanly without negative height */
+    char big_lines[4096];
+    memset(big_lines, '\n', sizeof(big_lines));
+    im_tooltip tbig; im_tooltip_init(&tbig, &pal, &svc);
+    im_tooltip_set_text(&tbig, NULL, big_lines, sizeof(big_lines));
+    im_fixed bw = 0, bh = 0;
+    im_tooltip_measure(&tbig, &bw, &bh);
+    CHECK(bw > 0 && bh > 0, "oversized multiline tooltip saturates positive");
+    im_tooltip_destroy(&tbig);
+
+    /* 7. Density, text_scale, normal vs reduced animation progress, and REAL glyph painting with Selawik font */
+    FILE *ff = fopen("fonts/selawk.ttf", "rb");
+    CHECK(ff != NULL, "open fonts/selawk.ttf");
+    fseek(ff, 0, SEEK_END); long fsz = ftell(ff); fseek(ff, 0, SEEK_SET);
+    uint8_t *fbuf = (uint8_t *)malloc((size_t)fsz);
+    CHECK(fbuf != NULL && fread(fbuf, 1u, (size_t)fsz, ff) == (size_t)fsz, "read font");
+    fclose(ff);
+    im_font sfont; CHECK(im_font_init(&sfont, fbuf, (size_t)fsz), "im_font_init Selawik");
+    im_tooltip_set_text(&tt, &sfont, "Updated Tip", 11u);
     im_fixed std_w = 0, std_h = 0, cmp_w = 0, cmp_h = 0, big_w = 0, big_h = 0;
     im_tooltip_set_density(&tt, IM_DENSITY_STANDARD);
     im_tooltip_measure(&tt, &std_w, &std_h);
@@ -11854,16 +11882,23 @@ int main(void) {
         memset(fb, 0, 320u * 200u * sizeof(uint32_t));
         surf.palette.theme = themes[ti];
         im_tooltip_paint(&tt, &surf, 25000u);
-        int nz = 0;
-        for (int k = 0; k < 320 * 200; k++) if (fb[k] != 0u) nz++;
-        CHECK(nz > 0, "tooltip painted non-zero pixels in theme");
+        uint32_t bg_c = im_brush_over(&surf.palette, IM_BRUSH_ToolTipBackgroundBrush, 0, IM_ONE, IM_ONE);
+        int nz = 0, ink_diff = 0;
+        for (int k = 0; k < 320 * 200; k++) {
+            if (fb[k] != 0u) {
+                nz++;
+                if ((fb[k] & 0x00FFFFFFu) != (bg_c & 0x00FFFFFFu)) ink_diff++;
+            }
+        }
+        CHECK(nz > 0 && ink_diff > 0, "tooltip painted background AND distinct glyph/border ink in theme");
     }
 
     free(fb);
+    free(fbuf);
     im_tooltip_destroy(&tt);
-    /* Destroy restores owner's original HelpText */
+    /* Destroy restores owner's full >127-byte original HelpText */
     CHECK(im_peer_get_info(&pt, owner_p, &opi) == IM_PEER_OK &&
-          opi.help_text && strcmp(opi.help_text, "Original help") == 0, "owner HelpText restored on destroy");
+          opi.help_text && strcmp(opi.help_text, long_help) == 0, "full >127-byte owner HelpText restored on destroy");
     im_peer_tree_destroy(&pt);
     printf("TOOLTIP_OK\n");
     return 0;

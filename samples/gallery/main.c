@@ -406,7 +406,9 @@ static void gallery_paint(im_window *window, im_canvas *canvas) {
     if (scale <= 0) scale = IM_ONE;
     st->router.scale = scale;
 
-    uint32_t bg = im_brush_over(&app.palette, IM_BRUSH_ApplicationPageBackgroundThemeBrush, 0, IM_ONE, scale);
+    uint32_t bg = window->backdrop_active
+                      ? 0x00000000u
+                      : im_brush_over(&app.palette, IM_BRUSH_ApplicationPageBackgroundThemeBrush, 0, IM_ONE, scale);
     int total = canvas->width * canvas->height;
     for (int i = 0; i < total; i++) canvas->pixels[i] = bg;
 

@@ -445,7 +445,15 @@ bool im_shadow_draw(im_surface *surface, im_shadow_cache *cache, im_rect caster_
                 uint32_t r = (((dst >> 16) & 255u) * inv_a + 127u) / 255u;
                 uint32_t g = (((dst >> 8) & 255u) * inv_a + 127u) / 255u;
                 uint32_t b = ((dst & 255u) * inv_a + 127u) / 255u;
-                surface->pixels[(size_t)py * (size_t)surface->stride + (size_t)px] = (r << 16) | (g << 8) | b;
+                if (surface->premul_alpha) {
+                    uint32_t da_dst = (dst >> 24) & 255u;
+                    uint32_t out_a = alpha + (da_dst * inv_a + 127u) / 255u;
+                    if (out_a > 255u) out_a = 255u;
+                    surface->pixels[(size_t)py * (size_t)surface->stride + (size_t)px] =
+                        (out_a << 24) | (r << 16) | (g << 8) | b;
+                } else {
+                    surface->pixels[(size_t)py * (size_t)surface->stride + (size_t)px] = (r << 16) | (g << 8) | b;
+                }
             }
         }
     }

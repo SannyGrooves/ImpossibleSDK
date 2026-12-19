@@ -208,18 +208,11 @@ bool im_placement_compute(im_popup_rect anchor, int32_t width_dip, int32_t heigh
     }
 
     int64_t pre_x = x, pre_y = y;
-    if (eff.allow_slide || mode == IM_PLACE_FULL) {
-        if (x + w > wr) x = wr - w;
-        if (x < wl) x = wl;
-        if (y + h > wb) y = wb - h;
-        if (y < wt) y = wt;
-    } else {
-        /* Always guarantee the rectangle lies inside the raw work area. */
-        if (x + w > work.right) x = (int64_t)work.right - w;
-        if (x < work.left) x = work.left;
-        if (y + h > work.bottom) y = (int64_t)work.bottom - h;
-        if (y < work.top) y = work.top;
-    }
+    /* Always guarantee the rectangle lies inside the destination work area respecting margin_px. */
+    if (x + w > wr) x = wr - w;
+    if (x < wl) x = wl;
+    if (y + h > wb) y = wb - h;
+    if (y < wt) y = wt;
 
     out->rect.left = (int32_t)x;
     out->rect.top = (int32_t)y;
@@ -229,6 +222,6 @@ bool im_placement_compute(im_popup_rect anchor, int32_t width_dip, int32_t heigh
     out->monitor_index = mi;
     out->dpi = dpi;
     out->flipped = flipped;
-    out->slid = (x != pre_x || y != pre_y);
+    out->slid = (eff.allow_slide || mode == IM_PLACE_FULL) && (x != pre_x || y != pre_y);
     return true;
 }

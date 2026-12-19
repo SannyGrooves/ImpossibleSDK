@@ -524,8 +524,9 @@ def load_control_cases(root: pathlib.Path, name: str) -> tuple[list[dict] | None
     matching = [c for c in specs.values() if c.get("case_group") == name]
     if not matching:
         return None, mode, f"{case_path.name}: no cases with case_group={name!r}"
-    camel = "".join(part.capitalize() for part in name.split("_"))
-    wrong_ctrl = [c.get("control") for c in matching if (c.get("control") or "").lower() != camel.lower()]
+    canonical_names = {"tooltip": "ToolTip"}
+    camel = canonical_names.get(name, "".join(part.capitalize() for part in name.split("_")))
+    wrong_ctrl = [c.get("control") for c in matching if c.get("control") != camel]
     if wrong_ctrl:
         return None, mode, f"{case_path.name}: case control identity {wrong_ctrl[0]!r} != expected {camel!r}"
     if mode == "compiled_template":

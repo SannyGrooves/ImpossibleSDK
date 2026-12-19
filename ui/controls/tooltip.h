@@ -88,7 +88,9 @@ typedef struct im_tooltip {
     im_peer_tree *peer_tree;
     im_peer_id peer_id;
     im_peer_id owner_peer_id;
-    char prev_owner_help[128];
+    char *prev_owner_help_heap;
+    size_t prev_owner_help_cap;
+    char prev_owner_help[256];
     size_t prev_owner_help_len;
 } im_tooltip;
 
