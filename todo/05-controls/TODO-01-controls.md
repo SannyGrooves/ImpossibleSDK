@@ -133,6 +133,7 @@ Content larger than its place, moved by wheel, touch, keys and code, as ScrollPr
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** yes
+**Requested-by:** `impossible/watcher` `1797724556309956-ebced1`, `1797724608047555-3a1203`, blocked since 2026-12-20 (prerequisite for `D05 T01 §12` menus; Minesweeper blocked on menus and dialogs, plus 3 open app sections waiting on scroll)
 **Fidelity:** real WinUI at the commit in `tools/winui/pin.json`, drawn by `reference/`; the limits are in `tests/test_ui.py`.
 **Job:** the user moves through content larger than its place.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
@@ -213,6 +214,7 @@ One command behind a button, menu item, key and access key; and lists that tell 
 **Phase:** 3
 **Needs:** none
 **Surface:** no
+**Requested-by:** `impossible/watcher` `1797724556309956-ebced1`, blocked since 2026-12-20 (prerequisite for `D05 T01 §12` menus and `D05 T01 §6` buttons; Minesweeper blocked on menus and dialogs)
 
 **Threat model:** Platforms: portable C11 and C++23 (`ui/command.h`, `ui/command.c`, `ui/accelerator.h`, `ui/accelerator.c`, `ui/access_key.h`, `ui/access_key.c`, `ui/list.h`, `ui/list.c`, `ui/list_view_model.h`, `ui/list_view_model.c`, `ui/selection_model.h`, `ui/selection_model.c`, `ui/strings/commands.h`) built on Linux, Windows (mingw-clang), and Impossible OS with zero OS calls, zero floating point, and zero libc; Python 3.10+ for `tests/test_ui.py` and `tests/test_live.py`. Re-entrancy and lifetime: listeners and command callbacks may unregister listeners, disable/destroy commands, mutate lists, or change selection mid-dispatch; defended by tombstone-safe listener iteration (`dispatch_depth` + deferred compaction), generation-counted item/selection identity, and re-entrancy guards so no use-after-free or skipped/double notification occurs. Hostile or edge inputs: NULL pointers, out-of-range indices, move-to-same-index or move-out-of-bounds, empty/duplicate access-key sequences, prefix-ambiguous access keys (e.g. `"A"` vs `"AB"`), disabled/hidden/non-interactive scopes, integer overflow on capacity growth, and allocator OOM (transactional: failed insert/move/replace/listener-add/selection-grow leaves state unchanged and leaks zero bytes). Incremental loading re-entrancy: a slow source requested once per page when scrolling near the end must suppress duplicate overlapping requests while a load is in flight and resume cleanly on completion or failure without leaking or losing items. Legal/clean-room boundary: all standard command labels live in `ui/strings/commands.h` (our own concise English wording, never copied Microsoft strings) and icons use only `IM_ICON_*` from `ui/icon_data.h`.
 
@@ -273,6 +275,7 @@ The single-part buttons beyond the standard one, with icon and text content.
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** yes
+**Requested-by:** `impossible/watcher` `1797724556309956-ebced1`, blocked since 2026-12-20 (prerequisite for `D05 T01 §15` dialogs and `D05 T01 §27` title bar; Minesweeper blocked on menus and dialogs)
 **Fidelity:** real WinUI at the commit in `tools/winui/pin.json`, drawn by `reference/`; the limits are in `tests/test_ui.py`.
 **Job:** the user starts an action, holds it, or switches it on.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
@@ -412,6 +415,7 @@ A number typed, stepped or calculated.
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** yes
+**Requested-by:** `impossible/watcher` `1797724608047555-3a1203` (2 open sections across Calculator dates and Minesweeper custom board)
 **Fidelity:** real WinUI at the commit in `tools/winui/pin.json`, drawn by `reference/`; the limits are in `tests/test_ui.py`.
 **Job:** the user enters an exact number.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
@@ -482,6 +486,7 @@ One menu for context menus, drop-down buttons, menu bars and the system menu.
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** yes
+**Requested-by:** `impossible/watcher` `1797724556309956-ebced1`, `1797724608047555-3a1203`, blocked since 2026-12-20 (Minesweeper blocked; 9 open sections across Calculator, Minesweeper, and Sudoku wait on menus)
 **Fidelity:** real WinUI at the commit in `tools/winui/pin.json`, drawn by `reference/`; the limits are in `tests/test_ui.py`.
 **Job:** the user runs one of many actions.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
@@ -597,6 +602,7 @@ The one dialog frame, modal to its window.
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** yes
+**Requested-by:** `impossible/watcher` `1797724556309956-ebced1`, `1797724608047555-3a1203`, blocked since 2026-12-20 (Minesweeper blocked; 9 open sections across Calculator, Minesweeper, and Sudoku wait on dialogs)
 **Fidelity:** real WinUI at the commit in `tools/winui/pin.json`, drawn by `reference/`; the limits are in `tests/test_ui.py`.
 **Job:** the user answers before going on.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
@@ -701,6 +707,7 @@ The pane, its items and the page area of most Windows 11 programs.
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** yes
+**Requested-by:** `impossible/watcher` `1797724608047555-3a1203` (1 open section in Calculator)
 **Fidelity:** real WinUI at the commit in `tools/winui/pin.json`, drawn by `reference/`; the limits are in `tests/test_ui.py`.
 **Job:** the user moves between the parts of a program.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
@@ -904,6 +911,7 @@ Month, year and decade with one or more chosen days.
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** yes
+**Requested-by:** `impossible/watcher` `1797724608047555-3a1203` (1 open section in Calculator)
 **Fidelity:** real WinUI at the commit in `tools/winui/pin.json`, drawn by `reference/`; the limits are in `tests/test_ui.py`.
 **Job:** the user chooses days.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
@@ -1006,7 +1014,7 @@ The top of a window, drawn by the program.
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** yes
-**Requested-by:** `impossible/calculator` `1797457631408880-1b8d99`, blocked since 2026-12-16 (Calculator Standard `D01 T01 §3`: Title bar control)
+**Requested-by:** `impossible/calculator` `1797457631408880-1b8d99`, blocked since 2026-12-16 (Calculator Standard `D01 T01 §3`: Title bar control); `impossible/watcher` `1797724556309956-ebced1` (3 open sections across Calculator, Minesweeper, and Sudoku)
 **Fidelity:** real WinUI at the commit in `tools/winui/pin.json`, drawn by `reference/`; the limits are in `tests/test_ui.py`.
 **Job:** the user knows and moves the window.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
@@ -1133,6 +1141,7 @@ The thin and the full bar over content.
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** yes
+**Requested-by:** `impossible/watcher` `1797724608047555-3a1203` (3 open sections across Calculator, Minesweeper, and Sudoku)
 **Fidelity:** real WinUI at the commit in `tools/winui/pin.json`, drawn by `reference/`; the limits are in `tests/test_ui.py`.
 **Job:** the user sees where they are and moves.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
@@ -1844,6 +1853,7 @@ The fields that open a calendar or rolling columns.
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** yes
+**Requested-by:** `impossible/watcher` `1797724608047555-3a1203` (1 open section in Calculator)
 **Fidelity:** real WinUI at the commit in `tools/winui/pin.json`, drawn by `reference/`; the limits are in `tests/test_ui.py`.
 **Job:** the user enters a date or time.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.

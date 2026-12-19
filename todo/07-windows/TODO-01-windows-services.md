@@ -304,6 +304,7 @@ Reading, moving and selecting in text by screen reader.
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** no
+**Requested-by:** `impossible/watcher` `1797724608047555-3a1203` (3 open sections across Calculator, Minesweeper, and Sudoku)
 
 **Build order:**
 
@@ -382,6 +383,7 @@ Sound out through tier 3 with steady buffers.
 **Phase:** 4
 **Needs:** windows-host
 **Surface:** no
+**Requested-by:** `impossible/watcher` `1797724608047555-3a1203` (1 open section in Minesweeper)
 
 **Build order:**
 
