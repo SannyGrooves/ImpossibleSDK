@@ -1040,6 +1040,8 @@ Add a small suite of real `SendInput` keyboard and mouse tests that run strictly
 > **Verified:** 2026-12-19 | §35 | da92f245bf8dfdf72f45d45e2637ef332f6bc8c2
 > **Review:** `docs/reviews/d07-t01-s35.json`
 
+**Runner note (2026-12-19):** GitHub Actions `windows-latest` runners do not deliver Explorer's `Alt+Tab` shell switcher dependably even with a 2 s switcher wait and 5 s activation wait (`Build 50512606975` and `Build 50520957419` job `155885975295`). That one `Alt+Tab` step was removed from `tests/fixtures/test_ci_input.c` and `tests/test_ci_input.py`; click-based A -> B -> A activation switching with exclusive keyboard routing (`X`/`Y`/`Z`) and every other real-input test remain active.
+
 ## 36. Window minimize and session lock events
 
 > **Started:** 2026-12-19T10:45Z
