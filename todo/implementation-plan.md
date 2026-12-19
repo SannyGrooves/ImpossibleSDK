@@ -61,7 +61,7 @@ Sections: 13 | Checklist items: 68
 
 ### Phase 3: All controls
 
-Sections: 118 | Checklist items: 1129
+Sections: 119 | Checklist items: 1132
 
 | Status | Reference   | Deliverable                                           | Needs                         | Items |
 | ------ | ----------- | ----------------------------------------------------- | ----------------------------- | ----- |
@@ -183,6 +183,7 @@ Sections: 118 | Checklist items: 1129
 | [x]    | D07 T01 §37 | Top-level window placement save and restore           | windows-host, display-session | 3     |
 | [ ]    | D07 T01 §38 | Visual page cron publish polish                       | windows-host, display-session | 2     |
 | [ ]    | D07 T01 §39 | All stored-reference controls on the visual test page | windows-host, display-session | 3     |
+| [ ]    | D07 T01 §40 | System regional number settings on the Windows host   | windows-host, display-session | 3     |
 
 ### Phase 4: Formats and services
 
@@ -335,6 +336,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 96/273 verified sections, 53 ready to run now.
+Progress: 96/274 verified sections, 54 ready to run now.
 
-Checklist: 516/1948 items completed (includes Commit items).
+Checklist: 516/1951 items completed (includes Commit items).

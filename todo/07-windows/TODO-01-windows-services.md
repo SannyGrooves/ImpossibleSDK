@@ -71,6 +71,7 @@ title: "TODO-01 -- Windows Services"
 | 37 | §37 | Top-level window placement save and restore | §1, §24, §25 | [x] |
 | 38 | §38 | Visual page cron publish polish | §33 | [ ] |
 | 39 | §39 | All stored-reference controls on the visual test page | §33 | [ ] |
+| 40 | §40 | System regional number settings on the Windows host | §3 | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -1138,6 +1139,27 @@ Expand the local private visual test page (`tools/visual_page.py`, `build/linux/
 - [ ] Commit: `tools: include all stored-reference controls on the visual test page`
 
 **Test checkpoint:** `python3 -m unittest tests.test_visual_page tests.test_ui.Drawing.test_all_stored_controls_match_winui -v` exits 0, `build.yml` CI is green, and live `build/linux/visual/index.html` opens from Windows over `\\wsl.localhost` matching the candidate commit SHA.
+
+## 40. System regional number settings on the Windows host
+
+**Requested-by:** `impossible/calculator` `1797705576117847-b4e369` (Calculator `D01 T02 §11`: live user decimal mark, grouping separator and grouping sizes, digit set, and change notifications via `im_host`, without waiting for CLDR formatting)
+
+Expose Windows live user regional number settings (including Control Panel user overrides and `WM_SETTINGCHANGE` updates) through `im_host` so applications can format and parse numbers according to the user's system settings without waiting for `D06 T01 §13` CLDR formatting.
+
+**Phase:** 3
+**Needs:** windows-host, display-session
+**Surface:** no
+
+**Build order:**
+
+1. Define `im_number_format` (decimal separator, grouping separator, primary/secondary grouping sizes, native/ASCII digit set, negative sign) and an additive `im_host` query + change notification callback in `ui/host.h` and `src/settings.c` / `src/window.c` using Windows `GetLocaleInfoEx` (`LOCALE_NAME_USER_DEFAULT`) for `LOCALE_SDECIMAL`, `LOCALE_STHOUSAND`, `LOCALE_SGROUPING`, `LOCALE_SNATIVEDIGITS`, `LOCALE_IDIGITSUBSTITUTION`, and `LOCALE_SNEGATIVESIGN`, refreshing on `WM_SETTINGCHANGE` (`intl`). Done when: Tier 1 imports pass `tools/check_imports.py`, C11/C23/C++23 header checks pass, and user overrides + change notifications are verified.
+2. Add native Windows + portable tests covering default user locale, custom grouping parsing (`3;0`, `3;2;0`, `0`), digit substitution modes, change notifications, and planted-fault mutations. Done when: targeted tests and `build.yml` CI exit 0.
+
+- [ ] Expose live user regional number settings (decimal mark, grouping separator, grouping sizes, digit set, negative sign, and `WM_SETTINGCHANGE` refresh) via `im_host` in `ui/host.h` and `src/settings.c`. Done when: native tests prove live user locale + override parsing and change notification delivery with zero Tier 1 regressions. Cheaper substitute: hardcoded en-US constants.
+- [ ] Add native + portable unit and planted-fault mutation tests in `tests/`. Done when: targeted tests and `build.yml` CI exit 0. Cheaper substitute: parsing-only test without Windows `GetLocaleInfoEx` integration.
+- [ ] Commit: `windows: expose system regional number settings on im_host`
+
+**Test checkpoint:** Targeted Windows settings tests and `build.yml` CI exit 0.
 
 ## Verification
 
