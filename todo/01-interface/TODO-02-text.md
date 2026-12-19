@@ -369,11 +369,14 @@ OpenType GSUB for ligatures, alternates and the shapes other scripts need.
 
 ## 11. Glyph positioning
 
+> **Started:** 2026-12-19T09:40Z
+
 OpenType GPOS and the older kerning table.
 
 **Phase:** 3
 **Needs:** windows-host
 **Surface:** no
+**Threat model:** Untrusted OpenType/TrueType font binaries (`GPOS`, `GDEF`, `kern`) parsed in freestanding portable C23 (`ui/gpos.h`, `ui/gpos.c`; zero OS calls, zero floating point, zero libc, `-nostdlib`, C++23 header-compatible); all table offsets, counts, ValueFormats, AnchorTables, Coverage/ClassDef/PairSet/MarkArray/BaseArray/LigatureArray/Context/ChainingContext/Extension offsets are strictly bounds-checked with 64-bit/overflow-safe arithmetic before any read; lookup execution enforces hard caps (`IM_GPOS_MAX_RECURSION=8`, `IM_GPOS_MIN_OP_BUDGET=65536`, `IM_GPOS_MAX_ACTIVE_LOOKUPS=512`, `IM_GPOS_MAX_ATTACH_DEPTH=32`), rejecting nested ExtensionPos (Type 9 -> Type 9) and cyclic attachment chains, and atomically zeroing `out_pos` with `budget_exhausted=true` on cap overrun while returning `false` only on invalid arguments or OOM; covers all 9 GPOS LookupTypes (SinglePos 1/2, PairPos 1/2, CursivePos 1, MarkToBase 1, MarkToLigature 1, MarkToMark 1, ContextPos 1/2/3, ChainingContextPos 1/2/3, ExtensionPos 1), GDEF `GlyphClassDef`/`MarkAttachClassDef`/`MarkGlyphSetsDef` LookupFlag filtering, default features (`kern`, `mark`, `mkmk`, `curs`, `dist`, `abvm`, `blwm`) plus caller overrides, topological mark/cursive attachment resolution accounting for intermediate glyph advances, and legacy TrueType `kern` Format 0/2 fallback strictly when GPOS has no active `kern` lookup (never double-applying); wired into `ui/paragraph.c` and `ui/paragraph.h` (`im_para_glyph.x_offset`/`y_offset`, applied in `im_para_draw` with OpenType Y-up to screen Y-down conversion, replacing `pair_kern` on GPOS-positioned segments so kerning is never double-applied); verified by synthetic unit tests for all 9 LookupTypes + legacy `kern` + malformed/cyclic/OOM/cap cases under ASan+UBSan, DirectWrite `IDWriteTextAnalyzer::GetGlyphPlacements` 1:1 parity across 300+ mark/ligature/mkmk/kern/context strings + `kern`-only font + planted-fault checks, and a 120-second native libFuzzer+ASan+UBSan run (`tests/fuzz/fuzz_gpos.c`).
 
 **Build order:**
 
