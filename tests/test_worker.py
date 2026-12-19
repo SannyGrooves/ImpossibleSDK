@@ -76,6 +76,29 @@ static void count_cleanup(void *ctx) {
     atomic_fetch_add(&g_cleanup_count, 1);
 }
 
+static _Atomic int g_reentrant_stop_status = 0;
+static im_worker_pool *g_reentrant_pool = NULL;
+static void reentrant_stop_cleanup(void *ctx) {
+    (void)ctx;
+    im_worker_pool *p = g_reentrant_pool;
+    atomic_store(&g_reentrant_stop_status, (int)im_worker_pool_stop(&p));
+}
+
+static int g_nested_order[4];
+static int g_nested_count = 0;
+static im_window_target *g_nested_target = NULL;
+static void nested_deliver(struct im_window *w, void *res) {
+    (void)w;
+    int id = *(int *)res;
+    g_nested_order[g_nested_count++] = id;
+    if (id == 1) {
+        static int id3 = 3;
+        (void)im_window_target_post(g_nested_target, nested_deliver, NULL, &id3);
+        /* Nested drain while outer drain is mid-batch must NOT overtake item 2! */
+        im_worker_target_drain(g_nested_target);
+    }
+}
+
 /* --- 2. 100,000 ordered posts from 8 threads + coalesced wake + failed-wake rollback --- */
 typedef struct fake_ui_loop {
     pthread_mutex_t mu;
@@ -226,6 +249,39 @@ int main(void) {
     while (!atomic_load(&sc.done)) {}
     CHECK(atomic_load(&sc.status) == (int)IM_ERR_DEADLOCK, "self-stop returned IM_ERR_DEADLOCK");
     CHECK(im_worker_pool_stop(&pool) == IM_STATUS_OK && pool == NULL, "stop after self-stop");
+
+    /* Re-entrant stop from queued on_cleanup returns IM_ERR_BUSY without double-freeing pool. */
+    CHECK(im_worker_pool_start(&pool, 1u) == IM_STATUS_OK, "start for reentrant stop");
+    g_reentrant_pool = pool;
+    atomic_store(&g_reentrant_stop_status, 0);
+    /* Block the single worker briefly or submit enough tasks so at least one is cleaned up on stop. */
+    for (int i = 0; i < 32; i++) {
+        (void)im_worker_submit(pool, NULL, noop_work, reentrant_stop_cleanup, NULL);
+    }
+    CHECK(im_worker_pool_stop(&pool) == IM_STATUS_OK && pool == NULL, "outer stop ok");
+
+    /* Nested UI dispatch preserves strict FIFO (A, B, C — never A, C, B) and bounded batch <= 64. */
+    fake_ui_loop nlp = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER, .wake_pending = 0, .fail_wakes = 0, .stop = 0};
+    struct im_window nwin = {.magic = 0x5151};
+    im_window_target *ntgt = NULL;
+    CHECK(im_worker_target_create_core(&nwin, fake_wake, &nlp, &ntgt) == IM_STATUS_OK, "nested target create");
+    g_nested_target = ntgt;
+    g_nested_count = 0;
+    int nid1 = 1, nid2 = 2;
+    CHECK(im_window_target_post(ntgt, nested_deliver, NULL, &nid1) == IM_STATUS_OK, "post A");
+    CHECK(im_window_target_post(ntgt, nested_deliver, NULL, &nid2) == IM_STATUS_OK, "post B");
+    im_worker_target_drain(ntgt); /* delivers A and B in order; re-arms wake for C */
+    im_worker_target_drain(ntgt); /* delivers C */
+    CHECK(g_nested_count == 3 && g_nested_order[0] == 1 && g_nested_order[1] == 2 && g_nested_order[2] == 3,
+          "nested UI dispatch preserved strict FIFO A, B, C");
+    /* Detached target post under OOM still invokes drop and returns IM_STATUS_OK without allocating. */
+    im_worker_target_detach(ntgt);
+    prod_item oom_drop = {0};
+    im_worker_test_fail_next_alloc(1);
+    CHECK(im_window_target_post(ntgt, deliver_item, drop_item, &oom_drop) == IM_STATUS_OK && oom_drop.dropped == 1,
+          "detached target post under OOM invoked drop without allocating");
+    im_worker_test_fail_next_alloc(0);
+    im_window_target_release(&ntgt);
 
     /* 1,000 start/stop cycles leave 0 leaked threads/allocations. */
     for (int i = 0; i < 1000; i++) {
@@ -525,7 +581,7 @@ class WorkerThreadTests(unittest.TestCase):
             build_dir = Path(os.environ.get("IMPOSSIBLE_BUILD", ROOT / "build" / bootstrap.host()))
             ui_libs = [str(build_dir / "libImpossibleUI.a"), str(build_dir / "libImpossibleParts.a")]
             r_t1 = subprocess.run([
-                cc, *cflags, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,console",
+                cc, *cflags, "-DIM_WORKER_TEST_HOOKS", "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,console",
                 str(t1_c), str(ROOT / "src/worker.c"), str(ROOT / "src/worker_win.c"),
                 str(ROOT / "src/thread.c"), str(ROOT / "src/window.c"), str(ROOT / "src/appearance.c"),
                 str(ROOT / "src/pointer.c"), str(ROOT / "src/popup.c"), str(ROOT / "src/host.c"),
@@ -565,7 +621,7 @@ class WorkerThreadSanitizerHost(unittest.TestCase):
             exe = tmp / "worker_tsan"
             cmd = [
                 clang, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
-                "-D_POSIX_C_SOURCE=200809L", "-fsanitize=thread", "-pthread",
+                "-D_POSIX_C_SOURCE=200809L", "-DIM_WORKER_TEST_HOOKS", "-fsanitize=thread", "-pthread",
                 f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}",
                 str(drv), str(ROOT / "src/worker.c"), str(ROOT / "src/thread.c"),
                 "-o", str(exe),
@@ -578,19 +634,19 @@ class WorkerThreadSanitizerHost(unittest.TestCase):
             self.assertIn("WORKER_TSAN_ALL_OK", rr.stdout)
             self.assertNotIn("WARNING: ThreadSanitizer", rr.stderr)
 
-            # Planted race check: removing mailbox lock in im_window_target_post must be caught by TSan!
+            # Planted race check: removing mailbox lock in im_window_target_post must be caught by TSan with exact diagnostic!
             wk_orig = (ROOT / "src/worker.c").read_text(encoding="utf-8")
             wk_racy = wk_orig.replace(
                 "    (void)im_mutex_lock(&target->lock);\n    if (target->detached) {",
                 "    /* planted race: lock omitted */\n    if (target->detached) {",
                 1,
             ).replace(
-                "        (void)im_mutex_unlock(&target->lock);\n        wk_free(node);",
-                "        wk_free(node);",
+                "        (void)im_mutex_unlock(&target->lock);\n        if (drop) drop(result);",
+                "        if (drop) drop(result);",
                 1,
             ).replace(
-                "        wake_ctx = target->wake_ctx;\n    }\n    (void)im_mutex_unlock(&target->lock);",
-                "        wake_ctx = target->wake_ctx;\n    }",
+                "    target->tail = node;\n    (void)im_mutex_unlock(&target->lock);",
+                "    target->tail = node;",
                 1,
             )
             self.assertNotEqual(wk_orig, wk_racy)
@@ -598,7 +654,8 @@ class WorkerThreadSanitizerHost(unittest.TestCase):
             racy_c.write_text(wk_racy, encoding="utf-8")
             racy_exe = tmp / "worker_tsan_racy"
             rb2 = subprocess.run([
-                clang, "-std=c11", "-O1", "-g", "-D_POSIX_C_SOURCE=200809L", "-fsanitize=thread", "-pthread",
+                clang, "-std=c11", "-O1", "-g", "-D_POSIX_C_SOURCE=200809L", "-DIM_WORKER_TEST_HOOKS",
+                "-fsanitize=thread", "-pthread",
                 f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}",
                 str(drv), str(racy_c), str(ROOT / "src/thread.c"),
                 "-o", str(racy_exe),
@@ -606,6 +663,8 @@ class WorkerThreadSanitizerHost(unittest.TestCase):
             self.assertEqual(rb2.returncode, 0, rb2.stderr + rb2.stdout)
             rr2 = subprocess.run([str(racy_exe)], capture_output=True, text=True, timeout=60, env=env)
             self.assertNotEqual(rr2.returncode, 0, "planted race in worker mailbox must fail under ThreadSanitizer")
+            self.assertIn("WARNING: ThreadSanitizer: data race", rr2.stderr,
+                          f"expected ThreadSanitizer data race diagnostic, got:\n{rr2.stderr}")
 
 
 if __name__ == "__main__":

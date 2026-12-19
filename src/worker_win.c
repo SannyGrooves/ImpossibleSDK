@@ -3,21 +3,25 @@
 #include "window_state.h"
 #include <windows.h>
 
+#ifdef IM_WORKER_TEST_HOOKS
 static int g_fail_next_win_wake = 0;
 
 void im_win_worker_test_fail_next_wake(int fail_count) {
     __atomic_store_n(&g_fail_next_win_wake, fail_count > 0 ? fail_count : 0, __ATOMIC_RELEASE);
 }
+#endif
 
 static bool win_post_worker_wake(IM_CONTEXT void *wake_ctx) {
     HWND hwnd = (HWND)wake_ctx;
     if (!hwnd) return false;
+#ifdef IM_WORKER_TEST_HOOKS
     int prev = __atomic_load_n(&g_fail_next_win_wake, __ATOMIC_ACQUIRE);
     while (prev > 0) {
         if (__atomic_compare_exchange_n(&g_fail_next_win_wake, &prev, prev - 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             return false;
         }
     }
+#endif
     return PostMessageW(hwnd, IM_MSG_WORKER_RESULT, 0, 0) != 0;
 }
 
