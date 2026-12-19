@@ -2,6 +2,10 @@
 #pragma once
 #include "peer.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Packing layout for 64-bit im_peer_id:
    bits 36..63 (28 bits): non-zero monotonic tree_token (268M trees, prevents cross-tree handle aliasing)
    bits 18..35 (18 bits): generation (1..IM_PEER_GEN_MAX; retired at IM_PEER_GEN_MAX to prevent ABA wrap)
@@ -73,3 +77,7 @@ void im_peer_emit_prop_int(im_peer_tree *tree, im_peer_id peer, im_peer_property
 /* Emit a property-change event with UTF-8 old/new text values. */
 void im_peer_emit_prop_text(im_peer_tree *tree, im_peer_id peer, im_peer_property prop,
                             const char *old_s, size_t old_len, const char *new_s, size_t new_len);
+
+#ifdef __cplusplus
+}
+#endif

@@ -53,6 +53,8 @@
 #include "material.h"
 #include "panels.h"
 #include "path.h"
+#include "peer.h"
+#include "peer_internal.h"
 #include "picture.h"
 #include "popup.h"
 #include "resources.h"
