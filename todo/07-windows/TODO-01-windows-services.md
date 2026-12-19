@@ -1015,12 +1015,15 @@ Add a small suite of real `SendInput` keyboard and mouse tests that run strictly
 
 ## 36. Window minimize and session lock events
 
+> **Started:** 2026-12-19T10:45Z
+
 Notify applications reliably when a window is minimized (including while already inactive) or when the Windows session locks, without conflating either transition with ordinary deactivation.
 
 **Requested-by:** impossible/minesweeper 1797675071877873-5a64db
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** no
+**Threat model:** Windows 10/11 x64 (`user32.dll` Tier 1 plus runtime-resolved `wtsapi32.dll` `WTSRegisterSessionNotification` and `WTSUnRegisterSessionNotification` listed in `abi/tiers.json` Tier 5 `resolved`, zero new static imports) with C23/C++23 callers; appends `IM_WINDOW_MINIMIZED_CHANGED` (`17`) and `IM_SESSION_LOCK_CHANGED` (`18`) to `im_event_kind` and `bool minimized` (offset 86) and `bool session_locked` (offset 87) to `im_event`, preserving all prior x64 offsets `0..85` and `sizeof(im_event) == 88` (`alignof == 4`), scoped to top-level `im_window` callbacks (`im_win_event_to_input` returns `false`, owned pop-ups remain isolated); `src/window.c` tracks `is_minimized`, `session_locked`, and `wts_registered` in opaque `im_window_state`; `WM_SIZE` `SIZE_MINIMIZED` emits `IM_WINDOW_MINIMIZED_CHANGED` (`minimized = true`) on transition even when `window->active` was already `false` (deduplicating repeated `SIZE_MINIMIZED`, dismissing owned pop-ups, and checking liveness after re-entrant close), while `SIZE_RESTORED`/`SIZE_MAXIMIZED` emits `IM_WINDOW_MINIMIZED_CHANGED` (`minimized = false`) only when leaving the minimized state (never on ordinary resizes or normal/maximized toggles); `im_window_open` probes `wtsapi32.dll` once via `InitOnceExecuteOnce` + `LoadLibraryW`/`GetProcAddress`, registers `WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION)` (degrading cleanly without failing window creation if unavailable or refused), and unregisters once in `WM_DESTROY`/cleanup when registered; `WM_WTSSESSION_CHANGE` emits `IM_SESSION_LOCK_CHANGED` on `WTS_SESSION_LOCK` (`session_locked = true`, dismissing owned pop-ups) and `WTS_SESSION_UNLOCK` (`session_locked = false`) regardless of active or minimized state, ignoring duplicate transitions and all other WTS codes without altering `window->active` or emitting `IM_WINDOW_ACTIVE_CHANGED`/`IM_WINDOW_MINIMIZED_CHANGED`; ordinary `WM_ACTIVATE` `WA_INACTIVE` never emits minimize or session-lock events; native tests in `tests/fixtures/test_windows.c` (`--only-minimize-session`) and C/C++ ABI + planted-fault mutation tests in `tests/test_boundary.py` prove all transitions, dedup, re-entrant close, pop-up isolation, and graceful WTS fallback.
 
 **Build order:**
 
