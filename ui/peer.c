@@ -540,11 +540,8 @@ static im_peer_result update_name_affecting_str(im_peer_tree *tree, im_peer_id i
     }
 
     peer_name_snap new_s;
-    if (!peer_snap_name(tree, id, &new_s)) {
-        peer_snap_free(tree->alloc, &old_s);
-        return IM_PEER_ERR_NO_MEMORY;
-    }
-    if (old_s.full_len != new_s.full_len || !im_peer_bytes_eq(old_s.ptr, old_s.cmp_len, new_s.ptr, new_s.cmp_len)) {
+    bool new_exact = peer_snap_name(tree, id, &new_s);
+    if (!new_exact || old_s.full_len != new_s.full_len || !im_peer_bytes_eq(old_s.ptr, old_s.cmp_len, new_s.ptr, new_s.cmp_len)) {
         im_peer_emit_prop_text(tree, id, IM_PEER_PROP_NAME, old_s.ptr, old_s.cmp_len, new_s.ptr, new_s.cmp_len);
     }
     peer_snap_free(tree->alloc, &old_s);
@@ -590,11 +587,8 @@ im_peer_result im_peer_set_tooltip(im_peer_tree *tree, im_peer_id id, const char
     slot->use_tooltip_as_name_fallback = fallback_for_name;
     if (changed || fb_changed) {
         peer_name_snap new_s;
-        if (!peer_snap_name(tree, id, &new_s)) {
-            peer_snap_free(tree->alloc, &old_s);
-            return IM_PEER_ERR_NO_MEMORY;
-        }
-        if (old_s.full_len != new_s.full_len || !im_peer_bytes_eq(old_s.ptr, old_s.cmp_len, new_s.ptr, new_s.cmp_len)) {
+        bool new_exact = peer_snap_name(tree, id, &new_s);
+        if (!new_exact || old_s.full_len != new_s.full_len || !im_peer_bytes_eq(old_s.ptr, old_s.cmp_len, new_s.ptr, new_s.cmp_len)) {
             im_peer_emit_prop_text(tree, id, IM_PEER_PROP_NAME, old_s.ptr, old_s.cmp_len, new_s.ptr, new_s.cmp_len);
         }
         peer_snap_free(tree->alloc, &new_s);

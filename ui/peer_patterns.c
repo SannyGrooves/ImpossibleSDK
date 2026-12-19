@@ -125,23 +125,28 @@ im_peer_result im_peer_set_value(im_peer_tree *tree, im_peer_id id, const char *
     old_val[0] = '\0';
     size_t old_len = 0u;
     bool had_old = false;
+    bool old_exact = true;
     const char *old_ptr = old_val;
     size_t old_cmp_len = 0u;
     if (ops->get_value &&
         ops->get_value(tree, id, ctx, old_val, sizeof(old_val), &old_len) == IM_PEER_OK) {
         had_old = true;
         old_cmp_len = im_peer_cstr_len(old_val);
-        if (old_len >= sizeof(old_val) && tree->alloc.alloc && old_len + 1u > old_len) {
-            if (im_peer_resolve_slot(tree, id, &slot) != IM_PEER_OK) return IM_PEER_ERR_REMOVED;
-            ops = slot->pattern_ops;
-            ctx = slot->pattern_ctx;
-            old_heap = (char *)tree->alloc.alloc(tree->alloc.ctx, old_len + 1u);
-            if (old_heap) {
-                old_heap_cap = old_len + 1u;
-                old_heap[0] = '\0';
-                if (ops->get_value && ops->get_value(tree, id, ctx, old_heap, old_heap_cap, &old_len) == IM_PEER_OK) {
-                    old_ptr = old_heap;
-                    old_cmp_len = im_peer_cstr_len(old_heap);
+        if (old_len >= sizeof(old_val)) {
+            old_exact = false;
+            if (tree->alloc.alloc && old_len + 1u > old_len) {
+                if (im_peer_resolve_slot(tree, id, &slot) != IM_PEER_OK) return IM_PEER_ERR_REMOVED;
+                ops = slot->pattern_ops;
+                ctx = slot->pattern_ctx;
+                old_heap = (char *)tree->alloc.alloc(tree->alloc.ctx, old_len + 1u);
+                if (old_heap) {
+                    old_heap_cap = old_len + 1u;
+                    old_heap[0] = '\0';
+                    if (ops->get_value && ops->get_value(tree, id, ctx, old_heap, old_heap_cap, &old_len) == IM_PEER_OK) {
+                        old_ptr = old_heap;
+                        old_cmp_len = im_peer_cstr_len(old_heap);
+                        old_exact = (old_len < old_heap_cap);
+                    }
                 }
             }
         }
@@ -167,24 +172,29 @@ im_peer_result im_peer_set_value(im_peer_tree *tree, im_peer_id id, const char *
         if (ops->get_value(tree, id, ctx, new_val, sizeof(new_val), &new_len) == IM_PEER_OK) {
             const char *new_ptr = new_val;
             size_t new_cmp_len = im_peer_cstr_len(new_val);
-            if (new_len >= sizeof(new_val) && tree->alloc.alloc && new_len + 1u > new_len) {
-                if (im_peer_resolve_slot(tree, id, &slot) != IM_PEER_OK) {
-                    if (old_heap) tree->alloc.free(tree->alloc.ctx, old_heap, old_heap_cap);
-                    return IM_PEER_ERR_REMOVED;
-                }
-                ops = slot->pattern_ops;
-                ctx = slot->pattern_ctx;
-                new_heap = (char *)tree->alloc.alloc(tree->alloc.ctx, new_len + 1u);
-                if (new_heap) {
-                    new_heap_cap = new_len + 1u;
-                    new_heap[0] = '\0';
-                    if (ops->get_value && ops->get_value(tree, id, ctx, new_heap, new_heap_cap, &new_len) == IM_PEER_OK) {
-                        new_ptr = new_heap;
-                        new_cmp_len = im_peer_cstr_len(new_heap);
+            bool new_exact = true;
+            if (new_len >= sizeof(new_val)) {
+                new_exact = false;
+                if (tree->alloc.alloc && new_len + 1u > new_len) {
+                    if (im_peer_resolve_slot(tree, id, &slot) != IM_PEER_OK) {
+                        if (old_heap) tree->alloc.free(tree->alloc.ctx, old_heap, old_heap_cap);
+                        return IM_PEER_ERR_REMOVED;
+                    }
+                    ops = slot->pattern_ops;
+                    ctx = slot->pattern_ctx;
+                    new_heap = (char *)tree->alloc.alloc(tree->alloc.ctx, new_len + 1u);
+                    if (new_heap) {
+                        new_heap_cap = new_len + 1u;
+                        new_heap[0] = '\0';
+                        if (ops->get_value && ops->get_value(tree, id, ctx, new_heap, new_heap_cap, &new_len) == IM_PEER_OK) {
+                            new_ptr = new_heap;
+                            new_cmp_len = im_peer_cstr_len(new_heap);
+                            new_exact = (new_len < new_heap_cap);
+                        }
                     }
                 }
             }
-            if (!had_old || old_len != new_len || !im_peer_bytes_eq(old_ptr, old_cmp_len, new_ptr, new_cmp_len)) {
+            if (!had_old || !old_exact || !new_exact || old_len != new_len || !im_peer_bytes_eq(old_ptr, old_cmp_len, new_ptr, new_cmp_len)) {
                 im_peer_emit_prop_text(tree, id, IM_PEER_PROP_VALUE, had_old ? old_ptr : "", had_old ? old_cmp_len : 0u, new_ptr, new_cmp_len);
                 if (!im_peer_is_alive(tree, id)) {
                     if (old_heap) tree->alloc.free(tree->alloc.ctx, old_heap, old_heap_cap);

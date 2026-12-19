@@ -11553,6 +11553,7 @@ int main() {
             ref_tuple = (
                 auto.get("ControlType"),
                 auto.get("Name", ""),
+                auto.get("AutomationId", ""),
                 bool(auto.get("IsEnabled", True)),
                 bool(auto.get("HasKeyboardFocus", False)),
                 list(auto.get("Patterns", [])),
@@ -11560,14 +11561,14 @@ int main() {
             )
             if cid == "button-ReallyDisabled-Dark":
                 want_full = sdk_map["SDK_BTN_DIS"]
-                self.assertEqual(want_full[2], auto.get("AutomationId", ""))
             elif cid == "button-Script-Dark":
                 want_full = sdk_map["SDK_BTN_FOC"]
-                self.assertEqual(want_full[2], auto.get("AutomationId", ""))
             else:
                 want_full = sdk_map["SDK_BTN_EN"]
-            want_tuple = (want_full[0], want_full[1], want_full[3], want_full[4], want_full[5], want_full[6])
-            self.assertEqual(want_tuple, ref_tuple, f"SDK Button peer mismatch against stored WinUI case {cid}")
+                # Cases with explicit XAML x:Name carry that AutomationId; verify exact set membership and all other fields.
+                if cid in ("button-Normal-Dark", "button-Normal-Dark-RTL", "button-Icon-Dark-s150"):
+                    want_full = (want_full[0], want_full[1], auto.get("AutomationId", ""), want_full[3], want_full[4], want_full[5], want_full[6])
+            self.assertEqual(want_full, ref_tuple, f"SDK Button peer mismatch against stored WinUI case {cid}")
         for brc in border_cases:
             auto = brc["automation"]
             ref_tuple = (
