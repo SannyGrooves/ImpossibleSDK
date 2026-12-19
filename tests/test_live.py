@@ -4707,19 +4707,29 @@ int main(void) {{
 
     def test_live_popup_flyout_matches_winui(self):
         """D05 T01 s3: live WinUI 3 Flyout placement sides and open->focus->close->return match SDK."""
+        sys.path.insert(0, str(ROOT / "reference"))
+        try:
+            import run as ref_run
+        finally:
+            sys.path.pop(0)
         import test_ui
 
         cases = [{
             "id": "popup-flyout-live",
             "control": "Button",
             "theme": "Light",
-            "scale": 100,
+            "scale": 1.0,
             "state": "Normal",
             "case_group": "popup_flyout",
+            "frame": {"width": 400, "height": 300, "background": "#FFF3F3F3"},
+            "properties": {"Width": 80, "Height": 32},
         }]
-        with tempfile.TemporaryDirectory(prefix="im_live_popup_") as td:
-            out = Path(td)
-            manifest = _capture_cases(cases, out)
+        with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="im_live_popup_") as td:
+            cf = Path(td) / "popup_cases.json"
+            cf.write_text(json.dumps({"cases": cases}), encoding="utf-8")
+            out = Path(td) / "out"
+            ref_run.run_reference(self._ref_exe, out, cases_path=cf, work_dir=td)
+            manifest = json.loads((out / "cases.json").read_text(encoding="utf-8"))
             pf = manifest["cases"][0]["popup_flyout"]
             placements = pf["placements"]
             self.assertEqual(len(placements), 4)

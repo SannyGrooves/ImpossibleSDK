@@ -4490,6 +4490,15 @@ public partial class App : Application
             val.SetValue("world");
             await Task.Delay(15);
         }
+        else
+        {
+            evText.Text = "hello";
+            await Task.Delay(15);
+            evText.Text = "hello";
+            await Task.Delay(15);
+            evText.Text = "world";
+            await Task.Delay(15);
+        }
         evList.SelectedIndex = 0;
         await Task.Delay(15);
         evList.SelectedIndex = 0; // no-op same index

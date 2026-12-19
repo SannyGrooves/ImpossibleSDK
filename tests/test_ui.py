@@ -11883,7 +11883,7 @@ int main(void) {
     surf.pixels = fb; surf.width = 320; surf.height = 240; surf.stride = 320;
     surf.palette.theme = IM_LIGHT; surf.scale = IM_ONE;
     im_fixed prev_prog = -1;
-    uint32_t prev_cov = 255u;
+    uint32_t first_cov = 0u, prev_cov = 255u;
     for (int k = 0; k < 10; k++) {
         uint32_t tms = 2000u + (uint32_t)(k * 19);
         im_fixed prog = im_popup_open_progress(&mgr, p1, tms);
@@ -11893,9 +11893,11 @@ int main(void) {
         CHECK(im_popup_manager_paint(&mgr, &surf, (im_rect){0, 0, 320 * IM_ONE, 240 * IM_ONE}, tms), "render opening frame");
         /* Covered page pixel outside both pop-ups is monotonically dimmed by the modal overlay across all 10 instants. */
         uint32_t cov = fb[10 * 320 + 10] & 0xFFu;
+        if (k == 0) first_cov = cov;
         if (k > 0) CHECK(cov <= prev_cov && cov < 255u && cov > 100u, "covered page pixel monotonically dimmed by modal overlay");
         prev_cov = cov;
     }
+    CHECK(prev_cov < first_cov, "modal overlay dimming strictly increases from frame 0 to frame 9");
     CHECK(im_popup_manager_paint(&mgr, &surf, (im_rect){0, 0, 320 * IM_ONE, 240 * IM_ONE}, 2200u), "paint frame 1 (2 simultaneous popups)");
     uint32_t blurs_f1 = mgr.shadow_cache.blur_computations;
     CHECK(blurs_f1 > 0u, "frame 1 computed shadow blur");
@@ -11981,7 +11983,7 @@ int main(void) {
           ((layer_btn_px >> 8) & 255u) <= layer_btn_a &&
           (layer_btn_px & 255u) <= layer_btn_a,
           "offscreen layer over backdrop composites premultiplied opacity ~200");
-    int partial_btn = 0, glyph_px = 0;
+    int partial_btn = 0, glyph_px = 0, layer_glyph_px = 0;
     for (int y = 40; y < 74; y++) {
         for (int x = 40; x < 160; x++) {
             uint32_t px = fb[y * 320 + x];
@@ -12002,7 +12004,17 @@ int main(void) {
             }
         }
     }
-    CHECK(partial_btn > 0 && glyph_px > 5, "backdrop premul button AA edges AND separate glyph pixels verified");
+    for (int y = 96; y < 126; y++) {
+        for (int x = 180; x < 215; x++) {
+            uint32_t px = fb[y * 320 + x];
+            uint32_t a = px >> 24;
+            if (a > 0u) {
+                CHECK(a <= 205u && ((px >> 16) & 255u) <= a && ((px >> 8) & 255u) <= a && (px & 255u) <= a, "premul layered glyph rgb <= a <= 205");
+                layer_glyph_px++;
+            }
+        }
+    }
+    CHECK(partial_btn > 0 && glyph_px > 5 && layer_glyph_px > 5, "backdrop premul button AA edges, direct glyph, AND layered glyph verified");
 
     free(fb);
     im_popup_manager_destroy(&mgr);
