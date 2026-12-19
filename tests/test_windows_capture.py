@@ -116,11 +116,19 @@ class WindowsCaptureUnitTests(unittest.TestCase):
                 self.assertTrue(win_leaf.startswith(win_existing), f"{win_leaf} vs {win_existing}")
 
     def test_find_windows_python_precedence_and_missing_error(self):
-        # Explicit WINDOWS_PYTHON with spaces takes highest precedence.
-        res = windows_capture.find_windows_python({"WINDOWS_PYTHON": "/mnt/c/Program Files/Python312/python.exe"})
-        self.assertEqual(res, ["/mnt/c/Program Files/Python312/python.exe"])
+        # Explicit WINDOWS_PYTHON with spaces takes highest precedence (and is validated as Python 3.10+).
+        if os.name == "nt":
+            res = windows_capture.find_windows_python({"WINDOWS_PYTHON": sys.executable})
+            self.assertEqual(res, [sys.executable])
+        else:
+            with tempfile.TemporaryDirectory(prefix="im wc py ") as td:
+                spaced_py = Path(td) / "python_spaced"
+                spaced_py.symlink_to(sys.executable)
+                res = windows_capture.find_windows_python({"WINDOWS_PYTHON": str(spaced_py)})
+                self.assertEqual(res, [str(spaced_py)])
         if os.name != "nt":
-            with mock.patch.object(shutil, "which", side_effect=lambda name: "/mnt/c/Windows/py.exe" if name == "py.exe" else None):
+            with mock.patch.object(shutil, "which", side_effect=lambda name: "/mnt/c/Windows/py.exe" if name == "py.exe" else None), \
+                 mock.patch.object(private_desktop, "_probe_windows_python", return_value=True):
                 self.assertEqual(windows_capture.find_windows_python({}), ["/mnt/c/Windows/py.exe", "-3"])
             with mock.patch.object(shutil, "which", return_value=None), \
                  mock.patch.object(Path, "is_file", return_value=False):
@@ -347,6 +355,81 @@ class WindowsCaptureExecutionTests(unittest.TestCase):
                 timeout=20,
             )
             self.assertEqual(res_mut.returncode, 0, f"uncontained direct kill should leave grandchild alive: rc={res_mut.returncode} {res_mut.stderr}")
+
+    @unittest.skipIf(os.name == "nt", "POSIX SIGKILL guardian test runs on Linux/WSL")
+    def test_posix_abrupt_sigkill_runner_kills_grandchild(self):
+        with tempfile.TemporaryDirectory(prefix="im_wc_sigkill_") as td:
+            pid_file = Path(td) / "gc.pid"
+            child_code = (
+                "import pathlib, subprocess, sys, time\n"
+                "gc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                "pathlib.Path(sys.argv[1]).write_text(str(gc.pid), encoding='utf-8')\n"
+                "time.sleep(60)\n"
+            )
+            runner_code = (
+                f"import sys; sys.path.insert(0, {str(TOOLS)!r}); import windows_capture\n"
+                f"windows_capture.run_tree([sys.executable, '-c', {child_code!r}, {str(pid_file)!r}], timeout=30)\n"
+            )
+            runner = subprocess.Popen(
+                [sys.executable, "-c", runner_code],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            gc_pid = 0
+            try:
+                deadline = time.monotonic() + 8.0
+                while time.monotonic() < deadline and (not pid_file.is_file() or not pid_file.read_text(encoding="utf-8").strip()):
+                    time.sleep(0.05)
+                self.assertTrue(pid_file.is_file(), "grandchild PID file was not created")
+                gc_pid = int(pid_file.read_text(encoding="utf-8").strip())
+                self.assertTrue(_pid_alive_posix(gc_pid), f"grandchild {gc_pid} not alive before runner SIGKILL")
+                os.kill(runner.pid, signal.SIGKILL)
+                runner.wait(timeout=5)
+                self.assertTrue(_wait_pid_dead_posix(gc_pid, timeout=4.0), f"grandchild {gc_pid} survived abrupt runner SIGKILL")
+            finally:
+                if runner.poll() is None:
+                    runner.kill()
+                    runner.wait(timeout=5)
+                if gc_pid and _pid_alive_posix(gc_pid):
+                    try:
+                        os.kill(gc_pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+    def test_cli_exit_codes_and_timeout_lossless(self):
+        if not windows_capture.is_wsl() and os.name != "nt":
+            self.skipTest("Windows CLI exit-code test requires WSL or Windows")
+        win_py = windows_capture.find_windows_python()
+        prog, prefix_args = win_py[0], win_py[1:]
+        with windows_capture.capture_temp_dir(prefix="im_wc_cli_") as out_dir:
+            for code, expected_cli in [(124, 124), (125, 125), (256, 1)]:
+                ec_file = out_dir / f"ec_{code}.txt"
+                rc = windows_capture.main([
+                    "--timeout", "15",
+                    "--exit-code-file", str(ec_file),
+                    "--",
+                    prog, *prefix_args, "-c", f"import sys; sys.exit({code})",
+                ])
+                self.assertEqual(rc, expected_cli, f"CLI exit mismatch for child code {code}")
+                self.assertEqual(int(ec_file.read_text(encoding="utf-8").strip()), code)
+            rc_to = windows_capture.main([
+                "--timeout", "0.8",
+                "--",
+                prog, *prefix_args, "-c", "import time; time.sleep(10)",
+            ])
+            self.assertEqual(rc_to, 124)
+
+    def test_find_windows_python_rejects_unsuitable_or_missing(self):
+        with self.assertRaises(FileNotFoundError):
+            windows_capture.find_windows_python({"WINDOWS_PYTHON": "/nonexistent/impossible/python.exe"})
+        if os.name != "nt":
+            with tempfile.TemporaryDirectory(prefix="im_wc_badpy_") as td:
+                fake = Path(td) / "fake_py.sh"
+                fake.write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
+                fake.chmod(0o755)
+                with self.assertRaises(FileNotFoundError):
+                    windows_capture.find_windows_python({"WINDOWS_PYTHON": str(fake)})
 
 
 if __name__ == "__main__":

@@ -283,6 +283,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--path-flag", action="append", default=[], help="extra argument flag whose value is a path")
     parser.add_argument("--cwd", type=str, default=None, help="working directory")
     parser.add_argument("--no-private", action="store_true", help="allow default desktop instead of forcing private")
+    parser.add_argument("--exit-code-file", type=str, default=None, help="write lossless integer exit code to this file")
     parser.add_argument("cmd", nargs=argparse.REMAINDER, help="command after --")
     args = parser.parse_args(argv)
 
@@ -304,6 +305,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             force_private=not args.no_private,
             check=False,
         )
+        if args.exit_code_file:
+            Path(args.exit_code_file).write_text(f"{res.returncode}\n", encoding="utf-8")
+        # Guard against POSIX 8-bit exit truncation (e.g. Windows exit 256 -> 0).
+        if res.returncode != 0 and (res.returncode & 0xFF) == 0:
+            return 1
         return res.returncode
     except subprocess.TimeoutExpired:
         print(f"windows_capture: timed out after {args.timeout}s", file=sys.stderr)

@@ -797,29 +797,62 @@ def _run_windows_private(cmd: list[str], **kwargs) -> subprocess.CompletedProces
     return _run_windows_job(cmd, use_private_desktop=True, **kwargs)
 
 
-def find_windows_python(env: dict[str, str] | None = None) -> list[str]:
-    """Locate a Windows Python 3 launcher from WSL or Windows without hardcoded user paths.
+_VERIFIED_WIN_PY: dict[tuple[str, ...], bool] = {}
+
+
+def _probe_windows_python(candidate: list[str]) -> bool:
+    key = tuple(candidate)
+    cached = _VERIFIED_WIN_PY.get(key)
+    if cached is not None:
+        return cached
+    try:
+        r = subprocess.run(
+            [*candidate, "-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 2)"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+        ok = r.returncode == 0
+    except OSError:
+        ok = False
+    _VERIFIED_WIN_PY[key] = ok
+    return ok
+
+
+def find_windows_python(env: dict[str, str] | None = None, *, validate: bool = True) -> list[str]:
+    """Locate a Windows Python 3.10+ launcher from WSL or Windows without hardcoded user paths.
 
     Precedence: WINDOWS_PYTHON env var -> python.exe on PATH -> py.exe -3 on PATH ->
-    /mnt/c/Windows/py.exe -3 on WSL. Raises FileNotFoundError when none is available.
+    /mnt/c/Windows/py.exe -3 on WSL. Raises FileNotFoundError when none is available or
+    when a configured interpreter is missing or older than Python 3.10.
     """
     src_env = os.environ if env is None else env
     configured = (src_env.get("WINDOWS_PYTHON") or "").strip()
     if configured:
-        return [configured]
+        cand = [configured]
+        if validate and not _probe_windows_python(cand):
+            raise FileNotFoundError(
+                f"configured WINDOWS_PYTHON is not a runnable Python 3.10+ interpreter: {configured!r}"
+            )
+        return cand
     if os.name == "nt":
         return [sys.executable]
+    candidates: list[list[str]] = []
     py = shutil.which("python.exe")
     if py:
-        return [py]
+        candidates.append([py])
     py_launcher = shutil.which("py.exe")
     if py_launcher:
-        return [py_launcher, "-3"]
+        candidates.append([py_launcher, "-3"])
     fallback = Path("/mnt/c/Windows/py.exe")
     if fallback.is_file():
-        return [str(fallback), "-3"]
+        candidates.append([str(fallback), "-3"])
+    for cand in candidates:
+        if not validate or _probe_windows_python(cand):
+            return cand
     raise FileNotFoundError(
-        "no Windows Python interpreter found (set WINDOWS_PYTHON or put python.exe/py.exe on PATH)"
+        "no runnable Windows Python 3.10+ interpreter found (set WINDOWS_PYTHON or put python.exe/py.exe on PATH)"
     )
 
 
@@ -884,6 +917,48 @@ def _read_pgid_fd() -> int | None:
         return None
 
 
+def _run_linux_pgid_guard(target_pgid: int, parent_pid: int) -> int:
+    """Wait for parent death (via PR_SET_PDEATHSIG or stdin EOF) and SIGKILL target_pgid."""
+    def _kill_target(*_args):
+        try:
+            os.killpg(target_pgid, signal.SIGKILL)
+        except OSError:
+            pass
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, _kill_target)
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        libc.prctl(1, signal.SIGTERM, 0, 0, 0)
+    except OSError:
+        pass
+    if os.getppid() != parent_pid:
+        _kill_target()
+    try:
+        data = sys.stdin.buffer.read(1)
+    except OSError:
+        data = b""
+    if data != b"Q":
+        _kill_target()
+    return 0
+
+
+def _spawn_linux_pgid_guardian(target_pgid: int) -> subprocess.Popen | None:
+    """Spawn a tiny guardian that SIGKILLs target_pgid if this runner dies abruptly (even SIGKILL)."""
+    if os.name == "nt":
+        return None
+    try:
+        return subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "--_linux-pgid-guard", str(target_pgid), str(os.getpid())],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+        )
+    except OSError:
+        return None
+
+
 def _run_direct_kill_tree_linux(
     cmd: list[str],
     *,
@@ -912,6 +987,7 @@ def _run_direct_kill_tree_linux(
     kw["preexec_fn"] = _make_linux_pgid_preexec(pgid_fd)
 
     proc = subprocess.Popen(cmd, **kw)
+    guardian = _spawn_linux_pgid_guardian(proc.pid)
     out_chunks: list = []
     err_chunks: list = []
     threads: list[threading.Thread] = []
@@ -947,6 +1023,19 @@ def _run_direct_kill_tree_linux(
         except OSError as exc:
             if exc.errno != errno.ESRCH:
                 raise
+        if guardian is not None:
+            try:
+                if guardian.stdin is not None:
+                    guardian.stdin.write(b"Q")
+                    guardian.stdin.flush()
+                    guardian.stdin.close()
+            except OSError:
+                pass
+            try:
+                guardian.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                guardian.kill()
+                guardian.wait(timeout=2)
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
@@ -1455,4 +1544,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--_linux-pgid-guard":
+        sys.exit(_run_linux_pgid_guard(int(sys.argv[2]), int(sys.argv[3])))
     sys.exit(main())
