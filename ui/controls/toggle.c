@@ -506,6 +506,14 @@ static im_peer_result tg_peer_get_state(im_peer_tree *tree, im_peer_id peer, IM_
     return IM_PEER_OK;
 }
 
+static void tg_peer_on_removed(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx) {
+    im_toggle *t = (im_toggle *)ctx;
+    if (t && t->peer_tree == tree && t->peer_id == peer) {
+        t->peer_tree = NULL;
+        t->peer_id = IM_PEER_NONE;
+    }
+}
+
 static const im_peer_pattern_ops g_toggle_peer_ops = {
     .toggle = tg_peer_toggle,
     .get_toggle_state = tg_peer_get_state
@@ -532,11 +540,16 @@ im_peer_result im_toggle_create_peer(im_toggle *t, im_peer_tree *tree, im_peer_i
     desc.pattern_mask = IM_PAT_TOGGLE;
     desc.pattern_ops = &g_toggle_peer_ops;
     desc.pattern_ctx = t;
+    desc.on_removed = tg_peer_on_removed;
     im_peer_id id = IM_PEER_NONE;
     im_peer_result r = im_peer_create(tree, parent, &desc, &id);
     if (r != IM_PEER_OK) return r;
     if (t->header && t->header_len > 0u) {
-        (void)im_peer_set_header(tree, id, t->header, t->header_len);
+        im_peer_result sr = im_peer_set_header(tree, id, t->header, t->header_len);
+        if (sr != IM_PEER_OK) {
+            (void)im_peer_remove(tree, id);
+            return sr;
+        }
     }
     t->peer_tree = tree;
     t->peer_id = id;

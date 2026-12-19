@@ -115,13 +115,21 @@ void im_peer_tree_destroy(im_peer_tree *tree) {
     }
     if (tree->slots) {
         for (uint32_t i = 0u; i < tree->slot_count; i++) {
-            free_slot_strings(tree->alloc, &tree->slots[i]);
-            tree->slots[i].alive = false;
-            if (tree->slots[i].generation < IM_PEER_GEN_MAX) {
-                tree->slots[i].generation++;
+            im_peer_slot *s = &tree->slots[i];
+            void (*on_rem)(im_peer_tree *, im_peer_id, IM_CONTEXT void *) = s->alive ? s->on_removed : NULL;
+            IM_CONTEXT void *rctx = s->pattern_ctx;
+            im_peer_id pid = im_peer_make_id(tree->tree_token, s->generation, i);
+            free_slot_strings(tree->alloc, s);
+            s->alive = false;
+            s->on_removed = NULL;
+            s->pattern_ops = NULL;
+            s->pattern_ctx = NULL;
+            if (s->generation < IM_PEER_GEN_MAX) {
+                s->generation++;
             } else {
-                tree->slots[i].retired = true;
+                s->retired = true;
             }
+            if (on_rem) on_rem(tree, pid, rctx);
         }
         tree->alloc.free(tree->alloc.ctx, tree->slots, (size_t)tree->slot_cap * sizeof(im_peer_slot));
         tree->slots = NULL;
@@ -249,6 +257,7 @@ im_peer_result im_peer_create(im_peer_tree *tree, im_peer_id parent, const im_pe
     slot->pattern_mask = desc->pattern_mask;
     slot->pattern_ops = desc->pattern_ops;
     slot->pattern_ctx = desc->pattern_ctx;
+    slot->on_removed = desc->on_removed;
 
     im_peer_result sr = IM_PEER_OK;
     if (desc->inventory_id && sr == IM_PEER_OK) sr = im_peer_str_set(tree->alloc, &slot->inventory_id, desc->inventory_id, 0u, NULL);
@@ -309,9 +318,12 @@ im_peer_result im_peer_remove(im_peer_tree *tree, im_peer_id id) {
             }
         }
         if (tree->focused_peer == cur) tree->focused_peer = IM_PEER_NONE;
+        void (*on_rem)(im_peer_tree *, im_peer_id, IM_CONTEXT void *) = cs->on_removed;
+        IM_CONTEXT void *rctx = cs->pattern_ctx;
         free_slot_strings(tree->alloc, cs);
         cs->alive = false;
         cs->ui_node = NULL;
+        cs->on_removed = NULL;
         cs->pattern_ops = NULL;
         cs->pattern_ctx = NULL;
         cs->parent = IM_PEER_NONE;
@@ -325,6 +337,7 @@ im_peer_result im_peer_remove(im_peer_tree *tree, im_peer_id id) {
             cs->retired = true;
         }
         if (tree->live_count > 0u) tree->live_count--;
+        if (on_rem) on_rem(tree, cur, rctx);
         if (cur == id) break;
         cur = next_up;
     }

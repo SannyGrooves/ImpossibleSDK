@@ -356,97 +356,118 @@ typedef struct im_peer_event {
     const char *activity_id;
 } im_peer_event;
 
-/* Forward declaration of the automation peer tree for pattern callback signatures. */
-struct im_peer_tree;
+/* Automation peer tree owning generation-counted slots, listeners, and optional im_tree observer hook. */
+typedef struct im_peer_tree {
+    im_allocator alloc;
+    uint16_t tree_token;
+    struct im_peer_slot *slots;
+    uint32_t slot_count;
+    uint32_t slot_cap;
+    uint32_t live_count;
+    im_peer_id root;
+    im_peer_id focused_peer;
+
+    struct im_tree *ui_tree;
+    void (*ui_detach_fn)(struct im_peer_tree *tree);
+    bool ui_observer_attached;
+
+    struct im_peer_listener *listeners;
+    uint32_t listener_count;
+    uint32_t listener_cap;
+    uint64_t next_listener_id;
+    uint32_t dispatch_depth;
+    uint32_t dropped_events;
+    bool listener_compact_pending;
+} im_peer_tree;
 
 /* Pattern vtable implemented by a control or test fixture. All callbacks are optional. */
 typedef struct im_peer_pattern_ops {
     /* Invoke */
-    im_peer_result (*invoke)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
+    im_peer_result (*invoke)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
     /* Toggle */
-    im_peer_result (*toggle)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
-    im_peer_result (*get_toggle_state)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*toggle)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
+    im_peer_result (*get_toggle_state)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                        im_peer_toggle_state *out_state);
     /* Value */
-    im_peer_result (*get_value)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*get_value)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                 char *buf, size_t cap, size_t *out_len);
-    im_peer_result (*set_value)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*set_value)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                 const char *utf8, size_t len);
-    im_peer_result (*value_is_readonly)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*value_is_readonly)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                         bool *out_readonly);
     /* RangeValue */
-    im_peer_result (*range_get)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*range_get)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                 im_peer_range_info *out_info);
-    im_peer_result (*range_set_value)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*range_set_value)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                       im_fixed value);
     /* ExpandCollapse */
-    im_peer_result (*expand)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
-    im_peer_result (*collapse)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
-    im_peer_result (*get_expand_state)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*expand)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
+    im_peer_result (*collapse)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
+    im_peer_result (*get_expand_state)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                        im_peer_expand_state *out_state);
     /* Selection & SelectionItem */
-    im_peer_result (*selection_get)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*selection_get)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                     im_peer_selection_info *out_info);
-    im_peer_result (*selection_get_items)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*selection_get_items)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                           im_peer_id *out_ids, uint32_t cap, uint32_t *out_count);
-    im_peer_result (*selection_item_select)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
-    im_peer_result (*selection_item_add)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
-    im_peer_result (*selection_item_remove)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
-    im_peer_result (*selection_item_is_selected)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*selection_item_select)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
+    im_peer_result (*selection_item_add)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
+    im_peer_result (*selection_item_remove)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
+    im_peer_result (*selection_item_is_selected)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                                  bool *out_selected, im_peer_id *out_container);
     /* Scroll & ScrollItem */
-    im_peer_result (*scroll)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*scroll)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                              im_peer_scroll_amount h_amt, im_peer_scroll_amount v_amt);
-    im_peer_result (*scroll_set_percent)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*scroll_set_percent)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                          im_fixed h_pct, im_fixed v_pct);
-    im_peer_result (*scroll_get)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*scroll_get)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                  im_peer_scroll_info *out_info);
-    im_peer_result (*scroll_into_view)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
+    im_peer_result (*scroll_into_view)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
     /* Grid & GridItem */
-    im_peer_result (*grid_get)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*grid_get)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                int32_t *out_rows, int32_t *out_cols);
-    im_peer_result (*grid_get_item)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*grid_get_item)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                     int32_t row, int32_t col, im_peer_id *out_item);
-    im_peer_result (*grid_item_get)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*grid_item_get)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                     im_peer_grid_item_info *out_info);
     /* Table & TableItem */
-    im_peer_result (*table_get_major)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*table_get_major)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                       im_peer_row_or_column_major *out_major);
-    im_peer_result (*table_get_headers)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*table_get_headers)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                         bool column_headers, im_peer_id *out_ids, uint32_t cap, uint32_t *out_count);
-    im_peer_result (*table_item_get_headers)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*table_item_get_headers)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                              bool column_headers, im_peer_id *out_ids, uint32_t cap, uint32_t *out_count);
     /* ItemContainer & VirtualizedItem */
-    im_peer_result (*find_item_by_property)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*find_item_by_property)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                             im_peer_id start_after, im_peer_property prop,
                                             const char *value_utf8, size_t value_len, im_peer_id *out_item);
-    im_peer_result (*realize)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
+    im_peer_result (*realize)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
     /* Drag & DropTarget */
-    im_peer_result (*drag_get)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*drag_get)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                im_peer_drag_info *out_info);
-    im_peer_result (*drop_target_get)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*drop_target_get)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                       im_peer_drop_target_info *out_info);
     /* Window */
-    im_peer_result (*window_get)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*window_get)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                  im_peer_window_info *out_info);
-    im_peer_result (*window_close)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
-    im_peer_result (*window_set_visual_state)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*window_close)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx);
+    im_peer_result (*window_set_visual_state)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                               im_peer_window_visual_state state);
     /* Transform */
-    im_peer_result (*transform_get)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*transform_get)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                     im_peer_transform_info *out_info);
-    im_peer_result (*transform_move)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*transform_move)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                      im_fixed x, im_fixed y);
-    im_peer_result (*transform_resize)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*transform_resize)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                        im_fixed width, im_fixed height);
-    im_peer_result (*transform_rotate)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*transform_rotate)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                        im_fixed degrees);
     /* Text */
-    im_peer_result (*text_get_document)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*text_get_document)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                         char *buf, size_t cap, size_t *out_len);
-    im_peer_result (*text_get_selection)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*text_get_selection)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                          uint32_t *out_start, uint32_t *out_end);
-    im_peer_result (*text_set_selection)(struct im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+    im_peer_result (*text_set_selection)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                          uint32_t start, uint32_t end);
 } im_peer_pattern_ops;
 
@@ -502,12 +523,13 @@ typedef struct im_peer_slot {
     uint32_t pattern_mask;
     const im_peer_pattern_ops *pattern_ops;
     IM_CONTEXT void *pattern_ctx;
+    void (*on_removed)(im_peer_tree *tree, im_peer_id id, IM_CONTEXT void *ctx);
     uint64_t item_generation;
     uint32_t item_index;
 } im_peer_slot;
 
 /* Automation event listener callback signature. */
-typedef void (*im_peer_listener_fn)(struct im_peer_tree *tree, const im_peer_event *ev, IM_CONTEXT void *ctx);
+typedef void (*im_peer_listener_fn)(im_peer_tree *tree, const im_peer_event *ev, IM_CONTEXT void *ctx);
 
 /* Registered automation event listener slot (tombstone-safe across re-entrant removal). */
 typedef struct im_peer_listener {
@@ -534,6 +556,7 @@ typedef struct im_peer_desc {
     uint32_t pattern_mask;
     const im_peer_pattern_ops *pattern_ops;
     IM_CONTEXT void *pattern_ctx;
+    void (*on_removed)(im_peer_tree *tree, im_peer_id id, IM_CONTEXT void *ctx);
 } im_peer_desc;
 
 /* Read-only snapshot of a peer's core metadata and effective state. */
@@ -565,30 +588,6 @@ typedef struct im_peer_info {
     const char *access_key;
     const char *localized_landmark;
 } im_peer_info;
-
-/* Automation peer tree owning generation-counted slots, listeners, and optional im_tree observer hook. */
-typedef struct im_peer_tree {
-    im_allocator alloc;
-    uint16_t tree_token;
-    im_peer_slot *slots;
-    uint32_t slot_count;
-    uint32_t slot_cap;
-    uint32_t live_count;
-    im_peer_id root;
-    im_peer_id focused_peer;
-
-    struct im_tree *ui_tree;
-    void (*ui_detach_fn)(struct im_peer_tree *tree);
-    bool ui_observer_attached;
-
-    im_peer_listener *listeners;
-    uint32_t listener_count;
-    uint32_t listener_cap;
-    uint64_t next_listener_id;
-    uint32_t dispatch_depth;
-    uint32_t dropped_events;
-    bool listener_compact_pending;
-} im_peer_tree;
 
 /* Initialise an automation peer tree with a caller-supplied allocator. */
 im_peer_result im_peer_tree_init(im_peer_tree *tree, im_allocator alloc);

@@ -1047,6 +1047,14 @@ static im_peer_result lv_row_scroll_into_view(im_peer_tree *tree, im_peer_id pee
     return IM_PEER_OK;
 }
 
+static void lv_peer_on_removed(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx) {
+    im_listview *lv = (im_listview *)ctx;
+    if (lv && lv->peer_tree == tree && lv->peer_id == peer) {
+        lv->peer_tree = NULL;
+        lv->peer_id = IM_PEER_NONE;
+    }
+}
+
 static const im_peer_pattern_ops g_listview_peer_ops = {
     .selection_get = lv_peer_sel_get,
     .selection_get_items = lv_peer_sel_get_items,
@@ -1086,6 +1094,7 @@ im_peer_result im_listview_create_peer(im_listview *lv, im_peer_tree *tree, im_p
     desc.pattern_mask = IM_PAT_SELECTION | IM_PAT_SCROLL | IM_PAT_ITEM_CONTAINER;
     desc.pattern_ops = &g_listview_peer_ops;
     desc.pattern_ctx = lv;
+    desc.on_removed = lv_peer_on_removed;
     im_peer_id id = IM_PEER_NONE;
     im_peer_result r = im_peer_create(tree, parent, &desc, &id);
     if (r != IM_PEER_OK) return r;

@@ -1525,6 +1525,14 @@ static im_peer_result tb_peer_text_set_sel(im_peer_tree *tree, im_peer_id peer, 
     return IM_PEER_OK;
 }
 
+static void tb_peer_on_removed(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx) {
+    im_textbox *tb = (im_textbox *)ctx;
+    if (tb && tb->peer_tree == tree && tb->peer_id == peer) {
+        tb->peer_tree = NULL;
+        tb->peer_id = IM_PEER_NONE;
+    }
+}
+
 static const im_peer_pattern_ops g_textbox_peer_ops = {
     .get_value = tb_peer_get_value,
     .set_value = tb_peer_set_value,
@@ -1557,11 +1565,16 @@ im_peer_result im_textbox_create_peer(im_textbox *tb, im_peer_tree *tree, im_pee
     desc.pattern_mask = IM_PAT_VALUE | IM_PAT_TEXT;
     desc.pattern_ops = &g_textbox_peer_ops;
     desc.pattern_ctx = tb;
+    desc.on_removed = tb_peer_on_removed;
     im_peer_id id = IM_PEER_NONE;
     im_peer_result r = im_peer_create(tree, parent, &desc, &id);
     if (r != IM_PEER_OK) return r;
     if (tb->header && tb->header_len > 0u) {
-        (void)im_peer_set_header(tree, id, tb->header, tb->header_len);
+        im_peer_result sr = im_peer_set_header(tree, id, tb->header, tb->header_len);
+        if (sr != IM_PEER_OK) {
+            (void)im_peer_remove(tree, id);
+            return sr;
+        }
     }
     tb->peer_tree = tree;
     tb->peer_id = id;

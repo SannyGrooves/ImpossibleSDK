@@ -11001,9 +11001,9 @@ int main(void) {
     log1.recurse_notify = false;
     CHECK(im_peer_remove_listener(&pt, log1.self_id) == IM_PEER_OK, "remove l1");
 
-    /* 4. Mid-callback self-removal + cross-tree handle + forged handle + im_tree observer lifetime. */
+    /* 4. Mid-callback self-removal returns IM_PEER_ERR_REMOVED + cross-tree + forged + im_tree observer lifetime. */
     fc.self_remove_on_invoke = true;
-    CHECK(im_peer_invoke(&pt, p) == IM_PEER_OK, "invoke with mid-callback self-removal");
+    CHECK(im_peer_invoke(&pt, p) == IM_PEER_ERR_REMOVED, "invoke with mid-callback self-removal returns IM_PEER_ERR_REMOVED");
     CHECK(im_peer_invoke(&pt, p) == IM_PEER_ERR_REMOVED, "stale handle after self-removal");
 
     im_peer_tree pt2;
@@ -11032,14 +11032,14 @@ int main(void) {
     im_peer_tree_detach_ui_tree(&pt);
     im_tree_destroy(&ui_t);
 
-    /* 5. Seeded 10,000 random create/remove/query stress test proving zero crashes and IM_PEER_ERR_REMOVED on every stale id. */
+    /* 5. Seeded 10,000 actual removals stress test proving zero crashes and IM_PEER_ERR_REMOVED on every stale id. */
     im_peer_id live[64];
     im_peer_id stale[64];
-    int live_n = 0, stale_n = 0;
+    int live_n = 0, stale_n = 0, removals = 0;
     uint32_t rng = 0x12345678u;
-    for (int step = 0; step < 10000; step++) {
+    while (removals < 10000) {
         rng = rng * 1664525u + 1013904223u;
-        if (live_n < 48 && ((rng & 3u) != 0u || live_n == 0)) {
+        if (live_n < 32 && ((rng & 1u) != 0u || live_n == 0)) {
             im_peer_id par = (live_n > 0 && (rng & 4u)) ? live[(rng >> 8) % (uint32_t)live_n] : root;
             im_peer_id nid = IM_PEER_NONE;
             if (im_peer_create(&pt, par, &rd, &nid) == IM_PEER_OK) {
@@ -11049,10 +11049,9 @@ int main(void) {
             int pick = (int)((rng >> 8) % (uint32_t)live_n);
             im_peer_id victim = live[pick];
             live[pick] = live[--live_n];
-            (void)im_peer_remove(&pt, victim);
+            if (im_peer_remove(&pt, victim) == IM_PEER_OK) removals++;
             if (stale_n < 64) stale[stale_n++] = victim;
             else stale[(rng >> 16) % 64u] = victim;
-            /* Sweep any descendants that were also removed by victim's subtree removal. */
             int w = 0;
             for (int k = 0; k < live_n; k++) {
                 if (im_peer_is_alive(&pt, live[k])) live[w++] = live[k];
@@ -11064,6 +11063,7 @@ int main(void) {
             CHECK(im_peer_get_info(&pt, st, &pinfo) == IM_PEER_ERR_REMOVED, "stale handle must return IM_PEER_ERR_REMOVED");
         }
     }
+    CHECK(removals >= 10000, "performed at least 10,000 actual removals");
 
     im_peer_tree_destroy(&pt);
     CHECK(ac.allocs == ac.frees, "zero memory leaks after 10,000 random removals");
@@ -11193,7 +11193,14 @@ int main() {
     CHECK(im_peer_realize(&pt, found) == IM_PEER_OK, "Realize row");
     im_listview_destroy(&lv);
 
+    /* Peer-tree destroyed BEFORE controls must detach cleanly (zero UAF when controls are later updated/destroyed). */
+    im_button btn2{}; im_button_init(&btn2, IM_BUTTON, &pal);
+    im_peer_id bp2 = IM_PEER_NONE;
+    CHECK(im_button_create_peer(&btn2, &pt, root, &bp2) == IM_PEER_OK, "btn2 peer");
     im_peer_tree_destroy(&pt);
+    CHECK(btn2.peer_tree == nullptr && btn2.peer_id == IM_PEER_NONE, "peer_tree destroy detached btn2");
+    im_button_set_label(&btn2, nullptr, "AfterTreeDestroy", 16);
+    im_button_destroy(&btn2);
     std::printf("PHASE1_CONTROLS_CXX23_OK\n");
     return 0;
 }
@@ -11202,16 +11209,16 @@ int main() {
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("PHASE1_CONTROLS_CXX23_OK", res.stdout)
 
-        # Verify stored WinUI automation dump parity for Button/ToggleSwitch/TextBox/ListView roles.
-        cases_path = ROOT / "reference" / "store" / "cases.json"
-        if cases_path.is_file():
-            cases = json.loads(cases_path.read_text(encoding="utf-8")).get("cases", [])
-            roles_seen = set()
-            for c in cases:
-                auto = c.get("automation")
-                if isinstance(auto, dict):
-                    roles_seen.add(auto.get("ControlType"))
-            self.assertIn("Button", roles_seen)
+        # Verify stored WinUI automation dump parity in tests/reference/cases.json (must exist, never skip).
+        cases_path = ROOT / "tests" / "reference" / "cases.json"
+        self.assertTrue(cases_path.is_file(), f"missing stored WinUI reference cases: {cases_path}")
+        cases = json.loads(cases_path.read_text(encoding="utf-8")).get("cases", [])
+        roles_seen = set()
+        for c in cases:
+            auto = c.get("automation")
+            if isinstance(auto, dict):
+                roles_seen.add(auto.get("ControlType"))
+        self.assertIn("Button", roles_seen)
 
         # Negative contract check: swapping toggle's inventory ID to controls:ToggleButton must fail check_control.py.
         with tempfile.TemporaryDirectory() as td:

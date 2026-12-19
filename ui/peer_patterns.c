@@ -32,7 +32,8 @@ im_peer_result im_peer_invoke(im_peer_tree *tree, im_peer_id id) {
     const im_peer_pattern_ops *ops = slot->pattern_ops;
     IM_CONTEXT void *ctx = slot->pattern_ctx;
     r = ops->invoke(tree, id, ctx);
-    if (r == IM_PEER_OK && im_peer_is_alive(tree, id)) {
+    if (r == IM_PEER_OK && !im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
+    if (r == IM_PEER_OK) {
         im_peer_event ev;
         im_peer_memzero(&ev, sizeof(ev));
         ev.kind = IM_PEER_EVENT_INVOKE;
@@ -64,7 +65,8 @@ im_peer_result im_peer_toggle(im_peer_tree *tree, im_peer_id id) {
     const im_peer_pattern_ops *ops = slot->pattern_ops;
     IM_CONTEXT void *ctx = slot->pattern_ctx;
     r = ops->toggle(tree, id, ctx);
-    if (r == IM_PEER_OK && im_peer_is_alive(tree, id) && ops->get_toggle_state) {
+    if (r == IM_PEER_OK && !im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
+    if (r == IM_PEER_OK && ops->get_toggle_state) {
         im_peer_toggle_state after = before;
         if (ops->get_toggle_state(tree, id, ctx, &after) == IM_PEER_OK && (!had_before || after != before)) {
             im_peer_emit_prop_int(tree, id, IM_PEER_PROP_TOGGLE_STATE, (int64_t)before, (int64_t)after);
@@ -121,7 +123,8 @@ im_peer_result im_peer_set_value(im_peer_tree *tree, im_peer_id id, const char *
     IM_CONTEXT void *ctx = slot->pattern_ctx;
     size_t actual_len = utf8 ? (len ? len : im_peer_cstr_len(utf8)) : 0u;
     r = ops->set_value(tree, id, ctx, utf8 ? utf8 : "", actual_len);
-    if (r == IM_PEER_OK && im_peer_is_alive(tree, id) && ops->get_value) {
+    if (r == IM_PEER_OK && !im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
+    if (r == IM_PEER_OK && ops->get_value) {
         char new_val[256];
         size_t new_len = 0u;
         if (ops->get_value(tree, id, ctx, new_val, sizeof(new_val), &new_len) == IM_PEER_OK) {
@@ -260,7 +263,7 @@ static im_peer_result run_selection_item_op(im_peer_tree *tree, im_peer_id id, i
     if (r != IM_PEER_OK) return r;
     const im_peer_pattern_ops *ops = slot->pattern_ops;
     IM_CONTEXT void *ctx = slot->pattern_ctx;
-    im_peer_result (*fn)(struct im_peer_tree *, im_peer_id, IM_CONTEXT void *) = NULL;
+    im_peer_result (*fn)(im_peer_tree *, im_peer_id, IM_CONTEXT void *) = NULL;
     im_peer_event_kind ev_kind = IM_PEER_EVENT_SELECTION_ITEM_SELECTED;
     if (op_kind == 0) {
         fn = ops->selection_item_select;
