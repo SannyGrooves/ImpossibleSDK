@@ -903,6 +903,7 @@ def _make_linux_pgid_preexec(pgid_fd: int | None):
 
     def _preexec():
         os.setsid()
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
         if pgid_fd is not None:
             try:
                 os.write(pgid_fd, f"{os.getpid()}\n".encode("ascii"))
@@ -936,70 +937,56 @@ def _read_pgid_fd() -> int | None:
         return None
 
 
-def _run_linux_pgid_guard(parent_pid: int) -> int:
-    """Signal readiness before target launch, accept target pgid on stdin, and SIGKILL it on parent death."""
-    target = [0]
+def _run_linux_pgid_exec(parent_pid: int, cmd: list[str]) -> int:
+    """Supervise cmd in its own session with zero PID-registration race on parent death."""
+    child_pgid = [0]
 
-    def _kill_target(*_args):
-        pgid = target[0]
+    def _kill_child_tree() -> None:
+        pgid = child_pgid[0]
         if pgid > 0:
             try:
                 os.killpg(pgid, signal.SIGKILL)
             except OSError:
                 pass
-        os._exit(0)
 
-    signal.signal(signal.SIGTERM, _kill_target)
+    def _on_term(*_args) -> None:
+        _kill_child_tree()
+        os._exit(128 + signal.SIGTERM)
+
+    signal.signal(signal.SIGTERM, _on_term)
     try:
         libc = ctypes.CDLL("libc.so.6")
         libc.prctl(1, signal.SIGTERM, 0, 0, 0)
     except OSError:
         pass
     if os.getppid() != parent_pid:
-        os._exit(0)
+        return 125
+
+    pgid_fd = _read_pgid_fd()
+    child_kw: dict = {"preexec_fn": _make_linux_pgid_preexec(pgid_fd)}
+    if pgid_fd is not None:
+        child_kw["pass_fds"] = (pgid_fd,)
+
+    # Block SIGTERM across Popen + child_pgid assignment so parent death at any nanosecond
+    # delivers SIGTERM only after child_pgid[0] is recorded.
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
     try:
-        sys.stdout.buffer.write(b"R")
-        sys.stdout.buffer.flush()
-        line = sys.stdin.buffer.readline()
-    except OSError:
-        os._exit(0)
-    if not line or line.startswith(b"Q"):
-        return 0
-    try:
-        target[0] = int(line.strip())
-    except ValueError:
-        return 0
+        child = subprocess.Popen(cmd, **child_kw)
+        child_pgid[0] = child.pid
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+
     if os.getppid() != parent_pid:
-        _kill_target()
+        _kill_child_tree()
+        return 125
     try:
-        data = sys.stdin.buffer.read(1)
-    except OSError:
-        data = b""
-    if data != b"Q":
-        _kill_target()
-    return 0
-
-
-def _spawn_linux_pgid_guardian() -> subprocess.Popen | None:
-    """Spawn a guardian in its own session and wait for its ready byte BEFORE launching target."""
-    if os.name == "nt":
-        return None
-    g = subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "--_linux-pgid-guard", str(os.getpid())],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-        close_fds=True,
-    )
-    ready = g.stdout.read(1) if g.stdout is not None else b""
-    if g.stdout is not None:
-        g.stdout.close()
-    if ready != b"R":
-        g.kill()
-        g.wait(timeout=5)
-        raise RuntimeError("Linux pgid guardian failed to initialize")
-    return g
+        return child.wait()
+    finally:
+        _kill_child_tree()
+        try:
+            child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def _run_direct_kill_tree_linux(
@@ -1015,11 +1002,20 @@ def _run_direct_kill_tree_linux(
     check: bool = False,
     max_output_bytes: int | None = None,
 ) -> subprocess.CompletedProcess:
+    sup_cmd = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "--_linux-pgid-exec",
+        str(os.getpid()),
+        "--",
+        *cmd,
+    ]
     kw: dict = {
         "cwd": cwd,
         "env": env,
         "stdin": subprocess.PIPE if input_val is not None else stdin,
         "text": text,
+        "start_new_session": True,
     }
     if capture_output:
         kw["stdout"] = subprocess.PIPE
@@ -1027,19 +1023,12 @@ def _run_direct_kill_tree_linux(
     pgid_fd = _read_pgid_fd()
     if pgid_fd is not None:
         kw["pass_fds"] = (pgid_fd,)
-    kw["preexec_fn"] = _make_linux_pgid_preexec(pgid_fd)
 
-    # Establish the independent guardian BEFORE launching the target so guardian failure fails closed.
-    guardian = _spawn_linux_pgid_guardian()
-    proc = None
+    proc = subprocess.Popen(sup_cmd, **kw)
     out_chunks: list = []
     err_chunks: list = []
     threads: list[threading.Thread] = []
     try:
-        proc = subprocess.Popen(cmd, **kw)
-        if guardian is not None and guardian.stdin is not None:
-            guardian.stdin.write(f"{proc.pid}\n".encode("ascii"))
-            guardian.stdin.flush()
         if capture_output:
             t1 = threading.Thread(
                 target=_drain_stream_bounded,
@@ -1070,30 +1059,21 @@ def _run_direct_kill_tree_linux(
             threads.append(t_in)
         proc.wait(timeout=timeout)
     finally:
-        if proc is not None:
+        if proc.poll() is None:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError as exc:
-                if exc.errno != errno.ESRCH:
-                    raise
-        if guardian is not None:
-            try:
-                if guardian.stdin is not None:
-                    guardian.stdin.write(b"Q\n")
-                    guardian.stdin.flush()
-                    guardian.stdin.close()
-            except OSError:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except (OSError, subprocess.TimeoutExpired):
                 pass
-            try:
-                guardian.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                guardian.kill()
-                guardian.wait(timeout=2)
-        if proc is not None:
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                pass
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError as exc:
+            if exc.errno != errno.ESRCH:
+                raise
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
         for t in threads:
             t.join(timeout=5)
     out = ("".join(out_chunks) if text else b"".join(out_chunks)) if capture_output else None
@@ -1598,6 +1578,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--_linux-pgid-guard":
-        sys.exit(_run_linux_pgid_guard(int(sys.argv[2])))
+    if len(sys.argv) >= 5 and sys.argv[1] == "--_linux-pgid-exec" and sys.argv[3] == "--":
+        sys.exit(_run_linux_pgid_exec(int(sys.argv[2]), sys.argv[4:]))
     sys.exit(main())

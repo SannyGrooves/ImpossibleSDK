@@ -172,10 +172,10 @@ class PosixRunTreeTests(unittest.TestCase):
             gc_pid2 = int(pid_file2.read_text(encoding="utf-8").strip())
             self.assertTrue(_wait_pid_dead_posix(gc_pid2), f"grandchild {gc_pid2} survived timeout")
 
-            # Planted-fault mutation: disabling os.killpg lets the grandchild survive normal exit, proving the test catches leaks.
+            # Planted-fault mutation: disabling os.killpg in the supervisor lets the grandchild survive normal exit.
             pid_file3 = Path(td) / "grandchild_mut.pid"
             with mock.patch.object(private_desktop.os, "killpg", side_effect=lambda *a, **kw: None):
-                windows_capture.run_tree([sys.executable, "-c", spawn_script, str(pid_file3)], timeout=10.0)
+                private_desktop._run_linux_pgid_exec(os.getppid(), [sys.executable, "-c", spawn_script, str(pid_file3)])
             gc_pid3 = int(pid_file3.read_text(encoding="utf-8").strip())
             try:
                 self.assertTrue(_pid_alive_posix(gc_pid3), "planted mutation should leave grandchild alive")
