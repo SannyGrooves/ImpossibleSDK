@@ -489,7 +489,8 @@ void im_button_draw(const im_button *btn, im_surface *surface, im_rect bounds,
             .align = IM_TEXT_ALIGN_CENTER,
             .wrap = IM_TEXT_NO_WRAP,
             .color = fg,
-            .kerning = true
+            .kerning = true,
+            .base_dir = im_engine_node_is_rtl(btn->node) ? IM_BIDI_BASE_RTL : IM_BIDI_BASE_LTR
         };
         im_text_layout layout;
         if (im_text_layout_build(&layout, alloc, btn->label, btn->label_len, &tst)) {

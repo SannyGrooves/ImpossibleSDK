@@ -717,6 +717,51 @@ static bool test_layout_and_textbox_rtl(const im_font *f) {
         im_tree_destroy(&tree);
         return fail("RTL textbox did not build RTL paragraph");
     }
+    /* RTL clear button must anchor to the visual left edge (bounds.left + 2) instead of right edge. */
+    im_rect del_rtl = im_textbox_delete_button_rect(&tb, bounds);
+    if (del_rtl.left != bounds.left + 2 * IM_ONE) {
+        im_textbox_destroy(&tb);
+        im_tree_destroy(&tree);
+        return fail("RTL textbox delete button not mirrored to visual left");
+    }
+    /* RTL overflow scroll: long Hebrew text in narrow TextBox must allow negative scroll_x to keep caret visible. */
+    const char *long_he = "\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D \xD7\xA2\xD7\x95\xD7\x9C\xD7\x9D \xD7\x91\xD7\x93\xD7\x99\xD7\xA7\xD7\x94 \xD7\x9E\xD7\xA1\xD7\xA4\xD7\xA8 \xD7\x98\xD7\xA7\xD7\xA1\xD7\x98";
+    if (!im_textbox_set_text(&tb, long_he, s_len(long_he), 12u)) {
+        im_textbox_destroy(&tb);
+        im_tree_destroy(&tree);
+        return fail("RTL overflow set_text");
+    }
+    uint32_t tb_px[200 * 40];
+    for (size_t i = 0; i < 200 * 40; ++i) tb_px[i] = 0u;
+    im_surface tb_surf = { .pixels = tb_px, .width = 200, .height = 40, .stride = 200, .scale = IM_ONE };
+    tb_surf.palette = pal;
+    im_textbox_set_focus(&tb, true, 14u);
+    (void)im_textbox_draw(&tb, &tb_surf, bounds, 16u);
+    if (!tb.para_valid || tb.scroll_x >= 0) {
+        im_textbox_destroy(&tb);
+        im_tree_destroy(&tree);
+        return fail("RTL overflow TextBox did not scroll to negative x for logical end caret");
+    }
+    /* OOM during FlowDirection rebuild must preserve the prior valid paragraph. */
+    im_node_set_flow_direction(root, IM_FLOW_LTR);
+    ta.alloc_count = 0;
+    ta.fail_after = 0;
+    (void)im_textbox_handle_event(&tb, &ev, bounds, IM_ONE, NULL, 18u, &rep);
+    ta.fail_after = -1;
+    if (!tb.para_valid || tb.para.style.base_dir != IM_BIDI_BASE_RTL) {
+        im_textbox_destroy(&tb);
+        im_tree_destroy(&tree);
+        return fail("OOM during TextBox FlowDirection rebuild destroyed prior paragraph");
+    }
+    /* Verify FlowDirection cache invalidation when inner_w is identical (read-only hides DeleteButton). */
+    im_node_set_flow_direction(root, IM_FLOW_RTL);
+    im_textbox_set_read_only(&tb, true, 19u);
+    (void)im_textbox_handle_event(&tb, &ev, bounds, IM_ONE, NULL, 19u, &rep);
+    if (!tb.para_valid || tb.para.style.base_dir != IM_BIDI_BASE_RTL) {
+        im_textbox_destroy(&tb);
+        im_tree_destroy(&tree);
+        return fail("RTL read-only textbox paragraph invalid");
+    }
     im_node_set_flow_direction(root, IM_FLOW_LTR);
     (void)im_textbox_handle_event(&tb, &ev, bounds, IM_ONE, NULL, 20u, &rep);
     if (!tb.para_valid || tb.para.style.base_dir != IM_BIDI_BASE_LTR || tb.para.style.align != IM_PARA_ALIGN_LEFT) {

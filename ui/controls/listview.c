@@ -786,15 +786,17 @@ void im_listview_draw(im_listview *lv, im_surface *surface, im_rect bounds, uint
             im_fixed fs = lv_scaled(14 * IM_ONE, s);
             im_fixed avail_w = item_r.right - text_left - lv_scaled(8 * IM_ONE, s);
             if (avail_w > 0) {
+                bool rtl_item = im_engine_node_is_rtl(lv->node);
                 im_text_style tst = {
                     .font = lv->font,
                     .font_size = fs,
                     .line_height = 0,
                     .max_width = avail_w,
-                    .align = IM_TEXT_ALIGN_LEFT,
+                    .align = rtl_item ? IM_TEXT_ALIGN_RIGHT : IM_TEXT_ALIGN_LEFT,
                     .wrap = IM_TEXT_NO_WRAP,
                     .color = fg,
-                    .kerning = true
+                    .kerning = true,
+                    .base_dir = rtl_item ? IM_BIDI_BASE_RTL : IM_BIDI_BASE_LTR
                 };
                 im_text_layout layout;
                 if (im_text_layout_build(&layout, lv->alloc, item.text, item.text_len, &tst)) {

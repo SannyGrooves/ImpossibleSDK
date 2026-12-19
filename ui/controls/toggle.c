@@ -482,10 +482,11 @@ void im_toggle_draw(const im_toggle *t, im_surface *surface, im_rect bounds,
                 .font_size = fs,
                 .line_height = 0,
                 .max_width = avail_w,
-                .align = IM_TEXT_ALIGN_LEFT,
+                .align = rtl ? IM_TEXT_ALIGN_RIGHT : IM_TEXT_ALIGN_LEFT,
                 .wrap = IM_TEXT_NO_WRAP,
                 .color = fg,
-                .kerning = true
+                .kerning = true,
+                .base_dir = rtl ? IM_BIDI_BASE_RTL : IM_BIDI_BASE_LTR
             };
             im_text_layout layout;
             if (im_text_layout_build(&layout, alloc, txt, txt_len, &tst)) {

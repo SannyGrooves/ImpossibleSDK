@@ -4775,37 +4775,37 @@ int main(void) {{
         segoe = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "segoeui.ttf"
         self.assertTrue(segoe.exists(), f"missing {segoe}")
 
-        he_words = ["\u05e9\u05dc\u05d5\u05dd", "\u05e2\u05d5\u05dc\u05dd", "\u05d1\u05d3\u05d9\u05e7\u05d4", "\u05de\u05e1\u05e4\u05e8", "\u05d8\u05e7\u05e1\u05d8"]
-        ar_words = ["\u0633\u0644\u0627\u0645", "\u0639\u0627\u0644\u0645", "\u0627\u062e\u062a\u0628\u0627\u0631", "\u0631\u0642\u0645", "\u0646\u0635"]
-        en_words = ["hello", "world", "test", "code", "mix"]
-        nums = ["123", "45-67", "2026", "98.5", "0"]
+        he_words = ["\u05e9\u05dc\u05d5\u05dd", "\u05e2\u05d5\u05dc\u05dd", "\u05d1\u05d3\u05d9\u05e7\u05d4", "\u05de\u05e1\u05e4\u05e8", "\u05d8\u05e7\u05e1\u05d8", "\u05d7\u05dc\u05d5\u05df", "\u05db\u05e4\u05ea\u05d5\u05e8"]
+        ar_words = ["\u0633\u0644\u0627\u0645", "\u0639\u0627\u0644\u0645", "\u0627\u062e\u062a\u0628\u0627\u0631", "\u0631\u0642\u0645", "\u0646\u0635", "\u0646\u0627\u0641\u0630\u0629", "\u0632\u0631"]
+        en_words = ["hello", "world", "test", "code", "mix", "alpha", "beta", "gamma", "delta", "omega", "frame"]
+        nums = ["123", "45-67", "2026", "98.5", "0", "404", "77", "8901", "3.14"]
 
-        # Deterministic 200-paragraph mixed-direction corpus (LTR + RTL, single-line + wrapped, brackets, marks, isolates).
+        # Deterministic 200 DISTINCT mixed-direction paragraphs (coprime moduli across words, numbers, patterns, flow, widths).
         corpus: list[tuple[int, int, str]] = []
         for i in range(200):
             flow = i % 2  # 0 = LTR, 1 = RTL
             hw = he_words[i % len(he_words)]
-            hw2 = he_words[(i + 2) % len(he_words)]
-            aw = ar_words[i % len(ar_words)]
+            hw2 = he_words[(i * 3 + 1) % len(he_words)]
+            aw = ar_words[(i * 2 + 1) % len(ar_words)]
             ew = en_words[i % len(en_words)]
-            ew2 = en_words[(i + 3) % len(en_words)]
+            ew2 = en_words[(i * 5 + 2) % len(en_words)]
             nm = nums[i % len(nums)]
             pat = i % 10
-            mw = 0 if (i % 5 != 4) else 140
+            mw = 0 if (i % 5 != 4) else (120 + (i % 3) * 30)
             if pat == 0:
-                txt = f"{ew} {hw} {ew2}"
+                txt = f"{ew} {hw} {ew2} {i}"
             elif pat == 1:
-                txt = f"{hw} {ew} {hw2}"
+                txt = f"{hw} {ew} {hw2} {i}"
             elif pat == 2:
-                txt = f"{hw} {nm} {hw2}"
+                txt = f"{hw} {nm} {hw2} {ew}"
             elif pat == 3:
-                txt = f"{ew} ({hw}) {nm}"
+                txt = f"{ew} ({hw}) {nm} {ew2}"
             elif pat == 4:
-                txt = f"{hw} ({ew}) {nm}"
+                txt = f"{hw} ({ew}) {nm} {hw2}"
             elif pat == 5:
                 txt = f"{ew} {aw} {nm} {ew2}"
             elif pat == 6:
-                txt = f"{aw} {ew} {nm}"
+                txt = f"{aw} {ew} {nm} {hw}"
             elif pat == 7:
                 txt = f"{ew} \u2067{hw} {nm}\u2069 {ew2}"
             elif pat == 8:
@@ -4815,6 +4815,7 @@ int main(void) {{
             corpus.append((flow, mw, txt))
 
         self.assertEqual(len(corpus), 200)
+        self.assertEqual(len(set(corpus)), 200, "corpus must contain 200 distinct (flow, width, text) cases")
         batch_lines = [f"BIDI {flow} {mw} 20 {txt.encode('utf-8').hex()}" for (flow, mw, txt) in corpus]
 
         with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="im_live_bidi_") as td:
@@ -4843,9 +4844,9 @@ int main(void) {{
             )
             self.assertEqual(sdk_res.returncode, 0, sdk_res.stdout + sdk_res.stderr)
 
-            # Parse SDK output per case.
-            sdk_cases: list[list[list[tuple[int, int]]]] = []
-            cur_lines: list[list[tuple[int, int]]] | None = None
+            # Parse SDK output per case (preserving line byte bounds and visual glyph positions).
+            sdk_cases: list[list[tuple[int, int, list[tuple[int, int]]]]] = []
+            cur_lines: list[tuple[int, int, list[tuple[int, int]]]] | None = None
             for line in sdk_res.stdout.splitlines():
                 sp = line.split()
                 if not sp:
@@ -4854,28 +4855,42 @@ int main(void) {{
                     cur_lines = []
                     sdk_cases.append(cur_lines)
                 elif sp[0] == "L" and cur_lines is not None:
+                    b0, b1 = int(sp[2]), int(sp[3])
                     pts = []
                     for tok in sp[4:]:
                         u8_s, x_s, _lvl = tok.split(":")
                         pts.append((int(u8_s), int(x_s)))
-                    cur_lines.append(pts)
+                    cur_lines.append((b0, b1, pts))
 
             self.assertEqual(len(sdk_cases), 200)
             mismatches = []
+            wrapped_checked = 0
             for idx, (flow, mw, txt) in enumerate(corpus):
-                # Compare visual order on line 0 (and all lines when single-line) by sorting characters by X.
                 w_lines = winui_bidi[idx]["lines"]
                 s_lines = sdk_cases[idx]
                 self.assertGreater(len(w_lines), 0, f"WinUI produced 0 lines for case {idx}")
                 self.assertGreater(len(s_lines), 0, f"SDK produced 0 lines for case {idx}")
+                if mw > 0:
+                    wrapped_checked += 1
+                # Compare every line present in both WinUI and SDK, requiring non-empty cluster coverage and exact visual order.
+                check_lines = min(len(w_lines), len(s_lines))
                 if mw == 0:
-                    w_chars = [c for c in w_lines[0]["chars"] if c["w"] > 0.0]
+                    self.assertEqual(len(w_lines), 1, f"case {idx} unbounded WinUI wrapped unexpectedly")
+                    self.assertEqual(len(s_lines), 1, f"case {idx} unbounded SDK wrapped unexpectedly")
+                for li in range(check_lines):
+                    w_chars = [c for c in w_lines[li]["chars"] if c["w"] > 0.0]
                     w_order = [c["u8"] for c in sorted(w_chars, key=lambda c: (c["x"], c["u8"]))]
-                    s_order = [u8 for (u8, _x) in sorted(s_lines[0], key=lambda p: (p[1], p[0]))]
-                    # Filter to common byte offsets (Arabic shaping ligatures / spaces) and compare exact relative order.
+                    s_order = [u8 for (u8, _x) in sorted(s_lines[li][2], key=lambda p: (p[1], p[0]))]
                     common = set(w_order) & set(s_order)
+                    self.assertGreater(len(common), 0, f"case {idx} line {li} had empty offset overlap")
+                    if mw == 0:
+                        self.assertGreaterEqual(
+                            len(common) * 10, len(w_order) * 7,
+                            f"case {idx} coverage too low: {len(common)}/{len(w_order)}",
+                        )
                     w_seq = [u for u in w_order if u in common]
                     s_seq = [u for u in s_order if u in common]
                     if w_seq != s_seq:
-                        mismatches.append((idx, flow, txt, w_seq[:12], s_seq[:12]))
+                        mismatches.append((idx, li, flow, mw, txt, w_seq[:12], s_seq[:12]))
+            self.assertGreaterEqual(wrapped_checked, 40)
             self.assertEqual(mismatches, [], f"WinUI vs SDK bidi visual order mismatches ({len(mismatches)}/200): {mismatches[:5]}")

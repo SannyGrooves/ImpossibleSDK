@@ -294,10 +294,6 @@ static void tb_rebuild_paragraph(im_textbox *tb, im_fixed max_width, im_fixed sc
     im_bidi_base_dir base_dir = rtl ? IM_BIDI_BASE_RTL : IM_BIDI_BASE_LTR;
     if (tb->para_valid && tb->last_layout_width == max_width && tb->last_layout_scale == scale &&
         tb->last_layout_base_dir == base_dir) return;
-    if (tb->para_valid) {
-        im_paragraph_destroy(&tb->para);
-        tb->para_valid = false;
-    }
     im_para_run run;
     for (size_t i = 0; i < sizeof(run); i++) ((uint8_t *)&run)[i] = 0u;
     run.byte_start = 0u;
@@ -313,7 +309,12 @@ static void tb_rebuild_paragraph(im_textbox *tb, im_fixed max_width, im_fixed sc
     st.align = rtl ? IM_PARA_ALIGN_RIGHT : IM_PARA_ALIGN_LEFT;
     st.max_width = max_width > 0 ? max_width : (10000 * IM_ONE);
     st.base_dir = base_dir;
-    if (im_paragraph_build(&tb->para, tb->alloc, tb->text ? tb->text : "", tb->text_len, &run, 1u, &st)) {
+    im_paragraph tmp;
+    if (im_paragraph_build(&tmp, tb->alloc, tb->text ? tb->text : "", tb->text_len, &run, 1u, &st)) {
+        if (tb->para_valid) {
+            im_paragraph_destroy(&tb->para);
+        }
+        tb->para = tmp;
         tb->para_valid = true;
         tb->last_layout_width = max_width;
         tb->last_layout_scale = scale;
@@ -740,8 +741,9 @@ static void tb_move(im_textbox *tb, im_caret_move_kind kind, bool extend, im_rec
     tb->coalescing_active = false;
     im_palette safe_pal = tb_safe_palette(tb);
     const im_fixed *pad = im_value(&safe_pal, IM_VALUE_TextControlThemePadding);
-    im_fixed pad_l = tb_scaled(pad[0], scale);
-    im_fixed pad_r = tb->delete_btn_visible ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[2], scale);
+    bool rtl = im_engine_node_is_rtl(tb->node);
+    im_fixed pad_l = (rtl && tb->delete_btn_visible) ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[0], scale);
+    im_fixed pad_r = (!rtl && tb->delete_btn_visible) ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[2], scale);
     im_fixed inner_w = tb_scaled(bounds.right - bounds.left, scale) - pad_l - pad_r;
     if (inner_w < 16 * IM_ONE) inner_w = 16 * IM_ONE;
     tb_rebuild_paragraph(tb, inner_w, scale, im_brush_over(&safe_pal, IM_BRUSH_TextControlForeground, 0, IM_ONE, scale));
@@ -1002,6 +1004,10 @@ im_rect im_textbox_delete_button_rect(const im_textbox *tb, im_rect bounds) {
     im_fixed bh = bounds.bottom - bounds.top - 4 * IM_ONE;
     if (bh < 0) bh = 0;
     if (bw > (bounds.right - bounds.left) / 2) bw = (bounds.right - bounds.left) / 2;
+    if (im_engine_node_is_rtl(tb->node)) {
+        return (im_rect){ bounds.left + 2 * IM_ONE, bounds.top + 2 * IM_ONE,
+                          bounds.left + 2 * IM_ONE + bw, bounds.top + 2 * IM_ONE + bh };
+    }
     return (im_rect){ bounds.right - bw - 2 * IM_ONE, bounds.top + 2 * IM_ONE,
                       bounds.right - 2 * IM_ONE, bounds.top + 2 * IM_ONE + bh };
 }
@@ -1010,9 +1016,10 @@ static im_caret_pos tb_hit_pos(im_textbox *tb, im_rect bounds, im_fixed scale, i
     if (scale <= 0) scale = IM_ONE;
     im_palette safe_pal = tb_safe_palette(tb);
     const im_fixed *pad = im_value(&safe_pal, IM_VALUE_TextControlThemePadding);
-    im_fixed pad_l = tb_scaled(pad[0], scale);
+    bool rtl = im_engine_node_is_rtl(tb->node);
+    im_fixed pad_l = (rtl && tb->delete_btn_visible) ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[0], scale);
     im_fixed pad_t = tb_scaled(pad[1], scale);
-    im_fixed pad_r = tb->delete_btn_visible ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[2], scale);
+    im_fixed pad_r = (!rtl && tb->delete_btn_visible) ? tb_scaled(34 * IM_ONE, scale) : tb_scaled(pad[2], scale);
     im_fixed inner_w = tb_scaled(bounds.right - bounds.left, scale) - pad_l - pad_r;
     if (inner_w < 16 * IM_ONE) inner_w = 16 * IM_ONE;
     tb_rebuild_paragraph(tb, inner_w, scale, im_brush_over(&safe_pal, IM_BRUSH_TextControlForeground, 0, IM_ONE, scale));
@@ -1351,9 +1358,10 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
     }
 
     const im_fixed *pad = im_value(&surface->palette, IM_VALUE_TextControlThemePadding);
-    im_fixed pad_l = tb_scaled(pad[0], s);
+    bool rtl = im_engine_node_is_rtl(tb->node);
+    im_fixed pad_l = (rtl && tb->delete_btn_visible) ? tb_scaled(34 * IM_ONE, s) : tb_scaled(pad[0], s);
     im_fixed pad_t = tb_scaled(pad[1], s);
-    im_fixed pad_r = tb->delete_btn_visible ? tb_scaled(34 * IM_ONE, s) : tb_scaled(pad[2], s);
+    im_fixed pad_r = (!rtl && tb->delete_btn_visible) ? tb_scaled(34 * IM_ONE, s) : tb_scaled(pad[2], s);
     im_fixed text_w = (bounds.right - bounds.left) - pad_l - pad_r;
     if (text_w < IM_ONE) text_w = IM_ONE;
 
@@ -1383,10 +1391,11 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
                 .font_size = fs,
                 .line_height = 0,
                 .max_width = text_w,
-                .align = IM_TEXT_ALIGN_LEFT,
+                .align = rtl ? IM_TEXT_ALIGN_RIGHT : IM_TEXT_ALIGN_LEFT,
                 .wrap = IM_TEXT_NO_WRAP,
                 .color = ph_col,
-                .kerning = true
+                .kerning = true,
+                .base_dir = rtl ? IM_BIDI_BASE_RTL : IM_BIDI_BASE_LTR
             };
             im_text_layout layout;
             if (im_text_layout_build(&layout, tb->alloc, tb->placeholder, tb->placeholder_len, &tst)) {
@@ -1408,7 +1417,8 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
                     if (cr.x - tb->scroll_x < 0) {
                         tb->scroll_x = cr.x;
                     }
-                    if (tb->scroll_x < 0) tb->scroll_x = 0;
+                    int64_t min_scroll = (tb->para.line_count > 0u && tb->para.lines[0].x < 0) ? tb->para.lines[0].x : 0;
+                    if (tb->scroll_x < min_scroll) tb->scroll_x = min_scroll;
                 }
                 int64_t ox = (int64_t)(bounds.left + pad_l) - tb->scroll_x;
                 int64_t oy = (int64_t)(bounds.top + pad_t) - tb->scroll_y;
@@ -1429,7 +1439,8 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
             if (cw < IM_ONE) cw = IM_ONE;
             im_fixed ch = tb_scaled(16 * IM_ONE, s);
             uint32_t fg = im_brush_over(&surface->palette, IM_BRUSH_TextControlForeground, 0, IM_ONE, s);
-            im_rect cr = { bounds.left + pad_l, bounds.top + pad_t, bounds.left + pad_l + cw, bounds.top + pad_t + ch };
+            im_fixed cx = rtl ? (bounds.right - pad_r - cw) : (bounds.left + pad_l);
+            im_rect cr = { cx, bounds.top + pad_t, cx + cw, bounds.top + pad_t + ch };
             im_fill_argb(surface, cr, (im_radii){ 0, 0, 0, 0 }, fg);
         }
     }
