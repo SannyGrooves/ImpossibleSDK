@@ -75,16 +75,18 @@ class CiOnlyRealInputTests(unittest.TestCase):
         negative_cases = [
             ("local_empty", {}),
             ("missing_ci", {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}),
+            ("wrong_ci", {"CI": "false", "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}),
             ("missing_gha", {"CI": "true", "RUNNER_ENVIRONMENT": "github-hosted"}),
+            ("wrong_gha", {"CI": "true", "GITHUB_ACTIONS": "0", "RUNNER_ENVIRONMENT": "github-hosted"}),
             ("missing_runner_env", {"CI": "true", "GITHUB_ACTIONS": "true"}),
             ("self_hosted", {"CI": "true", "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "self-hosted"}),
         ]
         for label, extra in negative_cases:
             env = {**base_env, **extra}
             if os.name != "nt":
-                # Ensure WSL transmits CI/GITHUB_ACTIONS/RUNNER_ENVIRONMENT into Windows test-ci-input.exe.
+                # /w forwards WSL -> Windows environment variables into test-ci-input.exe.
                 existing_wslenv = env.get("WSLENV", "")
-                fwd = "CI/u:GITHUB_ACTIONS/u:RUNNER_ENVIRONMENT/u"
+                fwd = "CI/w:GITHUB_ACTIONS/w:RUNNER_ENVIRONMENT/w"
                 env["WSLENV"] = f"{existing_wslenv}:{fwd}" if existing_wslenv else fwd
             cp = private_desktop.run(
                 [str(exe)],

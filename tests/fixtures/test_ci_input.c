@@ -125,8 +125,8 @@ typedef struct win_rec {
     int down_count;
     int up_count;
     int move_count;
-    int outside_move_count;
-    int outside_up_count;
+    int outside_drag_move_held;
+    int outside_up_after_drag;
     int leave_count;
     int wheel_count;
     int32_t wheel_dys[8];
@@ -142,7 +142,7 @@ typedef struct win_rec {
     int focus_lost_count;
     bool is_active;
     int touch_down_count;
-    int touch_up_count;
+    int touch_up_after_down;
     int width;
     int height;
 } win_rec;
@@ -174,11 +174,19 @@ static bool on_event(im_window *w, const im_event *ev) {
         return true;
     case IM_POINTER_UP:
         r->up_count++;
-        if (ev->x > r->width || ev->x < 0 || ev->y > r->height || ev->y < 0) r->outside_up_count++;
+        if (r->outside_drag_move_held > 0 &&
+            (ev->x > r->width || ev->x < 0 || ev->y > r->height || ev->y < 0) &&
+            (ev->mouse_buttons & IM_MOUSE_BUTTON_MASK_PRIMARY) == 0u) {
+            r->outside_up_after_drag++;
+        }
         return true;
     case IM_POINTER_MOVE:
         r->move_count++;
-        if (ev->x > r->width || ev->x < 0 || ev->y > r->height || ev->y < 0) r->outside_move_count++;
+        if (r->down_count > 0 && r->up_count == 0 &&
+            (ev->x > r->width || ev->x < 0 || ev->y > r->height || ev->y < 0) &&
+            (ev->mouse_buttons & IM_MOUSE_BUTTON_MASK_PRIMARY) != 0u) {
+            r->outside_drag_move_held++;
+        }
         return true;
     case IM_POINTER_LEAVE:
         r->leave_count++;
@@ -211,7 +219,7 @@ static bool on_event(im_window *w, const im_event *ev) {
         if (ev->pointer_kind == IM_POINTER_KIND_TOUCH) r->touch_down_count++;
         return true;
     case IM_TOUCH_UP:
-        if (ev->pointer_kind == IM_POINTER_KIND_TOUCH) r->touch_up_count++;
+        if (ev->pointer_kind == IM_POINTER_KIND_TOUCH && r->touch_down_count > 0) r->touch_up_after_down++;
         return true;
     default:
         return false;
@@ -276,23 +284,29 @@ static bool send_key(WORD vk, bool up) {
     return g_api.SendInput(1, &in, sizeof(in)) == 1u;
 }
 
-static void release_all_injected_inputs(void) {
-    if (!g_api.SendInput) return;
+static bool release_all_injected_inputs(void) {
+    if (!g_api.SendInput) return false;
+    bool all_ok = true;
     INPUT mup;
     for (size_t i = 0; i < sizeof(mup); ++i) ((unsigned char *)&mup)[i] = 0;
     mup.type = INPUT_MOUSE;
     mup.mi.dwFlags = MOUSEEVENTF_LEFTUP;
-    (void)g_api.SendInput(1, &mup, sizeof(mup));
+    if (g_api.SendInput(1, &mup, sizeof(mup)) != 1u) all_ok = false;
     const WORD keys[] = {VK_CONTROL, VK_MENU, VK_TAB, 'A', 'H', 'I', 'K', 'X', 'Y', 'Z'};
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
-        (void)send_key(keys[i], true);
+        if (!send_key(keys[i], true)) all_ok = false;
     }
     pump_bounded(g_api.GetTickCount64() + 100u);
+    return all_ok;
 }
 
 static bool pred_active(void *p) {
     win_rec *r = (win_rec *)p;
     return r->is_active || (r->win && im_window_is_active(r->win));
+}
+static bool pred_activated_cb(void *p) {
+    win_rec *r = (win_rec *)p;
+    return r->active_true_count > 0 && r->is_active;
 }
 static bool pred_click(void *p) {
     win_rec *r = (win_rec *)p;
@@ -306,14 +320,14 @@ static bool pred_key_down(void *p) { return ((win_rec *)p)->key_down_count > 0 &
 static bool pred_hi(void *p) { return ((win_rec *)p)->text_len >= 2; }
 static bool pred_outside_drag(void *p) {
     win_rec *r = (win_rec *)p;
-    return r->down_count > 0 && r->outside_move_count > 0 && r->outside_up_count > 0;
+    return r->outside_up_after_drag > 0;
 }
 static bool pred_wheel(void *p) { return ((win_rec *)p)->wheel_count >= 2; }
 static bool pred_move(void *p) { return ((win_rec *)p)->move_count > 0; }
 static bool pred_leave(void *p) { return ((win_rec *)p)->leave_count > 0; }
 static bool pred_touch(void *p) {
     win_rec *r = (win_rec *)p;
-    return r->touch_down_count > 0 && r->touch_up_count > 0;
+    return r->touch_up_after_down > 0;
 }
 
 static POINT client_to_screen_pt(im_window *w, int cx, int cy) {
@@ -506,7 +520,7 @@ int im_main(void) {
 
     rec_reset(&ra);
     rec_reset(&rb);
-    if (!send_mouse_click(pt_a2.x, pt_a2.y) || !wait_until(pred_active, &ra, 3000)) {
+    if (!send_mouse_click(pt_a2.x, pt_a2.y) || !wait_until(pred_activated_cb, &ra, 3000)) {
         print_str("FAIL: click did not activate A\n");
         goto cleanup;
     }
@@ -516,14 +530,14 @@ int im_main(void) {
         print_str("FAIL: key X SendInput failed\n");
         goto cleanup;
     }
-    if (!wait_until(pred_key_down, &ra, 3000) || ra.last_key_down != 'X' || rb.key_down_count != 0) {
+    if (!wait_until(pred_key_down, &ra, 3000) || ra.last_key_down != 'X' || rb.key_down_count != 0 || rb.key_up_count != 0) {
         print_str("FAIL: key X did not follow click focus to A exclusively\n");
         goto cleanup;
     }
 
     rec_reset(&ra);
     rec_reset(&rb);
-    if (!send_mouse_click(pt_b2.x, pt_b2.y) || !wait_until(pred_active, &rb, 3000) || ra.focus_lost_count == 0) {
+    if (!send_mouse_click(pt_b2.x, pt_b2.y) || !wait_until(pred_activated_cb, &rb, 3000) || ra.focus_lost_count == 0) {
         print_str("FAIL: click did not switch focus from A to B\n");
         goto cleanup;
     }
@@ -533,7 +547,7 @@ int im_main(void) {
         print_str("FAIL: key Y SendInput failed\n");
         goto cleanup;
     }
-    if (!wait_until(pred_key_down, &rb, 3000) || rb.last_key_down != 'Y' || ra.key_down_count != 0) {
+    if (!wait_until(pred_key_down, &rb, 3000) || rb.last_key_down != 'Y' || ra.key_down_count != 0 || ra.key_up_count != 0) {
         print_str("FAIL: key Y did not follow click focus to B exclusively\n");
         goto cleanup;
     }
@@ -545,7 +559,7 @@ int im_main(void) {
         print_str("FAIL: Alt+Tab SendInput failed\n");
         goto cleanup;
     }
-    if (!wait_until(pred_active, &ra, 3000) || rb.focus_lost_count == 0) {
+    if (!wait_until(pred_activated_cb, &ra, 3000) || rb.focus_lost_count == 0) {
         print_str("FAIL: Alt+Tab did not switch activation back to A\n");
         goto cleanup;
     }
@@ -556,7 +570,7 @@ int im_main(void) {
         print_str("FAIL: key Z SendInput failed\n");
         goto cleanup;
     }
-    if (!wait_until(pred_key_down, &ra, 3000) || ra.last_key_down != 'Z' || rb.key_down_count != 0) {
+    if (!wait_until(pred_key_down, &ra, 3000) || ra.last_key_down != 'Z' || rb.key_down_count != 0 || rb.key_up_count != 0) {
         print_str("FAIL: key Z did not follow Alt+Tab focus to A exclusively\n");
         goto cleanup;
     }
@@ -704,11 +718,15 @@ int im_main(void) {
         print_str("TOUCH_OK\n");
     }
 
+    if (!release_all_injected_inputs()) {
+        print_str("FAIL: cleanup SendInput release failed\n");
+        goto cleanup;
+    }
     print_str("CI_INPUT_ALL_OK\n");
     exit_code = 0;
 
 cleanup:
-    release_all_injected_inputs();
+    if (exit_code != 0) (void)release_all_injected_inputs();
     if (wb_open) {
         im_window_cancel_capture(&wb);
         im_window_close(&wb);
