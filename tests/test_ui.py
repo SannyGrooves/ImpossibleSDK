@@ -10656,7 +10656,7 @@ class AutomationPeerTests(unittest.TestCase):
             ]
             rl = subprocess.run(link_cmd, capture_output=True, text=True, timeout=60)
             self.assertEqual(rl.returncode, 0, f"link failed:\n{rl.stdout}\n{rl.stderr}")
-            return subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+            return private_desktop.run([str(exe)], capture_output=True, text=True, timeout=60)
 
     def test_peers_patterns_names_events_tree_lifetime_and_10k_removals(self):
         """Exercise all 19 D07 T01 s8 patterns + Text, 100+ name precedence/UTF-8/cycle cases,
