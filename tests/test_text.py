@@ -1955,16 +1955,32 @@ int main(int argc, char **argv) {
             td_p = Path(td)
             driver = td_p / "san_driver.c"
             driver.write_text(
-                "#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\n"
+                "#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\n#include <string.h>\n"
+                "#include \"font.h\"\n#include \"gpos.h\"\n"
                 "int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);\n"
+                "static void *d_a(void *c, size_t n){(void)c;return malloc(n?n:1u);}\n"
+                "static void *d_r(void *c, void *p, size_t o, size_t n){(void)c;(void)o;return realloc(p,n?n:1u);}\n"
+                "static void d_f(void *c, void *p, size_t o){(void)c;(void)o;free(p);}\n"
                 "int main(int argc, char **argv) {\n"
+                "  im_allocator al = {d_a, d_r, d_f, NULL};\n"
                 "  for (int i = 1; i < argc; ++i) {\n"
                 "    FILE *f = fopen(argv[i], \"rb\"); if (!f) return 2;\n"
                 "    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);\n"
                 "    if (n <= 0) { fclose(f); continue; }\n"
                 "    uint8_t *b = (uint8_t*)malloc((size_t)n);\n"
                 "    if (fread(b, 1, (size_t)n, f) != (size_t)n) { free(b); fclose(f); return 3; }\n"
-                "    fclose(f); LLVMFuzzerTestOneInput(b, (size_t)n); free(b);\n"
+                "    fclose(f); LLVMFuzzerTestOneInput(b, (size_t)n);\n"
+                "    if (strstr(argv[i], \"valid_gpos_type\") != NULL) {\n"
+                "      im_font synth; memset(&synth, 0, sizeof(synth));\n"
+                "      synth.data = b; synth.size = (size_t)n; synth.metrics.units_per_em = 1000u;\n"
+                "      synth.gpos_off = 0u; synth.gpos_len = (uint32_t)n;\n"
+                "      im_gsub_glyph gs[4]; im_gpos_pos pos[4];\n"
+                "      for (int k = 0; k < 4; ++k) { memset(&gs[k], 0, sizeof(gs[k])); gs[k].glyph_id = (uint16_t)(k + 1); gs[k].ligature_components = 2u; }\n"
+                "      if (!im_gpos_shape(&synth, IM_OT_TAG('D','F','L','T'), 0u, NULL, 0u, true, 16 * IM_ONE, al, gs, 4u, pos, NULL, NULL)) { free(b); return 4; }\n"
+                "      int nz = 0; for (int k = 0; k < 4; ++k) if (pos[k].x_advance || pos[k].x_placement || pos[k].y_placement) nz++;\n"
+                "      if (nz == 0) { fprintf(stderr, \"valid seed %s produced zero adjustments\\n\", argv[i]); free(b); return 5; }\n"
+                "    }\n"
+                "    free(b);\n"
                 "  }\n"
                 "  return 0;\n"
                 "}\n",
@@ -1983,18 +1999,54 @@ int main(int argc, char **argv) {
             )
             self.assertEqual(comp.returncode, 0, comp.stderr)
             blobs = [str(ROOT / "fonts" / fn) for fn in ("CascadiaCode-Regular.ttf", "Lato-Regular.ttf", "selawk.ttf", "LiberationSans-Bold.ttf")]
-            # Structured GPOS v1.0 seeds targeting LookupTypes 1..9 + Format 0/2 legacy kern.
+
+            # Valid structured GPOS v1.0 seeds covering ALL 9 LookupTypes (each proven to execute and produce non-zero output!).
             import struct
-            for ltype in range(1, 10):
-                seed = bytearray()
-                seed += struct.pack(">IHHH", 0x00010000, 10, 30, 44)
-                seed += struct.pack(">HIHHHHHHH", 1, 0x44464C54, 8, 4, 0, 0, 0xFFFF, 1, 0)  # DFLT
-                seed += struct.pack(">HIHHHH", 1, 0x64697374, 8, 0, 1, 0)  # dist
-                seed += struct.pack(">HHHHHH", 1, 4, ltype, 0, 1, 8)
-                seed += bytes(rng.getrandbits(8) for _ in range(64))
-                sp = td_p / f"seed_gpos_type{ltype}.bin"
-                sp.write_bytes(bytes(seed))
+            def wrap_gpos_lookups(lookups: list[tuple[int, bytes]], active_indices: list[int]) -> bytes:
+                # Header(10) + ScriptList(20) + FeatureList(12 + 2*len(active)) + LookupList
+                fl_len = 12 + 2 * len(active_indices)
+                ll_off = 30 + fl_len
+                out = bytearray(struct.pack(">IHHH", 0x00010000, 10, 30, ll_off))
+                out += struct.pack(">HIHHHHHHH", 1, 0x44464C54, 8, 4, 0, 0, 0xFFFF, 1, 0)
+                out += struct.pack(">HIHHH", 1, 0x64697374, 8, 0, len(active_indices))
+                for idx_l in active_indices:
+                    out += struct.pack(">H", idx_l)
+                ll_base = len(out)
+                out += struct.pack(">H", len(lookups))
+                offs_pos = len(out)
+                out += b"\x00" * (2 * len(lookups))
+                for i_l, (lt, sub) in enumerate(lookups):
+                    struct.pack_into(">H", out, offs_pos + 2 * i_l, len(out) - ll_base)
+                    out += struct.pack(">HHHH", lt, 0, 1, 8) + sub
+                return bytes(out)
+
+            sub_t1 = struct.pack(">3Hh3H", 1, 8, 0x0004, -50, 1, 1, 1)  # SinglePos Fmt1: gid 1 -> xA=-50
+            sub_t2 = struct.pack(">11Hh", 1, 12, 0x0004, 0, 1, 18, 1, 1, 1, 1, 2, -60)  # PairPos Fmt1: (1,2)->-60
+            sub_t3 = struct.pack(">12H2hH2h", 1, 14, 2, 0, 22, 28, 0, 1, 2, 1, 2, 1, 400, 120, 1, 50, 20)  # CursivePos Fmt1
+            sub_t4 = struct.pack(">16H2h3H2h", 1, 12, 18, 1, 24, 36, 1, 1, 2, 1, 1, 1, 1, 0, 6, 1, 10, 20, 1, 4, 1, 100, 200)  # MarkToBase
+            sub_t5 = struct.pack(">16H2h5H2h", 1, 12, 18, 1, 24, 36, 1, 1, 2, 1, 1, 1, 1, 0, 6, 1, 10, 20, 1, 4, 1, 4, 1, 100, 200)  # MarkToLig
+            sub_t6 = struct.pack(">16H2h3H2h", 1, 12, 18, 1, 24, 36, 1, 1, 2, 1, 1, 1, 1, 0, 6, 1, 10, 20, 1, 4, 1, 100, 200)  # MarkToMark
+            sub_t7 = struct.pack(">13H", 3, 2, 1, 14, 20, 0, 0, 1, 1, 1, 1, 1, 2)  # ContextPos Fmt3 -> L0
+            sub_t8 = struct.pack(">19H", 3, 1, 20, 1, 26, 1, 32, 1, 0, 0, 1, 1, 1, 1, 1, 2, 1, 1, 3)  # ChainingContextPos Fmt3 -> L0
+            sub_t9 = struct.pack(">HHI", 1, 1, 8) + sub_t1  # ExtensionPos Fmt1 -> SinglePos
+            valid_seeds = [
+                (1, wrap_gpos_lookups([(1, sub_t1)], [0])),
+                (2, wrap_gpos_lookups([(2, sub_t2)], [0])),
+                (3, wrap_gpos_lookups([(3, sub_t3)], [0])),
+                (4, wrap_gpos_lookups([(4, sub_t4)], [0])),
+                (5, wrap_gpos_lookups([(5, sub_t5)], [0])),
+                (6, wrap_gpos_lookups([(6, sub_t6)], [0])),
+                (7, wrap_gpos_lookups([(1, sub_t1), (7, sub_t7)], [1])),
+                (8, wrap_gpos_lookups([(1, struct.pack(">HHHhHHH", 1, 8, 0x0004, -50, 1, 1, 2)), (8, sub_t8)], [1])),
+                (9, wrap_gpos_lookups([(9, sub_t9)], [0])),
+            ]
+            t1_seed_path = None
+            for lt, data in valid_seeds:
+                sp = td_p / f"valid_gpos_type{lt}.bin"
+                sp.write_bytes(data)
                 blobs.append(str(sp))
+                if lt == 1:
+                    t1_seed_path = sp
             for i in range(24):
                 bp = td_p / f"hostile_{i}.bin"
                 bp.write_bytes(bytes(rng.getrandbits(8) for _ in range(rng.randint(8, 256))))
@@ -2002,13 +2054,13 @@ int main(int argc, char **argv) {
             run_san = subprocess.run([str(san_bin), *blobs], capture_output=True, text=True, timeout=60)
             self.assertEqual(run_san.returncode, 0, f"ASan/UBSan failure:\n{run_san.stdout}{run_san.stderr}")
 
-            # Planted OOB read inside ui/gpos.c must fail ASan check!
+            # Planted OOB read INSIDE lookup execution (apply_single_pos) must fail ASan check!
             orig_gpos = (ROOT / "ui" / "gpos.c").read_text(encoding="utf-8")
-            anchor = "if (rd_u16(ctx.d, end, base, &major) && major == 1u &&"
+            anchor = "if (fmt == 1u) {\n        if (!apply_value_record(ctx, sub_off, sub_off + 6u, vfmt, pos)) return false;"
             self.assertIn(anchor, orig_gpos)
             planted = td_p / "gpos_planted.c"
             planted.write_text(
-                orig_gpos.replace(anchor, "volatile uint8_t planted_oob = ctx.d[font->size + 64u]; (void)planted_oob;\n        " + anchor, 1),
+                orig_gpos.replace(anchor, "volatile uint8_t planted_oob = ctx->d[ctx->gpos_end + 64u]; (void)planted_oob;\n    " + anchor, 1),
                 encoding="utf-8",
             )
             p_bin = td_p / "san_gpos_planted"
@@ -2021,8 +2073,8 @@ int main(int argc, char **argv) {
                 capture_output=True, text=True, timeout=120,
             )
             self.assertEqual(pc.returncode, 0, pc.stderr)
-            pr = subprocess.run([str(p_bin), str(ROOT / "fonts" / "selawk.ttf")], capture_output=True, text=True, timeout=30)
-            self.assertNotEqual(pr.returncode, 0, "planted OOB fault in ui/gpos.c must fail ASan check")
+            pr = subprocess.run([str(p_bin), str(t1_seed_path)], capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(pr.returncode, 0, "planted OOB fault inside apply_single_pos must fail ASan check")
 
 
 if __name__ == "__main__":

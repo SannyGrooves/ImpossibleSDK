@@ -68,6 +68,7 @@ title: "TODO-01 -- Windows Services"
 | 34 | §34 | Mouse buttons, held mask and double-click | §1, §29 | [x] |
 | 35 | §35 | CI-only real keyboard and mouse input tests | §32, §33 | [ ] |
 | 36 | §36 | Window minimize and session lock events | §1, §22 | [ ] |
+| 37 | §37 | Top-level window placement save and restore | §1, §24, §25 | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -1028,6 +1029,25 @@ Notify applications reliably when a window is minimized (including while already
 
 - [ ] Add distinct window minimize and session lock events in `include/impossible/window.h` and `src/window.c`, delivering minimize even from inactive windows. Done when: native tests prove active minimize, inactive minimize, session lock, and ordinary deactivation are distinct. Cheaper substitute: overloading active=false.
 - [ ] Commit: `windows: add window minimize and session lock events`
+
+**Test checkpoint:** Targeted window tests and `build.yml` exit 0.
+
+## 37. Top-level window placement save and restore
+
+Save a top-level window's normal placement, notify applications when interactive moves complete, and restore initial placement safely clamped to surviving monitor work areas across monitor and DPI changes.
+
+**Requested-by:** impossible/minesweeper 1797676192519726-7d40e4
+**Phase:** 3
+**Needs:** windows-host, display-session
+**Surface:** no
+
+**Build order:**
+
+1. Add portable placement clamping and native `im_window_get_placement` / initial-placement restore + move-completed notification in `include/impossible/window.h` and `src/window.c`, clamping restored rectangles to the surviving monitor work area across DPI changes and disconnected monitors. Done when: native tests prove normal placement read-back, move completion, and clamped restoration on missing/resized monitors.
+2. Add native tests in `tests/fixtures/test_windows.c` and `tests/test_ui.py` covering save, move notification, multi-monitor clamping, and DPI change restoration. Done when: targeted tests and CI `build.yml` pass.
+
+- [ ] Add top-level window placement read/restore and move-completed notification in `include/impossible/window.h` and `src/window.c`, clamped to surviving monitor work areas across DPI and monitor changes. Done when: native tests prove save, move notification, and safe clamped restore. Cheaper substitute: raw `SetWindowPos` without work-area clamping.
+- [ ] Commit: `windows: add top-level window placement save and restore`
 
 **Test checkpoint:** Targeted window tests and `build.yml` exit 0.
 

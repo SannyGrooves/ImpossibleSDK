@@ -877,15 +877,42 @@ static void test_paragraph_and_text_integration(void) {
     assert(para.lines[0].width <= 20 * IM_ONE);
     im_paragraph_destroy(&para);
 
-    /* (e2) No-wrap ellipsis trimming where removing 'V' increases 'A' advance from 8px to 12px:
-       ellipsis "..." (or 3 dots) + reshaped prefix must fit within max_width! */
+    /* (e2) No-wrap & wrapped MaxLines=1 & word-ellipsis post-reshape pullback:
+       In "AAV", before reshaping 'A'(12px) + 'A'(kerned before 'V' = 8px) = 20px; + ellipsis(6px) = 26px <= 28px!
+       After reshaping "AA" without 'V', 'A'(12px) + 'A'(12px) = 24px; + ellipsis(6px) = 30px > 28px!
+       Post-reshape revalidation MUST retreat from "AA" to "A", giving 12px + 6px = 18px <= 28px (2 glyphs: 'A' + '…')! */
     pr.byte_start = 0u; pr.byte_end = 3u;
-    ps.max_width = 22 * IM_ONE;
+    ps.max_width = 28 * IM_ONE;
     ps.wrap = IM_PARA_NO_WRAP;
     ps.trim = IM_PARA_TRIM_CHAR_ELLIPSIS;
     assert(im_paragraph_build(&para, al, "AAV", 3u, &pr, 1u, &ps));
     assert(para.line_count == 1u);
-    assert(para.lines[0].width <= 22 * IM_ONE);
+    assert(para.glyph_count == 2u && para.glyphs[0].glyph_id == 1u && para.glyphs[1].is_ellipsis);
+    assert(para.lines[0].width == 18 * IM_ONE);
+    im_paragraph_destroy(&para);
+
+    /* Wrapped MaxLines=1 character-ellipsis pullback on "AAV" with max_width=28px (28 < 32 so wraps/trims): */
+    ps.max_width = 28 * IM_ONE;
+    ps.max_lines = 1u;
+    ps.wrap = IM_PARA_WRAP;
+    ps.trim = IM_PARA_TRIM_CHAR_ELLIPSIS;
+    assert(im_paragraph_build(&para, al, "AAV", 3u, &pr, 1u, &ps));
+    assert(para.line_count == 1u);
+    assert(para.glyph_count == 2u && para.glyphs[0].glyph_id == 1u && para.glyphs[1].is_ellipsis);
+    assert(para.lines[0].width == 18 * IM_ONE);
+    im_paragraph_destroy(&para);
+
+    /* Word-ellipsis pullback on "A AAV" (A=12, ' '=6, A=12, A(before V)=8 -> "A AA"=38 + 6=44; with max_width=46:
+       before reshape "A AA"+… = 44 <= 46; after reshape "A AA"+… = 48 > 46 -> retreats to word "A"+… = 18 <= 46!). */
+    pr.byte_start = 0u; pr.byte_end = 5u;
+    ps.max_width = 46 * IM_ONE;
+    ps.max_lines = 1u;
+    ps.wrap = IM_PARA_NO_WRAP;
+    ps.trim = IM_PARA_TRIM_WORD_ELLIPSIS;
+    assert(im_paragraph_build(&para, al, "A AAV", 5u, &pr, 1u, &ps));
+    assert(para.line_count == 1u);
+    assert(para.glyph_count == 2u && para.glyphs[0].glyph_id == 1u && para.glyphs[1].is_ellipsis);
+    assert(para.lines[0].width == 18 * IM_ONE);
     im_paragraph_destroy(&para);
 
     /* (f) Mixed script detection: ASCII '[' and '_' return DFLT so Greek + '[' + Greek stays in one segment! */
@@ -1000,6 +1027,169 @@ static void test_round1_regressions(void) {
     assert(im_gpos_shape(&font, IM_OT_TAG('l','a','t','n'), 0u, NULL, 0u, true, 16 * IM_ONE, al, gs2, 2u, pos2, NULL, NULL));
     assert(pos2[0].x_advance == 70); /* +100 (GPOS dist) + -30 (legacy kern override) = +70! */
     free(fb); bw_free(&dsub); bw_free(&gpos); bw_free(&kern);
+
+    /* (e) ContextPos Format 1 (glyph rule) & Format 2 (class rule), plus ChainingContextPos Format 1 & Format 2! */
+    {
+        /* L0 = SinglePos (xA = -33 on cov {2}).
+           L1 = ContextPos Fmt1: cov{1}, rule [1, 2] -> L0 at seq 1.
+           L2 = ContextPos Fmt2: cov{1}, classDef(1->1, 2->2), rule [cls1, cls2] -> L0 at seq 1.
+           L3 = ChainingContextPos Fmt1: cov{2}, back=[3], in=[2], look=[4] -> L0 at seq 0.
+           L4 = ChainingContextPos Fmt2: cov{2}, classDef(3->1, 2->1, 4->1), back=[cls1], in=[cls1], look=[cls1] -> L0 at seq 0. */
+        buf_w s0 = {0};
+        bw_u16(&s0, 1u); bw_u16(&s0, 8u); bw_u16(&s0, 0x0004u); bw_i16(&s0, -33);
+        bw_u16(&s0, 1u); bw_u16(&s0, 1u); bw_u16(&s0, 2u);
+
+        /* ContextPos Fmt1: fmt=1 cov@8 cnt=1 rset0@14; cov={1}@8(6B); rset@14: cnt=1 rule@4; rule@18: gcnt=2 pcnt=1 in1=2 rec=(1,0) */
+        buf_w s1 = {0};
+        bw_u16(&s1, 1u); bw_u16(&s1, 8u); bw_u16(&s1, 1u); bw_u16(&s1, 14u);
+        bw_u16(&s1, 1u); bw_u16(&s1, 1u); bw_u16(&s1, 1u);
+        bw_u16(&s1, 1u); bw_u16(&s1, 4u);
+        bw_u16(&s1, 2u); bw_u16(&s1, 1u); bw_u16(&s1, 2u); bw_u16(&s1, 1u); bw_u16(&s1, 0u);
+
+        /* ContextPos Fmt2: fmt=2 cov@12 cd@18 cnt=2 cset0=0 cset1@28; cov={1}@12(6B); cd@18(10B): fmt1 start=1 cnt=2 [1,2]; cset1@28: cnt=1 rule@4; rule: gcnt=2 pcnt=1 cls1=2 rec=(1,0) */
+        buf_w s2 = {0};
+        bw_u16(&s2, 2u); bw_u16(&s2, 12u); bw_u16(&s2, 18u); bw_u16(&s2, 2u); bw_u16(&s2, 0u); bw_u16(&s2, 28u);
+        bw_u16(&s2, 1u); bw_u16(&s2, 1u); bw_u16(&s2, 1u);
+        bw_u16(&s2, 1u); bw_u16(&s2, 1u); bw_u16(&s2, 2u); bw_u16(&s2, 1u); bw_u16(&s2, 2u);
+        bw_u16(&s2, 1u); bw_u16(&s2, 4u);
+        bw_u16(&s2, 2u); bw_u16(&s2, 1u); bw_u16(&s2, 2u); bw_u16(&s2, 1u); bw_u16(&s2, 0u);
+
+        /* ChainingContextPos Fmt1: fmt=1 cov@8 cnt=1 rset0@14; cov={2}@8(6B); rset@14: cnt=1 rule@4; rule: bcnt=1 [3], icnt=1, lcnt=1 [4], pcnt=1 rec=(0,0) */
+        buf_w s3 = {0};
+        bw_u16(&s3, 1u); bw_u16(&s3, 8u); bw_u16(&s3, 1u); bw_u16(&s3, 14u);
+        bw_u16(&s3, 1u); bw_u16(&s3, 1u); bw_u16(&s3, 2u);
+        bw_u16(&s3, 1u); bw_u16(&s3, 4u);
+        bw_u16(&s3, 1u); bw_u16(&s3, 3u); bw_u16(&s3, 1u); bw_u16(&s3, 1u); bw_u16(&s3, 4u);
+        bw_u16(&s3, 1u); bw_u16(&s3, 0u); bw_u16(&s3, 0u);
+
+        /* ChainingContextPos Fmt2: fmt=2 cov@16 bcd@22 icd@22 lcd@22 cnt=2 cset0=0 cset1@36; cov={2}@16(6B);
+           cd@22(14B): fmt1 start=1 cnt=4 [0,1,1,1] (gids 2,3,4->cls1); cset1@36: cnt=1 rule@4; rule: bcnt=1[1] icnt=1 lcnt=1[1] pcnt=1 rec=(0,0) */
+        buf_w s4 = {0};
+        bw_u16(&s4, 2u); bw_u16(&s4, 16u); bw_u16(&s4, 22u); bw_u16(&s4, 22u); bw_u16(&s4, 22u);
+        bw_u16(&s4, 2u); bw_u16(&s4, 0u); bw_u16(&s4, 36u);
+        bw_u16(&s4, 1u); bw_u16(&s4, 1u); bw_u16(&s4, 2u);
+        bw_u16(&s4, 1u); bw_u16(&s4, 1u); bw_u16(&s4, 4u); bw_u16(&s4, 0u); bw_u16(&s4, 1u); bw_u16(&s4, 1u); bw_u16(&s4, 1u);
+        bw_u16(&s4, 1u); bw_u16(&s4, 4u);
+        bw_u16(&s4, 1u); bw_u16(&s4, 1u); bw_u16(&s4, 1u); bw_u16(&s4, 1u); bw_u16(&s4, 1u);
+        bw_u16(&s4, 1u); bw_u16(&s4, 0u); bw_u16(&s4, 0u);
+
+        bw_u32(&gpos, 0x00010000u); bw_u16(&gpos, 10u); bw_u16(&gpos, 30u); bw_u16(&gpos, 50u);
+        bw_u16(&gpos, 1u); bw_u32(&gpos, IM_OT_TAG('l','a','t','n')); bw_u16(&gpos, 8u);
+        bw_u16(&gpos, 4u); bw_u16(&gpos, 0u); bw_u16(&gpos, 0u); bw_u16(&gpos, 0xFFFFu); bw_u16(&gpos, 1u); bw_u16(&gpos, 0u);
+        bw_u16(&gpos, 1u); bw_u32(&gpos, IM_OT_TAG('d','i','s','t')); bw_u16(&gpos, 8u);
+        bw_u16(&gpos, 0u); bw_u16(&gpos, 4u); bw_u16(&gpos, 1u); bw_u16(&gpos, 2u); bw_u16(&gpos, 3u); bw_u16(&gpos, 4u);
+        size_t cll = gpos.len; bw_u16(&gpos, 5u); size_t clp = gpos.len;
+        for (int i = 0; i < 5; i++) bw_u16(&gpos, 0u);
+        const buf_w *cs[5] = { &s0, &s1, &s2, &s3, &s4 };
+        const uint16_t ct[5] = { 1u, 7u, 7u, 8u, 8u };
+        for (int i = 0; i < 5; i++) {
+            bw_patch_u16(&gpos, clp + (size_t)i * 2u, (uint16_t)(gpos.len - cll));
+            bw_u16(&gpos, ct[i]); bw_u16(&gpos, 0u); bw_u16(&gpos, 1u); bw_u16(&gpos, 8u);
+            bw_bytes(&gpos, cs[i]->data, cs[i]->len);
+        }
+        fb = build_sfnt(advs, 5u, NULL, NULL, 0u, NULL, 0u, NULL, 0u, gpos.data, gpos.len, NULL, 0u, &flen);
+        assert(im_font_init(&font, fb, flen));
+        im_gsub_glyph seq5[5] = { mk_g(1u), mk_g(2u), mk_g(3u), mk_g(2u), mk_g(4u) };
+        im_gpos_pos p5[5];
+        assert(im_gpos_shape(&font, IM_OT_TAG('l','a','t','n'), 0u, NULL, 0u, true, 16 * IM_ONE, al, seq5, 5u, p5, NULL, NULL));
+        assert(p5[1].x_advance == -66); /* ContextPos Fmt1 (-33) + Fmt2 (-33) */
+        assert(p5[3].x_advance == -66); /* ChainingContextPos Fmt1 (-33) + Fmt2 (-33) */
+        free(fb); bw_free(&s0); bw_free(&s1); bw_free(&s2); bw_free(&s3); bw_free(&s4); bw_free(&gpos);
+    }
+
+    /* (f) GPOS v1.1 FeatureVariations + GDEF v1.3 ItemVariationStore VariationIndex (0x8000)! */
+    {
+        /* GDEF v1.3 with ItemVariationStore: 1 axis, 1 region (0, 16384, 16384), 1 data subtable (outer=0, inner=0 -> delta=+40) */
+        buf_w gdef = {0};
+        bw_u32(&gdef, 0x00010003u);
+        bw_u16(&gdef, 0u); bw_u16(&gdef, 0u); bw_u16(&gdef, 0u); bw_u16(&gdef, 0u); bw_u16(&gdef, 0u);
+        bw_u32(&gdef, 18u); /* itemVarStoreOffset @ 18 */
+        /* IVS @ 18: fmt=1, regList@12(30), dataCnt=1, data0@22(40) */
+        bw_u16(&gdef, 1u); bw_u32(&gdef, 12u); bw_u16(&gdef, 1u); bw_u32(&gdef, 22u);
+        /* VarRegionList @ 30 (10B): axisCnt=1, regCnt=1, (0, 16384, 16384) */
+        bw_u16(&gdef, 1u); bw_u16(&gdef, 1u); bw_i16(&gdef, 0); bw_i16(&gdef, 16384); bw_i16(&gdef, 16384);
+        /* ItemVariationData @ 40: itemCnt=1, wordDeltaCnt=1, regIdxCnt=1, regIdx[0]=0, delta[0]=+40 */
+        bw_u16(&gdef, 1u); bw_u16(&gdef, 1u); bw_u16(&gdef, 1u); bw_u16(&gdef, 0u); bw_i16(&gdef, 40);
+
+        /* GPOS v1.1:
+           L0 = SinglePos (xA=+10, xAdvDevice -> VariationIndex(outer=0, inner=0) = +40 at coord=16384)
+           L1 = SinglePos (xA=+200)
+           FeatureVariations: when axis0 in [8192, 16384], substitute feature 0 ('dist') with L1! */
+        buf_w l0 = {0};
+        bw_u16(&l0, 1u); bw_u16(&l0, 10u); bw_u16(&l0, 0x0044u); /* xA + xAdvDevice */
+        bw_i16(&l0, 10); bw_u16(&l0, 16u); /* VariationIndex @ 16 */
+        bw_u16(&l0, 1u); bw_u16(&l0, 1u); bw_u16(&l0, 1u); /* cov @ 10 (6B) */
+        bw_u16(&l0, 0u); bw_u16(&l0, 0u); bw_u16(&l0, 0x8000u); /* VariationIndex(0,0) @ 16 */
+
+        buf_w l1 = {0};
+        bw_u16(&l1, 1u); bw_u16(&l1, 8u); bw_u16(&l1, 0x0004u); bw_i16(&l1, 200);
+        bw_u16(&l1, 1u); bw_u16(&l1, 1u); bw_u16(&l1, 1u);
+
+        bw_u32(&gpos, 0x00010001u); /* v1.1 */
+        bw_u16(&gpos, 14u); /* ScriptList */
+        bw_u16(&gpos, 34u); /* FeatureList */
+        bw_u16(&gpos, 48u); /* LookupList */
+        size_t fv_hdr_off = gpos.len; bw_u32(&gpos, 0u); /* FeatureVariations */
+        /* ScriptList @ 14 (20B) */
+        bw_u16(&gpos, 1u); bw_u32(&gpos, IM_OT_TAG('l','a','t','n')); bw_u16(&gpos, 8u);
+        bw_u16(&gpos, 4u); bw_u16(&gpos, 0u); bw_u16(&gpos, 0u); bw_u16(&gpos, 0xFFFFu); bw_u16(&gpos, 1u); bw_u16(&gpos, 0u);
+        /* FeatureList @ 34 (14B): feat 0 'dist' -> L0 */
+        bw_u16(&gpos, 1u); bw_u32(&gpos, IM_OT_TAG('d','i','s','t')); bw_u16(&gpos, 8u);
+        bw_u16(&gpos, 0u); bw_u16(&gpos, 1u); bw_u16(&gpos, 0u);
+        /* LookupList @ 48: L0, L1 */
+        size_t vll = gpos.len; bw_u16(&gpos, 2u); size_t vlp = gpos.len; bw_u16(&gpos, 0u); bw_u16(&gpos, 0u);
+        bw_patch_u16(&gpos, vlp + 0u, (uint16_t)(gpos.len - vll));
+        bw_u16(&gpos, 1u); bw_u16(&gpos, 0u); bw_u16(&gpos, 1u); bw_u16(&gpos, 8u); bw_bytes(&gpos, l0.data, l0.len);
+        bw_patch_u16(&gpos, vlp + 2u, (uint16_t)(gpos.len - vll));
+        bw_u16(&gpos, 1u); bw_u16(&gpos, 0u); bw_u16(&gpos, 1u); bw_u16(&gpos, 8u); bw_bytes(&gpos, l1.data, l1.len);
+        /* FeatureVariations @ end: maj=1, min=0, recCnt=1, cset@16, fsub@30 */
+        size_t fv_base = gpos.len;
+        bw_patch_u32(&gpos, fv_hdr_off, (uint32_t)fv_base);
+        bw_u16(&gpos, 1u); bw_u16(&gpos, 0u); bw_u32(&gpos, 1u);
+        bw_u32(&gpos, 16u); bw_u32(&gpos, 30u);
+        /* ConditionSet @ +16 (14B): cnt=1, cond0@6; cond0: fmt=1 axis=0 min=8192 max=16384 */
+        bw_u16(&gpos, 1u); bw_u32(&gpos, 6u);
+        bw_u16(&gpos, 1u); bw_u16(&gpos, 0u); bw_i16(&gpos, 8192); bw_i16(&gpos, 16384);
+        /* FeatureTableSubstitution @ +30: maj=1 min=0 cnt=1, (featIdx=0, alt@12); altFeature: params=0 lkpCnt=1 lkp[0]=1 */
+        bw_u16(&gpos, 1u); bw_u16(&gpos, 0u); bw_u16(&gpos, 1u);
+        bw_u16(&gpos, 0u); bw_u32(&gpos, 12u);
+        bw_u16(&gpos, 0u); bw_u16(&gpos, 1u); bw_u16(&gpos, 1u);
+
+        fb = build_sfnt(advs, 5u, NULL, NULL, 0u, gdef.data, gdef.len, NULL, 0u, gpos.data, gpos.len, NULL, 0u, &flen);
+        assert(im_font_init(&font, fb, flen));
+        font.var_axis_count = 1u;
+        /* At coord=4096 (0.25): FeatureVariations does NOT match -> L0 runs: +10 + IVS(+40 * 0.25 = +10) = +20! */
+        font.var_coords[0] = 4096;
+        assert(im_gpos_shape(&font, IM_OT_TAG('l','a','t','n'), 0u, NULL, 0u, true, 16 * IM_ONE, al, gs2, 1u, pos2, NULL, NULL));
+        assert(pos2[0].x_advance == 20);
+        /* At coord=16384 (1.0): FeatureVariations DOES match -> L1 runs: +200! */
+        font.var_coords[0] = 16384;
+        assert(im_gpos_shape(&font, IM_OT_TAG('l','a','t','n'), 0u, NULL, 0u, true, 16 * IM_ONE, al, gs2, 1u, pos2, NULL, NULL));
+        assert(pos2[0].x_advance == 200);
+        free(fb); bw_free(&gdef); bw_free(&l0); bw_free(&l1); bw_free(&gpos);
+    }
+
+    /* (g) Non-cyclic excessive attachment depth (> IM_GPOS_MAX_ATTACH_DEPTH=32): 36 stacked marks -> budget_exhausted & zeroed! */
+    {
+        buf_w msub = {0};
+        bw_u16(&msub, 1u); bw_u16(&msub, 12u); bw_u16(&msub, 18u); bw_u16(&msub, 1u); bw_u16(&msub, 24u); bw_u16(&msub, 36u);
+        bw_u16(&msub, 1u); bw_u16(&msub, 1u); bw_u16(&msub, 1u);
+        bw_u16(&msub, 1u); bw_u16(&msub, 1u); bw_u16(&msub, 1u);
+        bw_u16(&msub, 1u); bw_u16(&msub, 0u); bw_u16(&msub, 6u); bw_u16(&msub, 1u); bw_i16(&msub, 0); bw_i16(&msub, 0);
+        bw_u16(&msub, 1u); bw_u16(&msub, 4u); bw_u16(&msub, 1u); bw_i16(&msub, 0); bw_i16(&msub, 100);
+        wrap_simple_gpos(&gpos, IM_OT_TAG('l','a','t','n'), IM_OT_TAG('m','k','m','k'), 6u, 0u, msub.data, msub.len, false, 0u);
+        fb = build_sfnt(advs, 5u, NULL, NULL, 0u, NULL, 0u, NULL, 0u, gpos.data, gpos.len, NULL, 0u, &flen);
+        assert(im_font_init(&font, fb, flen));
+        im_gsub_glyph chain[36];
+        im_gpos_pos cpos[36];
+        for (int i = 0; i < 36; i++) chain[i] = mk_g(1u);
+        bool deep_exh = false;
+        assert(im_gpos_shape(&font, IM_OT_TAG('l','a','t','n'), 0u, NULL, 0u, true, 16 * IM_ONE, al, chain, 36u, cpos, NULL, &deep_exh));
+        assert(deep_exh == true);
+        for (int i = 0; i < 36; i++) assert(cpos[i].y_placement == 0 && cpos[i].x_placement == 0);
+        free(fb); bw_free(&msub); bw_free(&gpos);
+    }
+
     assert(ta.live == 0);
 }
 

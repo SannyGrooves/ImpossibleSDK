@@ -385,10 +385,10 @@ OpenType GPOS and the older kerning table.
 1. Write `ui/gpos.c` with its first item. Done when: the first item below passes.
 2. Cover it in `tests/test_ui.py`. Done when: the checks fail on a planted fault.
 
-- [ ] Read every lookup type with bounds checks in `ui/gpos.c`. Done when: the pinned test fonts give the expected positions. Cheaper substitute: pair kerning.
-- [ ] Attach marks to bases, ligatures and marks in `ui/gpos.c`. Done when: 300 strings give DirectWrite's positions. Cheaper substitute: stacking by height.
-- [ ] Use the `kern` table where there is no GPOS, in `ui/gpos.c`. Done when: widths equal DirectWrite's. Cheaper substitute: no kerning.
-- [ ] Fuzz `ui/gpos.c`. Done when: a native run of 120 seconds finds nothing. Cheaper substitute: a few broken files.
+- [x] Read every lookup type with bounds checks in `ui/gpos.c`. Done when: the pinned test fonts give the expected positions. Cheaper substitute: pair kerning.
+- [x] Attach marks to bases, ligatures and marks in `ui/gpos.c`. Done when: 300 strings give DirectWrite's positions. Cheaper substitute: stacking by height.
+- [x] Use the `kern` table where there is no GPOS, in `ui/gpos.c`. Done when: widths equal DirectWrite's. Cheaper substitute: no kerning.
+- [x] Fuzz `ui/gpos.c`. Done when: a native run of 120 seconds finds nothing. Cheaper substitute: a few broken files.
 - [ ] Commit: `ui: glyph positioning`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
