@@ -6577,10 +6577,10 @@ int main(int argc, char **argv) {
 
             # 7th independent mutation in ui/text.c: drawing fallback glyph_id with style->font instead of g->font must fail rc=17.
             orig_text_c = (ROOT / "ui" / "text.c").read_text(encoding="utf-8")
-            text_anchor = "im_font_draw_glyph(surface, alloc, g->font, g->glyph_id, gx, gy, style->font_size, style->color)"
+            text_anchor = "im_font_draw_glyph(surface, alloc, cached_use, g->glyph_id, gx, gy, style->font_size, style->color)"
             self.assertIn(text_anchor, orig_text_c)
             m_text = mp / "text_corrupt_raster.c"
-            m_text.write_text(orig_text_c.replace(text_anchor, text_anchor.replace("g->font", "style->font"), 1), encoding="utf-8")
+            m_text.write_text(orig_text_c.replace(text_anchor, text_anchor.replace("cached_use", "style->font"), 1), encoding="utf-8")
             non_text_objs = [o for o in base_objs if Path(o).name != "text.o"]
             m_exe7 = mp / "mut_corrupt_calc_raster.exe"
             cr = subprocess.run(
@@ -12258,10 +12258,7 @@ class VariableFontTests(unittest.TestCase):
                 mut_c = td / f"font_variable_{label}.c"
                 mut_c.write_text(orig_src.replace(needle, repl, 1), encoding="utf-8")
                 mexe = self._compile_fixture(td, f"mut_{label}", mut_c)
-                if mexe.suffix == ".exe":
-                    mr = private_desktop.run([str(mexe)], capture_output=True, text=True, timeout=60)
-                else:
-                    mr = subprocess.run([str(mexe)], capture_output=True, text=True, timeout=60)
+                mr = private_desktop.run([str(mexe)], capture_output=True, text=True, timeout=60)
                 self.assertNotEqual(mr.returncode, 0, f"planted fault {label} unexpectedly passed")
 
             # 3. DirectWrite IDWriteFactory6 / IDWriteFontFace5 parity on SegUIVar.ttf (or bahnschrift.ttf fallback).
