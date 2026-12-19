@@ -16,6 +16,7 @@ const im_template im_templates[IM_TEMPLATE_COUNT] = {
     {"ListView", "ListView", 74, 15, 49, 3, 9, 0},
     {"DefaultListViewItemStyle", "ListViewItem", 89, 18, 52, 1, 9, 0},
     {"ListViewItemExpanded", "ListViewItem", 107, 16, 53, 15, 9, 6},
+    {"DefaultToolTipStyle", "ToolTip", 123, 10, 68, 1, 15, 1},
 };
 
 const im_template_setter im_template_setters[] = {
@@ -142,6 +143,16 @@ const im_template_setter im_template_setters[] = {
     {NULL, "AllowDrop", {IM_TVAL_BOOL, 0, 0, 0, 0, NULL, NULL}},
     {NULL, "UseSystemFocusVisuals", {IM_TVAL_BOOL, 1, 0, 0, 0, "UseSystemFocusVisuals", NULL}},
     {NULL, "FocusVisualMargin", {IM_TVAL_QUAD, 0, 0, 0, 0, NULL, NULL}},
+    {NULL, "Foreground", {IM_TVAL_BRUSH, IM_BRUSH_ToolTipForegroundBrush, 0, 0, 0, NULL, NULL}},
+    {NULL, "Background", {IM_TVAL_BRUSH, IM_BRUSH_ToolTipBackgroundBrush, 0, 0, 0, NULL, NULL}},
+    {NULL, "BackgroundSizing", {IM_TVAL_ENUM_STR, 0, 0, 0, 0, "InnerBorderEdge", NULL}},
+    {NULL, "BorderBrush", {IM_TVAL_BRUSH, IM_BRUSH_ToolTipBorderBrush, 0, 0, 0, NULL, NULL}},
+    {NULL, "BorderThickness", {IM_TVAL_THEME_VALUE, IM_VALUE_ToolTipBorderThemeThickness, 0, 0, 0, NULL, NULL}},
+    {NULL, "FontFamily", {IM_TVAL_ENUM_STR, 0, 0, 0, 0, "XamlAutoFontFamily", NULL}},
+    {NULL, "FontSize", {IM_TVAL_THEME_VALUE, IM_VALUE_ToolTipContentThemeFontSize, 0, 0, 0, NULL, NULL}},
+    {NULL, "Padding", {IM_TVAL_THEME_VALUE, IM_VALUE_ToolTipBorderPadding, 0, 0, 0, NULL, NULL}},
+    {NULL, "MaxWidth", {IM_TVAL_THEME_VALUE, IM_VALUE_ToolTipMaxWidth, 0, 0, 0, NULL, NULL}},
+    {NULL, "CornerRadius", {IM_TVAL_THEME_VALUE, IM_VALUE_ControlCornerRadius, 0, 0, 0, NULL, NULL}},
 };
 
 const im_template_element im_template_elements[] = {
@@ -213,6 +224,7 @@ const im_template_element im_template_elements[] = {
     {IM_ELEM_FONT_ICON, "MultiSelectCheck", 8, 341, 6},
     {IM_ELEM_BORDER, "MultiArrangeOverlayTextBorder", 0, 347, 10},
     {IM_ELEM_TEXT_BLOCK, "MultiArrangeOverlayText", 13, 357, 7},
+    {IM_ELEM_CONTENT_PRESENTER, "LayoutRoot", -1, 364, 11},
 };
 
 const im_template_prop im_template_props[] = {
@@ -580,6 +592,17 @@ const im_template_prop im_template_props[] = {
     {"VerticalAlignment", {IM_TVAL_ENUM_STR, 0, 0, 0, 0, "Center", NULL}},
     {"HorizontalAlignment", {IM_TVAL_ENUM_STR, 0, 0, 0, 0, "Center", NULL}},
     {"AutomationProperties.AccessibilityView", {IM_TVAL_ENUM_STR, 0, 0, 0, 0, "Raw", NULL}},
+    {"BorderThickness", {IM_TVAL_TEMPLATE_BINDING, 0, 0, 0, 0, "BorderThickness", NULL}},
+    {"Background", {IM_TVAL_TEMPLATE_BINDING, 0, 0, 0, 0, "Background", NULL}},
+    {"BackgroundSizing", {IM_TVAL_TEMPLATE_BINDING, 0, 0, 0, 0, "BackgroundSizing", NULL}},
+    {"BorderBrush", {IM_TVAL_TEMPLATE_BINDING, 0, 0, 0, 0, "BorderBrush", NULL}},
+    {"MaxWidth", {IM_TVAL_TEMPLATE_BINDING, 0, 0, 0, 0, "MaxWidth", NULL}},
+    {"Content", {IM_TVAL_TEMPLATE_BINDING, 0, 0, 0, 0, "Content", NULL}},
+    {"ContentTransitions", {IM_TVAL_TEMPLATE_BINDING, 0, 0, 0, 0, "ContentTransitions", NULL}},
+    {"ContentTemplate", {IM_TVAL_TEMPLATE_BINDING, 0, 0, 0, 0, "ContentTemplate", NULL}},
+    {"Padding", {IM_TVAL_TEMPLATE_BINDING, 0, 0, 0, 0, "Padding", NULL}},
+    {"TextWrapping", {IM_TVAL_ENUM_STR, 0, 0, 0, 0, "Wrap", NULL}},
+    {"CornerRadius", {IM_TVAL_TEMPLATE_BINDING, 0, 0, 0, 0, "CornerRadius", NULL}},
 };
 
 const im_template_group im_template_groups[] = {
@@ -598,6 +621,7 @@ const im_template_group im_template_groups[] = {
     {"DataVirtualizationStates", 41, 2, 5, 0},
     {"ReorderHintStates", 43, 5, 5, 1},
     {"DragStates", 48, 11, 6, 1},
+    {"OpenStates", 59, 2, 7, 0},
 };
 
 const im_template_state im_template_states[] = {
@@ -660,6 +684,8 @@ const im_template_state im_template_states[] = {
     {"MultipleReorderingPrimary", 123, 0, 182, 7},
     {"ReorderedPlaceholder", 123, 0, 189, 1},
     {"DragOver", 123, 0, 190, 1},
+    {"Closed", 133, 0, 191, 1},
+    {"Opened", 133, 0, 192, 1},
 };
 
 const im_template_transition im_template_transitions[] = {
@@ -864,6 +890,8 @@ const im_template_anim im_template_anims[] = {
     {IM_ANIM_FADE_IN_THEME, "MultiArrangeOverlayTextBorder", NULL, 0, IM_DIR_NONE, false, false, false, {IM_TVAL_NONE, 0, 0, 0, 0, NULL, NULL}, {IM_TVAL_NONE, 0, 0, 0, 0, NULL, NULL}, {IM_TVAL_NONE, 0, 0, 0, 0, NULL, NULL}, 154, 0},
     {IM_ANIM_FADE_OUT_THEME, "ContentBorder", NULL, 0, IM_DIR_NONE, false, false, false, {IM_TVAL_NONE, 0, 0, 0, 0, NULL, NULL}, {IM_TVAL_NONE, 0, 0, 0, 0, NULL, NULL}, {IM_TVAL_NONE, 0, 0, 0, 0, NULL, NULL}, 154, 0},
     {IM_ANIM_DROP_TARGET_THEME, "ContentBorder", NULL, 0, IM_DIR_NONE, false, false, false, {IM_TVAL_NONE, 0, 0, 0, 0, NULL, NULL}, {IM_TVAL_NONE, 0, 0, 0, 0, NULL, NULL}, {IM_TVAL_NONE, 0, 0, 0, 0, NULL, NULL}, 154, 0},
+    {IM_ANIM_FADE_OUT_THEME, "LayoutRoot", NULL, 0, IM_DIR_NONE, false, false, false, {IM_TVAL_NONE, 0, 0, 0, 0, NULL, NULL}, {IM_TVAL_NONE, 0, 0, 0, 0, NULL, NULL}, {IM_TVAL_NONE, 0, 0, 0, 0, NULL, NULL}, 154, 0},
+    {IM_ANIM_FADE_IN_THEME, "LayoutRoot", NULL, 0, IM_DIR_NONE, false, false, false, {IM_TVAL_NONE, 0, 0, 0, 0, NULL, NULL}, {IM_TVAL_NONE, 0, 0, 0, 0, NULL, NULL}, {IM_TVAL_NONE, 0, 0, 0, 0, NULL, NULL}, 154, 0},
 };
 
 const im_template_keyframe im_template_keyframes[] = {

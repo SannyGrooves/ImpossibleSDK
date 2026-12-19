@@ -17,6 +17,7 @@ ANSWER_REQUIRED_SECTIONS: set[tuple[str, int]] = {
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 3),
     ("08-graphics-ui-TODO-05-widget-library-core.md", 7),
     ("08-graphics-ui-TODO-05-widget-library-core.md", 8),
+    ("08-graphics-ui-TODO-06-widget-dialogs.md", 7),
 }
 
 # Section-level mapping of every section in docs/os-roadmap/ to its owning SDK section ref.

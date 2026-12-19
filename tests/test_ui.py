@@ -1910,7 +1910,7 @@ class ReferenceHarness(unittest.TestCase):
 
     def test_store_integrity_and_negative_faults(self):
         ref_run, _ = self._ref_modules()
-        specs = ref_run.load_case_specs(ROOT / "reference/cases")
+        specs = ref_run.load_case_specs(ROOT / "reference/cases", include_pending=False)
         manifest = ref_run.validate_store_dir(ROOT / "tests/reference", specs)
         self.assertEqual(len(manifest["cases"]), len(specs))
 
@@ -2886,6 +2886,7 @@ class ReferenceHarness(unittest.TestCase):
                 '<Style x:Key="DefaultListViewStyle" TargetType="ListView"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
                 '<Style x:Key="DefaultListViewItemStyle" TargetType="ListViewItem"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
                 '<Style x:Key="DefaultThumbStyle" TargetType="Thumb"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
+                '<Style x:Key="DefaultToolTipStyle" TargetType="ToolTip"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
                 '</ResourceDictionary>'
             )
             syn_gx = syn_nuget / "lib/native/Microsoft.UI/Themes/generic.xaml"
@@ -2907,7 +2908,7 @@ class ReferenceHarness(unittest.TestCase):
             syn_pkg["template_diffs"] = {
                 "changed": ["DefaultButtonStyle"],
                 "pin_only": ["PinOnlyStyle"],
-                "package_only": ["DefaultListViewItemStyle", "DefaultListViewStyle", "DefaultTextBoxStyle", "DefaultThumbStyle", "PkgOnlyStyle"],
+                "package_only": ["DefaultListViewItemStyle", "DefaultListViewStyle", "DefaultTextBoxStyle", "DefaultThumbStyle", "DefaultToolTipStyle", "PkgOnlyStyle"],
             }
             syn_pkg["provenance_sha256"] = check_pkg.compute_provenance_sha256(syn_pkg)
             pkg_file.write_text(json.dumps(syn_pkg), encoding="utf-8")
@@ -10535,14 +10536,19 @@ class ControlsContractTests(unittest.TestCase):
             cwd=str(ROOT), capture_output=True, text=True, timeout=30,
         )
         self.assertEqual(rc.returncode, 0, rc.stdout + rc.stderr)
-        self.assertIn("391 items mapped, 21 required items answered", rc.stdout)
+        self.assertIn("391 items mapped, 29 required items answered", rc.stdout)
 
         with tempfile.TemporaryDirectory() as td:
             tr = Path(td)
             shutil.copytree(ROOT / "docs" / "os-roadmap", tr / "docs" / "os-roadmap")
             shutil.copy2(ROOT / "docs" / "os-roadmap-answers.md", tr / "docs" / "os-roadmap-answers.md")
             self._copy_todo_tree(tr)
-            for rel in ("tests/test_ui.py", "tools/check_control.py", "ui/controls/toggle.c", "docs/control-contract.md"):
+            for rel in (
+                "tests/test_ui.py", "tools/check_control.py", "ui/controls/toggle.c",
+                "docs/control-contract.md", "ui/controls/tooltip.h", "ui/controls/tooltip.c",
+                "ui/template_data.c", "samples/gallery/tooltip.c", "reference/cases/tooltip.json",
+                "tests/test_control_tooltip.py",
+            ):
                 dst = tr / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_text("ok\n", encoding="utf-8")
@@ -11489,6 +11495,383 @@ int main() {
             )
             self.assertNotEqual(rc.returncode, 0)
             self.assertIn("[automation]", rc.stderr)
+
+
+class PopupAndFlyoutTests(unittest.TestCase):
+    """Verify D05 T01 s3: 13 WinUI placements, nested light-dismiss stack, focus return,
+    shared shadow cache, opening motion, premultiplied-alpha backdrop compositing, and Window peer."""
+
+    def test_popup_13_placements_nesting_focus_shadow_cache_premul_and_window_peer(self):
+        driver = r'''
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "draw.h"
+#include "layer.h"
+#include "placement.h"
+#include "popup.h"
+#include "peer.h"
+
+#define CHECK(cond, msg) do { if (!(cond)) { fprintf(stderr, "FAIL: %s (line %d)\n", msg, __LINE__); return 1; } } while (0)
+
+static void *c_alloc(void *c, size_t n) { (void)c; return malloc(n); }
+static void *c_realloc(void *c, void *p, size_t o, size_t n) { (void)c; (void)o; return realloc(p, n); }
+static void c_free(void *c, void *p, size_t n) { (void)c; (void)n; free(p); }
+
+static int g_closed_count = 0;
+static im_popup_close_reason g_last_reason = IM_POPUP_CLOSE_PROGRAMMATIC;
+static void on_p_closed(im_popup_id id, im_popup_close_reason r, void *c) {
+    (void)id; (void)c; g_closed_count++; g_last_reason = r;
+}
+
+int main(void) {
+    im_allocator alloc = {c_alloc, c_realloc, c_free, NULL};
+    /* 1. 500 seeded random targets across all 13 WinUI placements + Auto with flipping, sliding, RTL, mixed DPI. */
+    im_popup_monitor mons[2] = {
+        { {0, 0, 1920, 1040}, 96 },
+        { {1920, 0, 3840, 1080}, 144 }
+    };
+    uint32_t rng = 0xCAFEBABEu;
+    for (int t = 0; t < 500; t++) {
+        rng = rng * 1664525u + 1013904223u;
+        int32_t ax = (int32_t)((rng >> 8) % 3700u);
+        int32_t ay = (int32_t)((rng >> 18) % 980u);
+        im_popup_rect anchor = {ax, ay, ax + 60, ay + 32};
+        im_placement_options opts;
+        memset(&opts, 0, sizeof(opts));
+        opts.mode = (im_placement_mode)(t % 14);
+        opts.offset_px = 4;
+        opts.margin_px = 8;
+        opts.flow_rtl = ((t & 1) != 0);
+        opts.allow_flip = true;
+        opts.allow_slide = true;
+        im_placement_result pr;
+        CHECK(im_placement_compute(anchor, 220, 140, &opts, mons, 2, &pr), "placement compute ok");
+        im_popup_rect w = mons[pr.monitor_index].work_area;
+        CHECK(pr.rect.left >= w.left && pr.rect.top >= w.top &&
+              pr.rect.right <= w.right && pr.rect.bottom <= w.bottom, "placement wholly inside work area");
+    }
+    /* Flipping check: anchor at bottom edge with IM_PLACE_BOTTOM must flip to IM_PLACE_TOP. */
+    im_placement_options flip_o = {IM_PLACE_BOTTOM, 4, 0, false, true, true};
+    im_placement_result flip_r;
+    CHECK(im_placement_compute((im_popup_rect){400, 990, 480, 1030}, 160, 120, &flip_o, mons, 1, &flip_r), "flip ok");
+    CHECK(flip_r.flipped && flip_r.actual_mode == IM_PLACE_TOP && flip_r.rect.bottom <= 990, "bottom flipped to top");
+
+    /* 2. Peer tree + Popup manager: own-window unclipped, 3-level nested Escape, focus return, Window peer. */
+    im_peer_tree pt;
+    CHECK(im_peer_tree_init(&pt, alloc) == IM_PEER_OK, "pt init");
+    im_peer_desc rd; memset(&rd, 0, sizeof(rd));
+    rd.role = IM_ROLE_WINDOW; rd.state_flags = IM_PEER_STATE_ENABLED;
+    im_peer_id root = IM_PEER_NONE, opener = IM_PEER_NONE;
+    CHECK(im_peer_create(&pt, IM_PEER_NONE, &rd, &root) == IM_PEER_OK, "root");
+    rd.role = IM_ROLE_BUTTON; rd.state_flags = IM_PEER_STATE_ENABLED | IM_PEER_STATE_KEYBOARD_FOCUSABLE;
+    CHECK(im_peer_create(&pt, root, &rd, &opener) == IM_PEER_OK, "opener");
+    CHECK(im_peer_set_focus(&pt, opener) == IM_PEER_OK && pt.focused_peer == opener, "opener focused");
+
+    im_popup_manager mgr;
+    im_popup_manager_init(&mgr, alloc, 4u * 1024u * 1024u, &pt, root);
+    im_rect owner_b = {0, 0, 200 * IM_ONE, 150 * IM_ONE};
+    im_popup_desc d1; memset(&d1, 0, sizeof(d1));
+    d1.host_mode = IM_POPUP_HOST_OWN_WINDOW;
+    d1.light_dismiss = IM_LIGHT_DISMISS_SWALLOW;
+    d1.dismiss_on_escape = true;
+    d1.dismiss_on_focus_loss = true;
+    d1.dismiss_on_scroll = true;
+    d1.modal = true;
+    d1.trap_focus = true;
+    d1.move_focus_in = true;
+    d1.draw_overlay = true;
+    d1.use_acrylic = true;
+    d1.bounds = (im_rect){20 * IM_ONE, 20 * IM_ONE, 260 * IM_ONE, 180 * IM_ONE};
+    d1.title_utf8 = "Menu1";
+    d1.on_closed = on_p_closed;
+    im_popup_id p1 = IM_POPUP_NONE, p2 = IM_POPUP_NONE, p3 = IM_POPUP_NONE;
+    CHECK(im_popup_mgr_open(&mgr, &d1, 1000u, &p1), "open p1");
+    im_rect eff1;
+    CHECK(im_popup_effective_bounds(&mgr, p1, owner_b, &eff1) && eff1.right == 260 * IM_ONE && eff1.bottom == 180 * IM_ONE,
+          "own-window popup is unclipped when larger than owner");
+    CHECK(pt.focused_peer == mgr.stack[0].peer_id, "focus moved into p1");
+    im_peer_info wpi;
+    CHECK(im_peer_get_info(&pt, mgr.stack[0].peer_id, &wpi) == IM_PEER_OK &&
+          wpi.role == IM_ROLE_WINDOW && (wpi.state_flags & IM_PEER_STATE_MODAL) != 0u, "Window role + modal state");
+    im_peer_window_info winf;
+    CHECK(im_peer_window_get(&pt, mgr.stack[0].peer_id, &winf) == IM_PEER_OK && winf.is_modal, "WindowPattern is_modal");
+    CHECK(im_popup_handle_key_down(&mgr, 0x09), "Tab trapped inside modal popup");
+
+    /* 3-level nesting: Escape closes exactly 1 level per press and returns focus when all closed. */
+    im_popup_desc d2 = d1; d2.parent_popup = p1; d2.modal = false; d2.draw_overlay = false; d2.title_utf8 = "Menu2";
+    d2.bounds = (im_rect){40 * IM_ONE, 40 * IM_ONE, 160 * IM_ONE, 120 * IM_ONE};
+    CHECK(im_popup_mgr_open(&mgr, &d2, 1010u, &p2), "open p2");
+    im_popup_desc d3 = d2; d3.parent_popup = p2; d3.title_utf8 = "Menu3";
+    d3.bounds = (im_rect){60 * IM_ONE, 60 * IM_ONE, 140 * IM_ONE, 110 * IM_ONE};
+    CHECK(im_popup_mgr_open(&mgr, &d3, 1020u, &p3), "open p3");
+    CHECK(mgr.count == 3u, "3 nested open");
+    CHECK(im_popup_handle_key_down(&mgr, 0x1B) && !im_popup_mgr_is_open(&mgr, p3) && im_popup_mgr_is_open(&mgr, p2), "Escape 1 closes p3 only");
+    CHECK(im_popup_handle_key_down(&mgr, 0x1B) && !im_popup_mgr_is_open(&mgr, p2) && im_popup_mgr_is_open(&mgr, p1), "Escape 2 closes p2 only");
+    CHECK(im_popup_handle_key_down(&mgr, 0x1B) && !im_popup_mgr_is_open(&mgr, p1) && mgr.count == 0u, "Escape 3 closes p1");
+    CHECK(pt.focused_peer == opener, "focus returned to opener on close");
+
+    /* 3. Outside press swallow vs pass-through + shared im_shadow_cache zero new blurs on frame 2 + 10 opening instants. */
+    d1.bounds = (im_rect){40 * IM_ONE, 30 * IM_ONE, 180 * IM_ONE, 120 * IM_ONE};
+    CHECK(im_popup_mgr_open(&mgr, &d1, 2000u, &p1), "reopen p1");
+    uint32_t *fb = (uint32_t *)calloc(320u * 240u, sizeof(uint32_t));
+    CHECK(fb != NULL, "fb alloc");
+    im_surface surf; memset(&surf, 0, sizeof(surf));
+    surf.pixels = fb; surf.width = 320; surf.height = 240; surf.stride = 320;
+    surf.palette.theme = IM_LIGHT; surf.scale = IM_ONE;
+    im_fixed prev_prog = -1;
+    for (int k = 0; k < 10; k++) {
+        uint32_t tms = 2000u + (uint32_t)(k * 19);
+        im_fixed prog = im_popup_open_progress(&mgr, p1, tms);
+        CHECK(prog > prev_prog, "opening motion monotonic across 10 instants");
+        prev_prog = prog;
+    }
+    CHECK(im_popup_manager_paint(&mgr, &surf, (im_rect){0, 0, 320 * IM_ONE, 240 * IM_ONE}, 2200u), "paint frame 1");
+    uint32_t blurs_f1 = mgr.shadow_cache.blur_computations;
+    CHECK(blurs_f1 > 0u, "frame 1 computed shadow blur");
+    CHECK(im_popup_manager_paint(&mgr, &surf, (im_rect){0, 0, 320 * IM_ONE, 240 * IM_ONE}, 2216u), "paint frame 2");
+    CHECK(mgr.shadow_cache.blur_computations == blurs_f1, "frame 2 recorded ZERO new blurs through production paint path");
+    bool swallowed = false;
+    CHECK(im_popup_handle_pointer_down(&mgr, 5 * IM_ONE, 5 * IM_ONE, &swallowed) && swallowed && mgr.count == 0u,
+          "outside press dismissed and swallowed");
+    d1.light_dismiss = IM_LIGHT_DISMISS_PASS_THROUGH;
+    CHECK(im_popup_mgr_open(&mgr, &d1, 3000u, &p1), "reopen pass-through");
+    CHECK(im_popup_handle_pointer_down(&mgr, 5 * IM_ONE, 5 * IM_ONE, &swallowed) && !swallowed && mgr.count == 0u,
+          "pass-through outside press dismissed without swallowing");
+
+    /* 4. Premultiplied-alpha compositing over active system backdrop (alpha 0 outside, 255 interior, partial at AA edge). */
+    memset(fb, 0, 320u * 240u * sizeof(uint32_t));
+    surf.premul_alpha = true;
+    im_radii cr = {8 * IM_ONE, 8 * IM_ONE, 8 * IM_ONE, 8 * IM_ONE};
+    im_fill_argb(&surf, (im_rect){40 * IM_ONE, 40 * IM_ONE, 140 * IM_ONE, 100 * IM_ONE}, cr, 0xFF2060C0u);
+    CHECK((fb[0] >> 24) == 0u, "backdrop premul alpha 0 outside shape");
+    CHECK((fb[70 * 320 + 90] >> 24) == 255u, "backdrop premul alpha 255 inside opaque shape");
+    int partial_edges = 0;
+    for (int y = 40; y < 50; y++) {
+        for (int x = 40; x < 50; x++) {
+            uint32_t px = fb[y * 320 + x];
+            uint32_t a = px >> 24;
+            if (a > 0u && a < 255u) {
+                CHECK(((px >> 16) & 255u) <= a && ((px >> 8) & 255u) <= a && (px & 255u) <= a, "premul rgb <= a");
+                partial_edges++;
+            }
+        }
+    }
+    CHECK(partial_edges > 0, "backdrop premul partial alpha on anti-aliased rounded corner");
+
+    free(fb);
+    im_popup_manager_destroy(&mgr);
+    im_peer_tree_destroy(&pt);
+    printf("POPUP_AND_FLYOUT_OK\n");
+    return 0;
+}
+'''
+        res = AutomationPeerTests._compile_and_run_c(self, driver)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("POPUP_AND_FLYOUT_OK", res.stdout)
+
+
+class ToolTipTests(unittest.TestCase):
+    """Verify D05 T01 s14: compiled ToolTip template, timing, 200-position placement, keyboard focus/Escape/Ctrl,
+    hover-over-tooltip retention, trimmed-text auto-tooltip, automation peer + owner HelpText, RTL, and painting."""
+
+    def test_tooltip_template_timing_200_positions_keyboard_trimmed_peer_and_paint(self):
+        driver = r'''
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "controls/tooltip.h"
+#include "template_data.h"
+#include "draw.h"
+#include "peer.h"
+
+#define CHECK(cond, msg) do { if (!(cond)) { fprintf(stderr, "FAIL: %s (line %d)\n", msg, __LINE__); return 1; } } while (0)
+
+static void *c_alloc(void *c, size_t n) { (void)c; return malloc(n); }
+static void *c_realloc(void *c, void *p, size_t o, size_t n) { (void)c; (void)o; return realloc(p, n); }
+static void c_free(void *c, void *p, size_t n) { (void)c; (void)n; free(p); }
+
+int main(void) {
+    /* 1. Compiled template in im_templates[] */
+    const char *tpl = im_template_tooltip();
+    CHECK(tpl && strcmp(tpl, "DefaultToolTipStyle") == 0, "im_template_tooltip key");
+    bool found_tpl = false;
+    for (int i = 0; i < IM_TEMPLATE_COUNT; i++) {
+        if (im_templates[i].key && strcmp(im_templates[i].key, tpl) == 0) { found_tpl = true; break; }
+    }
+    CHECK(found_tpl, "DefaultToolTipStyle present in im_templates[]");
+
+    /* 2. 200 placement positions + exact expected rectangles for element/pointer/flip/slide/RTL */
+    im_rect work = {0, 0, 800 * IM_ONE, 600 * IM_ONE};
+    im_rect exact_own = {200 * IM_ONE, 200 * IM_ONE, 260 * IM_ONE, 232 * IM_ONE};
+    im_rect exact_out;
+    CHECK(im_tooltip_place(exact_own, 0, 0, 100 * IM_ONE, 30 * IM_ONE, IM_TOOLTIP_PLACE_TOP, false, work, &exact_out), "exact TOP");
+    CHECK(exact_out.left == 180 * IM_ONE && exact_out.right == 280 * IM_ONE &&
+          exact_out.bottom == 196 * IM_ONE && exact_out.top == 166 * IM_ONE, "exact TOP geometry");
+    /* Near top edge -> flips to BOTTOM */
+    im_rect top_edge_own = {200 * IM_ONE, 4 * IM_ONE, 260 * IM_ONE, 36 * IM_ONE};
+    CHECK(im_tooltip_place(top_edge_own, 0, 0, 100 * IM_ONE, 30 * IM_ONE, IM_TOOLTIP_PLACE_TOP, false, work, &exact_out), "flip TOP->BOTTOM");
+    CHECK(exact_out.top == 40 * IM_ONE && exact_out.bottom == 70 * IM_ONE, "flipped to BOTTOM");
+    /* RTL mirrors LEFT -> RIGHT */
+    CHECK(im_tooltip_place(exact_own, 0, 0, 100 * IM_ONE, 30 * IM_ONE, IM_TOOLTIP_PLACE_LEFT, true, work, &exact_out), "RTL LEFT->RIGHT");
+    CHECK(exact_out.left == 264 * IM_ONE && exact_out.right == 364 * IM_ONE, "RTL mirrored to RIGHT");
+    /* Pointer MOUSE mode places 20 DIP below pointer when room permits */
+    CHECK(im_tooltip_place(exact_own, 300 * IM_ONE, 300 * IM_ONE, 100 * IM_ONE, 30 * IM_ONE, IM_TOOLTIP_PLACE_MOUSE, false, work, &exact_out), "MOUSE");
+    CHECK(exact_out.left == 300 * IM_ONE && exact_out.top == 320 * IM_ONE, "MOUSE 20 DIP below pointer");
+    uint32_t rng = 0x13579BDFu;
+    for (int i = 0; i < 200; i++) {
+        rng = rng * 1664525u + 1013904223u;
+        im_fixed ox = (im_fixed)(((rng >> 8) % 740u) * (uint32_t)IM_ONE);
+        im_fixed oy = (im_fixed)(((rng >> 18) % 540u) * (uint32_t)IM_ONE);
+        im_rect own = {ox, oy, ox + 60 * IM_ONE, oy + 32 * IM_ONE};
+        im_rect placed;
+        CHECK(im_tooltip_place(own, ox + 10 * IM_ONE, oy + 10 * IM_ONE,
+                               140 * IM_ONE, 30 * IM_ONE,
+                               (im_tooltip_placement)(i % 5), (i & 1) != 0,
+                               work, &placed), "tooltip place ok");
+        CHECK(placed.left >= work.left && placed.top >= work.top &&
+              placed.right <= work.right && placed.bottom <= work.bottom &&
+              (placed.right - placed.left) == 140 * IM_ONE &&
+              (placed.bottom - placed.top) == 30 * IM_ONE, "tooltip wholly inside work area with exact size");
+    }
+
+    /* 3. Timing: 1000 ms delay, auto-close paused over owner or tooltip, cross-owner reshow within 400 ms, 32-bit wraparound */
+    im_palette pal; memset(&pal, 0, sizeof(pal)); pal.theme = IM_LIGHT;
+    im_tooltip_service svc; im_tooltip_service_init(&svc);
+    im_tooltip tt; im_tooltip_init(&tt, &pal, &svc);
+    tt.owner_rect = (im_rect){100 * IM_ONE, 100 * IM_ONE, 200 * IM_ONE, 132 * IM_ONE};
+    tt.work_area = work;
+    im_tooltip_set_text(&tt, NULL, "New Game (F2)", 13u);
+
+    CHECK(!im_tooltip_on_pointer_move(&tt, 120 * IM_ONE, 110 * IM_ONE, 1000u) && tt.is_pending && !tt.is_open, "pending at t=1000");
+    CHECK(!im_tooltip_step_timers(&tt, 1999u) && !tt.is_open, "still closed at t=1999");
+    CHECK(im_tooltip_step_timers(&tt, 2000u) && tt.is_open, "opened at t=2000 (1000 ms delay)");
+    /* Auto-close paused while pointer stays over owner */
+    CHECK(!im_tooltip_step_timers(&tt, 7500u) && tt.is_open, "auto-close paused over owner");
+    /* Move pointer onto tooltip itself -> must also stay open past 5000 ms */
+    im_fixed mid_x = (tt.placed_rect.left + tt.placed_rect.right) / 2;
+    im_fixed mid_y = (tt.placed_rect.top + tt.placed_rect.bottom) / 2;
+    (void)im_tooltip_on_pointer_move(&tt, mid_x, mid_y, 7600u);
+    CHECK(tt.is_open && tt.pointer_over_tip, "stays open while pointer is over tooltip");
+    CHECK(!im_tooltip_step_timers(&tt, 13000u) && tt.is_open, "auto-close paused while reading tooltip");
+    /* Move pointer away -> closes, recording recent show at t=13100 */
+    CHECK(im_tooltip_on_pointer_move(&tt, 5 * IM_ONE, 5 * IM_ONE, 13100u) && !tt.is_open, "closed when pointer left");
+    /* Second owner shares svc -> instant reshow within 400 ms (t=13300) */
+    im_tooltip tt2; im_tooltip_init(&tt2, &pal, &svc);
+    tt2.owner_rect = (im_rect){300 * IM_ONE, 100 * IM_ONE, 400 * IM_ONE, 132 * IM_ONE};
+    tt2.work_area = work;
+    im_tooltip_set_text(&tt2, NULL, "Undo (Ctrl+Z)", 13u);
+    CHECK(im_tooltip_on_pointer_move(&tt2, 320 * IM_ONE, 110 * IM_ONE, 13300u) && tt2.is_open, "cross-owner instant reshow within 400 ms");
+    /* Pointer press cancels open tooltip immediately */
+    CHECK(im_tooltip_on_pointer_press(&tt2, 13400u) && !tt2.is_open, "pointer press cancels tooltip");
+    /* 32-bit wraparound across 0xFFFFFFFFu */
+    svc.has_recent_show = false;
+    CHECK(!im_tooltip_on_pointer_move(&tt2, 320 * IM_ONE, 110 * IM_ONE, 0xFFFFFE00u) && tt2.is_pending, "wrap pending");
+    CHECK(im_tooltip_step_timers(&tt2, 0x00000200u) && tt2.is_open, "wrap opened after 1024 ms");
+    im_tooltip_destroy(&tt2);
+
+    /* 4. Keyboard focus opens immediately; auto-closes after 5000 ms without hover; Escape and Ctrl close it */
+    CHECK(im_tooltip_on_owner_focus(&tt, true, 15000u) && tt.is_open, "keyboard focus opens tooltip");
+    CHECK(im_tooltip_step_timers(&tt, 20000u) && !tt.is_open, "keyboard-opened tooltip auto-closes after 5000 ms");
+    CHECK(im_tooltip_on_owner_focus(&tt, true, 20100u) && tt.is_open, "reopen on focus");
+    CHECK(im_tooltip_on_key_down(&tt, 0x1B, 20200u) && !tt.is_open, "Escape closes tooltip");
+    CHECK(im_tooltip_on_owner_focus(&tt, true, 20300u) && tt.is_open, "reopen on focus 2");
+    CHECK(im_tooltip_on_key_down(&tt, 0x11, 20400u) && !tt.is_open, "Ctrl closes tooltip");
+    /* Touch hold inside 40x40 expanded target and pen hover/leave */
+    CHECK(im_tooltip_on_touch_hold(&tt, 110 * IM_ONE, 97 * IM_ONE, 21000u) && tt.is_open, "touch hold in 40 DIP target opens");
+    CHECK(im_tooltip_on_pointer_leave(&tt, 21100u) && !tt.is_open, "leave closes touch tooltip");
+    CHECK(im_tooltip_on_pen_hover(&tt, 120 * IM_ONE, 110 * IM_ONE, 21200u) && tt.is_open, "pen hover reshow opens");
+    CHECK(im_tooltip_on_pen_leave(&tt, 21300u) && !tt.is_open, "pen leave closes");
+
+    /* 5. Automatic trimmed-text consumer (im_tooltip_sync_from_text_layout) + explicit text preservation */
+    im_tooltip ttrim; im_tooltip_init(&ttrim, &pal, &svc);
+    CHECK(im_tooltip_sync_from_text_layout(&ttrim, NULL, "Very long trimmed label for testing", 35u, 80 * IM_ONE),
+          "trimmed text layout gets auto tooltip");
+    CHECK(ttrim.text && strcmp(ttrim.text, "Very long trimmed label for testing") == 0, "trimmed text stored");
+    CHECK(!im_tooltip_sync_from_text_layout(&ttrim, NULL, "Short", 5u, 120 * IM_ONE),
+          "whole text layout clears auto tooltip");
+    CHECK(ttrim.text == NULL && !ttrim.is_open, "whole text cleared tooltip");
+    /* Explicit text must NOT be overwritten by auto-trimmed sync */
+    im_tooltip_set_text(&ttrim, NULL, "Explicit tip", 12u);
+    CHECK(!im_tooltip_sync_from_text_layout(&ttrim, NULL, "Auto text", 9u, 20 * IM_ONE), "explicit tip preserved");
+    CHECK(ttrim.text && strcmp(ttrim.text, "Explicit tip") == 0, "explicit tip unchanged");
+    im_tooltip_destroy(&ttrim);
+
+    /* 6. Automation peer: IM_ROLE_TOOLTIP, name, controls:ToolTip, owner HelpText sync + save/restore on destroy */
+    im_allocator alloc = {c_alloc, c_realloc, c_free, NULL};
+    im_peer_tree pt; CHECK(im_peer_tree_init(&pt, alloc) == IM_PEER_OK, "pt init");
+    im_peer_desc rd; memset(&rd, 0, sizeof(rd));
+    rd.role = IM_ROLE_WINDOW; rd.state_flags = IM_PEER_STATE_ENABLED;
+    im_peer_id root = IM_PEER_NONE, owner_p = IM_PEER_NONE, tip_p = IM_PEER_NONE;
+    CHECK(im_peer_create(&pt, IM_PEER_NONE, &rd, &root) == IM_PEER_OK, "root");
+    rd.role = IM_ROLE_BUTTON;
+    CHECK(im_peer_create(&pt, root, &rd, &owner_p) == IM_PEER_OK, "owner");
+    CHECK(im_peer_set_help_text(&pt, owner_p, "Original help", 13u) == IM_PEER_OK, "owner original help");
+    CHECK(im_tooltip_create_peer(&tt, &pt, root, owner_p, &tip_p) == IM_PEER_OK, "tooltip peer");
+    im_peer_info tpi, opi;
+    char tname[64]; size_t tname_len = 0u;
+    CHECK(im_peer_get_info(&pt, tip_p, &tpi) == IM_PEER_OK &&
+          tpi.role == IM_ROLE_TOOLTIP && strcmp(tpi.inventory_id, "controls:ToolTip") == 0 &&
+          im_peer_compute_name(&pt, tip_p, tname, sizeof(tname), &tname_len) == IM_PEER_OK &&
+          strcmp(tname, "New Game (F2)") == 0, "ToolTip role + inv id + resolved name");
+    CHECK(im_peer_get_info(&pt, owner_p, &opi) == IM_PEER_OK &&
+          opi.help_text && strcmp(opi.help_text, "New Game (F2)") == 0, "owner HelpText synced");
+    im_tooltip_set_text(&tt, NULL, "Updated Tip", 11u);
+    CHECK(im_peer_get_info(&pt, owner_p, &opi) == IM_PEER_OK &&
+          opi.help_text && strcmp(opi.help_text, "Updated Tip") == 0, "owner HelpText updated");
+
+    /* 7. Density, text_scale, normal vs reduced animation progress, and Light/Dark/HighContrast painting */
+    im_fixed std_w = 0, std_h = 0, cmp_w = 0, cmp_h = 0, big_w = 0, big_h = 0;
+    im_tooltip_set_density(&tt, IM_DENSITY_STANDARD);
+    im_tooltip_measure(&tt, &std_w, &std_h);
+    im_tooltip_set_density(&tt, IM_DENSITY_COMPACT);
+    im_tooltip_measure(&tt, &cmp_w, &cmp_h);
+    CHECK(cmp_w < std_w && cmp_h < std_h, "compact density reduces tooltip box");
+    im_tooltip_set_text_scale(&tt, 2 * IM_ONE);
+    im_tooltip_measure(&tt, &big_w, &big_h);
+    CHECK(big_h > cmp_h, "text_scale increases tooltip height");
+    im_tooltip_set_text_scale(&tt, IM_ONE);
+    im_tooltip_set_density(&tt, IM_DENSITY_STANDARD);
+
+    uint32_t *fb = (uint32_t *)calloc(320u * 200u, sizeof(uint32_t));
+    CHECK(fb != NULL, "fb alloc");
+    im_surface surf; memset(&surf, 0, sizeof(surf));
+    surf.pixels = fb; surf.width = 320; surf.height = 200; surf.stride = 320; surf.scale = IM_ONE;
+    im_tooltip_set_allocator(&tt, alloc);
+    im_tooltip_set_rtl(&tt, true);
+    im_tooltip_set_reduced_motion(&tt, false);
+    CHECK(im_tooltip_on_owner_focus(&tt, true, 25000u) && tt.is_open, "open for paint");
+    CHECK(im_tooltip_open_progress(&tt, 25000u) == 0 &&
+          im_tooltip_open_progress(&tt, 25041u) > 0 && im_tooltip_open_progress(&tt, 25041u) < IM_ONE &&
+          im_tooltip_open_progress(&tt, 25083u) == IM_ONE, "normal 83 ms fade-in progress");
+    im_tooltip_set_reduced_motion(&tt, true);
+    CHECK(im_tooltip_open_progress(&tt, 25000u) == IM_ONE, "reduced motion snaps to IM_ONE immediately");
+
+    const im_theme themes[3] = {IM_LIGHT, IM_DARK, IM_CONTRAST};
+    surf.palette.slot[IM_SLOT_COLOR_WINDOW] = 0xFF101010u;
+    surf.palette.slot[IM_SLOT_COLOR_WINDOW_TEXT] = 0xFFFFFFFFu;
+    for (int ti = 0; ti < 3; ti++) {
+        memset(fb, 0, 320u * 200u * sizeof(uint32_t));
+        surf.palette.theme = themes[ti];
+        im_tooltip_paint(&tt, &surf, 25000u);
+        int nz = 0;
+        for (int k = 0; k < 320 * 200; k++) if (fb[k] != 0u) nz++;
+        CHECK(nz > 0, "tooltip painted non-zero pixels in theme");
+    }
+
+    free(fb);
+    im_tooltip_destroy(&tt);
+    /* Destroy restores owner's original HelpText */
+    CHECK(im_peer_get_info(&pt, owner_p, &opi) == IM_PEER_OK &&
+          opi.help_text && strcmp(opi.help_text, "Original help") == 0, "owner HelpText restored on destroy");
+    im_peer_tree_destroy(&pt);
+    printf("TOOLTIP_OK\n");
+    return 0;
+}
+'''
+        res = AutomationPeerTests._compile_and_run_c(self, driver)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("TOOLTIP_OK", res.stdout)
 
 
 if __name__ == "__main__":

@@ -365,12 +365,37 @@ def _stage_mutation_root(root: pathlib.Path, dst: pathlib.Path, name: str, mutat
         (dst / "ui").mkdir(parents=True, exist_ok=True)
         for hdr in ui_src_dir.glob("*.h"):
             _shutil.copy2(hdr, dst / "ui" / hdr.name)
+        for src_c in ui_src_dir.glob("*.c"):
+            _shutil.copy2(src_c, dst / "ui" / src_c.name)
+        src_json = ui_src_dir / "sources.json"
+        if not src_json.is_file():
+            src_json = ROOT / "ui" / "sources.json"
+        if src_json.is_file():
+            _shutil.copy2(src_json, dst / "ui" / "sources.json")
+        ctrl_src_dir = ui_src_dir / "controls"
+        if not ctrl_src_dir.is_dir():
+            ctrl_src_dir = ROOT / "ui" / "controls"
+        if ctrl_src_dir.is_dir():
+            (dst / "ui" / "controls").mkdir(parents=True, exist_ok=True)
+            for cf in ctrl_src_dir.iterdir():
+                if cf.is_file() and cf.suffix in (".c", ".h"):
+                    _shutil.copy2(cf, dst / "ui" / "controls" / cf.name)
         for peer_c in ("peer.c", "peer_events.c", "peer_name.c", "peer_patterns.c"):
-            p_src = ui_src_dir / peer_c
-            if not p_src.is_file():
+            if not (dst / "ui" / peer_c).is_file():
                 p_src = ROOT / "ui" / peer_c
-            if p_src.is_file():
-                _shutil.copy2(p_src, dst / "ui" / peer_c)
+                if p_src.is_file():
+                    _shutil.copy2(p_src, dst / "ui" / peer_c)
+    pd_src = root / "tools" / "private_desktop.py"
+    if not pd_src.is_file():
+        pd_src = ROOT / "tools" / "private_desktop.py"
+    if pd_src.is_file():
+        (dst / "tools").mkdir(parents=True, exist_ok=True)
+        _shutil.copy2(pd_src, dst / "tools" / "private_desktop.py")
+    uni_dir = root / "parts" / "unicode"
+    if not uni_dir.is_dir():
+        uni_dir = ROOT / "parts" / "unicode"
+    if uni_dir.is_dir():
+        _shutil.copytree(uni_dir, dst / "parts" / "unicode", dirs_exist_ok=True)
     winui_src_dir = root / "tools" / "winui"
     if not winui_src_dir.is_dir():
         winui_src_dir = ROOT / "tools" / "winui"
@@ -500,7 +525,7 @@ def load_control_cases(root: pathlib.Path, name: str) -> tuple[list[dict] | None
     if not matching:
         return None, mode, f"{case_path.name}: no cases with case_group={name!r}"
     camel = "".join(part.capitalize() for part in name.split("_"))
-    wrong_ctrl = [c.get("control") for c in matching if c.get("control") != camel]
+    wrong_ctrl = [c.get("control") for c in matching if (c.get("control") or "").lower() != camel.lower()]
     if wrong_ctrl:
         return None, mode, f"{case_path.name}: case control identity {wrong_ctrl[0]!r} != expected {camel!r}"
     if mode == "compiled_template":

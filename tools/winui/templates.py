@@ -586,6 +586,7 @@ TARGET_STYLES = [
     ("dxaml/xcp/dxaml/themes/generic.xaml", None, "ListView", "IM_TEMPLATE_LIST_VIEW"),
     ("controls/dev/CommonStyles/ListViewItem_themeresources.xaml", "DefaultListViewItemStyle", "ListViewItem", "IM_TEMPLATE_LIST_VIEW_ITEM"),
     ("controls/dev/CommonStyles/ListViewItem_themeresources.xaml", "ListViewItemExpanded", "ListViewItem", "IM_TEMPLATE_LIST_VIEW_ITEM_EXPANDED"),
+    ("controls/dev/CommonStyles/ToolTip_themeresources.xaml", "DefaultToolTipStyle", "ToolTip", "IM_TEMPLATE_TOOL_TIP"),
 ]
 
 
@@ -2467,7 +2468,8 @@ def compile_checkout(checkout):
     with tempfile.TemporaryDirectory() as folder:
         archive = subprocess.run(
             ["git", "-c", f"safe.directory={safe_dir}", "-C", str(checkout), "archive", "--format=tar", PIN["commit"], "--",
-             PIN["base"], PIN["controls"].split("*")[0].rstrip("/")],
+             PIN["base"], PIN["controls"].split("*")[0].rstrip("/"),
+             "controls/dev/Materials/Acrylic/AcrylicBrush_themeresources.xaml"],
             capture_output=True, check=True,
         ).stdout
         with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:

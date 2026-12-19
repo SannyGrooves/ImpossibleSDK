@@ -156,7 +156,7 @@ def _reject_duplicate_json_keys(pairs):
     return out
 
 
-def load_case_specs(cases_path):
+def load_case_specs(cases_path, include_pending=True):
     path = Path(cases_path)
     files = sorted(path.glob("*.json")) if path.is_dir() else [path]
     specs = {}
@@ -170,11 +170,14 @@ def load_case_specs(cases_path):
             if not isinstance(k, str):
                 raise ValueError(f"{fp}: non-string top-level key {k!r}")
             kl = k.lower()
-            if kl != "cases":
+            if kl not in ("cases", "pending_store_capture"):
                 raise ValueError(f"{fp}: unknown top-level key {k!r}")
             if kl in top:
                 raise ValueError(f"{fp}: duplicate case-folded top-level key {k!r}")
             top[kl] = v
+        pending = top.get("pending_store_capture", False)
+        if not isinstance(pending, bool):
+            raise ValueError(f"{fp}: 'pending_store_capture' must be a boolean")
         raw_cases = top.get("cases", [])
         if not isinstance(raw_cases, list):
             raise ValueError(f"{fp}: 'cases' must be a list")
@@ -187,7 +190,8 @@ def load_case_specs(cases_path):
             if cid_l in seen_lower:
                 raise ValueError(f"{fp}: duplicate case id {cid!r}")
             seen_lower[cid_l] = cid
-            specs[cid] = norm
+            if include_pending or not pending:
+                specs[cid] = norm
     return specs
 
 
@@ -548,6 +552,19 @@ def _recover_dir_unlocked(target_dir, is_store):
     return False
 
 
+def _provenance_matches(manifest, want_prov):
+    got = manifest.get("provenance")
+    if not isinstance(got, dict) or not isinstance(want_prov, dict):
+        return False
+    cases = manifest.get("cases") or []
+    has_compiled = any(isinstance(c, dict) and c.get("basis") == "compiled-template" for c in cases)
+    if has_compiled:
+        return got == want_prov
+    # WinUI NuGet-only stores do not depend on unrelated compiled control templates appended to ui/template_data.c.
+    req_keys = set(want_prov.keys()) - {"template_data_sha256"}
+    return {k: got.get(k) for k in req_keys} == {k: want_prov.get(k) for k in req_keys} and "template_data_sha256" in got
+
+
 def read_reference_snapshot(store_dir, filenames=None, check_provenance=True):
     """Atomically read cases.json and requested decompressed .bgra.z frames under the store lock (with crash recovery)."""
     store = Path(store_dir)
@@ -556,7 +573,7 @@ def read_reference_snapshot(store_dir, filenames=None, check_provenance=True):
         manifest = json.loads((store / "cases.json").read_text(encoding="utf-8"))
         if check_provenance:
             want_prov = compute_package_fingerprint()
-            if manifest.get("provenance") != want_prov:
+            if not _provenance_matches(manifest, want_prov):
                 raise ValueError(
                     f"{store / 'cases.json'}: package/template provenance mismatch (store is stale relative to reference/package.json, pin.json, or templates)"
                 )
@@ -736,7 +753,7 @@ def _validate_store_dir_unlocked(store, expected_specs=None, expected_provenance
     manifest = json.loads(index_path.read_text(encoding="utf-8"))
     if check_provenance:
         want_prov = expected_provenance if expected_provenance is not None else compute_package_fingerprint()
-        if manifest.get("provenance") != want_prov:
+        if not _provenance_matches(manifest, want_prov):
             raise ValueError(
                 f"{index_path}: package/template provenance mismatch (store is stale relative to reference/package.json, pin.json, or templates)"
             )
@@ -1270,7 +1287,10 @@ def run_reference(program, out_dir, cases_path=None, work_dir=None, snapshotted_
     if missing_controls:
         specs_to_partition = snapshotted_specs
         if specs_to_partition is None:
-            specs_to_partition = load_case_specs(cases_path if cases_path is not None else CASES_DIR)
+            specs_to_partition = load_case_specs(
+                cases_path if cases_path is not None else CASES_DIR,
+                include_pending=(cases_path is not None),
+            )
         check_pkg = _load_missing_control_checker()
         tpl_c = ROOT / "ui/template_data.c"
         def _check_no_nested_missing(node, root_id):

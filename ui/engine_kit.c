@@ -23,6 +23,7 @@ _Static_assert((int)IM_ENGINE_TEMPLATE_TEXT_BOX == (int)IM_TEMPLATE_TEXT_BOX, "t
 _Static_assert((int)IM_ENGINE_TEMPLATE_LIST_VIEW == (int)IM_TEMPLATE_LIST_VIEW, "template id mismatch: LIST_VIEW");
 _Static_assert((int)IM_ENGINE_TEMPLATE_LIST_VIEW_ITEM == (int)IM_TEMPLATE_LIST_VIEW_ITEM, "template id mismatch: LIST_VIEW_ITEM");
 _Static_assert((int)IM_ENGINE_TEMPLATE_LIST_VIEW_ITEM_EXPANDED == (int)IM_TEMPLATE_LIST_VIEW_ITEM_EXPANDED, "template id mismatch: LIST_VIEW_ITEM_EXPANDED");
+_Static_assert((int)IM_ENGINE_TEMPLATE_TOOL_TIP == (int)IM_TEMPLATE_TOOL_TIP, "template id mismatch: TOOL_TIP");
 
 static void kit_bytes_copy(void *dst, const void *src, size_t n) {
     unsigned char *d = (unsigned char *)dst;

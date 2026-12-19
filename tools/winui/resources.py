@@ -145,6 +145,11 @@ class Dictionary:
             return "solid", [(0, *self.colour(theme, item.text), opacity)], 0
         if kind == "SolidColorBrush":
             return "solid", [(0, *self.colour(theme, item.get("Color")), opacity)], 0
+        if kind == "AcrylicBrush":
+            color_attr = item.get("FallbackColor") or item.get("TintColor")
+            if not color_attr:
+                raise Unresolved("an AcrylicBrush without FallbackColor or TintColor")
+            return "solid", [(0, *self.colour(theme, color_attr), opacity)], 0
         if kind != "LinearGradientBrush":
             raise Unresolved(f"a {kind}")
         start, end = item.get("StartPoint", "0,0"), item.get("EndPoint", "1,1")
@@ -187,6 +192,28 @@ def load(checkout):
     # The shared dictionaries come first, so a control's own file can replace them.
     for path in sorted(files, key=lambda f: not f.name.startswith(("Common_", "CornerRadius_"))):
         resources.add(path)
+    acrylic = checkout / "controls/dev/Materials/Acrylic/AcrylicBrush_themeresources.xaml"
+    if acrylic.is_file():
+        resources.add(acrylic)
+    elif (checkout / ".git").exists():
+        res = subprocess.run(
+            ["git", "-C", str(checkout), "show", "HEAD:controls/dev/Materials/Acrylic/AcrylicBrush_themeresources.xaml"],
+            capture_output=True, text=True,
+        )
+        if res.returncode == 0 and res.stdout:
+            root = ET.fromstring(res.stdout)
+            for group in [d for d in root if local(d.tag) == "ResourceDictionary.ThemeDictionaries"]:
+                for dictionary in group:
+                    name = dictionary.get(KEY)
+                    if name == "Dark":
+                        name = "Default"
+                    if name in resources.theme:
+                        for item in dictionary:
+                            if item.get(KEY):
+                                resources.theme[name][item.get(KEY)] = item
+            for item in root:
+                if item.get(KEY):
+                    resources.any[item.get(KEY)] = item
     return resources
 
 
@@ -203,7 +230,7 @@ def collect(resources):
             continue
         kinds = {local(item.tag) for item in found.values()}
         try:
-            if kinds <= {"Color", "SolidColorBrush", "LinearGradientBrush"}:
+            if kinds <= {"Color", "SolidColorBrush", "LinearGradientBrush", "AcrylicBrush"}:
                 brushes[key] = {theme: resources.brush(theme, item) for theme, item in found.items()}
             elif len(kinds) == 1 and kinds <= set(NUMBERS):
                 values[key] = {theme: numbers(item) for theme, item in found.items()}
@@ -339,7 +366,7 @@ def main():
     if head != PIN["commit"]:
         raise SystemExit(f"error: the checkout is at {head}, the pin is {PIN['commit']}")
     with tempfile.TemporaryDirectory() as folder:  # the commit's own files, whatever lies in the checkout
-        archive = subprocess.run(["git", "-c", f"safe.directory={safe_dir}", "-C", str(args.checkout), "archive", "--format=tar", PIN["commit"], "--", PIN["base"], PIN["controls"].split("*")[0].rstrip("/")],
+        archive = subprocess.run(["git", "-c", f"safe.directory={safe_dir}", "-C", str(args.checkout), "archive", "--format=tar", PIN["commit"], "--", PIN["base"], PIN["controls"].split("*")[0].rstrip("/"), "controls/dev/Materials/Acrylic/AcrylicBrush_themeresources.xaml"],
                                  capture_output=True, check=True).stdout
         with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
             bundle.extractall(folder, filter="data")
