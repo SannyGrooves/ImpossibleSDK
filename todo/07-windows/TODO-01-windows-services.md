@@ -263,12 +263,18 @@ Dragging elements inside a program and out to others.
 
 ## 8. Screen reader bridge
 
+> **Started:** 2026-12-19T14:00Z
+
 UI Automation providers, written in C over the engine's own automation peers, so that Narrator and other tools read every control.
 
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** no
 **Requested-by:** `impossible/calculator` `1797449013595087-eab635`, blocked since 2026-12-16 (Calculator Standard `D01 T01 §3`: native UI Automation provider in `src/uia.c` for accessible role, enabled state, focus, value and invocation)
+
+**Corrected 2026-12-19:** Public Tier 1 header is `include/impossible/uia.h` (`im_uia_attach`, `im_uia_detach`, `im_uia_is_active`, `im_uia_provider_count`, `im_uia_disconnect_window`), backed by `src/uia.c`, `src/uia_fragment.c`, `src/uia_patterns.c`, `src/uia_events.c`, and `src/uia_internal.h`, wired into `src/window.c` (`WM_GETOBJECT` and `WM_NCDESTROY`), `cmake/ImpossibleSDK.cmake`, `parts.json`, and `abi/tiers.json` (Tier 1 `resolved` entries for `uiautomationcore.dll` and `oleaut32.dll`, never statically imported so idle programs load zero UIA DLLs and allocate zero providers). Standalone tests live in `tests/test_uia.py` + `tests/fixtures/test_uia.c` (exercising a real Windows `IUIAutomation` COM client on `windows-latest` and private desktop, including all 19 patterns, event handlers, 1,000 random close cycles, and Tier 1 import check) and are referenced from `tests/test_ui.py` as well.
+
+**Threat model:** Platforms: Windows 10/11 x64 (llvm-mingw C23/C++23, Tier 1, zero static imports from `uiautomationcore.dll` or `oleaut32.dll`; runtime resolution via `LoadLibraryW` + `GetProcAddress` with spin-once guard recorded in `abi/tiers.json` Tier 1 `resolved`). Lifetime and concurrency hazards: external UI Automation clients (Narrator, Inspect, automated test harnesses) hold `IRawElementProviderSimple`, `IRawElementProviderFragment`, `IRawElementProviderFragmentRoot`, and pattern COM interface pointers across threads and past `WM_NCDESTROY`; every provider holds an atomically refcounted `im_uia_bridge` (guarded by an SRWLock) instead of a raw `im_window *`, and window close atomically detaches the bridge, calls `UiaDisconnectProvider` for every live provider, and causes every subsequent COM call to return `UIA_E_ELEMENTNOTAVAILABLE` (`0x80040201`) without touching freed window or peer-tree memory. Untrusted COM inputs: NULL out-pointers return `E_POINTER`, invalid `PATTERNID`/`PROPERTYID`/`NavigateDirection` values return `S_OK` with `VT_EMPTY`/NULL or `E_INVALIDARG`, out-of-range grid/table indices or NaN/Inf range/scroll values return `E_INVALIDARG`, oversized UTF-8/UTF-16 strings and `SAFEARRAY` allocations fail closed on OOM (`E_OUTOFMEMORY`) without leaking BSTRs or provider refs, and re-entrant peer events during teardown or with zero listening clients are dropped safely. Zero-cost idle invariant: attaching a peer tree never loads `uiautomationcore.dll` or allocates COM providers until `WM_GETOBJECT` (`lParam == UiaRootObjectId`) arrives.
 
 **Build order:**
 
