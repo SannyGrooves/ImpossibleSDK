@@ -263,7 +263,16 @@ static void tb_sync_states(im_textbox *tb, uint32_t now_ms) {
 }
 
 static bool tb_fire_text_changed(im_textbox *tb) {
-    if (!tb || !tb->on_text_changed) return true;
+    if (!tb) return true;
+    if (tb->peer_tree && tb->peer_id != IM_PEER_NONE) {
+        im_peer_event ev;
+        for (size_t i = 0u; i < sizeof(ev); i++) ((unsigned char *)&ev)[i] = 0u;
+        ev.kind = IM_PEER_EVENT_PROPERTY_CHANGED;
+        ev.peer = tb->peer_id;
+        ev.property = IM_PEER_PROP_VALUE;
+        (void)im_peer_raise_event(tb->peer_tree, &ev);
+    }
+    if (!tb->on_text_changed) return true;
     bool destroyed = false;
     bool *prev = tb->in_callback_destroyed;
     tb->in_callback_destroyed = &destroyed;
@@ -830,8 +839,12 @@ static void tb_sync_peer_state(im_textbox *tb) {
     uint32_t f = pi.state_flags;
     f = tb->is_enabled ? (f | IM_PEER_STATE_ENABLED) : (f & ~IM_PEER_STATE_ENABLED);
     f = tb->is_read_only ? (f | IM_PEER_STATE_READONLY) : (f & ~IM_PEER_STATE_READONLY);
-    f = tb->focused ? (f | IM_PEER_STATE_FOCUSED) : (f & ~IM_PEER_STATE_FOCUSED);
     (void)im_peer_set_state_flags(tb->peer_tree, tb->peer_id, f);
+    if (tb->focused) {
+        (void)im_peer_set_focus(tb->peer_tree, tb->peer_id);
+    } else if (tb->peer_tree->focused_peer == tb->peer_id) {
+        (void)im_peer_set_focus(tb->peer_tree, IM_PEER_NONE);
+    }
 }
 
 bool im_textbox_set_text(im_textbox *tb, const char *utf8, size_t len, uint32_t now_ms) {
@@ -1562,7 +1575,11 @@ static im_peer_result tb_peer_text_set_sel(im_peer_tree *tree, im_peer_id peer, 
     im_textbox *tb = (im_textbox *)ctx;
     if (!tb) return IM_PEER_ERR_INVALID;
     if (start > (uint32_t)tb->text_len || end > (uint32_t)tb->text_len) return IM_PEER_ERR_OUT_OF_RANGE;
-    im_textbox_set_selection_utf8(tb, start, end);
+    /* Update selection directly without double-raising TEXT_SELECTION_CHANGED (im_peer_text_set_selection owns it). */
+    tb->nav.anchor = (im_caret_pos){ tb_clamp_pos(tb, start), IM_CARET_LEADING };
+    tb->nav.active = (im_caret_pos){ tb_clamp_pos(tb, end), IM_CARET_LEADING };
+    tb->nav.has_preferred_x = false;
+    tb->coalescing_active = false;
     return IM_PEER_OK;
 }
 
@@ -1606,6 +1623,10 @@ im_peer_result im_textbox_create_peer(im_textbox *tb, im_peer_tree *tree, im_pee
     desc.ui_node = tb->node;
     desc.inventory_id = IM_TEXTBOX_INVENTORY_ID;
     desc.class_name = "TextBox";
+    if (tb->header && tb->header_len > 0u) {
+        desc.header_text = tb->header;
+        desc.header_text_len = tb->header_len;
+    }
     desc.pattern_mask = IM_PAT_VALUE | IM_PAT_TEXT;
     desc.pattern_ops = &g_textbox_peer_ops;
     desc.pattern_ctx = tb;
@@ -1613,13 +1634,6 @@ im_peer_result im_textbox_create_peer(im_textbox *tb, im_peer_tree *tree, im_pee
     im_peer_id id = IM_PEER_NONE;
     im_peer_result r = im_peer_create(tree, parent, &desc, &id);
     if (r != IM_PEER_OK) return r;
-    if (tb->header && tb->header_len > 0u) {
-        im_peer_result sr = im_peer_set_header(tree, id, tb->header, tb->header_len);
-        if (sr != IM_PEER_OK) {
-            (void)im_peer_remove(tree, id);
-            return sr;
-        }
-    }
     tb->peer_tree = tree;
     tb->peer_id = id;
     if (old_tree && old_id != IM_PEER_NONE) {

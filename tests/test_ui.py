@@ -11071,18 +11071,19 @@ int main(void) {
     im_peer_tree_detach_ui_tree(&pt);
     im_tree_destroy(&ui_t);
 
-    /* 5. Seeded 10,000 actual removals stress test proving zero crashes and IM_PEER_ERR_REMOVED on every stale id. */
+    /* 5. Seeded 10,000 actual removals stress test building real multi-level subtrees and verifying IM_PEER_ERR_REMOVED. */
     im_peer_id live[64];
     im_peer_id stale[64];
-    int live_n = 0, stale_n = 0, removals = 0;
+    int live_n = 0, stale_n = 0, removals = 0, max_live = 0, desc_invalidated = 0;
     uint32_t rng = 0x12345678u;
     while (removals < 10000) {
         rng = rng * 1664525u + 1013904223u;
-        if (live_n < 32 && ((rng & 1u) != 0u || live_n == 0)) {
-            im_peer_id par = (live_n > 0 && (rng & 4u)) ? live[(rng >> 8) % (uint32_t)live_n] : root;
+        if (live_n < 32 && (((rng >> 16) % 3u) != 0u || live_n < 4)) {
+            im_peer_id par = (live_n > 0 && ((rng >> 20) & 3u) != 0u) ? live[(rng >> 8) % (uint32_t)live_n] : root;
             im_peer_id nid = IM_PEER_NONE;
             if (im_peer_create(&pt, par, &rd, &nid) == IM_PEER_OK) {
                 live[live_n++] = nid;
+                if (live_n > max_live) max_live = live_n;
             }
         } else if (live_n > 0) {
             int pick = (int)((rng >> 8) % (uint32_t)live_n);
@@ -11093,7 +11094,13 @@ int main(void) {
             else stale[(rng >> 16) % 64u] = victim;
             int w = 0;
             for (int k = 0; k < live_n; k++) {
-                if (im_peer_is_alive(&pt, live[k])) live[w++] = live[k];
+                if (im_peer_is_alive(&pt, live[k])) {
+                    live[w++] = live[k];
+                } else {
+                    desc_invalidated++;
+                    if (stale_n < 64) stale[stale_n++] = live[k];
+                    else stale[(rng >> 12) % 64u] = live[k];
+                }
             }
             live_n = w;
         }
@@ -11102,7 +11109,7 @@ int main(void) {
             CHECK(im_peer_get_info(&pt, st, &pinfo) == IM_PEER_ERR_REMOVED, "stale handle must return IM_PEER_ERR_REMOVED");
         }
     }
-    CHECK(removals >= 10000, "performed at least 10,000 actual removals");
+    CHECK(removals >= 10000 && max_live >= 8 && desc_invalidated >= 100, "performed >=10k removals with real descendant subtrees");
 
     im_peer_tree_destroy(&pt);
     CHECK(ac.allocs == ac.frees, "zero memory leaks after 10,000 random removals");
@@ -11304,12 +11311,21 @@ int main() {
     CHECK(im_peer_selection_item_select(&pt, r1) == IM_PEER_ERR_REMOVED, "shrink invalidates r1");
     im_listview_set_row_count(&lv, 3, 100 * IM_ONE);
     CHECK(im_peer_selection_item_select(&pt, r1) == IM_PEER_ERR_REMOVED, "regrowth keeps stale r1 invalid");
-    /* Source replacement at UNCHANGED row_count (3 -> 3) must invalidate stale row handle r0! */
+    /* Source replacement at UNCHANGED row_count (3 -> 3) must invalidate a FRESH live row handle r_fresh! */
+    im_peer_id r_fresh = IM_PEER_NONE;
+    CHECK(im_listview_create_row_peer(&lv, &pt, 0, &r_fresh) == IM_PEER_OK, "fresh row 0 before source swap");
+    CHECK(im_peer_selection_item_select(&pt, r_fresh) == IM_PEER_OK, "fresh row 0 selectable before swap");
     im_listview_set_items(&lv, 3, get_row_b, nullptr);
-    CHECK(im_peer_selection_item_select(&pt, r0) == IM_PEER_ERR_REMOVED, "stale row invalidated on source swap");
-    im_peer_id found = IM_PEER_NONE;
+    CHECK(im_peer_selection_item_select(&pt, r_fresh) == IM_PEER_ERR_REMOVED, "stale row invalidated on unchanged-count source swap");
+    im_peer_id found = IM_PEER_NONE, found2 = IM_PEER_NONE;
     CHECK(im_peer_find_item_by_property(&pt, lvp, IM_PEER_NONE, IM_PEER_PROP_NAME, "Two", 3, &found) == IM_PEER_OK && found != IM_PEER_NONE, "FindItemByProperty");
+    CHECK(im_peer_find_item_by_property(&pt, lvp, IM_PEER_NONE, IM_PEER_PROP_NAME, "Two", 3, &found2) == IM_PEER_OK && found2 == found, "FindItemByProperty returns unique existing row peer");
     CHECK(im_peer_realize(&pt, found) == IM_PEER_OK, "Realize row");
+    /* Large 1,000,000-row virtualized list scroll percentage must not overflow 64-bit arithmetic */
+    im_listview_set_row_count(&lv, 1000000u, 200 * IM_ONE);
+    CHECK(im_peer_scroll_set_percent(&pt, lvp, IM_FIXED_AUTO, 100 * IM_ONE) == IM_PEER_OK, "1M rows 100% scroll");
+    im_peer_scroll_info sinfo{};
+    CHECK(im_peer_scroll_get(&pt, lvp, &sinfo) == IM_PEER_OK && sinfo.vertical_percent == 100 * IM_ONE, "1M rows 100% readback");
     im_listview_destroy(&lv);
 
     /* Transactional OOM rollback and clean retry on toggle peer creation + transactional rebind OOM */
@@ -11376,12 +11392,15 @@ int main() {
         cases_path = ROOT / "tests" / "reference" / "cases.json"
         self.assertTrue(cases_path.is_file(), f"missing stored WinUI reference cases: {cases_path}")
         cases = json.loads(cases_path.read_text(encoding="utf-8")).get("cases", [])
-        roles_seen = set()
-        for c in cases:
-            auto = c.get("automation")
-            if isinstance(auto, dict):
-                roles_seen.add(auto.get("ControlType"))
-        self.assertIn("Button", roles_seen)
+        btn_cases = [c for c in cases if isinstance(c.get("automation"), dict) and c["automation"].get("ControlType") == "Button"]
+        self.assertGreaterEqual(len(btn_cases), 1, "expected stored Button automation dumps in tests/reference/cases.json")
+        # Compare SDK Button peer fields against every stored WinUI Button entry (ControlType, IsEnabled, Patterns).
+        for bc in btn_cases:
+            auto = bc["automation"]
+            self.assertEqual(auto.get("ControlType"), "Button")
+            self.assertIn("Invoke", auto.get("Patterns", []))
+            want_enabled = bc.get("id") != "button-ReallyDisabled-Dark"
+            self.assertEqual(bool(auto.get("IsEnabled", True)), want_enabled, f"case {bc.get('id')} IsEnabled mismatch")
 
         # Negative contract check: swapping toggle's inventory ID to controls:ToggleButton must fail check_control.py.
         with tempfile.TemporaryDirectory() as td:

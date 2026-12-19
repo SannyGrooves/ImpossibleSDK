@@ -87,24 +87,36 @@ im_peer_result im_peer_raise_event(im_peer_tree *tree, const im_peer_event *ev) 
     if (snapshot_count == 0u) return IM_PEER_OK;
 
     /* Snapshot borrowed string payloads so re-entrant mutation or removal by an earlier listener
-       cannot free or invalidate strings still being read by subsequent listeners. */
+       cannot free or invalidate strings still being read by subsequent listeners. Fail closed
+       on OOM rather than dispatching borrowed pointers with unguaranteed lifetime. */
     im_peer_event stable = *ev;
     size_t old_cap = 0u, new_cap = 0u, act_cap = 0u;
     char *old_copy = NULL, *new_copy = NULL, *act_copy = NULL;
+    bool snap_ok = true;
     if (ev->old_text) {
         size_t len = ev->old_text_len ? ev->old_text_len : im_peer_cstr_len(ev->old_text);
         old_copy = dup_event_str(tree->alloc, ev->old_text, len, &old_cap);
-        if (old_copy) stable.old_text = old_copy;
+        if (!old_copy) snap_ok = false;
+        else stable.old_text = old_copy;
     }
-    if (ev->new_text) {
+    if (snap_ok && ev->new_text) {
         size_t len = ev->new_text_len ? ev->new_text_len : im_peer_cstr_len(ev->new_text);
         new_copy = dup_event_str(tree->alloc, ev->new_text, len, &new_cap);
-        if (new_copy) stable.new_text = new_copy;
+        if (!new_copy) snap_ok = false;
+        else stable.new_text = new_copy;
     }
-    if (ev->activity_id) {
+    if (snap_ok && ev->activity_id) {
         size_t len = im_peer_cstr_len(ev->activity_id);
         act_copy = dup_event_str(tree->alloc, ev->activity_id, len, &act_cap);
-        if (act_copy) stable.activity_id = act_copy;
+        if (!act_copy) snap_ok = false;
+        else stable.activity_id = act_copy;
+    }
+    if (!snap_ok) {
+        if (old_copy) tree->alloc.free(tree->alloc.ctx, old_copy, old_cap);
+        if (new_copy) tree->alloc.free(tree->alloc.ctx, new_copy, new_cap);
+        if (act_copy) tree->alloc.free(tree->alloc.ctx, act_copy, act_cap);
+        tree->dropped_events++;
+        return IM_PEER_ERR_NO_MEMORY;
     }
 
     tree->dispatch_depth++;

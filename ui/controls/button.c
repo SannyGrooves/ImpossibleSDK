@@ -550,6 +550,10 @@ im_peer_result im_button_create_peer(im_button *btn, im_peer_tree *tree, im_peer
     desc.ui_node = btn->node;
     desc.inventory_id = IM_BUTTON_INVENTORY_ID;
     desc.class_name = btn->is_repeat ? "RepeatButton" : "Button";
+    if (btn->label && btn->label_len > 0u) {
+        desc.content_text = btn->label;
+        desc.content_text_len = btn->label_len;
+    }
     desc.pattern_mask = IM_PAT_INVOKE;
     desc.pattern_ops = &g_button_peer_ops;
     desc.pattern_ctx = btn;
@@ -557,13 +561,6 @@ im_peer_result im_button_create_peer(im_button *btn, im_peer_tree *tree, im_peer
     im_peer_id id = IM_PEER_NONE;
     im_peer_result r = im_peer_create(tree, parent, &desc, &id);
     if (r != IM_PEER_OK) return r;
-    if (btn->label && btn->label_len > 0u) {
-        im_peer_result sr = im_peer_set_content(tree, id, btn->label, btn->label_len);
-        if (sr != IM_PEER_OK) {
-            (void)im_peer_remove(tree, id);
-            return sr;
-        }
-    }
     btn->peer_tree = tree;
     btn->peer_id = id;
     if (old_tree && old_id != IM_PEER_NONE) {

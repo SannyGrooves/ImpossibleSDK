@@ -4,10 +4,11 @@
 static uint32_t g_next_tree_token = 1u;
 
 static uint16_t next_nonzero_tree_token(void) {
-    uint32_t t = __atomic_fetch_add(&g_next_tree_token, 1u, __ATOMIC_RELAXED);
-    uint16_t tok = (uint16_t)(t & 0xFFFFu);
-    if (tok == 0u) tok = 1u;
-    return tok;
+    for (;;) {
+        uint32_t t = __atomic_fetch_add(&g_next_tree_token, 1u, __ATOMIC_RELAXED);
+        uint16_t tok = (uint16_t)(t & 0xFFFFu);
+        if (tok != 0u) return tok;
+    }
 }
 
 void im_peer_str_free(im_allocator alloc, im_peer_str *s) {
@@ -210,6 +211,16 @@ im_peer_result im_peer_create(im_peer_tree *tree, im_peer_id parent, const im_pe
         im_peer_slot *ps = NULL;
         im_peer_result pr = im_peer_resolve_slot(tree, parent, &ps);
         if (pr != IM_PEER_OK) return pr;
+        /* Enforce maximum tree depth at creation time so every ancestor walk is exact. */
+        im_peer_id anc = parent;
+        uint32_t depth = 1u;
+        while (anc != IM_PEER_NONE) {
+            if (depth >= IM_PEER_MAX_TREE_DEPTH) return IM_PEER_ERR_OUT_OF_RANGE;
+            im_peer_slot *as = NULL;
+            if (im_peer_resolve_slot(tree, anc, &as) != IM_PEER_OK || !as) return IM_PEER_ERR_INVALID;
+            anc = as->parent;
+            depth++;
+        }
     }
 
     /* Reuse a dead, non-retired slot first so slot reuse exercises generation protection. */
@@ -251,9 +262,9 @@ im_peer_result im_peer_create(im_peer_tree *tree, im_peer_id parent, const im_pe
     slot->bounds = desc->bounds;
     slot->ui_node = desc->ui_node;
     slot->ui_node_uid = 0u;
-    slot->position_in_set = IM_PEER_UNSET_INT;
-    slot->size_of_set = IM_PEER_UNSET_INT;
-    slot->level = IM_PEER_UNSET_INT;
+    slot->position_in_set = (desc->position_in_set > 0) ? desc->position_in_set : IM_PEER_UNSET_INT;
+    slot->size_of_set = (desc->size_of_set > 0) ? desc->size_of_set : IM_PEER_UNSET_INT;
+    slot->level = (desc->level > 0) ? desc->level : IM_PEER_UNSET_INT;
     slot->pattern_mask = desc->pattern_mask;
     slot->pattern_ops = desc->pattern_ops;
     slot->pattern_ctx = desc->pattern_ctx;
@@ -264,8 +275,8 @@ im_peer_result im_peer_create(im_peer_tree *tree, im_peer_id parent, const im_pe
     if (desc->automation_id && sr == IM_PEER_OK) sr = im_peer_str_set(tree->alloc, &slot->automation_id, desc->automation_id, 0u, NULL);
     if (desc->class_name && sr == IM_PEER_OK) sr = im_peer_str_set(tree->alloc, &slot->class_name, desc->class_name, 0u, NULL);
     if (desc->explicit_name && sr == IM_PEER_OK) sr = im_peer_str_set(tree->alloc, &slot->explicit_name, desc->explicit_name, 0u, NULL);
-    if (desc->header_text && sr == IM_PEER_OK) sr = im_peer_str_set(tree->alloc, &slot->header_text, desc->header_text, 0u, NULL);
-    if (desc->content_text && sr == IM_PEER_OK) sr = im_peer_str_set(tree->alloc, &slot->content_text, desc->content_text, 0u, NULL);
+    if (desc->header_text && sr == IM_PEER_OK) sr = im_peer_str_set(tree->alloc, &slot->header_text, desc->header_text, desc->header_text_len, NULL);
+    if (desc->content_text && sr == IM_PEER_OK) sr = im_peer_str_set(tree->alloc, &slot->content_text, desc->content_text, desc->content_text_len, NULL);
     if (desc->tooltip_text && sr == IM_PEER_OK) sr = im_peer_str_set(tree->alloc, &slot->tooltip_text, desc->tooltip_text, 0u, NULL);
     if (desc->help_text && sr == IM_PEER_OK) sr = im_peer_str_set(tree->alloc, &slot->help_text, desc->help_text, 0u, NULL);
     if (sr != IM_PEER_OK) {
@@ -366,13 +377,14 @@ im_peer_result im_peer_reparent(im_peer_tree *tree, im_peer_id id, im_peer_id ne
         im_peer_slot *np = NULL;
         r = im_peer_resolve_slot(tree, new_parent, &np);
         if (r != IM_PEER_OK) return r;
-        /* Prevent cycles: walk ancestors of new_parent to verify id is not an ancestor. */
+        /* Prevent cycles: walk ancestors of new_parent; fail closed if depth limit is hit without reaching root. */
         im_peer_id anc = new_parent;
         uint32_t depth = 0u;
-        while (anc != IM_PEER_NONE && depth < IM_PEER_MAX_TREE_DEPTH) {
+        while (anc != IM_PEER_NONE) {
+            if (depth >= IM_PEER_MAX_TREE_DEPTH) return IM_PEER_ERR_INVALID;
             if (anc == id) return IM_PEER_ERR_INVALID;
             im_peer_slot *as = NULL;
-            if (im_peer_resolve_slot(tree, anc, &as) != IM_PEER_OK || !as) break;
+            if (im_peer_resolve_slot(tree, anc, &as) != IM_PEER_OK || !as) return IM_PEER_ERR_INVALID;
             anc = as->parent;
             depth++;
         }

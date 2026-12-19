@@ -108,6 +108,8 @@ void im_tree_destroy(im_tree *tree) {
         notify_tree_observers(tree, root, IM_TREE_OBS_DESTROY);
         destroy_node_recursive(tree, root);
     }
+    /* Notify observers that the tree itself is tearing down (node == NULL) so retained tree pointers detach. */
+    notify_tree_observers(tree, NULL, IM_TREE_OBS_DESTROY);
     tree->observer_count = 0u;
     tree->notifying_depth = 0u;
     tree->next_node_uid = 0u;

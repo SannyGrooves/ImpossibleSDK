@@ -550,9 +550,14 @@ typedef struct im_peer_desc {
     const char *class_name;
     const char *explicit_name;
     const char *header_text;
+    size_t header_text_len;
     const char *content_text;
+    size_t content_text_len;
     const char *tooltip_text;
     const char *help_text;
+    int32_t position_in_set;
+    int32_t size_of_set;
+    int32_t level;
     uint32_t pattern_mask;
     const im_peer_pattern_ops *pattern_ops;
     IM_CONTEXT void *pattern_ctx;

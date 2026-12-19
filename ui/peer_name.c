@@ -46,7 +46,7 @@ size_t im_peer_copy_utf8(char *buf, size_t cap, const char *src, size_t src_len,
       stale/removed LabeledBy target falls through cleanly rather than failing)
    3. Control Header text (if non-empty)
    4. Control Content / Label text (if non-empty)
-   5. ToolTip text (when non-empty and either use_tooltip_as_name_fallback is set or all prior sources are empty) */
+   5. ToolTip text (when non-empty and use_tooltip_as_name_fallback is set) */
 static im_peer_result resolve_name_recursive(const im_peer_tree *tree, im_peer_id id,
                                              im_peer_id *visited, uint32_t depth,
                                              const char **out_ptr, size_t *out_len) {

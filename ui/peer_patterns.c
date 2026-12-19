@@ -39,6 +39,7 @@ im_peer_result im_peer_invoke(im_peer_tree *tree, im_peer_id id) {
         ev.kind = IM_PEER_EVENT_INVOKE;
         ev.peer = id;
         (void)im_peer_raise_event(tree, &ev);
+        if (!im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
     }
     return r;
 }
@@ -58,18 +59,21 @@ im_peer_result im_peer_toggle(im_peer_tree *tree, im_peer_id id) {
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_TOGGLE, true, &slot);
     if (r != IM_PEER_OK) return r;
     if (!slot->pattern_ops->toggle) return IM_PEER_ERR_UNSUPPORTED;
-    im_peer_toggle_state before = IM_TOGGLE_STATE_OFF;
-    bool had_before = slot->pattern_ops->get_toggle_state &&
-                      slot->pattern_ops->get_toggle_state(tree, id, slot->pattern_ctx, &before) == IM_PEER_OK;
-    if (!im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
     const im_peer_pattern_ops *ops = slot->pattern_ops;
     IM_CONTEXT void *ctx = slot->pattern_ctx;
+    im_peer_toggle_state before = IM_TOGGLE_STATE_OFF;
+    bool had_before = ops->get_toggle_state &&
+                      ops->get_toggle_state(tree, id, ctx, &before) == IM_PEER_OK;
+    if (im_peer_resolve_slot(tree, id, &slot) != IM_PEER_OK) return IM_PEER_ERR_REMOVED;
+    ops = slot->pattern_ops;
+    ctx = slot->pattern_ctx;
     r = ops->toggle(tree, id, ctx);
     if (r == IM_PEER_OK && !im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
     if (r == IM_PEER_OK && ops->get_toggle_state) {
         im_peer_toggle_state after = before;
         if (ops->get_toggle_state(tree, id, ctx, &after) == IM_PEER_OK && (!had_before || after != before)) {
             im_peer_emit_prop_int(tree, id, IM_PEER_PROP_TOGGLE_STATE, (int64_t)before, (int64_t)after);
+            if (!im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
         }
     }
     return r;
@@ -103,35 +107,43 @@ im_peer_result im_peer_set_value(im_peer_tree *tree, im_peer_id id, const char *
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_VALUE, true, &slot);
     if (r != IM_PEER_OK) return r;
     if (!slot->pattern_ops->set_value) return IM_PEER_ERR_UNSUPPORTED;
+    const im_peer_pattern_ops *ops = slot->pattern_ops;
+    IM_CONTEXT void *ctx = slot->pattern_ctx;
     bool ro = (slot->state_flags & IM_PEER_STATE_READONLY) != 0u;
-    if (slot->pattern_ops->value_is_readonly) {
-        im_peer_result rro = slot->pattern_ops->value_is_readonly(tree, id, slot->pattern_ctx, &ro);
+    if (ops->value_is_readonly) {
+        im_peer_result rro = ops->value_is_readonly(tree, id, ctx, &ro);
         if (rro != IM_PEER_OK) return rro;
-        if (!im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
+        if (im_peer_resolve_slot(tree, id, &slot) != IM_PEER_OK) return IM_PEER_ERR_REMOVED;
+        ops = slot->pattern_ops;
+        ctx = slot->pattern_ctx;
     }
     if (ro) return IM_PEER_ERR_READONLY;
 
     char old_val[256];
+    old_val[0] = '\0';
     size_t old_len = 0u;
     bool had_old = false;
-    if (slot->pattern_ops->get_value &&
-        slot->pattern_ops->get_value(tree, id, slot->pattern_ctx, old_val, sizeof(old_val), &old_len) == IM_PEER_OK) {
+    if (ops->get_value &&
+        ops->get_value(tree, id, ctx, old_val, sizeof(old_val), &old_len) == IM_PEER_OK) {
         had_old = true;
     }
-    if (!im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
-    const im_peer_pattern_ops *ops = slot->pattern_ops;
-    IM_CONTEXT void *ctx = slot->pattern_ctx;
+    if (im_peer_resolve_slot(tree, id, &slot) != IM_PEER_OK) return IM_PEER_ERR_REMOVED;
+    ops = slot->pattern_ops;
+    ctx = slot->pattern_ctx;
     size_t actual_len = utf8 ? (len ? len : im_peer_cstr_len(utf8)) : 0u;
     r = ops->set_value(tree, id, ctx, utf8 ? utf8 : "", actual_len);
     if (r == IM_PEER_OK && !im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
     if (r == IM_PEER_OK && ops->get_value) {
         char new_val[256];
+        new_val[0] = '\0';
         size_t new_len = 0u;
         if (ops->get_value(tree, id, ctx, new_val, sizeof(new_val), &new_len) == IM_PEER_OK) {
-            size_t oc = old_len < (sizeof(old_val) - 1u) ? old_len : (sizeof(old_val) - 1u);
-            size_t nc = new_len < (sizeof(new_val) - 1u) ? new_len : (sizeof(new_val) - 1u);
-            if (!had_old || old_len != new_len || !im_peer_bytes_eq(old_val, oc, new_val, nc)) {
-                im_peer_emit_prop_text(tree, id, IM_PEER_PROP_VALUE, had_old ? old_val : "", had_old ? oc : 0u, new_val, nc);
+            size_t oc = had_old ? im_peer_cstr_len(old_val) : 0u;
+            size_t nc = im_peer_cstr_len(new_val);
+            bool truncated = (had_old && old_len >= sizeof(old_val)) || (new_len >= sizeof(new_val));
+            if (!had_old || old_len != new_len || truncated || !im_peer_bytes_eq(old_val, oc, new_val, nc)) {
+                im_peer_emit_prop_text(tree, id, IM_PEER_PROP_VALUE, had_old ? old_val : "", oc, new_val, nc);
+                if (!im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
             }
         }
     }
@@ -153,21 +165,25 @@ im_peer_result im_peer_range_set_value(im_peer_tree *tree, im_peer_id id, im_fix
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_RANGE_VALUE, true, &slot);
     if (r != IM_PEER_OK) return r;
     if (!slot->pattern_ops->range_set_value || !slot->pattern_ops->range_get) return IM_PEER_ERR_UNSUPPORTED;
-    im_peer_range_info info;
-    im_peer_memzero(&info, sizeof(info));
-    r = slot->pattern_ops->range_get(tree, id, slot->pattern_ctx, &info);
-    if (r != IM_PEER_OK) return r;
-    if (!im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
-    if (info.is_read_only || (slot->state_flags & IM_PEER_STATE_READONLY) != 0u) return IM_PEER_ERR_READONLY;
-    if (value < info.minimum || value > info.maximum) return IM_PEER_ERR_OUT_OF_RANGE;
     const im_peer_pattern_ops *ops = slot->pattern_ops;
     IM_CONTEXT void *ctx = slot->pattern_ctx;
+    im_peer_range_info info;
+    im_peer_memzero(&info, sizeof(info));
+    r = ops->range_get(tree, id, ctx, &info);
+    if (r != IM_PEER_OK) return r;
+    if (im_peer_resolve_slot(tree, id, &slot) != IM_PEER_OK) return IM_PEER_ERR_REMOVED;
+    ops = slot->pattern_ops;
+    ctx = slot->pattern_ctx;
+    if (info.is_read_only || (slot->state_flags & IM_PEER_STATE_READONLY) != 0u) return IM_PEER_ERR_READONLY;
+    if (value < info.minimum || value > info.maximum) return IM_PEER_ERR_OUT_OF_RANGE;
     r = ops->range_set_value(tree, id, ctx, value);
-    if (r == IM_PEER_OK && im_peer_is_alive(tree, id)) {
+    if (r == IM_PEER_OK && !im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
+    if (r == IM_PEER_OK) {
         im_peer_range_info after;
         im_peer_memzero(&after, sizeof(after));
         if (ops->range_get(tree, id, ctx, &after) == IM_PEER_OK && after.value != info.value) {
             im_peer_emit_prop_int(tree, id, IM_PEER_PROP_RANGE_VALUE, (int64_t)info.value, (int64_t)after.value);
+            if (!im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
         }
     }
     return r;
@@ -282,7 +298,8 @@ static im_peer_result run_selection_item_op(im_peer_tree *tree, im_peer_id id, i
                       ops->selection_item_is_selected(tree, id, ctx, &before, &container) == IM_PEER_OK;
     if (!im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
     r = fn(tree, id, ctx);
-    if (r == IM_PEER_OK && im_peer_is_alive(tree, id)) {
+    if (r == IM_PEER_OK && !im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
+    if (r == IM_PEER_OK) {
         bool after = before;
         if (ops->selection_item_is_selected &&
             ops->selection_item_is_selected(tree, id, ctx, &after, &container) == IM_PEER_OK) {
@@ -293,9 +310,9 @@ static im_peer_result run_selection_item_op(im_peer_tree *tree, im_peer_id id, i
                 ev.peer = id;
                 ev.related_peer = container;
                 (void)im_peer_raise_event(tree, &ev);
-                if (im_peer_is_alive(tree, id)) {
-                    im_peer_emit_prop_int(tree, id, IM_PEER_PROP_IS_SELECTED, before ? 1 : 0, after ? 1 : 0);
-                }
+                if (!im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
+                im_peer_emit_prop_int(tree, id, IM_PEER_PROP_IS_SELECTED, before ? 1 : 0, after ? 1 : 0);
+                if (!im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
             }
         }
     }
@@ -603,14 +620,17 @@ im_peer_result im_peer_text_set_selection(im_peer_tree *tree, im_peer_id id, uin
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_TEXT, true, &slot);
     if (r != IM_PEER_OK) return r;
     if (!slot->pattern_ops->text_set_selection) return IM_PEER_ERR_UNSUPPORTED;
-    uint32_t old_s = 0u, old_e = 0u;
-    bool had_old = slot->pattern_ops->text_get_selection &&
-                   slot->pattern_ops->text_get_selection(tree, id, slot->pattern_ctx, &old_s, &old_e) == IM_PEER_OK;
-    if (!im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
     const im_peer_pattern_ops *ops = slot->pattern_ops;
     IM_CONTEXT void *ctx = slot->pattern_ctx;
+    uint32_t old_s = 0u, old_e = 0u;
+    bool had_old = ops->text_get_selection &&
+                   ops->text_get_selection(tree, id, ctx, &old_s, &old_e) == IM_PEER_OK;
+    if (im_peer_resolve_slot(tree, id, &slot) != IM_PEER_OK) return IM_PEER_ERR_REMOVED;
+    ops = slot->pattern_ops;
+    ctx = slot->pattern_ctx;
     r = ops->text_set_selection(tree, id, ctx, start, end);
-    if (r == IM_PEER_OK && im_peer_is_alive(tree, id) && ops->text_get_selection) {
+    if (r == IM_PEER_OK && !im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
+    if (r == IM_PEER_OK && ops->text_get_selection) {
         uint32_t new_s = old_s, new_e = old_e;
         if (ops->text_get_selection(tree, id, ctx, &new_s, &new_e) == IM_PEER_OK &&
             (!had_old || new_s != old_s || new_e != old_e)) {
@@ -621,6 +641,7 @@ im_peer_result im_peer_text_set_selection(im_peer_tree *tree, im_peer_id id, uin
             ev.old_int = (int64_t)old_s;
             ev.new_int = (int64_t)new_s;
             (void)im_peer_raise_event(tree, &ev);
+            if (!im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
         }
     }
     return r;

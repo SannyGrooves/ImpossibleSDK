@@ -617,6 +617,7 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
         _is_nonempty_body(peer_fn)
         and bool(re.search(r"\bim_peer_create\s*\(", peer_fn or ""))
         and bool(re.search(r"\bIM_ROLE_[A-Za-z0-9_]+\b", peer_fn or ""))
+        and bool(re.search(rf"\bIM_{re.escape(upper)}_INVENTORY_ID\b", peer_fn or ""))
     )
     if not inv_id_match or not has_peer:
         failures.append(("automation", f"missing active IM_{upper}_INVENTORY_ID in .h or real im_{name}_create_peer calling im_peer_create in .c"))
