@@ -343,23 +343,26 @@ Publishing is the owner's step.
 
 ## 14. Shared Windows capture helper for WSL test runners
 
-Provide a shared Python helper in `tools/` for launching trusted Windows test executables from WSL with Windows output path conversion, bounded timeouts, and full descendant process-tree teardown on exit and cancellation, replacing duplicated helpers in `Calculator/tools/windows_capture.py` and `Minesweeper/tools/check_native.py`.
+> **Started:** 2026-12-19T12:22Z
+
+Provide a shared Python helper in `tools/windows_capture.py` for launching trusted Windows test executables from WSL (or directly on Windows) with Windows output path conversion, bounded timeouts, private-desktop isolation via `tools/private_desktop.py`, and full descendant process-tree teardown on normal exit, timeout, and cancellation, replacing duplicated helpers in `Calculator/tools/windows_capture.py` and `Minesweeper/tools/check_native.py`.
 
 **Requested-by:** impossible/minesweeper 1797475040106357-87e490
 **Phase:** 6
 **Needs:** windows-host
 **Surface:** no
+**Threat model:** Platforms: WSL2 Linux (Python 3.10+) launching Windows 10/11 x64 executables via Windows Python sidecar (`WINDOWS_PYTHON`, `python.exe`, `py.exe -3`) and native Windows (Python 3.10+ on `windows-latest` CI and local PC), plus POSIX `run_tree` for Linux/native helper scripts; zero hardcoded user paths, zero `shell=True`, and private invisible desktop isolation by default via `tools/private_desktop.py` (`force_private=True`) so test windows never flash on the operator's screen or steal focus. Process-tree and cancellation hazards: orphaned grandchild processes that outlive a timed-out or cancelled test runner (e.g. a launcher or capture executable spawning helper children or flooding stderr), handled on Windows by assigning the sidecar process to a non-inheritable `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object before spawning any child plus a daemon stdin-EOF parent-death watcher (`os._exit(125)` on pipe close from WSL cancellation/crash), and on POSIX by `start_new_session=True` with `os.killpg(pid, SIGKILL)` in `finally` plus closing the sidecar stdin pipe so the Windows Job Object tears down every descendant; Windows `CREATE_NO_WINDOW` is passed for non-GUI sidecar invocations where appropriate. Path and input hazards: WSL paths (including not-yet-existing output files inside an existing parent directory, spaces, and relative paths) converted via `wslpath -w` (passing already-Windows `C:\...` and UNC `\\...` paths through untouched), rejecting empty/NUL-containing paths and non-positive timeouts cleanly with `ValueError`, and forwarding explicit `env` overrides across WSL interop via `WSLENV` without leaking unrelated secrets.
 
 **Build order:**
 
-1. Write the shared WSL-to-Windows capture/process runner helper in `tools/` (path conversion, timeout, and job-object / `taskkill /T` descendant teardown on timeout, normal exit, and cancellation). Done when: `tools/` exports a clean reusable API callable by app repos.
-2. Add unit and Windows regression tests proving path conversion, timeout enforcement, and zero surviving child processes on teardown. Done when: `python3 tools/build.py` passes and a leaked-child regression fails the test.
+1. Write `tools/windows_capture.py` exporting `to_windows_path`, `find_windows_python`, `run_windows_capture`, `run_tree`, and the CLI / Windows Job-Object sidecar (`--_win-worker`), integrating `tools/private_desktop.py` (`force_private=True` by default), `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, stdin-EOF parent-death teardown, bounded timeout (exit 124 -> `subprocess.TimeoutExpired`), and `WSLENV` forwarding. Done when: `tools/windows_capture.py` imports cleanly on Linux, WSL, and Windows and runs trusted Windows capture executables without flashing windows or leaking children.
+2. Add `tests/test_windows_capture.py` covering path conversion (WSL, Windows, UNC, spaces, non-existent leaf, invalid NUL/empty), timeout enforcement, cancellation/parent-EOF teardown, and a real descendant-teardown regression (spawning a grandchild process that stays alive past parent exit/timeout and proving zero surviving descendants after teardown, plus a planted-fault mutation disabling teardown that fails the test). Done when: `python3 -m unittest tests.test_windows_capture -v` passes on Linux/WSL and Windows CI.
 
-- [ ] Implement the shared Windows capture/runner helper in `tools/` with WSL-to-Windows output path conversion, bounded timeout, and full descendant process-tree teardown on exit and cancellation. Done when: Calculator and Minesweeper can import one SDK helper instead of duplicating process-tree and path-conversion logic. Cheaper substitute: per-app copies.
-- [ ] Add regression tests covering path conversion, timeout termination, and descendant teardown (confirming no child survives teardown). Done when: tests pass and a planted unkilled child fails the test. Cheaper substitute: happy-path launch only.
+- [ ] Implement `tools/windows_capture.py` with WSL-to-Windows output path conversion, bounded timeout, private-desktop execution via `tools/private_desktop.py`, and full descendant process-tree teardown on exit, timeout, and cancellation. Done when: Calculator and Minesweeper can import one SDK helper instead of duplicating process-tree and path-conversion logic. Cheaper substitute: per-app copies.
+- [ ] Add `tests/test_windows_capture.py` covering path conversion, timeout termination, cancellation teardown, and descendant teardown (confirming no grandchild survives teardown, and failing when descendant cleanup is disabled). Done when: tests pass and a planted unkilled child fails the test. Cheaper substitute: happy-path launch only.
 - [ ] Commit: `tools: shared Windows capture helper for WSL test runners`
 
-**Test checkpoint:** `python3 tools/build.py` exits 0 and the helper's teardown test fails when descendant cleanup is disabled.
+**Test checkpoint:** `python3 -m unittest tests.test_windows_capture -v` and `build.yml` exit 0, and the helper's teardown test fails when descendant cleanup is disabled.
 
 ## Verification
 
