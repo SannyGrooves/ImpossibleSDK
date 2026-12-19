@@ -864,7 +864,64 @@ typedef struct pub_obs_ctx {
     im_result active_clean_rc;
     bool run_competing_publisher;
     im_result competing_rc;
+    const char *replace_stage_with_junction_target;
+    char *replaced_stage_path;
+    bool junction_created;
 } pub_obs_ctx;
+
+static bool create_dir_junction(const char *junction_path, const char *target_path) {
+    im_text cmd = {0};
+    im_add(&cmd, "cmd.exe /c mklink /J \"");
+    im_add(&cmd, junction_path);
+    im_add(&cmd, "\" \"");
+    im_add(&cmd, target_path);
+    im_add(&cmd, "\" >nul 2>nul");
+    if (cmd.failed) {
+        im_text_free(&cmd);
+        return false;
+    }
+    wchar_t *wcmd = im_wide(cmd.data);
+    im_text_free(&cmd);
+    if (!wcmd) return false;
+    STARTUPINFOW si = {0};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {0};
+    BOOL ok = CreateProcessW(NULL, wcmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+    im_free(wcmd);
+    if (!ok) return false;
+    WaitForSingleObject(pi.hProcess, 10000);
+    DWORD code = 1u;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (code != 0u) return false;
+    wchar_t *wj = im_wide(junction_path);
+    if (!wj) return false;
+    DWORD attr = GetFileAttributesW(wj);
+    im_free(wj);
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0u;
+}
+
+typedef struct find_stage_ctx {
+    const char *dir;
+    const char *prefix;
+    char *found;
+} find_stage_ctx;
+
+static bool find_stage_cb(void *user, const char *name, bool folder) {
+    find_stage_ctx *ctx = (find_stage_ctx *)user;
+    if (!folder || ctx->found) return true;
+    size_t plen = 0u;
+    while (ctx->prefix[plen]) plen++;
+    size_t nlen = 0u;
+    while (name[nlen]) nlen++;
+    if (nlen > plen + 4u && memcmp(name, ctx->prefix, plen) == 0 &&
+        memcmp(name + nlen - 4u, ".dir", 4u) == 0) {
+        ctx->found = join2(ctx->dir, name);
+        return false;
+    }
+    return true;
+}
 
 static void publish_test_observer(im_file_tx_stage stage, const char *target_path,
                                   const char *stage_path, void *user) {
@@ -878,6 +935,21 @@ static void publish_test_observer(im_file_tx_stage stage, const char *target_pat
         if (im_exists(target_path)) ctx->dest_absent_precommit = false;
     } else if (stage == IM_FILE_TX_AFTER_PUBLISH_BEFORE_RETURN) {
         if (im_exists(target_path)) ctx->dest_present_postcommit = true;
+    }
+    if (stage == IM_FILE_TX_AFTER_STAGE_CREATE && ctx->replace_stage_with_junction_target && stage_path) {
+        const char *jtarget = ctx->replace_stage_with_junction_target;
+        ctx->replace_stage_with_junction_target = NULL;
+        im_text sd = {0};
+        im_add(&sd, stage_path);
+        ctx->replaced_stage_path = sd.failed ? NULL : sd.data;
+        if (sd.failed) im_text_free(&sd);
+        wchar_t *ws = im_wide(stage_path);
+        if (ws) {
+            if (RemoveDirectoryW(ws)) {
+                ctx->junction_created = create_dir_junction(stage_path, jtarget);
+            }
+            im_free(ws);
+        }
     }
     if (stage == IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE && ctx->run_clean_during_active) {
         ctx->run_clean_during_active = false;
@@ -1125,12 +1197,61 @@ static void test_publish_dir_and_faults(const char *root) {
         check(im_publish_dir(fault_dest, valid_pair, 2u) == IM_FAILED, "REPLACE fault fails");
         check(!im_exists(fault_dest) && count_dir_entries(dir) == base_cnt, "REPLACE fault leaves clean parent");
 
-        /* STAGE_EXISTS collision retry succeeds. */
+        /* Genuine CreateDirectoryW STAGE_EXISTS collision retry preserves foreign staging dir + sentinel. */
+        char *col_dest = join2(dir, "col_dest");
         im_file_test_reset();
         im_file_test_fail_next(IM_FILE_FAULT_STAGE_EXISTS, 0u);
-        check(im_publish_dir(fault_dest, valid_pair, 2u) == IM_OK, "STAGE_EXISTS collision retry succeeds");
+        check(im_publish_dir(col_dest, valid_pair, 2u) == IM_OK, "STAGE_EXISTS collision retry succeeds");
         im_file_test_stats st_col = im_file_test_get_stats();
-        check(st_col.collision_retries >= 1u && im_exists(fault_dest), "collision retry recorded and dest published");
+        check(st_col.collision_retries >= 1u && im_exists(col_dest), "collision retry recorded and dest published");
+        find_stage_ctx fsc = {.dir = dir, .prefix = "col_dest.imtx-", .found = NULL};
+        (void)im_list(dir, find_stage_cb, &fsc);
+        check(fsc.found != NULL, "foreign colliding staging directory preserved");
+        if (fsc.found) {
+            char *fsent = join2(fsc.found, "foreign.txt");
+            check(im_read(fsent, 4096u, &rd, &rl) == IM_OK && rl == 4u && memcmp(rd, "KEEP", 4u) == 0,
+                  "foreign colliding staging sentinel untouched");
+            im_free(rd); rd = NULL;
+            im_delete(fsent);
+            im_free(fsent);
+            wchar_t *wfs = im_wide(fsc.found);
+            if (wfs) {
+                RemoveDirectoryW(wfs);
+                im_free(wfs);
+            }
+            im_free(fsc.found);
+        }
+        im_free(col_dest);
+
+        /* Observer-driven staging-directory junction substitution: publisher refuses and rollback leaves foreign sentinel untouched. */
+        char *junc_target = join2(dir, "junc_foreign_target");
+        char *junc_sent = join2(junc_target, "keep.txt");
+        char *junc_dest = join2(dir, "junc_dest");
+        check(im_make_folder(junc_target) == IM_OK, "create foreign junction target");
+        check(im_write(junc_sent, "FOREIGN-JUNCTION", 16u, true, "junc") == IM_OK, "write foreign junction sentinel");
+        pub_obs_ctx junc_obs = {
+            .dest_absent_precommit = true,
+            .hold_handle = INVALID_HANDLE_VALUE,
+            .replace_stage_with_junction_target = junc_target,
+        };
+        im_file_test_reset();
+        im_file_test_set_observer(publish_test_observer, &junc_obs);
+        im_result jrc = im_publish_dir(junc_dest, valid_pair, 2u);
+        im_file_test_reset();
+        check(junc_obs.junction_created, "observer replaced staging dir with real NTFS junction");
+        check(jrc == IM_ACCESS_DENIED && !im_exists(junc_dest), "junction-substituted staging dir refused with IM_ACCESS_DENIED");
+        check(im_read(junc_sent, 4096u, &rd, &rl) == IM_OK && rl == 16u && memcmp(rd, "FOREIGN-JUNCTION", 16u) == 0,
+              "rollback did not delete foreign sentinel through substituted junction");
+        im_free(rd); rd = NULL;
+        if (junc_obs.replaced_stage_path) {
+            wchar_t *wj = im_wide(junc_obs.replaced_stage_path);
+            if (wj) {
+                RemoveDirectoryW(wj);
+                im_free(wj);
+            }
+            im_free(junc_obs.replaced_stage_path);
+        }
+        im_free(junc_dest); im_free(junc_sent); im_free(junc_target);
 
         /* ABANDON_BEFORE_REPLACE leaves staging dir; im_publish_dir_clean_abandoned removes it. */
         char *ab_dest = join2(dir, "ab_dest");

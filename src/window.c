@@ -622,9 +622,11 @@ static bool sync_window_palette(im_window *window, HWND handle, bool notify_if_c
         bool hc = false;
         if (im_win_is_high_contrast_with_ops(NULL, &hc) && hc) {
             window->state->last_frame_system_theme = IM_CONTRAST;
+            window->state->has_frame_system_theme = true;
             if (handle) apply_native_frame_theme(window, handle, IM_CONTRAST);
         } else if (!window->state->has_palette && handle) {
             window->state->last_frame_system_theme = IM_LIGHT;
+            window->state->has_frame_system_theme = true;
             apply_native_frame_theme(window, handle, IM_LIGHT);
         }
         return false;
@@ -635,6 +637,7 @@ static bool sync_window_palette(im_window *window, HWND handle, bool notify_if_c
            never publish a mixed snapshot combining new mode/contrast with old accent slots.
            Still keep the independent native frame theme synchronized on both contrast entry and exit. */
         window->state->last_frame_system_theme = fresh.palette.theme;
+        window->state->has_frame_system_theme = true;
         if (handle) apply_native_frame_theme(window, handle, fresh.palette.theme);
         return false;
     }
@@ -644,6 +647,7 @@ static bool sync_window_palette(im_window *window, HWND handle, bool notify_if_c
            and restore the native frame theme if a prior accent-fallback contrast read cleared it. */
         window->state->last_accent_fallback = accent_fb;
         window->state->last_frame_system_theme = fresh.palette.theme;
+        window->state->has_frame_system_theme = true;
         if (handle) apply_native_frame_theme(window, handle, fresh.palette.theme);
         return false;
     }
@@ -654,6 +658,7 @@ static bool sync_window_palette(im_window *window, HWND handle, bool notify_if_c
     window->state->last_transparency = fresh.transparency_enabled;
     window->state->last_accent_fallback = accent_fb;
     window->state->last_frame_system_theme = fresh.palette.theme;
+    window->state->has_frame_system_theme = true;
     window->state->has_palette = true;
     if (handle) apply_native_frame_theme(window, handle, fresh.palette.theme);
     if (notify_if_changed && handle && window && window->state &&
@@ -1624,7 +1629,7 @@ bool im_window_set_theme_mode(im_window *window, im_window_theme_mode mode) {
     uint64_t sid = st->instance_id;
     HWND handle = st->native;
     window->theme_mode = mode;
-    apply_native_frame_theme(window, handle, st->has_palette ? st->last_frame_system_theme : IM_LIGHT);
+    apply_native_frame_theme(window, handle, st->has_frame_system_theme ? st->last_frame_system_theme : IM_LIGHT);
     if (window->state == st && st->instance_id == sid && !st->closing && !st->close_pending) {
         window->last_error = IM_WINDOW_OK;
     }

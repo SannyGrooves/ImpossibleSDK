@@ -1338,9 +1338,9 @@ class OpaqueWindowBoundary(unittest.TestCase):
                  "    if (1) {"),
                 ("theme_mode_stale_auto_restore",
                  "    window->theme_mode = mode;\n"
-                 "    apply_native_frame_theme(window, handle, st->has_palette ? st->last_frame_system_theme : IM_LIGHT);",
+                 "    apply_native_frame_theme(window, handle, st->has_frame_system_theme ? st->last_frame_system_theme : IM_LIGHT);",
                  "    window->theme_mode = mode;\n"
-                 "    if (mode != IM_WINDOW_THEME_AUTO) apply_native_frame_theme(window, handle, st->has_palette ? st->last_frame_system_theme : IM_LIGHT);"),
+                 "    if (mode != IM_WINDOW_THEME_AUTO) apply_native_frame_theme(window, handle, st->has_frame_system_theme ? st->last_frame_system_theme : IM_LIGHT);"),
             ]
             for label, old, new in theme_mode_mutations:
                 mut_text = orig_win.replace(old, new, 1)

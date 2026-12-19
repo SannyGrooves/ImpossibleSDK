@@ -421,6 +421,7 @@ def _run_windows_job(
     startupinfo=None,
     watch_stdin_eof: bool = False,
     owner_port: int | None = None,
+    owner_token: str | None = None,
 ) -> subprocess.CompletedProcess:
     """Execute cmd on Windows inside an atomic creation-time kill-on-close Job Object,
     optionally on a brand-new private desktop."""
@@ -600,11 +601,50 @@ def _run_windows_job(
         _kernel32.CloseHandle(h_out_w); h_out_w = None
         _kernel32.CloseHandle(h_err_w); h_err_w = None
 
-        if _kernel32.ResumeThread(pi.hThread) == 0xFFFFFFFF:
-            err = ctypes.get_last_error()
-            _kernel32.TerminateJobObject(hjob, 1)
-            _kernel32.WaitForSingleObject(pi.hProcess, 5000)
-            raise OSError(err, f"ResumeThread failed (winerror={err})")
+        if owner_port is not None:
+            import socket as _socket
+
+            expected_tok = (owner_token or "").encode("ascii") + b"\n"
+            verified_owner = False
+            if owner_token:
+                try:
+                    owner_sock = _socket.create_connection(("127.0.0.1", int(owner_port)), timeout=5.0)
+                    buf = b""
+                    while b"\n" not in buf and len(buf) < len(expected_tok) + 16:
+                        chunk = owner_sock.recv(64)
+                        if not chunk:
+                            break
+                        buf += chunk
+                    if buf == expected_tok:
+                        owner_sock.settimeout(None)
+                        verified_owner = True
+                except OSError:
+                    verified_owner = False
+            if not verified_owner:
+                owner_lost.set()
+                _kernel32.TerminateJobObject(hjob, 137)
+            else:
+                def _watch_owner_sock():
+                    try:
+                        while not stop_watcher.is_set():
+                            data = owner_sock.recv(1)
+                            if not data:
+                                owner_lost.set()
+                                _kernel32.TerminateJobObject(hjob, 137)
+                                break
+                    except OSError:
+                        if not stop_watcher.is_set():
+                            owner_lost.set()
+                            _kernel32.TerminateJobObject(hjob, 137)
+
+                threading.Thread(target=_watch_owner_sock, daemon=True).start()
+
+        if not owner_lost.is_set():
+            if _kernel32.ResumeThread(pi.hThread) == 0xFFFFFFFF:
+                err = ctypes.get_last_error()
+                _kernel32.TerminateJobObject(hjob, 1)
+                _kernel32.WaitForSingleObject(pi.hProcess, 5000)
+                raise OSError(err, f"ResumeThread failed (winerror={err})")
 
         out_chunks: list[bytes] = []
         err_chunks: list[bytes] = []
@@ -639,31 +679,6 @@ def _run_windows_job(
                     _kernel32.TerminateJobObject(hjob, 137)
 
             threading.Thread(target=_watch_parent, daemon=True).start()
-
-        if owner_port is not None:
-            import socket as _socket
-
-            try:
-                owner_sock = _socket.create_connection(("127.0.0.1", int(owner_port)), timeout=5.0)
-                owner_sock.settimeout(None)
-            except OSError:
-                owner_lost.set()
-                _kernel32.TerminateJobObject(hjob, 137)
-            else:
-                def _watch_owner_sock():
-                    try:
-                        while not stop_watcher.is_set():
-                            data = owner_sock.recv(1)
-                            if not data:
-                                owner_lost.set()
-                                _kernel32.TerminateJobObject(hjob, 137)
-                                break
-                    except OSError:
-                        if not stop_watcher.is_set():
-                            owner_lost.set()
-                            _kernel32.TerminateJobObject(hjob, 137)
-
-                threading.Thread(target=_watch_owner_sock, daemon=True).start()
 
         deadline = None if timeout is None else (time.monotonic() + float(timeout))
         timed_out = False
@@ -1067,12 +1082,13 @@ def run(
     )
 
 
-def _start_owner_liveness_server() -> tuple[int, list]:
-    """Bind a local loopback TCP server whose open socket is held by the owner process.
-    When the owner process dies abruptly (SIGKILL / crash), the OS closes the socket and
-    the Windows wrapper immediately detects EOF and terminates its Job Object."""
+def _start_owner_liveness_server() -> tuple[int, str, list]:
+    """Bind a local loopback TCP server with a per-launch random identity token.
+    The wrapper verifies the token before resuming the child, and when the owner dies
+    abruptly (SIGKILL / crash) the OS closes the socket so the wrapper terminates its Job Object."""
     import socket as _socket
 
+    token = uuid.uuid4().hex
     srv = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
     srv.bind(("127.0.0.1", 0))
     srv.listen(1)
@@ -1084,11 +1100,12 @@ def _start_owner_liveness_server() -> tuple[int, list]:
         try:
             conn, _ = srv.accept()
             held.append(conn)
+            conn.sendall((token + "\n").encode("ascii"))
         except OSError:
             pass
 
     threading.Thread(target=_accept, daemon=True).start()
-    return port, held
+    return port, token, held
 
 
 def _close_owner_sockets(held: list) -> None:
@@ -1137,7 +1154,7 @@ def popen(
 
     if os.name == "nt":
         use_private = should_use_private_desktop(env, force_private=force_private)
-        owner_port, held_socks = _start_owner_liveness_server()
+        owner_port, owner_token, held_socks = _start_owner_liveness_server()
         wrapper_cmd = [sys.executable, "-B", str(SCRIPT_PATH)]
         if force_private:
             wrapper_cmd.append("--force-private")
@@ -1145,7 +1162,7 @@ def popen(
             wrapper_cmd.append("--visible")
         if stdin == subprocess.PIPE:
             wrapper_cmd.append("--passthrough-stdin")
-        wrapper_cmd.extend(["--owner-port", str(owner_port)])
+        wrapper_cmd.extend(["--owner-port", str(owner_port), "--owner-token", owner_token])
         if cwd is not None:
             wrapper_cmd.extend(["--cwd", str(cwd)])
         wrapper_cmd.append("--")
@@ -1165,7 +1182,7 @@ def popen(
 
     if is_windows_exe(str_cmd[0]) and _is_wsl():
         use_private = should_use_private_desktop(env, force_private=force_private)
-        owner_port, held_socks = _start_owner_liveness_server()
+        owner_port, owner_token, held_socks = _start_owner_liveness_server()
         win_script = _wsl_to_win(SCRIPT_PATH)
         exe_str = str_cmd[0]
         win_exe = _wsl_to_win(exe_str) if ("/" in exe_str and not _is_windows_path(exe_str)) else exe_str
@@ -1177,7 +1194,7 @@ def popen(
             wrapper_cmd.append("--visible")
         if stdin == subprocess.PIPE:
             wrapper_cmd.append("--passthrough-stdin")
-        wrapper_cmd.extend(["--owner-port", str(owner_port)])
+        wrapper_cmd.extend(["--owner-port", str(owner_port), "--owner-token", owner_token])
         if cwd is not None:
             wrapper_cmd.extend(["--cwd", _wsl_to_win(cwd)])
         wrapper_cmd.append("--")
@@ -1244,6 +1261,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--visible", action="store_true", help="keep the caller's desktop while still containing the child in a Job Object")
     parser.add_argument("--watch-stdin-eof", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--owner-port", type=int, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--owner-token", type=str, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--passthrough-stdin", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--stdin-file", type=str, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--timeout-marker", type=str, default=None, help=argparse.SUPPRESS)
@@ -1281,6 +1299,7 @@ def main(argv: list[str] | None = None) -> int:
                 startupinfo=si,
                 watch_stdin_eof=args.watch_stdin_eof,
                 owner_port=args.owner_port,
+                owner_token=args.owner_token,
             )
             return res.returncode
         env = dict(os.environ)

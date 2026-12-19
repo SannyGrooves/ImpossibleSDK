@@ -10123,29 +10123,38 @@ class ControlsContractTests(unittest.TestCase):
             self.assertNotEqual(r_sk.returncode, 0, "@unittest.skip on registry test must fail [template]")
             self.assertIn("[template]", r_sk.stderr)
             t_path.write_text(orig_t.replace("def test_sample_widget_activation_implemented", "def helper_sample_widget_activation_implemented"), encoding="utf-8")
-            # Reconciliation #1: unconditional early return before assertions must fail both obligations.
+            # Reconciliation #1 + #2 redesign: unrelated passing assertion + early return before real
+            # checks must fail BOTH [template] and [test_file] under mutation proof (no static token scanning).
             import check_control as _cc_mod
-            early_ret_src = (
+            fake_assert_early_ret = (
                 "import unittest\n"
                 "class TestEarly(unittest.TestCase):\n"
                 "    def test_early_reg(self):\n"
+                "        self.assertTrue(True)\n"
                 "        return\n"
                 "        self.assertTrue('im_template_sample_widget' and 'IM_CONTROL_TEMPLATE_KEY' and 'im_templates' and 'IM_TEMPLATE_COUNT')\n"
                 "    def test_early_beh(self):\n"
+                "        self.assertTrue(True)\n"
                 "        return\n"
                 "        self.assertTrue('im_sample_widget_init')\n"
             )
-            self.assertEqual(_cc_mod._check_control_test_file(early_ret_src, "sample_widget"), (False, False))
+            t_path.write_text(fake_assert_early_ret, encoding="utf-8")
+            self.assertEqual(_cc_mod._check_control_test_file(fake_assert_early_ret, "sample_widget", test_path=t_path, root=tr), (False, False))
+            r_fake_early = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(r_fake_early.returncode, 0, "unrelated assertTrue(True) + early return must fail check_control.py")
+            self.assertIn("[template]", r_fake_early.stderr)
+            self.assertIn("[test_file]", r_fake_early.stderr)
             # Reconciliation #5: C integer division truncates toward zero (not Python floor division).
             self.assertEqual(_cc_mod._eval_int_macro("39 - (39 - 40) / 2"), 39)
             h_path.write_text(orig_h.replace("#define IM_TOUCH_MIN_DIP 40", "#define IM_TOUCH_MIN_DIP (39 - (39 - 40) / 2)"), encoding="utf-8")
             t_path.write_text(orig_t, encoding="utf-8")
-            r_div = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=30)
+            r_div = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=60)
             self.assertNotEqual(r_div.returncode, 0, "C truncated 39-DIP touch expression must fail [touch]")
             self.assertIn("[touch]", r_div.stderr)
             h_path.write_text(orig_h, encoding="utf-8")
-            # Reconciliation #6: abrupt process termination (os._exit) between scaffold file creations leaves
-            # journal on disk so follow-up scaffold_control recovers cleanly.
+            # Reconciliation #6 + #7: abrupt process termination (os._exit) between scaffold file creations leaves
+            # per-file sha256 journal on disk so follow-up recovery removes owned files and NEVER deletes
+            # a pre-existing foreign file at a later destination.
             crash_code = (
                 "import os, pathlib, sys\n"
                 f"sys.path.insert(0, {str(ROOT / 'tools')!r})\n"
@@ -10166,6 +10175,39 @@ class ControlsContractTests(unittest.TestCase):
             rec_cr = _nc_mod.scaffold_control(tr, "crash_widget", "controls:Button", "winui_package", "Button")
             self.assertEqual(len(rec_cr), 5)
             self.assertFalse((tr / ".im_scaffold_cleanup_crash_widget.json").is_file())
+
+            # Finding #7: pre-existing later destination must survive crash + recover_scaffold() untouched.
+            foreign_g = tr / "samples" / "gallery" / "foreign_widget.c"
+            foreign_g.parent.mkdir(parents=True, exist_ok=True)
+            foreign_g.write_text("USER OWNED FOREIGN BYTES\n", encoding="utf-8")
+            with self.assertRaises(FileExistsError):
+                _nc_mod.scaffold_control(tr, "foreign_widget", "controls:Button", "winui_package", "Button")
+            self.assertEqual(foreign_g.read_text(encoding="utf-8"), "USER OWNED FOREIGN BYTES\n")
+            self.assertFalse((tr / ".im_scaffold_cleanup_foreign_widget.json").is_file())
+            # Also simulate concurrent arrival of foreign_g between file 1 creation and crash on file 2:
+            foreign_g.unlink()
+            crash_foreign = (
+                "import os, pathlib, sys\n"
+                f"sys.path.insert(0, {str(ROOT / 'tools')!r})\n"
+                "import new_control\n"
+                "orig = new_control._write_exclusive\n"
+                "n = [0]\n"
+                "def _boom(path, content, created):\n"
+                "    n[0] += 1\n"
+                "    if n[0] == 2:\n"
+                f"        pathlib.Path({str(foreign_g)!r}).write_text('CONCURRENT FOREIGN BYTES\\n', encoding='utf-8')\n"
+                "        os._exit(99)\n"
+                "    return orig(path, content, created)\n"
+                "new_control._write_exclusive = _boom\n"
+                f"new_control.scaffold_control(pathlib.Path({str(tr)!r}), 'foreign_widget', 'controls:Button', 'winui_package', 'Button')\n"
+            )
+            r_cf = subprocess.run([sys.executable, "-B", "-c", crash_foreign], capture_output=True, text=True, timeout=30)
+            self.assertEqual(r_cf.returncode, 99)
+            self.assertTrue((tr / "ui" / "controls" / "foreign_widget.h").is_file())
+            _nc_mod.recover_scaffold(tr, "foreign_widget")
+            self.assertFalse((tr / "ui" / "controls" / "foreign_widget.h").exists())
+            self.assertEqual(foreign_g.read_text(encoding="utf-8"), "CONCURRENT FOREIGN BYTES\n")
+            foreign_g.unlink()
             t_path.write_text(orig_t.replace("def test_sample_widget_activation_implemented", "def helper_sample_widget_activation_implemented"), encoding="utf-8")
             r_bh = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=30)
             self.assertNotEqual(r_bh.returncode, 0, "renaming activation test to helper_ must fail [test_file]")

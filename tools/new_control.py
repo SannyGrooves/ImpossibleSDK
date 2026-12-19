@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import pathlib
@@ -57,24 +58,50 @@ def _load_missing_reference_controls(root: pathlib.Path) -> dict[str, dict]:
     return out
 
 
+def _journal_entry(root: pathlib.Path, path: pathlib.Path, content: str) -> dict[str, str]:
+    return {
+        "rel": str(path.relative_to(root)),
+        "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+    }
+
+
+def _file_owned_by_scaffold(path: pathlib.Path, expected_sha256: str) -> bool:
+    """Return True only when path is a regular file whose bytes are empty (interrupted write)
+    or exactly match the scaffold content digest. Never treat symlinks or foreign files as owned."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    raw = path.read_bytes()
+    if len(raw) == 0:
+        return True
+    return hashlib.sha256(raw).hexdigest() == expected_sha256
+
+
 def recover_scaffold(root: pathlib.Path, name: str) -> list[pathlib.Path]:
-    """Remove any leftover files recorded from a previously interrupted/locked scaffold of name."""
+    """Remove only owned leftover files recorded from a previously interrupted/locked scaffold of name."""
     journal = root / f".im_scaffold_cleanup_{name}.json"
     if not journal.is_file():
         return []
-    rels = json.loads(journal.read_text(encoding="utf-8"))
-    still_locked: list[str] = []
+    entries = json.loads(journal.read_text(encoding="utf-8"))
+    still_locked: list[dict[str, str]] = []
     removed: list[pathlib.Path] = []
     first_err: OSError | None = None
-    for rel in rels:
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("rel"), str) or not isinstance(entry.get("sha256"), str):
+            continue
+        rel = entry["rel"]
+        sha = entry["sha256"]
         p = root / rel
+        if not p.exists() and not p.is_symlink():
+            continue
+        if not _file_owned_by_scaffold(p, sha):
+            continue
         try:
             p.unlink(missing_ok=True)
             removed.append(p)
         except OSError as exc:
             if first_err is None:
                 first_err = exc
-            still_locked.append(rel)
+            still_locked.append(entry)
     if still_locked:
         journal.write_text(json.dumps(still_locked, indent=2) + "\n", encoding="utf-8")
         assert first_err is not None
@@ -379,23 +406,34 @@ def scaffold_control(
         (case_path, case_content),
         (test_path, test_content),
     ]
-    # Persist recoverable ownership BEFORE creating any scaffold file so abrupt termination
-    # (SIGKILL/power loss) between file creations can be cleaned up cleanly by recover_scaffold().
+    # Refuse before touching disk or writing any journal if any destination already exists (or is a symlink).
+    for p, _ in plan:
+        if p.exists() or p.is_symlink():
+            raise FileExistsError(f"destination already exists: {p}")
+
+    # Persist each file's {rel, sha256} ownership entry to the journal ONLY immediately before
+    # exclusively creating that specific file, so abrupt termination never marks unowned files
+    # and recover_scaffold() verifies content ownership before unlinking.
     journal = root / f".im_scaffold_cleanup_{name}.json"
-    planned_rels = [str(p.relative_to(root)) for p, _ in plan]
-    journal.write_text(json.dumps(planned_rels, indent=2) + "\n", encoding="utf-8")
+    journal_entries: list[dict[str, str]] = []
     created: list[pathlib.Path] = []
+    content_by_path = {p: text for p, text in plan}
     try:
         for p, text in plan:
+            if p.exists() or p.is_symlink():
+                raise FileExistsError(f"destination already exists: {p}")
+            entry = _journal_entry(root, p, text)
+            journal_entries.append(entry)
+            journal.write_text(json.dumps(journal_entries, indent=2) + "\n", encoding="utf-8")
             _write_exclusive(p, text, created)
     except BaseException:
-        still_locked: list[str] = []
+        still_locked: list[dict[str, str]] = []
         for p in reversed(created):
             try:
                 p.unlink(missing_ok=True)
             except OSError as rb_err:
                 sys.stderr.write(f"scaffold cleanup deferred for {p}: {rb_err}\n")
-                still_locked.append(str(p.relative_to(root)))
+                still_locked.append(_journal_entry(root, p, content_by_path[p]))
         if still_locked:
             journal.write_text(json.dumps(still_locked, indent=2) + "\n", encoding="utf-8")
         else:

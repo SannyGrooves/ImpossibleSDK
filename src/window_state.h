@@ -53,6 +53,7 @@ typedef struct im_window_state {
     int full_invalidate_count;
     uint16_t pending_high_surrogate;
     bool has_palette;
+    bool has_frame_system_theme;
     bool palette_retry_pending;
     bool last_accent_fallback;
     bool last_transparency;

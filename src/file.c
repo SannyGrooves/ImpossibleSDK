@@ -1586,12 +1586,26 @@ im_result im_publish_dir(const char *dir_path, const im_publish_entry *entries, 
         }
 #ifdef IM_FILE_TEST_HOOKS
         if (ft_take_fault(IM_FILE_FAULT_STAGE_EXISTS)) {
-            g_ft_stats.collision_retries++;
-            CloseHandle(h_stage_lock);
-            h_stage_lock = INVALID_HANDLE_VALUE;
-            im_free(w_stage);
-            w_stage = NULL;
-            continue;
+            /* Pre-create a genuine foreign staging directory with a sentinel file so the
+               real CreateDirectoryW call hits ERROR_ALREADY_EXISTS, retries, and preserves it. */
+            if (CreateDirectoryW(w_stage, NULL)) {
+                im_text sf = {0};
+                im_add(&sf, stage_dir.data);
+                im_add(&sf, "\\foreign.txt");
+                if (!sf.failed) {
+                    wchar_t *wsf = im_wide(sf.data);
+                    if (wsf) {
+                        HANDLE hf = CreateFileW(wsf, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+                        if (hf != INVALID_HANDLE_VALUE) {
+                            DWORD wr = 0;
+                            (void)WriteFile(hf, "KEEP", 4u, &wr, NULL);
+                            CloseHandle(hf);
+                        }
+                        im_free(wsf);
+                    }
+                }
+                im_text_free(&sf);
+            }
         }
 #endif
         if (CreateDirectoryW(w_stage, NULL)) {

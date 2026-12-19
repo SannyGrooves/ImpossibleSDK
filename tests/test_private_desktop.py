@@ -544,6 +544,43 @@ class PrivateDesktopWindowsExecutionTests(unittest.TestCase):
             if long_proc.poll() is None:
                 long_proc.kill()
                 long_proc.wait(timeout=10)
+        # Owner-channel identity check: an unrelated loopback server that sends the wrong token
+        # must cause the wrapper to fail closed without resuming the child.
+        import socket as _socket
+        import threading as _threading
+
+        dummy_srv = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+        dummy_srv.bind(("127.0.0.1", 0))
+        dummy_srv.listen(1)
+        dummy_srv.settimeout(10.0)
+        dummy_port = dummy_srv.getsockname()[1]
+        dummy_conns: list = []
+
+        def _dummy_accept():
+            try:
+                c, _ = dummy_srv.accept()
+                dummy_conns.append(c)
+                c.sendall(b"wrong-token\n")
+            except OSError:
+                pass
+
+        _threading.Thread(target=_dummy_accept, daemon=True).start()
+        try:
+            bad_tok = subprocess.run(
+                [self._win_py(), "-B", self._win_script_path(), "--force-private",
+                 "--owner-port", str(dummy_port), "--owner-token", "expected-secret-token",
+                 "--timeout", "15", "--", self._win_py(), "-c", "print('SHOULD_NOT_RUN', flush=True)"],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+            )
+            self.assertNotEqual(bad_tok.returncode, 0, "wrapper resumed child despite wrong owner token")
+            self.assertNotIn("SHOULD_NOT_RUN", bad_tok.stdout)
+        finally:
+            for c in dummy_conns:
+                try:
+                    c.close()
+                except OSError:
+                    pass
+            dummy_srv.close()
         owner_sub = subprocess.Popen(
             [sys.executable, "-B", "-c", owner_script],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,

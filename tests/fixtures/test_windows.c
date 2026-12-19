@@ -4639,6 +4639,14 @@ static int test_native_frame_theme_mode(void) {
         if (hc_open.state) im_window_close(&hc_open);
         im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
     }
+    /* Calling im_window_set_theme_mode(DARK) while open with has_palette == false and active high contrast
+       must still respect IM_CONTRAST and keep attribute 20 FALSE. */
+    if (!im_window_set_theme_mode(&hc_open, IM_WINDOW_THEME_DARK) ||
+        !read_dwm_dark_attr(hc_open.state->native, &val) || val != FALSE) {
+        write_str("theme_mode: setter while open with failed palette and active high contrast set dark\n");
+        im_window_close(&hc_open);
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
     im_window_close(&hc_open);
     app.high_contrast = false;
     app.fail_colors = false;
@@ -4755,10 +4763,14 @@ static int test_native_frame_theme_mode(void) {
     im_win_set_appearance_ops(NULL);
 
     /* 8. Real live Windows theme (no fake appearance ops): forced DARK vs forced LIGHT read-back
-          and non-client caption pixel verification on genuine light Windows host. */
+          and rendered non-client caption pixel comparison via PrintWindow. */
     im_appearance live_app;
     bool live_fb = false;
-    if (im_win_read_appearance_with_ops(NULL, &live_app, &live_fb) && live_app.palette.theme != IM_CONTRAST) {
+    if (!im_win_read_appearance_with_ops(NULL, &live_app, &live_fb)) {
+        write_str("theme_mode: live Windows appearance read failed\n");
+        return 1;
+    }
+    if (live_app.palette.theme != IM_CONTRAST) {
         im_window w_light = {.title = L"LiveLight", .width = 240, .height = 140, .paint = tm_paint, .theme_mode = IM_WINDOW_THEME_LIGHT};
         im_window w_dark = {.title = L"LiveDark", .width = 240, .height = 140, .paint = tm_paint, .theme_mode = IM_WINDOW_THEME_DARK};
         if (!im_window_open(&w_light, true) || !im_window_open(&w_dark, true)) {
@@ -4767,13 +4779,114 @@ static int test_native_frame_theme_mode(void) {
             if (w_light.state) im_window_close(&w_light);
             return 1;
         }
+        HWND hl = w_light.state->native;
+        HWND hd = w_dark.state->native;
+        for (int p = 0; p < 4; p++) {
+            MSG pm;
+            while (PeekMessageW(&pm, NULL, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&pm);
+                DispatchMessageW(&pm);
+            }
+        }
         BOOL lv = TRUE, dv = FALSE;
-        bool ok_live = read_dwm_dark_attr(w_light.state->native, &lv) && lv == FALSE &&
-                       read_dwm_dark_attr(w_dark.state->native, &dv) && dv == TRUE;
+        bool ok_live = read_dwm_dark_attr(hl, &lv) && lv == FALSE &&
+                       read_dwm_dark_attr(hd, &dv) && dv == TRUE;
+        /* Sample non-client title bar strip via PrintWindow (PW_RENDERFULLCONTENT = 2) when DWM renders it. */
+        typedef BOOL (WINAPI *print_win_fn)(HWND, HDC, UINT);
+        typedef HDC (WINAPI *get_dc_fn)(HWND);
+        typedef int (WINAPI *rel_dc_fn)(HWND, HDC);
+        typedef HDC (WINAPI *create_cdc_fn)(HDC);
+        typedef HBITMAP (WINAPI *create_dib_fn)(HDC, const BITMAPINFO *, UINT, void **, HANDLE, DWORD);
+        typedef HGDIOBJ (WINAPI *sel_obj_fn)(HDC, HGDIOBJ);
+        typedef BOOL (WINAPI *del_obj_fn)(HGDIOBJ);
+        typedef BOOL (WINAPI *del_dc_fn)(HDC);
+        HMODULE u32_pw = LoadLibraryW(L"user32.dll");
+        HMODULE g32_pw = LoadLibraryW(L"gdi32.dll");
+        print_win_fn p_print_win = u32_pw ? (print_win_fn)(void *)GetProcAddress(u32_pw, "PrintWindow") : NULL;
+        get_dc_fn p_get_dc = u32_pw ? (get_dc_fn)(void *)GetProcAddress(u32_pw, "GetDC") : NULL;
+        rel_dc_fn p_rel_dc = u32_pw ? (rel_dc_fn)(void *)GetProcAddress(u32_pw, "ReleaseDC") : NULL;
+        create_cdc_fn p_create_cdc = g32_pw ? (create_cdc_fn)(void *)GetProcAddress(g32_pw, "CreateCompatibleDC") : NULL;
+        create_dib_fn p_create_dib = g32_pw ? (create_dib_fn)(void *)GetProcAddress(g32_pw, "CreateDIBSection") : NULL;
+        sel_obj_fn p_sel_obj = g32_pw ? (sel_obj_fn)(void *)GetProcAddress(g32_pw, "SelectObject") : NULL;
+        del_obj_fn p_del_obj = g32_pw ? (del_obj_fn)(void *)GetProcAddress(g32_pw, "DeleteObject") : NULL;
+        del_dc_fn p_del_dc = g32_pw ? (del_dc_fn)(void *)GetProcAddress(g32_pw, "DeleteDC") : NULL;
+        bool visual_checked = false;
+        uint64_t light_luma = 0u, dark_luma = 0u;
+        if (ok_live && p_print_win && p_get_dc && p_rel_dc && p_create_cdc && p_create_dib &&
+            p_sel_obj && p_del_obj && p_del_dc) {
+            HWND pair[2] = {hl, hd};
+            uint64_t lumas[2] = {0u, 0u};
+            bool both_ok = true;
+            for (int k = 0; k < 2; k++) {
+                RECT wr = {0}, cr = {0};
+                POINT cp = {0, 0};
+                if (!GetWindowRect(pair[k], &wr) || !GetClientRect(pair[k], &cr) || !ClientToScreen(pair[k], &cp)) {
+                    both_ok = false; break;
+                }
+                int ww = wr.right - wr.left;
+                int wh = wr.bottom - wr.top;
+                int cap_h = cp.y - wr.top;
+                if (ww < 120 || wh < 60 || cap_h < 12) {
+                    both_ok = false; break;
+                }
+                HDC sdc = p_get_dc(NULL);
+                HDC mdc = sdc ? p_create_cdc(sdc) : NULL;
+                BITMAPINFO bi = {0};
+                bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                bi.bmiHeader.biWidth = ww;
+                bi.bmiHeader.biHeight = -wh;
+                bi.bmiHeader.biPlanes = 1;
+                bi.bmiHeader.biBitCount = 32;
+                bi.bmiHeader.biCompression = BI_RGB;
+                uint32_t *bits = NULL;
+                HBITMAP bmp = mdc ? p_create_dib(mdc, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0) : NULL;
+                if (bmp && bits) {
+                    HGDIOBJ old = p_sel_obj(mdc, bmp);
+                    BOOL pw_ok = p_print_win(pair[k], mdc, 2u);
+                    if (!pw_ok) pw_ok = p_print_win(pair[k], mdc, 0u);
+                    if (pw_ok) {
+                        int x0 = ww / 3;
+                        int x1 = (ww * 2) / 3;
+                        int y0 = 4;
+                        int y1 = cap_h - 4;
+                        uint64_t sum = 0u, cnt = 0u;
+                        for (int y = y0; y < y1; y++) {
+                            for (int x = x0; x < x1; x++) {
+                                uint32_t px = bits[y * ww + x];
+                                uint64_t r = (px >> 16) & 0xFFu;
+                                uint64_t g = (px >> 8) & 0xFFu;
+                                uint64_t b = px & 0xFFu;
+                                sum += (r * 299u + g * 587u + b * 114u) / 1000u;
+                                cnt++;
+                            }
+                        }
+                        if (cnt > 0u) lumas[k] = sum / cnt;
+                        else both_ok = false;
+                    } else {
+                        both_ok = false;
+                    }
+                    p_sel_obj(mdc, old);
+                    p_del_obj(bmp);
+                } else {
+                    both_ok = false;
+                }
+                if (mdc) p_del_dc(mdc);
+                if (sdc) p_rel_dc(NULL, sdc);
+            }
+            if (both_ok) {
+                light_luma = lumas[0];
+                dark_luma = lumas[1];
+                visual_checked = true;
+            }
+        }
         im_window_close(&w_dark);
         im_window_close(&w_light);
         if (!ok_live) {
             write_str("theme_mode: live Windows host forced light/dark readback mismatch\n");
+            return 1;
+        }
+        if (!visual_checked || !(dark_luma < light_luma)) {
+            write_str("theme_mode: live forced dark title bar caption not darker than forced light\n");
             return 1;
         }
     }
@@ -4787,9 +4900,12 @@ typedef struct mb_rec {
     int move_count;
     int cancel_count;
     int wheel_count;
+    int leave_count;
     bool recapture_on_up;
+    bool transfer_capture_on_up;
     bool close_on_up;
     HWND self_hwnd;
+    HWND transfer_hwnd;
     im_event last;
 } mb_rec;
 
@@ -4809,6 +4925,9 @@ static bool mb_event(im_window *w, const im_event *ev) {
         if (r->recapture_on_up && r->self_hwnd) {
             r->recapture_on_up = false;
             SendMessageW(r->self_hwnd, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(20, 20));
+        } else if (r->transfer_capture_on_up && r->transfer_hwnd) {
+            r->transfer_capture_on_up = false;
+            SetCapture(r->transfer_hwnd);
         } else if (r->close_on_up) {
             r->close_on_up = false;
             im_window_close(w);
@@ -4817,6 +4936,7 @@ static bool mb_event(im_window *w, const im_event *ev) {
     else if (ev->kind == IM_POINTER_MOVE) r->move_count++;
     else if (ev->kind == IM_POINTER_CANCEL) r->cancel_count++;
     else if (ev->kind == IM_POINTER_WHEEL) r->wheel_count++;
+    else if (ev->kind == IM_POINTER_LEAVE) r->leave_count++;
     return true;
 }
 
@@ -4983,9 +5103,13 @@ static int test_mouse_buttons_and_double_click(void) {
         im_window_close(&w2); im_window_close(&w1); return 1;
     }
 
-    /* Mixed-button unmatched release + callback recapture on release + callback close on release. */
+    /* Mixed-button unmatched release + callback recapture + callback capture transfer + outside-release pointer leave. */
+    int ups_before_unmatched = r1.up_count;
+    r1.last = (im_event){0};
     SendMessageW(h1, WM_RBUTTONUP, 0, MAKELPARAM(20, 20));
-    if (r1.last.kind != IM_POINTER_UP || r1.last.mouse_buttons != 0u || GetCapture() != NULL) {
+    if (r1.up_count != ups_before_unmatched + 1 || r1.last.kind != IM_POINTER_UP ||
+        r1.last.mouse_button != IM_MOUSE_BUTTON_SECONDARY || r1.last.mouse_buttons != 0u ||
+        GetCapture() != NULL) {
         write_str("mouse_buttons: unmatched secondary release failed\n");
         im_window_close(&w2); im_window_close(&w1); return 1;
     }
@@ -5000,6 +5124,34 @@ static int test_mouse_buttons_and_double_click(void) {
     SendMessageW(h1, WM_RBUTTONUP, 0, MAKELPARAM(20, 20));
     if (GetCapture() != NULL || w1.state->held_mouse_buttons != 0u) {
         write_str("mouse_buttons: release after callback recapture failed\n");
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+    /* Callback transfers capture to h2 during final chord release: h2 must retain capture. */
+    r1.transfer_hwnd = h2;
+    r1.transfer_capture_on_up = true;
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
+    SendMessageW(h1, WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, MAKELPARAM(20, 20));
+    SendMessageW(h1, WM_LBUTTONUP, MK_RBUTTON, MAKELPARAM(20, 20));
+    if (GetCapture() != h2) {
+        write_str("mouse_buttons: callback capture transfer during mixed chord release was lost\n");
+        ReleaseCapture();
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+    ReleaseCapture();
+    /* Outside-client chord release: intermediate release suppresses IM_POINTER_LEAVE; final release emits it once. */
+    SendMessageW(h1, WM_MOUSEMOVE, 0, MAKELPARAM(20, 20));
+    int leaves_before = r1.leave_count;
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
+    SendMessageW(h1, WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, MAKELPARAM(20, 20));
+    SendMessageW(h1, WM_LBUTTONUP, MK_RBUTTON, MAKELPARAM(-25, -25));
+    if (r1.leave_count != leaves_before || GetCapture() != h1) {
+        write_str("mouse_buttons: intermediate outside-client chord release prematurely emitted leave\n");
+        ReleaseCapture();
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+    SendMessageW(h1, WM_RBUTTONUP, 0, MAKELPARAM(-25, -25));
+    if (r1.leave_count != leaves_before + 1 || GetCapture() != NULL) {
+        write_str("mouse_buttons: final outside-client chord release did not emit IM_POINTER_LEAVE\n");
         im_window_close(&w2); im_window_close(&w1); return 1;
     }
 
