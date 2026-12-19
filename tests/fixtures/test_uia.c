@@ -680,6 +680,7 @@ typedef struct ev_counts {
     IUIAutomationStructureChangedEventHandler struct_iface;
     IUIAutomationFocusChangedEventHandler focus_iface;
     IUIAutomationEventHandler auto_ev_iface;
+    IUIAutomationNotificationEventHandler notify_iface;
     LONG refcount;
     volatile LONG prop_bounds_hits;
     volatile LONG prop_bounds_valid;
@@ -692,6 +693,8 @@ typedef struct ev_counts {
     volatile LONG struct_removed_rtid_ok;
     volatile LONG focus_hits;
     volatile LONG auto_focus_hits;
+    volatile LONG notify_client_hits;
+    volatile LONG notify_payload_ok;
 } ev_counts;
 
 static HRESULT STDMETHODCALLTYPE ev_prop_qi(IUIAutomationPropertyChangedEventHandler *s, REFIID riid, void **ppv) {
@@ -825,6 +828,37 @@ static IUIAutomationEventHandlerVtbl g_ev_auto_vtbl = {
     ev_auto_qi, ev_auto_addref, ev_auto_release, ev_auto_handle
 };
 
+static ev_counts *not_to_c(IUIAutomationNotificationEventHandler *s) {
+    return (ev_counts *)((char *)s - offsetof(ev_counts, notify_iface));
+}
+static HRESULT STDMETHODCALLTYPE ev_not_qi(IUIAutomationNotificationEventHandler *s, REFIID riid, void **ppv) {
+    ev_counts *c = not_to_c(s);
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IUIAutomationNotificationEventHandler)) {
+        InterlockedIncrement(&c->refcount); *ppv = &c->notify_iface; return S_OK;
+    }
+    *ppv = NULL; return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE ev_not_addref(IUIAutomationNotificationEventHandler *s) {
+    return (ULONG)InterlockedIncrement(&not_to_c(s)->refcount);
+}
+static ULONG STDMETHODCALLTYPE ev_not_release(IUIAutomationNotificationEventHandler *s) {
+    return (ULONG)InterlockedDecrement(&not_to_c(s)->refcount);
+}
+static HRESULT STDMETHODCALLTYPE ev_not_handle(IUIAutomationNotificationEventHandler *s, IUIAutomationElement *sender,
+                                               enum NotificationKind nk, enum NotificationProcessing np,
+                                               BSTR display, BSTR activity) {
+    (void)sender; (void)nk; (void)np;
+    ev_counts *c = not_to_c(s);
+    InterlockedIncrement(&c->notify_client_hits);
+    if (display && wcscmp(display, L"Saved") == 0 && activity && wcscmp(activity, L"save-1") == 0) {
+        InterlockedIncrement(&c->notify_payload_ok);
+    }
+    return S_OK;
+}
+static IUIAutomationNotificationEventHandlerVtbl g_ev_notify_vtbl = {
+    ev_not_qi, ev_not_addref, ev_not_release, ev_not_handle
+};
+
 static IUIAutomationElement *find_by_aid(IUIAutomation *uia, IUIAutomationElement *root, const wchar_t *aid) {
     VARIANT v; VariantInit(&v);
     v.vt = VT_BSTR;
@@ -842,10 +876,13 @@ static IUIAutomationElement *find_by_aid(IUIAutomation *uia, IUIAutomationElemen
 typedef struct client_thread_ctx {
     uia_fixture *f;
     HWND hwnd;
+    DWORD ui_tid;
     int rc;
 } client_thread_ctx;
 
 #define WM_UIA_TEST_MUTATE (WM_APP + 40)
+#define WM_UIA_TEST_STALL  (WM_APP + 41)
+#define WM_UIA_TEST_SETDPI (WM_APP + 42)
 
 static DWORD WINAPI client_full_thread(LPVOID raw) {
     client_thread_ctx *ctx = (client_thread_ctx *)raw;
@@ -883,8 +920,18 @@ static DWORD WINAPI client_full_thread(LPVOID raw) {
         fprintf(stderr, "WindowPattern missing on root\n"); goto done;
     }
     BOOL idle = TRUE;
-    hr = IUIAutomationWindowPattern_WaitForInputIdle(winp, 25, &idle);
-    if (FAILED(hr) || idle != FALSE) { fprintf(stderr, "WaitForInputIdle expected FALSE when busy\n"); goto done; }
+    /* Exercise WaitForInputIdle(30) while the UI thread is genuinely stalled for 120 ms! */
+    PostMessageW(ctx->hwnd, WM_UIA_TEST_STALL, 120, 0);
+    Sleep(15);
+    ULONGLONG idle_t0 = GetTickCount64();
+    hr = IUIAutomationWindowPattern_WaitForInputIdle(winp, 30, &idle);
+    ULONGLONG idle_dt = GetTickCount64() - idle_t0;
+    if (FAILED(hr) || idle != FALSE || idle_dt >= 95u) {
+        fprintf(stderr, "WaitForInputIdle bounded timeout failed: hr=0x%08lx idle=%d dt=%llu ms\n",
+                (unsigned long)hr, (int)idle, (unsigned long long)idle_dt);
+        goto done;
+    }
+    Sleep(120); /* let stall finish */
     InterlockedExchange(&f->win_idle_ready, 1);
     hr = IUIAutomationWindowPattern_WaitForInputIdle(winp, 100, &idle);
     if (FAILED(hr) || idle != TRUE) { fprintf(stderr, "WaitForInputIdle expected TRUE when idle\n"); goto done; }
@@ -978,21 +1025,38 @@ static DWORD WINAPI client_full_thread(LPVOID raw) {
         (rc_before.right - rc_before.left) < 100 || (rc_before.bottom - rc_before.top) < 30) {
         fprintf(stderr, "btn_invoke bounding rect invalid\n"); goto done;
     }
-    /* Move window to negative X coordinate and verify screen coordinates + ElementFromPoint hit-test */
+    /* Move window to negative X coordinate and verify screen coordinates, DPI scaling, and ElementFromPoint identity */
     SetWindowPos(ctx->hwnd, NULL, -40, 20, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     RECT rc_after = {0};
     if (FAILED(IUIAutomationElement_get_CurrentBoundingRectangle(el_btn, &rc_after)) ||
         rc_after.left >= rc_before.left) {
         fprintf(stderr, "btn_invoke bounding rect did not track negative-X move\n"); goto done;
     }
+    /* Verify DPI transition (96 -> 144 = 1.5x screen width/height -> restore 96) */
+    SendMessageW(ctx->hwnd, WM_UIA_TEST_SETDPI, 144, 0);
+    RECT rc_dpi = {0};
+    if (FAILED(IUIAutomationElement_get_CurrentBoundingRectangle(el_btn, &rc_dpi)) ||
+        (rc_dpi.right - rc_dpi.left) < 170 || (rc_dpi.bottom - rc_dpi.top) < 55) {
+        fprintf(stderr, "btn_invoke bounding rect did not scale at 144 DPI\n"); goto done;
+    }
+    SendMessageW(ctx->hwnd, WM_UIA_TEST_SETDPI, 96, 0);
     SetWindowPos(ctx->hwnd, NULL, 40, 40, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     RECT rc_hit = {0};
     IUIAutomationElement_get_CurrentBoundingRectangle(el_btn, &rc_hit);
     POINT pt_in = { (rc_hit.left + rc_hit.right) / 2, (rc_hit.top + rc_hit.bottom) / 2 };
     IUIAutomationElement *hit_el = NULL;
-    if (SUCCEEDED(IUIAutomation_ElementFromPoint(uia, pt_in, &hit_el)) && hit_el) {
-        IUIAutomationElement_Release(hit_el);
+    if (FAILED(IUIAutomation_ElementFromPoint(uia, pt_in, &hit_el)) || !hit_el) {
+        fprintf(stderr, "ElementFromPoint failed on btn_invoke center\n"); goto done;
     }
+    BSTR hit_aid = NULL;
+    IUIAutomationElement_get_CurrentAutomationId(hit_el, &hit_aid);
+    IUIAutomationElement_Release(hit_el);
+    if (!hit_aid || wcscmp(hit_aid, L"btn_invoke") != 0) {
+        fprintf(stderr, "ElementFromPoint identity mismatch: %ls\n", hit_aid ? hit_aid : L"(null)");
+        if (hit_aid) SysFreeString(hit_aid);
+        goto done;
+    }
+    SysFreeString(hit_aid);
     IUIAutomationElement_Release(el_btn);
     IUIAutomationElement_Release(el_dis);
 
@@ -1271,6 +1335,7 @@ static DWORD WINAPI client_full_thread(LPVOID raw) {
     evc.struct_iface.lpVtbl = &g_ev_struct_vtbl;
     evc.focus_iface.lpVtbl = &g_ev_focus_vtbl;
     evc.auto_ev_iface.lpVtbl = &g_ev_auto_vtbl;
+    evc.notify_iface.lpVtbl = &g_ev_notify_vtbl;
     evc.refcount = 1;
 
     PROPERTYID prop_ids[5] = {
@@ -1284,49 +1349,87 @@ static DWORD WINAPI client_full_thread(LPVOID raw) {
     SafeArrayDestroy(psa);
     IUIAutomation_AddStructureChangedEventHandler(uia, root, TreeScope_Subtree, NULL, &evc.struct_iface);
     IUIAutomation_AddFocusChangedEventHandler(uia, NULL, &evc.focus_iface);
+    IUIAutomation5 *uia5 = NULL;
+    bool has_notify_client = false;
+    if (SUCCEEDED(IUIAutomation_QueryInterface(uia, &IID_IUIAutomation5, (void **)&uia5)) && uia5) {
+        if (SUCCEEDED(IUIAutomation5_AddNotificationEventHandler(uia5, root, TreeScope_Subtree, NULL, &evc.notify_iface))) {
+            has_notify_client = true;
+        }
+    }
 
-    /* Trigger mutations on UI thread */
+    /* Trigger mutations on UI thread (including unchanged-state no-ops to prove silence!) */
     SendMessageW(ctx->hwnd, WM_UIA_TEST_MUTATE, 0, 0);
     for (int i = 0; i < 40; i++) {
         if (evc.prop_bounds_hits >= 1 && evc.prop_bounds_valid >= 1 && evc.prop_enabled_hits >= 2 &&
             evc.prop_offscreen_hits >= 2 && evc.struct_added_hits >= 1 &&
             evc.struct_removed_hits >= 1 && evc.struct_removed_rtid_ok >= 1 &&
-            (evc.focus_hits >= 1 || evc.auto_focus_hits >= 1)) break;
+            (evc.focus_hits >= 1 || evc.auto_focus_hits >= 1) &&
+            (!has_notify_client || evc.notify_payload_ok >= 1)) break;
         Sleep(25);
     }
+    Sleep(50); /* allow any spurious duplicate events to surface before exact assertions */
     IUIAutomation_RemoveAllEventHandlers(uia);
+    if (uia5) IUIAutomation5_Release(uia5);
 
-    if (evc.prop_bounds_hits < 1 || evc.prop_bounds_valid < 1) { fprintf(stderr, "BoundingRectangle event or payload missing\n"); goto done; }
-    if (evc.prop_enabled_hits < 2) { fprintf(stderr, "Descendant IsEnabled events missing (%ld)\n", evc.prop_enabled_hits); goto done; }
-    if (evc.prop_offscreen_hits < 2) { fprintf(stderr, "Descendant IsOffscreen events missing (%ld)\n", evc.prop_offscreen_hits); goto done; }
+    if (evc.prop_bounds_hits != 1 || evc.prop_bounds_valid != 1) {
+        fprintf(stderr, "BoundingRectangle expected exact 1/1, got %ld/%ld\n", evc.prop_bounds_hits, evc.prop_bounds_valid); goto done;
+    }
+    if (evc.prop_enabled_hits != 2) { fprintf(stderr, "Descendant IsEnabled expected exact 2, got %ld\n", evc.prop_enabled_hits); goto done; }
+    if (evc.prop_offscreen_hits != 4) {
+        /* parent_a + child_reparent each toggle OFFSCREEN true->false = 4 transitions (and unchanged no-op emits 0). */
+        fprintf(stderr, "IsOffscreen expected exact 4, got %ld\n", evc.prop_offscreen_hits); goto done;
+    }
     if (evc.prop_password_leaked != 0) { fprintf(stderr, "Password plaintext leaked in property event!\n"); goto done; }
-    if (evc.struct_added_hits < 1 || evc.struct_removed_hits < 1 || evc.struct_removed_rtid_ok < 1) {
-        fprintf(stderr, "StructureChanged events or removed runtime ID missing\n"); goto done;
+    /* 2 reparents (parent_a->parent_b->parent_a) + 1 transient create/remove = exact 3 added, 3 removed, 3 RTIDs. */
+    if (evc.struct_added_hits != 3 || evc.struct_removed_hits != 3 || evc.struct_removed_rtid_ok != 3) {
+        fprintf(stderr, "StructureChanged expected exact 3/3/3, got %ld/%ld/%ld\n",
+                evc.struct_added_hits, evc.struct_removed_hits, evc.struct_removed_rtid_ok); goto done;
     }
     if (evc.focus_hits < 1 && evc.auto_focus_hits < 1) { fprintf(stderr, "FocusChanged event missing\n"); goto done; }
+    if (has_notify_client && (evc.notify_client_hits != 1 || evc.notify_payload_ok != 1)) {
+        fprintf(stderr, "Client Notification expected exact 1/1, got %ld/%ld\n", evc.notify_client_hits, evc.notify_payload_ok); goto done;
+    }
 #ifdef IM_UIA_TEST_HOOKS
     if (im_uia_test_get_notify_count() != 1) {
         fprintf(stderr, "Notification event expected 1, got %d\n", im_uia_test_get_notify_count()); goto done;
     }
 #endif
 
+    /* Synchronous cross-thread WM_CLOSE while retaining root element */
     ctx->rc = 0;
 done:
-    if (root) IUIAutomationElement_Release(root);
+    if (ctx->hwnd) SendMessageW(ctx->hwnd, WM_CLOSE, 0, 0);
+    if (ctx->ui_tid) PostThreadMessageW(ctx->ui_tid, WM_QUIT, 0, 0);
+    if (root) {
+        BSTR dead_name = NULL;
+        (void)IUIAutomationElement_get_CurrentName(root, &dead_name);
+        if (dead_name) SysFreeString(dead_name);
+        IUIAutomationElement_Release(root);
+    }
     if (uia) IUIAutomation_Release(uia);
     CoUninitialize();
-    PostMessageW(ctx->hwnd, WM_CLOSE, 0, 0);
     return (DWORD)ctx->rc;
 }
 
 static LRESULT CALLBACK mutate_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, WNDPROC orig, uia_fixture *f) {
+    if (msg == WM_UIA_TEST_STALL) {
+        Sleep((DWORD)wParam);
+        return 0;
+    }
+    if (msg == WM_UIA_TEST_SETDPI && f && f->win.state) {
+        f->win.state->current_dpi = (uint32_t)wParam;
+        return 0;
+    }
     if (msg == WM_UIA_TEST_MUTATE && f && f->tree) {
-        /* Bounds change */
-        im_peer_set_bounds(f->tree, f->btn_invoke, (im_rect){ 24 * IM_ONE, 24 * IM_ONE, 150 * IM_ONE, 64 * IM_ONE });
+        /* Bounds change + unchanged bounds no-op (must emit exactly 1 event) */
+        im_rect moved = { 24 * IM_ONE, 24 * IM_ONE, 150 * IM_ONE, 64 * IM_ONE };
+        im_peer_set_bounds(f->tree, f->btn_invoke, moved);
+        im_peer_set_bounds(f->tree, f->btn_invoke, moved);
         /* Reparent child from enabled parent_a -> disabled parent_b, then back -> 2 descendant IsEnabled transitions */
         im_peer_reparent(f->tree, f->child_reparent, f->parent_b);
         im_peer_reparent(f->tree, f->child_reparent, f->parent_a);
-        /* Ancestor OFFSCREEN flag toggle -> propagates to child_reparent */
+        /* Ancestor OFFSCREEN flag toggle + unchanged no-op -> exact 4 transitions */
+        im_peer_set_state_flags(f->tree, f->parent_a, TEST_PEER_STATE_DEFAULT | IM_PEER_STATE_OFFSCREEN);
         im_peer_set_state_flags(f->tree, f->parent_a, TEST_PEER_STATE_DEFAULT | IM_PEER_STATE_OFFSCREEN);
         im_peer_set_state_flags(f->tree, f->parent_a, TEST_PEER_STATE_DEFAULT);
         /* Password value change (must not leak plaintext!) */
@@ -1360,7 +1463,7 @@ static int run_mode_client_full(void) {
     g_active_fixture = &f;
     g_orig_wndproc = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)fixture_hook_proc);
 
-    client_thread_ctx ctx = { &f, hwnd, 1 };
+    client_thread_ctx ctx = { &f, hwnd, GetCurrentThreadId(), 1 };
     HANDLE th = CreateThread(NULL, 0, client_full_thread, &ctx, 0, NULL);
     CHECK(th != NULL, "CreateThread");
 
@@ -1439,11 +1542,12 @@ static int run_mode_gallery_spawn(const char *gallery_path) {
                     BOOL lv_ok = FALSE;
                     if (lv) {
                         RECT lv_rc = {0};
+                        HRESULT hr_sf = IUIAutomationElement_SetFocus(lv);
                         if (SUCCEEDED(IUIAutomationElement_get_CurrentBoundingRectangle(lv, &lv_rc)) &&
-                            (lv_rc.right - lv_rc.left) > 50 && (lv_rc.bottom - lv_rc.top) > 50) {
+                            (lv_rc.right - lv_rc.left) > 50 && (lv_rc.bottom - lv_rc.top) > 50 &&
+                            SUCCEEDED(hr_sf)) {
                             lv_ok = TRUE;
                         }
-                        (void)IUIAutomationElement_SetFocus(lv);
                         IUIAutomationElement_Release(lv);
                     }
                     if (walker) IUIAutomationTreeWalker_Release(walker);
@@ -1510,9 +1614,11 @@ static int run_mode_lifetime_stress(void) {
         im_uia_test_hooks h = {0};
         h.force_disconnect_inputsync = true;
         im_uia_set_test_hooks(&h);
+        uint32_t done_before = im_uia_test_deferred_disc_completed();
         im_window_close(&f.win);
         for (int i = 0; i < 40 && im_uia_test_deferred_disc_pending() > 0u; i++) Sleep(10);
         CHECK(im_uia_test_deferred_disc_pending() == 0u, "deferred disconnect worker must drain after teardown");
+        CHECK(im_uia_test_deferred_disc_completed() > done_before, "deferred disconnect worker must have executed >= 1 item");
         im_uia_set_test_hooks(NULL);
         IRawElementProviderSimple_Release(&p->simple);
         im_peer_tree_destroy(f.tree);

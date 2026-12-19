@@ -593,11 +593,17 @@ static SRWLOCK g_deferred_disc_lock = SRWLOCK_INIT;
 static im_uia_deferred_disc *g_deferred_disc_head = NULL;
 static LONG g_deferred_disc_worker_active = 0;
 static uint32_t g_deferred_disc_pending_count = 0u;
-
 #ifdef IM_UIA_TEST_HOOKS
+static uint32_t g_deferred_disc_completed_count = 0u;
 uint32_t im_uia_test_deferred_disc_pending(void) {
     AcquireSRWLockExclusive(&g_deferred_disc_lock);
     uint32_t c = g_deferred_disc_pending_count;
+    ReleaseSRWLockExclusive(&g_deferred_disc_lock);
+    return c;
+}
+uint32_t im_uia_test_deferred_disc_completed(void) {
+    AcquireSRWLockExclusive(&g_deferred_disc_lock);
+    uint32_t c = g_deferred_disc_completed_count;
     ReleaseSRWLockExclusive(&g_deferred_disc_lock);
     return c;
 }
@@ -623,6 +629,9 @@ static DWORD WINAPI uia_deferred_disconnect_worker(LPVOID unused) {
         uia_heap_free(node);
         AcquireSRWLockExclusive(&g_deferred_disc_lock);
         if (g_deferred_disc_pending_count > 0u) g_deferred_disc_pending_count--;
+#ifdef IM_UIA_TEST_HOOKS
+        g_deferred_disc_completed_count++;
+#endif
         ReleaseSRWLockExclusive(&g_deferred_disc_lock);
     }
     return 0;
