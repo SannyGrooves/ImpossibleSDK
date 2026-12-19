@@ -42,7 +42,7 @@ title: "TODO-02 -- Text Engine"
 | 8 | §8 | Font fallback | §1, D06 T01 §5 | [x] |
 | 9 | §9 | Right-to-left and mixed direction text | §4, §5, D06 T01 §5 | [ ] |
 | 10 | §10 | Glyph substitution | §4 | [x] |
-| 11 | §11 | Glyph positioning | §10 | [ ] |
+| 11 | §11 | Glyph positioning | §10 | [x] |
 | 12 | §12 | Joining scripts | §9, §10, §11 | [ ] |
 | 13 | §13 | Indic and Southeast Asian scripts | §10, §11 | [ ] |
 | 14 | §14 | Colour glyphs and emoji | §8, T01 §11, T01 §13 | [ ] |
@@ -392,9 +392,12 @@ OpenType GPOS and the older kerning table.
 - [x] Attach marks to bases, ligatures and marks in `ui/gpos.c`. Done when: 300 strings give DirectWrite's positions. Cheaper substitute: stacking by height.
 - [x] Use the `kern` table where there is no GPOS, in `ui/gpos.c`. Done when: widths equal DirectWrite's. Cheaper substitute: no kerning.
 - [x] Fuzz `ui/gpos.c`. Done when: a native run of 120 seconds finds nothing. Cheaper substitute: a few broken files.
-- [ ] Commit: `ui: glyph positioning`
+- [x] Commit: `ui: glyph positioning`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+
+> **Verified:** 2026-12-19 | §11 | b67ae02f51e2ffc7b2887e6ac7fd81e96b3f763b
+> **Review:** `docs/reviews/d01-t02-s11.json`
 
 ## 12. Joining scripts
 

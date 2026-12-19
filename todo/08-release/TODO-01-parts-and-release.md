@@ -46,7 +46,8 @@ title: "TODO-01 -- Parts, Packaging and Release"
 | 11 | §11 | Whole-program proof | §6, §7, D05 T02 §22, D07 T01 §5, D07 T01 §7, D07 T01 §9, D07 T01 §12, D07 T01 §16, D07 T02 §7 | [ ] |
 | 12 | §12 | Release archive | §9, §10, §11 | [ ] |
 | 13 | §13 | First public release | §12 | [ ] |
-| 14 | §14 | Shared Windows capture helper for WSL test runners | -- | [ ] |
+| 14 | §14 | Shared Windows capture helper for WSL test runners | -- | [x] |
+| 15 | §15 | Bound serialized supervisor error payload to PIPE_BUF | §14 | [ ] |
 
 ## 1. Parts for drawing, text and controls
 
@@ -367,6 +368,26 @@ Provide a shared Python helper in `tools/windows_capture.py` for launching trust
 - [x] Commit: `tools: shared Windows capture helper for WSL test runners`
 
 **Test checkpoint:** `python3 -m unittest tests.test_windows_capture -v` and `build.yml` exit 0, and the helper's teardown test fails when descendant cleanup is disabled.
+
+> **Verified:** 2026-12-19 | §14 | d8e4627ee8c4de561f943a44b17e70b6a533fea2
+> **Review:** `docs/reviews/d08-t01-s14.json`
+
+## 15. Bound serialized supervisor error payload to PIPE_BUF
+
+Follow-up P3 from `D08 T01 §14` (`docs/reviews/08-release/D08-T01-s14.md`): bound the serialized UTF-8/ASCII JSON byte length of `--_linux-pgid-exec` launch-error status payloads in `tools/private_desktop.py` to `<= 4096` bytes even when paths contain supplementary Unicode characters that `json.dumps()` escapes into 12 ASCII bytes each, and add a regression in `tests/test_windows_capture.py`.
+
+**Phase:** 6
+**Needs:** none
+**Surface:** no
+
+**Build order:**
+
+1. Bound the serialized JSON payload byte length in `tools/private_desktop.py` `--_linux-pgid-exec` error reporting to `<= 4096` bytes and add a 512-emoji path regression in `tests/test_windows_capture.py`. Done when: launching a missing executable whose path contains 512 supplementary Unicode characters returns `OSError` immediately rather than blocking on the status pipe.
+
+- [ ] Bound serialized JSON status payload bytes to `<= 4096` in `tools/private_desktop.py` and add regression in `tests/test_windows_capture.py`. Done when: 512-emoji missing path returns `OSError` without blocking. Cheaper substitute: character-count truncation only.
+- [ ] Commit: `tools: bound supervisor JSON status payload bytes`
+
+**Test checkpoint:** `python3 -m unittest tests.test_windows_capture -v` exits 0.
 
 ## Verification
 

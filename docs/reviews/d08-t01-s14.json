@@ -1,0 +1,114 @@
+{
+  "ref": "D08 T01 \u00a714",
+  "title": "Shared Windows capture helper for WSL test runners",
+  "implementation_sha": "d8e4627ee8c4de561f943a44b17e70b6a533fea2",
+  "date": "2026-12-19",
+  "reviews": [
+    {
+      "round": 1,
+      "report": "docs/reviews/08-release/D08-T01-s14.md",
+      "verdict": "fixed",
+      "writer_model": "gemini-4-neon-medium"
+    }
+  ],
+  "checks": [
+    "GitHub Actions Build 50495773832 on ced4706 (7/7 green)"
+  ],
+  "completion": {
+    "report": "docs/reviews/08-release/D08-T01-s14.md",
+    "verdict": "filed",
+    "candidate": "d8e4627ee8c4de561f943a44b17e70b6a533fea2",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "filed": [
+      "D08 T01 \u00a715"
+    ],
+    "writer_model": "gemini-4-neon-medium"
+  },
+  "rounds_spent": 1,
+  "round_cap": 33,
+  "plan": {
+    "report": "docs/reviews/08-release/D08-T01-s14.md",
+    "candidate": "715bee15c5ffaa36dbf2d89559a2f7f9f3d622ae",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "effort": "medium",
+    "lenses": [
+      "plan"
+    ],
+    "writer_model": "gemini-4-neon-medium"
+  },
+  "schedule_sha": "715bee15c5ffaa36dbf2d89559a2f7f9f3d622ae",
+  "schedule": {
+    "policy": "three-pass",
+    "pass_cap": 33,
+    "blocking": [
+      "P1",
+      "P2"
+    ],
+    "finding_classes": true,
+    "recurrence_cap": 3,
+    "replan_cap": 2,
+    "threat_model": true,
+    "plan": {
+      "effort": "medium",
+      "lenses": [
+        "plan"
+      ]
+    },
+    "rounds": [
+      {
+        "effort": "medium",
+        "lenses": [
+          "adversarial",
+          "integration",
+          "source-defect",
+          "consistency",
+          "quality",
+          "optimization",
+          "design"
+        ]
+      }
+    ],
+    "completion": {
+      "effort": "low",
+      "lenses": [
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "reconciliation": {
+      "effort": "low",
+      "lenses": [
+        "adversarial",
+        "integration",
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "lenses": {
+      "thread-safety": "Which state is reached from two threads (UI, worker, callback, timer) without one lock or atomic owning it, and which lock order, wait, cancellation or teardown can deadlock or run after its owner is gone?",
+      "memory-safety": "Which pointer, reference, view, handle or iterator can outlive what it refers to, and which size, index or cast is trusted unchecked?"
+    }
+  },
+  "passes_spent": 6,
+  "pass_cap": 33,
+  "writer_model": "gemini-4-neon-medium",
+  "reconciliations": [
+    {
+      "run": "2026-12-19T13:50:08Z",
+      "candidate": "0b5cfc34017665d94f7e97d276ff4730c1efa7e7",
+      "writer_model": "gemini-4-neon-medium"
+    },
+    {
+      "run": "2026-12-19T13:53:07Z",
+      "candidate": "d90ea511440b08709c05f23fc9bb68575804261e",
+      "writer_model": "gemini-4-neon-medium"
+    },
+    {
+      "run": "2026-12-19T13:55:03Z",
+      "candidate": "d8e4627ee8c4de561f943a44b17e70b6a533fea2",
+      "writer_model": "gemini-4-neon-medium"
+    }
+  ]
+}

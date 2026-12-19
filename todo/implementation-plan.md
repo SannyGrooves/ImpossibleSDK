@@ -69,7 +69,7 @@ Sections: 117 | Checklist items: 1126
 | [x]    | D01 T02 §8  | Font fallback                                       | windows-host                  | 5     |
 | [ ]    | D01 T02 §9  | Right-to-left and mixed direction text              | windows-host, display-session | 6     |
 | [x]    | D01 T02 §10 | Glyph substitution                                  | windows-host                  | 6     |
-| [ ]    | D01 T02 §11 | Glyph positioning                                   | windows-host                  | 5     |
+| [x]    | D01 T02 §11 | Glyph positioning                                   | windows-host                  | 5     |
 | [ ]    | D01 T02 §12 | Joining scripts                                     | windows-host                  | 5     |
 | [ ]    | D01 T02 §13 | Indic and Southeast Asian scripts                   | windows-host                  | 5     |
 | [ ]    | D01 T02 §14 | Colour glyphs and emoji                             | windows-host                  | 6     |
@@ -247,23 +247,24 @@ Sections: 7 | Checklist items: 43
 
 ### Phase 6: Parts and release
 
-Sections: 13 | Checklist items: 74
+Sections: 14 | Checklist items: 76
 
-| Status | Reference   | Deliverable                                        | Needs                         | Items |
-| ------ | ----------- | -------------------------------------------------- | ----------------------------- | ----- |
-| [ ]    | D08 T01 §1  | Parts for drawing, text and controls               | none                          | 5     |
-| [x]    | D08 T01 §2  | The `app.json` format                              | none                          | 7     |
-| [ ]    | D08 T01 §3  | Package builder                                    | windows-host                  | 6     |
-| [ ]    | D08 T01 §4  | Installer                                          | windows-host, display-session | 9     |
-| [ ]    | D08 T01 §5  | File types                                         | windows-host, display-session | 5     |
-| [ ]    | D08 T01 §6  | Update and removal                                 | windows-host, display-session | 6     |
-| [ ]    | D08 T01 §7  | Program template on Impossible UI                  | windows-host, display-session | 6     |
-| [ ]    | D08 T01 §8  | API reference                                      | none                          | 5     |
-| [ ]    | D08 T01 §9  | Programming guide                                  | windows-host                  | 5     |
-| [ ]    | D08 T01 §10 | Versions and compatibility                         | none                          | 5     |
-| [ ]    | D08 T01 §11 | Whole-program proof                                | windows-host, display-session | 6     |
-| [ ]    | D08 T01 §12 | Release archive                                    | windows-host                  | 6     |
-| [ ]    | D08 T01 §14 | Shared Windows capture helper for WSL test runners | windows-host                  | 3     |
+| Status | Reference   | Deliverable                                           | Needs                         | Items |
+| ------ | ----------- | ----------------------------------------------------- | ----------------------------- | ----- |
+| [ ]    | D08 T01 §1  | Parts for drawing, text and controls                  | none                          | 5     |
+| [x]    | D08 T01 §2  | The `app.json` format                                 | none                          | 7     |
+| [ ]    | D08 T01 §3  | Package builder                                       | windows-host                  | 6     |
+| [ ]    | D08 T01 §4  | Installer                                             | windows-host, display-session | 9     |
+| [ ]    | D08 T01 §5  | File types                                            | windows-host, display-session | 5     |
+| [ ]    | D08 T01 §6  | Update and removal                                    | windows-host, display-session | 6     |
+| [ ]    | D08 T01 §7  | Program template on Impossible UI                     | windows-host, display-session | 6     |
+| [ ]    | D08 T01 §8  | API reference                                         | none                          | 5     |
+| [ ]    | D08 T01 §9  | Programming guide                                     | windows-host                  | 5     |
+| [ ]    | D08 T01 §10 | Versions and compatibility                            | none                          | 5     |
+| [ ]    | D08 T01 §11 | Whole-program proof                                   | windows-host, display-session | 6     |
+| [ ]    | D08 T01 §12 | Release archive                                       | windows-host                  | 6     |
+| [x]    | D08 T01 §14 | Shared Windows capture helper for WSL test runners    | windows-host                  | 3     |
+| [ ]    | D08 T01 §15 | Bound serialized supervisor error payload to PIPE_BUF | none                          | 2     |
 
 ### Phase 7: Platform for outside toolkits
 
@@ -333,6 +334,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 90/271 verified sections, 54 ready to run now.
+Progress: 92/272 verified sections, 54 ready to run now.
 
-Checklist: 506/1943 items completed (includes Commit items).
+Checklist: 507/1945 items completed (includes Commit items).
