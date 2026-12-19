@@ -49,11 +49,15 @@ def _win_pid_alive(win_python: list[str], pid: int) -> bool:
         "import ctypes, sys\n"
         "k = ctypes.WinDLL('kernel32', use_last_error=True)\n"
         "h = k.OpenProcess(0x1000, False, int(sys.argv[1]))\n"
+        "if not h:\n"
+        "    err = ctypes.get_last_error()\n"
+        "    sys.exit(1 if err == 87 else 2)\n"
         "ec = ctypes.c_ulong(0)\n"
-        "alive = bool(h and k.GetExitCodeProcess(h, ctypes.byref(ec)) and ec.value == 259)\n"
-        "if h:\n"
-        "    k.CloseHandle(h)\n"
-        "sys.exit(0 if alive else 1)\n"
+        "ok = bool(k.GetExitCodeProcess(h, ctypes.byref(ec)))\n"
+        "k.CloseHandle(h)\n"
+        "if not ok:\n"
+        "    sys.exit(2)\n"
+        "sys.exit(0 if ec.value == 259 else 1)\n"
     )
     res = subprocess.run(
         [*win_python, "-c", code, str(pid)],
@@ -116,16 +120,14 @@ class WindowsCaptureUnitTests(unittest.TestCase):
                 self.assertTrue(win_leaf.startswith(win_existing), f"{win_leaf} vs {win_existing}")
 
     def test_find_windows_python_precedence_and_missing_error(self):
-        # Explicit WINDOWS_PYTHON with spaces takes highest precedence (and is validated as Python 3.10+).
+        # Explicit WINDOWS_PYTHON with spaces takes highest precedence (and is validated as Windows Python 3.10+).
         if os.name == "nt":
             res = windows_capture.find_windows_python({"WINDOWS_PYTHON": sys.executable})
             self.assertEqual(res, [sys.executable])
         else:
-            with tempfile.TemporaryDirectory(prefix="im wc py ") as td:
-                spaced_py = Path(td) / "python_spaced"
-                spaced_py.symlink_to(sys.executable)
-                res = windows_capture.find_windows_python({"WINDOWS_PYTHON": str(spaced_py)})
-                self.assertEqual(res, [str(spaced_py)])
+            with mock.patch.object(private_desktop, "_probe_windows_python", return_value=True):
+                res = windows_capture.find_windows_python({"WINDOWS_PYTHON": "/mnt/c/Program Files/Python312/python.exe"})
+                self.assertEqual(res, ["/mnt/c/Program Files/Python312/python.exe"])
         if os.name != "nt":
             with mock.patch.object(shutil, "which", side_effect=lambda name: "/mnt/c/Windows/py.exe" if name == "py.exe" else None), \
                  mock.patch.object(private_desktop, "_probe_windows_python", return_value=True):
@@ -220,6 +222,67 @@ class PosixRunTreeTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0)
         self.assertEqual(len(res.stderr), 4096)
         self.assertEqual(res.stderr, b"E" * 4096)
+
+    def test_posix_abrupt_sigkill_runner_kills_grandchild(self):
+        with tempfile.TemporaryDirectory(prefix="im_wc_sigkill_") as td:
+            pid_file = Path(td) / "gc.pid"
+            child_code = (
+                "import pathlib, subprocess, sys, time\n"
+                "gc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                "pathlib.Path(sys.argv[1]).write_text(str(gc.pid), encoding='utf-8')\n"
+                "time.sleep(60)\n"
+            )
+            runner_code = (
+                f"import sys; sys.path.insert(0, {str(TOOLS)!r}); import windows_capture\n"
+                f"windows_capture.run_tree([sys.executable, '-c', {child_code!r}, {str(pid_file)!r}], timeout=30)\n"
+            )
+            runner = subprocess.Popen(
+                [sys.executable, "-c", runner_code],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            gc_pid = 0
+            try:
+                deadline = time.monotonic() + 8.0
+                while time.monotonic() < deadline and (not pid_file.is_file() or not pid_file.read_text(encoding="utf-8").strip()):
+                    time.sleep(0.05)
+                self.assertTrue(pid_file.is_file(), "grandchild PID file was not created")
+                gc_pid = int(pid_file.read_text(encoding="utf-8").strip())
+                self.assertTrue(_pid_alive_posix(gc_pid), f"grandchild {gc_pid} not alive before runner killpg")
+                os.killpg(runner.pid, signal.SIGKILL)
+                runner.wait(timeout=5)
+                self.assertTrue(_wait_pid_dead_posix(gc_pid, timeout=4.0), f"grandchild {gc_pid} survived runner killpg")
+            finally:
+                if runner.poll() is None:
+                    runner.kill()
+                    runner.wait(timeout=5)
+                if gc_pid and _pid_alive_posix(gc_pid):
+                    try:
+                        os.kill(gc_pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+    def test_blocking_stdin_respects_posix_timeout(self):
+        t0 = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            private_desktop.run(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                input=b"X" * (2 * 1024 * 1024),
+                timeout=0.5,
+                capture_output=True,
+                force_private=False,
+            )
+        self.assertLess(time.monotonic() - t0, 5.0, "blocking stdin write defeated POSIX timeout")
+
+    def test_multibyte_utf8_text_capture_respects_byte_limit(self):
+        import io
+        dest: list = []
+        private_desktop._drain_stream_bounded(io.StringIO("é" * 50), dest, 10, True)
+        joined = "".join(dest)
+        self.assertLessEqual(len(joined.encode("utf-8")), 10)
+        self.assertEqual(joined, "é" * 5)
 
 
 @unittest.skipUnless(os.name == "nt" or windows_capture.is_wsl(), "Windows execution tests run on Windows and WSL")
@@ -356,49 +419,6 @@ class WindowsCaptureExecutionTests(unittest.TestCase):
             )
             self.assertEqual(res_mut.returncode, 0, f"uncontained direct kill should leave grandchild alive: rc={res_mut.returncode} {res_mut.stderr}")
 
-    @unittest.skipIf(os.name == "nt", "POSIX SIGKILL guardian test runs on Linux/WSL")
-    def test_posix_abrupt_sigkill_runner_kills_grandchild(self):
-        with tempfile.TemporaryDirectory(prefix="im_wc_sigkill_") as td:
-            pid_file = Path(td) / "gc.pid"
-            child_code = (
-                "import pathlib, subprocess, sys, time\n"
-                "gc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-                "pathlib.Path(sys.argv[1]).write_text(str(gc.pid), encoding='utf-8')\n"
-                "time.sleep(60)\n"
-            )
-            runner_code = (
-                f"import sys; sys.path.insert(0, {str(TOOLS)!r}); import windows_capture\n"
-                f"windows_capture.run_tree([sys.executable, '-c', {child_code!r}, {str(pid_file)!r}], timeout=30)\n"
-            )
-            runner = subprocess.Popen(
-                [sys.executable, "-c", runner_code],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-            gc_pid = 0
-            try:
-                deadline = time.monotonic() + 8.0
-                while time.monotonic() < deadline and (not pid_file.is_file() or not pid_file.read_text(encoding="utf-8").strip()):
-                    time.sleep(0.05)
-                self.assertTrue(pid_file.is_file(), "grandchild PID file was not created")
-                gc_pid = int(pid_file.read_text(encoding="utf-8").strip())
-                self.assertTrue(_pid_alive_posix(gc_pid), f"grandchild {gc_pid} not alive before runner killpg")
-                # Kill the runner's entire process group; guardian is in its own session and still kills grandchild.
-                os.killpg(runner.pid, signal.SIGKILL)
-                runner.wait(timeout=5)
-                self.assertTrue(_wait_pid_dead_posix(gc_pid, timeout=4.0), f"grandchild {gc_pid} survived runner killpg")
-            finally:
-                if runner.poll() is None:
-                    runner.kill()
-                    runner.wait(timeout=5)
-                if gc_pid and _pid_alive_posix(gc_pid):
-                    try:
-                        os.kill(gc_pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-
     def test_cli_exit_codes_and_timeout_lossless(self):
         if not windows_capture.is_wsl() and os.name != "nt":
             self.skipTest("Windows CLI exit-code test requires WSL or Windows")
@@ -415,7 +435,6 @@ class WindowsCaptureExecutionTests(unittest.TestCase):
                 ])
                 self.assertEqual(rc, expected_cli, f"CLI exit mismatch for child code {code}")
                 self.assertEqual(int(ec_file.read_text(encoding="utf-8").strip()), code)
-            # Reuse the same exit-code file from 124 on a genuine timeout: stale file must be removed.
             reused_ec = out_dir / "ec_124.txt"
             self.assertTrue(reused_ec.is_file())
             rc_to = windows_capture.main([
@@ -427,18 +446,17 @@ class WindowsCaptureExecutionTests(unittest.TestCase):
             self.assertEqual(rc_to, 124)
             self.assertFalse(reused_ec.exists(), "stale --exit-code-file survived genuine timeout")
 
-    def test_multibyte_utf8_text_capture_respects_byte_limit(self):
-        import io
-        dest: list = []
-        private_desktop._drain_stream_bounded(io.StringIO("é" * 50), dest, 10, True)
-        joined = "".join(dest)
-        self.assertLessEqual(len(joined.encode("utf-8")), 10)
-        self.assertEqual(joined, "é" * 5)
-
     def test_find_windows_python_rejects_unsuitable_or_missing(self):
         with self.assertRaises(FileNotFoundError):
             windows_capture.find_windows_python({"WINDOWS_PYTHON": "/nonexistent/impossible/python.exe"})
         if os.name != "nt":
+            # Must reject Linux python3 and non-Python /bin/true that exit 0 without Windows marker.
+            with self.assertRaises(FileNotFoundError):
+                windows_capture.find_windows_python({"WINDOWS_PYTHON": sys.executable})
+            true_bin = shutil.which("true")
+            if true_bin:
+                with self.assertRaises(FileNotFoundError):
+                    windows_capture.find_windows_python({"WINDOWS_PYTHON": true_bin})
             with tempfile.TemporaryDirectory(prefix="im_wc_badpy_") as td:
                 fake = Path(td) / "fake_py.sh"
                 fake.write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
