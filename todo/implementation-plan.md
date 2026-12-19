@@ -176,7 +176,7 @@ Sections: 113 | Checklist items: 1115
 | [ ]    | D07 T01 §31 | Dark-mode native title bar                          | windows-host, display-session | 3     |
 | [ ]    | D07 T01 §32 | Private desktop test launcher                       | windows-host                  | 3     |
 | [ ]    | D07 T01 §33 | Local private visual test page                      | windows-host                  | 2     |
-| [ ]    | D07 T01 §34 | Mouse buttons, held mask and double-click           | windows-host, display-session | 3     |
+| [x]    | D07 T01 §34 | Mouse buttons, held mask and double-click           | windows-host, display-session | 3     |
 | [ ]    | D07 T01 §35 | CI-only real keyboard and mouse input tests         | windows-host, display-session | 3     |
 
 ### Phase 4: Formats and services
@@ -329,6 +329,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 79/267 verified sections, 39 ready to run now.
+Progress: 80/267 verified sections, 38 ready to run now.
 
 Checklist: 443/1932 items completed (includes Commit items).

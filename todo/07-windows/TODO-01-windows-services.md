@@ -65,7 +65,7 @@ title: "TODO-01 -- Windows Services"
 | 31 | §31 | Dark-mode native title bar | §1 | [ ] |
 | 32 | §32 | Private desktop test launcher | §1, §24 | [ ] |
 | 33 | §33 | Local private visual test page | §32, §31, D05 T01 §14 | [ ] |
-| 34 | §34 | Mouse buttons, held mask and double-click | §1, §29 | [ ] |
+| 34 | §34 | Mouse buttons, held mask and double-click | §1, §29 | [x] |
 | 35 | §35 | CI-only real keyboard and mouse input tests | §32, §33 | [ ] |
 
 ## 1. Several windows and pop-up windows
@@ -966,6 +966,9 @@ Expose changed mouse button, held button mask, and system double-click on down i
 - [x] Commit: `win: expose mouse buttons, held mask, simultaneous capture and double-click`
 
 **Test checkpoint:** Targeted Windows boundary tests pass, planted faults fail, and four-shard `build.yml` CI passes.
+
+> **Verified:** 2026-12-19 | §34 | 780eaeaa39af479cf70eb7b1e186770c4c566db7
+> **Review:** `docs/reviews/d07-t01-s34.json`
 
 ## 35. CI-only real keyboard and mouse input tests
 
