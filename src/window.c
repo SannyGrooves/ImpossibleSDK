@@ -32,6 +32,7 @@ static void *g_before_show_user = NULL;
 static void (*g_after_show_hook)(im_window *window, HWND hwnd, void *user) = NULL;
 static void *g_after_show_user = NULL;
 static int g_dwm_dark_fault = 0;
+static int *g_dwm_dark_fault_calls = NULL;
 static BOOL (*g_track_mouse_event_hook)(LPTRACKMOUSEEVENT tme, void *user) = NULL;
 static void *g_track_mouse_event_user = NULL;
 static void (*g_drain_hook)(HWND hwnd, int phase, void *user) = NULL;
@@ -130,8 +131,20 @@ void im_win_test_set_after_show_hook(void (*hook)(im_window *window, HWND hwnd, 
     g_after_show_user = user;
 }
 
-void im_win_test_set_dwm_dark_fault(int mode) {
+typedef HRESULT (WINAPI *dwm_set_attr_fn)(HWND, DWORD, LPCVOID, DWORD);
+typedef struct dwm_margins { int left, right, top, bottom; } dwm_margins; /* MARGINS */
+typedef HRESULT (WINAPI *dwm_extend_fn)(HWND, const dwm_margins *);
+
+static bool g_dwm_probed = false;
+static dwm_set_attr_fn g_dwm_set_attr = NULL;
+static dwm_extend_fn g_dwm_extend = NULL;
+
+void im_win_test_set_dwm_dark_fault(int mode, int *out_calls) {
     g_dwm_dark_fault = mode;
+    g_dwm_dark_fault_calls = out_calls;
+    g_dwm_probed = false;
+    g_dwm_set_attr = NULL;
+    g_dwm_extend = NULL;
 }
 
 void im_win_test_set_track_mouse_event_hook(BOOL (*hook)(LPTRACKMOUSEEVENT tme, void *user), void *user) {
@@ -567,7 +580,11 @@ static bool sync_window_palette(im_window *window, HWND handle, bool notify_if_c
     bool accent_fb = false;
     if (!im_win_read_appearance_with_ops(NULL, &fresh, &accent_fb)) {
         window->state->palette_retry_pending = true;
-        if (!window->state->has_palette && handle) {
+        bool hc = false;
+        if (im_win_is_high_contrast_with_ops(NULL, &hc) && hc) {
+            window->state->last_frame_system_theme = IM_CONTRAST;
+            if (handle) apply_native_frame_theme(window, handle, IM_CONTRAST);
+        } else if (!window->state->has_palette && handle) {
             window->state->last_frame_system_theme = IM_LIGHT;
             apply_native_frame_theme(window, handle, IM_LIGHT);
         }
@@ -577,12 +594,9 @@ static bool sync_window_palette(im_window *window, HWND handle, bool notify_if_c
     if (accent_fb && window->state->has_palette && !window->state->last_accent_fallback) {
         /* Retain the whole last complete published snapshot until retry recovers a complete read;
            never publish a mixed snapshot combining new mode/contrast with old accent slots.
-           Still clear attribute 20 immediately when entering high contrast so a forced dark frame
-           never persists over a high-contrast theme. */
-        if (fresh.palette.theme == IM_CONTRAST) {
-            window->state->last_frame_system_theme = IM_CONTRAST;
-            if (handle) apply_native_frame_theme(window, handle, IM_CONTRAST);
-        }
+           Still keep the independent native frame theme synchronized on both contrast entry and exit. */
+        window->state->last_frame_system_theme = fresh.palette.theme;
+        if (handle) apply_native_frame_theme(window, handle, fresh.palette.theme);
         return false;
     }
     if (window->state->has_palette &&
@@ -1418,14 +1432,24 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
     return result;
 }
 
-typedef HRESULT (WINAPI *dwm_set_attr_fn)(HWND, DWORD, LPCVOID, DWORD);
-typedef struct dwm_margins { int left, right, top, bottom; } dwm_margins; /* MARGINS */
-typedef HRESULT (WINAPI *dwm_extend_fn)(HWND, const dwm_margins *);
+static HRESULT WINAPI dwm_fault_set_attr(HWND hwnd, DWORD attr, LPCVOID pv, DWORD cb) {
+    (void)hwnd; (void)attr; (void)pv; (void)cb;
+    if (g_dwm_dark_fault_calls) (*g_dwm_dark_fault_calls)++;
+    return E_INVALIDARG;
+}
 
-/* Resolve DWM entry points once (one cached module reference, nothing in the import table). */
-static bool g_dwm_probed = false;
-static dwm_set_attr_fn g_dwm_set_attr = NULL;
-static dwm_extend_fn g_dwm_extend = NULL;
+static void dwm_apply_test_fault(void) {
+    if (g_dwm_dark_fault == 1) {
+        if (g_dwm_dark_fault_calls) (*g_dwm_dark_fault_calls)++;
+        g_dwm_set_attr = NULL;
+        g_dwm_extend = NULL;
+    } else if (g_dwm_dark_fault == 2) {
+        if (g_dwm_dark_fault_calls) (*g_dwm_dark_fault_calls)++;
+        g_dwm_set_attr = NULL;
+    } else if (g_dwm_dark_fault == 3) {
+        g_dwm_set_attr = dwm_fault_set_attr;
+    }
+}
 
 static void dwm_probe_once(void) {
     if (g_dwm_probed) return;
@@ -1435,11 +1459,11 @@ static void dwm_probe_once(void) {
         g_dwm_set_attr = (dwm_set_attr_fn)(void *)GetProcAddress(dwm, "DwmSetWindowAttribute");
         g_dwm_extend = (dwm_extend_fn)(void *)GetProcAddress(dwm, "DwmExtendFrameIntoClientArea");
     }
+    if (g_dwm_dark_fault != 0) dwm_apply_test_fault();
 }
 
 static void apply_native_frame_theme(const im_window *window, HWND handle, im_theme system_theme) {
     if (!window || !handle) return;
-    if (g_dwm_dark_fault == 1 || g_dwm_dark_fault == 2) return;
     dwm_probe_once();
     if (!g_dwm_set_attr) return;
     BOOL use_dark = FALSE;
@@ -1451,10 +1475,6 @@ static void apply_native_frame_theme(const im_window *window, HWND handle, im_th
         } else {
             use_dark = (system_theme == IM_DARK) ? TRUE : FALSE;
         }
-    }
-    if (g_dwm_dark_fault == 3) {
-        (void)E_INVALIDARG;
-        return;
     }
     (void)g_dwm_set_attr(handle, 20u /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &use_dark, sizeof(use_dark));
 }
@@ -1493,7 +1513,6 @@ bool im_window_set_theme_mode(im_window *window, im_window_theme_mode mode) {
         return false;
     }
     if (!window_is_live(window)) {
-        window->last_error = IM_WINDOW_ERR_NOT_OPEN;
         return false;
     }
     im_window_state *st = window->state;

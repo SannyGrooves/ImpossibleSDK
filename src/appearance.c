@@ -181,6 +181,25 @@ static bool read_accent_slots(const im_win_appearance_ops *ops, im_palette *pal,
     return false;
 }
 
+bool im_win_is_high_contrast_with_ops(const im_win_appearance_ops *explicit_ops, bool *out_hc) {
+    if (!out_hc) return false;
+    const im_win_appearance_ops *ops = active_appearance_ops(explicit_ops);
+    wchar_t flags_buf[32] = {0};
+    DWORD fsize = sizeof(flags_buf);
+    if (call_reg_get_value(ops, HKEY_CURRENT_USER, L"Control Panel\\Accessibility\\HighContrast",
+                           L"Flags", 0x00000002u /* RRF_RT_REG_SZ */, NULL, flags_buf, &fsize) != 0) {
+        return false;
+    }
+    uint32_t hc_flags = 0u;
+    const wchar_t *p = flags_buf;
+    while (*p >= L'0' && *p <= L'9') {
+        hc_flags = hc_flags * 10u + (uint32_t)(*p - L'0');
+        p++;
+    }
+    *out_hc = ((hc_flags & 1u) != 0u);
+    return true;
+}
+
 bool im_win_read_appearance_with_ops(const im_win_appearance_ops *explicit_ops,
                                      im_appearance *out, bool *out_accent_fallback) {
     if (!out) return false;

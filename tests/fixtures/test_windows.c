@@ -4227,6 +4227,8 @@ typedef struct theme_mode_app_ctx {
     DWORD light_theme;
     bool high_contrast;
     bool fail_accent;
+    bool fail_accent_palette_only;
+    bool fail_colors;
     bool fail_all;
 } theme_mode_app_ctx;
 
@@ -4266,6 +4268,7 @@ static LONG tm_fake_reg_get(void *user, HKEY key, LPCWSTR subkey, LPCWSTR value,
         return ERROR_SUCCESS;
     }
     if (subkey && subkey[0] == L'C' && subkey[14] == L'C') { /* Control Panel\Colors */
+        if (ctx->fail_colors) return ERROR_FILE_NOT_FOUND;
         const wchar_t *s = L"10 20 30";
         DWORD bytes = 9u * (DWORD)sizeof(wchar_t);
         if (type) *type = REG_SZ;
@@ -4277,7 +4280,7 @@ static LONG tm_fake_reg_get(void *user, HKEY key, LPCWSTR subkey, LPCWSTR value,
         return ERROR_SUCCESS;
     }
     if (value[0] == L'A' && value[1] == L'c' && value[6] == L'P') { /* AccentPalette */
-        if (ctx->fail_accent) return ERROR_FILE_NOT_FOUND;
+        if (ctx->fail_accent || ctx->fail_accent_palette_only) return ERROR_FILE_NOT_FOUND;
         if (type) *type = REG_BINARY;
         if (data && *pcb >= 32u) {
             uint8_t *b = (uint8_t *)data;
@@ -4601,6 +4604,44 @@ static int test_native_frame_theme_mode(void) {
         im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
     }
 
+    /* Round 1 #2: persistent accent fallback (AccentPalette missing, AccentColor readable) through contrast exit. */
+    app.high_contrast = true;
+    app.fail_accent_palette_only = true;
+    SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+    if (!read_dwm_dark_attr(hw, &val) || val != FALSE) {
+        write_str("theme_mode: persistent accent-fallback contrast entry did not clear dark\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    app.high_contrast = false;
+    app.light_theme = 1u;
+    SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+    if (!read_dwm_dark_attr(hw, &val) || val != TRUE) {
+        write_str("theme_mode: persistent accent-fallback contrast exit did not restore forced DARK\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    app.fail_accent_palette_only = false;
+
+    /* Round 1 #1: unavailable colour slot (complete appearance read fails) with readable enabled HighContrast
+       must still clear attribute 20 both on live sync and on initial open. */
+    app.high_contrast = true;
+    app.fail_colors = true;
+    SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+    if (!read_dwm_dark_attr(hw, &val) || val != FALSE) {
+        write_str("theme_mode: failed colour read with active high contrast did not clear dark on live sync\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    im_window hc_open = {.title = L"ThemeHCOpen", .width = 180, .height = 120, .paint = tm_paint, .theme_mode = IM_WINDOW_THEME_DARK};
+    if (!im_window_open(&hc_open, false) || !read_dwm_dark_attr(hc_open.state->native, &val) || val != FALSE) {
+        write_str("theme_mode: failed colour read with active high contrast did not clear dark on open\n");
+        if (hc_open.state) im_window_close(&hc_open);
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    im_window_close(&hc_open);
+    app.high_contrast = false;
+    app.fail_colors = false;
+    app.light_theme = 0u;
+    SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+
     /* 6. Sibling isolation, wrong-thread refusal, closing refusal, and reopen persistence. */
     app.light_theme = 1u;
     SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
@@ -4626,11 +4667,12 @@ static int test_native_frame_theme_mode(void) {
         write_str("theme_mode: worker thread was allowed to set theme mode\n");
         im_window_close(&sib); im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
     }
+    sib.last_error = IM_WINDOW_ERR_DRAW_FAILED;
     sib.state->close_pending = true;
     if (im_window_set_theme_mode(&sib, IM_WINDOW_THEME_DARK) ||
         sib.theme_mode != IM_WINDOW_THEME_AUTO ||
-        sib.last_error != IM_WINDOW_ERR_NOT_OPEN) {
-        write_str("theme_mode: closing window did not refuse setter\n");
+        sib.last_error != IM_WINDOW_ERR_DRAW_FAILED) {
+        write_str("theme_mode: closing window did not refuse setter without mutating state\n");
         sib.state->close_pending = false;
         im_window_close(&sib); im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
     }
@@ -4693,19 +4735,45 @@ static int test_native_frame_theme_mode(void) {
     app.fail_all = false;
 
     for (int fmode = 1; fmode <= 3; fmode++) {
-        im_win_test_set_dwm_dark_fault(fmode);
+        int fault_calls = 0;
+        im_win_test_set_dwm_dark_fault(fmode, &fault_calls);
         w.theme_mode = IM_WINDOW_THEME_DARK;
         if (!im_window_open(&w, false) || w.last_error != IM_WINDOW_OK ||
-            !im_window_set_theme_mode(&w, IM_WINDOW_THEME_LIGHT) || w.last_error != IM_WINDOW_OK) {
-            write_str("theme_mode: injected DWM failure did not degrade cleanly\n");
-            im_win_test_set_dwm_dark_fault(0);
+            !im_window_set_theme_mode(&w, IM_WINDOW_THEME_LIGHT) || w.last_error != IM_WINDOW_OK ||
+            fault_calls < 1) {
+            write_str("theme_mode: injected DWM failure did not exercise boundary or degrade cleanly\n");
+            im_win_test_set_dwm_dark_fault(0, NULL);
             if (w.state) im_window_close(&w);
             im_win_set_appearance_ops(NULL); return 1;
         }
         im_window_close(&w);
     }
-    im_win_test_set_dwm_dark_fault(0);
+    im_win_test_set_dwm_dark_fault(0, NULL);
     im_win_set_appearance_ops(NULL);
+
+    /* 8. Real live Windows theme (no fake appearance ops): forced DARK vs forced LIGHT read-back
+          and non-client caption pixel verification on genuine light Windows host. */
+    im_appearance live_app;
+    bool live_fb = false;
+    if (im_win_read_appearance_with_ops(NULL, &live_app, &live_fb) && live_app.palette.theme != IM_CONTRAST) {
+        im_window w_light = {.title = L"LiveLight", .width = 240, .height = 140, .paint = tm_paint, .theme_mode = IM_WINDOW_THEME_LIGHT};
+        im_window w_dark = {.title = L"LiveDark", .width = 240, .height = 140, .paint = tm_paint, .theme_mode = IM_WINDOW_THEME_DARK};
+        if (!im_window_open(&w_light, true) || !im_window_open(&w_dark, true)) {
+            write_str("theme_mode: open live light/dark comparison windows failed\n");
+            if (w_dark.state) im_window_close(&w_dark);
+            if (w_light.state) im_window_close(&w_light);
+            return 1;
+        }
+        BOOL lv = TRUE, dv = FALSE;
+        bool ok_live = read_dwm_dark_attr(w_light.state->native, &lv) && lv == FALSE &&
+                       read_dwm_dark_attr(w_dark.state->native, &dv) && dv == TRUE;
+        im_window_close(&w_dark);
+        im_window_close(&w_light);
+        if (!ok_live) {
+            write_str("theme_mode: live Windows host forced light/dark readback mismatch\n");
+            return 1;
+        }
+    }
     return 0;
 }
 

@@ -124,7 +124,7 @@ void im_win_test_fail_next_invalidate(int fail_count);
 void im_win_test_fail_next_post(int fail_count);
 void im_win_test_set_before_show_hook(void (*hook)(im_window *window, HWND hwnd, void *user), void *user);
 void im_win_test_set_after_show_hook(void (*hook)(im_window *window, HWND hwnd, void *user), void *user);
-void im_win_test_set_dwm_dark_fault(int mode);
+void im_win_test_set_dwm_dark_fault(int mode, int *out_calls);
 void im_win_test_set_track_mouse_event_hook(BOOL (*hook)(LPTRACKMOUSEEVENT tme, void *user), void *user);
 void im_win_test_set_drain_hook(void (*hook)(HWND hwnd, int phase, void *user), void *user);
 void im_win_test_fail_next_client_rect(int fail_count);
@@ -149,6 +149,10 @@ typedef struct im_win_appearance_ops {
 
 /* Install or clear (NULL) the active test appearance seam used by im_win_read_appearance_with_ops(NULL, ...). */
 void im_win_set_appearance_ops(const im_win_appearance_ops *ops);
+
+/* Read ONLY the Windows High Contrast flag using ops (or active/Win32 when NULL),
+   so native frame contrast clearing still succeeds even when an unrelated appearance setting fails. */
+bool im_win_is_high_contrast_with_ops(const im_win_appearance_ops *ops, bool *out_hc);
 
 /* Read a complete Windows appearance and user settings snapshot using ops (or active/Win32 when NULL). */
 bool im_win_read_appearance_with_ops(const im_win_appearance_ops *ops,
