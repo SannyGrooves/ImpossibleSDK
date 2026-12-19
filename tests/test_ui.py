@@ -12476,7 +12476,10 @@ int main(int argc, char **argv) {
                         return worst
                     return max(_one_way(a, b), _one_way(b, a))
 
-                instances = [(400, 12), (400, 14), (400, 20), (400, 40), (700, 40), (700, 12)] if has_opsz else [(400, 0), (700, 0)]
+                instances = (
+                    [(400, 12), (400, 14), (400, 20), (400, 40), (700, 12), (700, 14), (700, 20), (700, 40)]
+                    if has_opsz else [(400, 0), (700, 0)]
+                )
                 sdk_adv_by_inst = {}
                 sdk_samples_by_inst = {}
                 for wght, opsz in instances:
