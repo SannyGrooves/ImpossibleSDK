@@ -1,6 +1,7 @@
 """Tests for tools/visual_page.py, tests/frames.py metadata, and zero-CI-upload privacy (D07 T01 S33)."""
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -425,7 +426,17 @@ class VisualPageTests(unittest.TestCase):
             self.assertTrue(r1["installed"])
             self.assertIn("0 6 * * * /usr/bin/true", tab["text"])
             self.assertIn("PATH=", tab["text"])
-            self.assertIn("'my repo'" if "'my repo'" in tab["text"] else "my repo", tab["text"])
+            self.assertIn(shlex.quote(str(fake_repo.resolve())), tab["text"])
+            self.assertIn(shlex.quote(str(store)), tab["text"])
+
+            # Unterminated begin marker must refuse instead of truncating unrelated jobs.
+            with self.assertRaises(visual_page.InfraFailureError):
+                visual_page._strip_cron_block('MAILTO=""\nbegin\n0 1 * * * backup\n', "begin", "end")
+
+            # Missing crontab binary must not crash get_status.
+            with mock.patch.object(visual_page, "_run_tree_kill", side_effect=FileNotFoundError("crontab")):
+                st_nocron = visual_page.get_status(fake_repo, store=store, backend="crontab")
+                self.assertFalse(st_nocron["scheduled"])
 
             # Idempotent second install produces exact single block.
             before = tab["text"]
@@ -456,8 +467,12 @@ class VisualPageTests(unittest.TestCase):
             w1 = visual_page.install_schedule(fake_repo, store=store, backend="schtasks", schtasks_fn=fake_schtasks)
             self.assertEqual(w1["backend"], "schtasks")
             self.assertTrue(w1["installed"])
+            st_win = visual_page.get_status(fake_repo, store=store, backend="schtasks", schtasks_fn=fake_schtasks)
+            self.assertTrue(st_win["scheduled"])
             w2 = visual_page.uninstall_schedule(fake_repo, backend="schtasks", schtasks_fn=fake_schtasks)
             self.assertFalse(w2["installed"])
+            st_win2 = visual_page.get_status(fake_repo, store=store, backend="schtasks", schtasks_fn=fake_schtasks)
+            self.assertFalse(st_win2["scheduled"])
 
     def test_real_visual_methods_continue_dumping_after_early_failure(self):
         """Injecting an early failure into both real visual methods still dumps every expected case."""
@@ -494,13 +509,145 @@ class VisualPageTests(unittest.TestCase):
                         case_obj.test_buttons_match_real_winui()
                 self.assertIn("planted early crispness failure", str(ctx.exception))
 
-                # 2. Run clip+opacity test cleanly so full 29-case inventory is present.
+                # 2. Inject early failure into test_rounded_clips_and_group_opacity_100_to_300: all 3 clip cases still dumped!
+                import run as ref_run_mod
+                orig_read = ref_run_mod.read_reference_snapshot
+
+                def corrupt_first_clip(folder, filenames=None):
+                    m, fr = orig_read(folder, filenames=filenames)
+                    if "probe-r8-s1.bgra" in fr:
+                        bad = bytearray(fr["probe-r8-s1.bgra"])
+                        bad[0] ^= 0xFF
+                        bad[1] ^= 0xFF
+                        bad[2] ^= 0xFF
+                        fr["probe-r8-s1.bgra"] = bytes(bad)
+                    return m, fr
+
                 clip_obj = test_ui.Drawing("test_rounded_clips_and_group_opacity_100_to_300")
-                clip_obj.test_rounded_clips_and_group_opacity_100_to_300()
+                with mock.patch.object(ref_run_mod, "read_reference_snapshot", side_effect=corrupt_first_clip):
+                    with self.assertRaises(AssertionError) as clip_ctx:
+                        clip_obj.test_rounded_clips_and_group_opacity_100_to_300()
+                self.assertIn("rounded clip at scale 1.0 exceeded probe limit", str(clip_ctx.exception))
 
             expected = visual_page.expected_visual_cases(ROOT)
             _, failed_cases = visual_page.validate_staged_visual_dump(dump_dir, run_id, expected)
-            self.assertEqual(len(failed_cases), 1)
+            self.assertEqual(len(failed_cases), 2)
+
+    def test_round1_regressions_creds_ownership_markers_rollback_bosun_and_pagination(self):
+        """Regression proofs for Round 1 findings: URL redaction, repo ownership, published marker, rollback, Bosun wrapping, exact inventory, --strict-exit, pagination."""
+        # 1. Credential-bearing URL redaction.
+        self.assertEqual(
+            visual_page._redact_url_creds("fatal: https://user:secret_tok@github.com/org/repo.git failed"),
+            "fatal: https://***@github.com/org/repo.git failed",
+        )
+
+        with tempfile.TemporaryDirectory(prefix="vp_r1_") as td:
+            td = Path(td)
+            repo_a = td / "repo_a"
+            repo_b = td / "repo_b"
+            repo_a.mkdir()
+            repo_b.mkdir()
+            store = td / "shared_store"
+            visual_page.validate_store_root(store, repo_a)
+            # 2. Second repo reusing the same store must be refused.
+            with self.assertRaises(visual_page.StoreBoundaryError):
+                visual_page.validate_store_root(store, repo_b)
+
+            # 3. Published directory marker blocks manual dump_visual_case even when not a symlink (Windows fallback).
+            pub_dir = td / "pub_dir"
+            pub_dir.mkdir()
+            (pub_dir / frames.PUBLISHED_MARKER).write_text("rel-1\n", encoding="utf-8")
+            with self.assertRaises(PermissionError):
+                frames.dump_visual_case(
+                    "t", "c", bytes(16), bytes(16), 2, 2, passed=True,
+                    env={"IMPOSSIBLE_VISUAL_DUMP": "1", "IMPOSSIBLE_VISUAL_DIR": str(pub_dir)},
+                )
+
+            # 4. _swap_directory_fallback rollback on mid-swap OSError preserves previous readable release.
+            tgt = td / "target_visual"
+            src = td / "new_visual"
+            tgt.mkdir()
+            src.mkdir()
+            (tgt / "index.html").write_text("previous-ok", encoding="utf-8")
+            (src / "index.html").write_text("new-release", encoding="utf-8")
+            orig_replace = os.replace
+            calls = {"n": 0}
+
+            def fail_second_replace(a, b):
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    raise OSError("simulated sharing violation")
+                return orig_replace(a, b)
+
+            with mock.patch.object(visual_page.os, "replace", side_effect=fail_second_replace):
+                with self.assertRaises(OSError):
+                    visual_page._swap_directory_fallback(tgt, src)
+            self.assertEqual((tgt / "index.html").read_text(encoding="utf-8"), "previous-ok")
+
+            # 5. recover_store cleans abandoned .visual.copy.* and restores orphaned .visual.backup.*.
+            bdir = repo_a / "build" / ("windows" if os.name == "nt" else "linux")
+            bdir.mkdir(parents=True)
+            (bdir / ".visual.copy.123").mkdir()
+            bak = bdir / ".visual.backup.123"
+            bak.mkdir()
+            (bak / "index.html").write_text("recovered-bak", encoding="utf-8")
+            visual_page.recover_store(store, repo_a, build_dir=bdir)
+            self.assertFalse((bdir / ".visual.copy.123").exists())
+            self.assertEqual((bdir / "visual" / "index.html").read_text(encoding="utf-8"), "recovered-bak")
+
+            # 6. Exact inventory rejects extra and duplicate entries.
+            stg = td / "stg_exact"
+            exp = {("t1", "c1")}
+            _write_fake_visual_dump(stg, "rid-1", {("t1", "c1"), ("t1", "extra")})
+            with self.assertRaises(visual_page.InfraFailureError):
+                visual_page.validate_staged_visual_dump(stg, "rid-1", exp)
+
+            # 7. run_visual_build_and_tests wraps both build and test commands with bosun run -- and private_desktop wrapper.
+            seen_cmds = []
+
+            def fake_run(cmd, *, cwd=None, env=None, timeout=600, capture_output=True):
+                seen_cmds.append((cmd, env))
+                if len(seen_cmds) == 1:
+                    exe = Path(env["IMPOSSIBLE_BUILD"]) / "test" / "control-shots.exe"
+                    exe.parent.mkdir(parents=True, exist_ok=True)
+                    exe.write_bytes(b"MZ")
+                return subprocess.CompletedProcess(cmd, 0, "OK", "")
+
+            iso_b = td / "iso_b"
+            with mock.patch.object(visual_page, "resolve_bosun", return_value="/fake/bin/bosun"), \
+                 mock.patch.object(visual_page, "_run_tree_kill", side_effect=fake_run):
+                rc, _ = visual_page.run_visual_build_and_tests(repo_a, iso_b, td / "stg_b", "r-bosun", use_bosun=True)
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(seen_cmds), 2)
+            self.assertEqual(seen_cmds[0][0][:3], ["/fake/bin/bosun", "run", "--"])
+            self.assertEqual(seen_cmds[1][0][:3], ["/fake/bin/bosun", "run", "--"])
+            self.assertIn("private_desktop", seen_cmds[1][0][6])
+
+            # 8. Paginated fetch_green_runs reads page 2 when page 1 has 100 failed runs.
+            page1 = {"workflow_runs": [{"id": i, "head_sha": f"f{i}", "head_branch": "main", "event": "push", "status": "completed", "conclusion": "failure"} for i in range(100)]}
+            page2 = {"workflow_runs": [{"id": 200, "head_sha": "abc123", "head_branch": "main", "event": "push", "status": "completed", "conclusion": "success"}]}
+            api_calls = []
+
+            def fake_gh_api(cmd, **kw):
+                api_calls.append(cmd)
+                payload = page1 if cmd[-1].endswith("&page=1") else page2
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+
+            with mock.patch.object(visual_page.shutil, "which", return_value="/usr/bin/gh"), \
+                 mock.patch.object(visual_page, "_run_tree_kill", side_effect=fake_gh_api):
+                fetched = visual_page.fetch_green_runs("owner/repo", max_pages=3)
+            self.assertEqual(len(api_calls), 2)
+            sha_p, rid_p = visual_page.select_newest_green_commit(fetched, ["abc123"])
+            self.assertEqual((sha_p, rid_p), ("abc123", 200))
+
+            # 9. --strict-exit returns 2 on unchanged already-published FAIL release.
+            with mock.patch.object(
+                visual_page,
+                "update_visual_page",
+                return_value={"action": "up_to_date", "status": "FAIL", "commit": "abc"},
+            ):
+                rc_strict = visual_page.main(["update", "--strict-exit", "--quiet"])
+            self.assertEqual(rc_strict, 2)
 
 
 if __name__ == "__main__":

@@ -140,7 +140,10 @@ def build(source, out, test=True, definitions=None, check_headers=None, shard=No
         want_visual = visual_dump or str(test_env.get("IMPOSSIBLE_VISUAL_DUMP", "")).strip().lower() in ("1", "true", "yes", "on")
         if want_visual:
             test_env.setdefault("IMPOSSIBLE_VISUAL_DUMP_RUN_ID", uuid.uuid4().hex)
-            if not test_env.get("IMPOSSIBLE_VISUAL_DIR") and (Path(out) / "visual").is_symlink():
+            vdefault = Path(out) / "visual"
+            if not test_env.get("IMPOSSIBLE_VISUAL_DIR") and (
+                vdefault.is_symlink() or (vdefault / ".impossible-visual-published").is_file()
+            ):
                 test_env["IMPOSSIBLE_VISUAL_DIR"] = str(Path(out) / "visual-manual")
         if shard:
             mods = _shard_modules(source / "tests", shard)

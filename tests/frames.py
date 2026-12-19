@@ -303,6 +303,23 @@ def render_visual_index(root, meta=None):
     return manifest_path, index_path
 
 
+PUBLISHED_MARKER = ".impossible-visual-published"
+
+
+def _ensure_writable_visual_root(root):
+    """Refuse to write manual visual dumps into a symlinked or published visual release."""
+    if root.is_symlink():
+        raise PermissionError(
+            f"frames: refusing to write visual dump through symlinked root {root}; "
+            "set IMPOSSIBLE_VISUAL_DIR to a writable folder for manual dumps"
+        )
+    if (root / PUBLISHED_MARKER).is_file():
+        raise PermissionError(
+            f"frames: refusing to overwrite published visual release at {root}; "
+            "set IMPOSSIBLE_VISUAL_DIR to a writable folder for manual dumps"
+        )
+
+
 def dump_visual_case(
     test_name,
     case_name,
@@ -326,11 +343,7 @@ def dump_visual_case(
     environ = os.environ if env is None else env
     run_id = str(environ.get("IMPOSSIBLE_VISUAL_DUMP_RUN_ID") or f"pid-{os.getpid()}")
     root = visual_dump_root(build_dir=build_dir, env=env)
-    if root.is_symlink():
-        raise PermissionError(
-            f"frames: refusing to write visual dump through symlinked root {root}; "
-            "set IMPOSSIBLE_VISUAL_DIR to a writable folder for manual dumps"
-        )
+    _ensure_writable_visual_root(root)
     test_dir = _safe_segment(test_name)
     case_dir = _safe_segment(case_name)
     out_dir = root / test_dir / case_dir
@@ -350,6 +363,7 @@ def dump_visual_case(
     diff_png = bgra_to_png_bytes(diff_bgra, width, height, opaque=True)
 
     with _manifest_lock(root):
+        _ensure_writable_visual_root(root)
         _atomic_write_bytes(out_dir / "ours.png", ours_png)
         _atomic_write_bytes(out_dir / "reference.png", ref_png)
         _atomic_write_bytes(out_dir / "diff.png", diff_png)

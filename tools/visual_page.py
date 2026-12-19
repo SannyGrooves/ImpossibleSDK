@@ -38,6 +38,7 @@ import frames
 
 STORE_MARKER = ".impossible-visual-store"
 COMPLETE_MARKER = ".complete"
+PUBLISHED_MARKER = ".impossible-visual-published"
 VISUAL_TARGET = "control-shots"
 VISUAL_TESTS = (
     "test_ui.Drawing.test_rounded_clips_and_group_opacity_100_to_300",
@@ -143,8 +144,19 @@ def validate_store_root(store, repo_root=ROOT):
     else:
         resolved.mkdir(parents=True, exist_ok=True)
     marker = resolved / STORE_MARKER
+    expected_repo = os.path.realpath(str(repo_root))
     if not marker.is_file():
-        marker.write_text(f"repo={os.path.realpath(str(repo_root))}\n", encoding="utf-8")
+        marker.write_text(f"repo={expected_repo}\n", encoding="utf-8")
+    else:
+        recorded = ""
+        for line in marker.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("repo="):
+                recorded = line.split("=", 1)[1].strip()
+                break
+        if recorded != expected_repo:
+            raise StoreBoundaryError(
+                f"visual store {resolved} belongs to repository {recorded or '<unknown>'}, not {expected_repo}"
+            )
     return resolved
 
 
@@ -220,8 +232,29 @@ def resolve_bosun(env=None):
     return None
 
 
+def _kill_process_tree(proc):
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=CREATE_NO_WINDOW,
+        )
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError as exc:
+            sys.stderr.write(f"visual_page: process group {proc.pid} already exited: {exc}\n")
+    try:
+        proc.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
 def _run_tree_kill(cmd, *, cwd=None, env=None, timeout=600, capture_output=True):
-    """Run a subprocess in its own process group and kill the whole tree on timeout."""
+    """Run a subprocess in its own process group and kill the whole tree on timeout or cancellation."""
     kwargs = {
         "cwd": str(cwd) if cwd else None,
         "env": env,
@@ -239,30 +272,22 @@ def _run_tree_kill(cmd, *, cwd=None, env=None, timeout=600, capture_output=True)
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
         return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
-    except subprocess.TimeoutExpired:
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=CREATE_NO_WINDOW,
-            )
-        else:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError as exc:
-                sys.stderr.write(f"visual_page: process group {proc.pid} already exited: {exc}\n")
-        try:
-            proc.communicate(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+    except BaseException:
+        _kill_process_tree(proc)
         raise
+
+
+def _redact_url_creds(text):
+    """Strip userinfo credentials from any URL before logging or persisting error messages."""
+    return re.sub(r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@]+@", r"\1***@", str(text or ""))
 
 
 def _git_output(cwd, args, *, timeout=120):
     cp = _run_tree_kill(["git", *args], cwd=cwd, timeout=timeout)
     if cp.returncode != 0:
-        raise InfraFailureError(f"git {' '.join(args)} failed ({cp.returncode}): {cp.stderr.strip()}")
+        safe_args = " ".join(_redact_url_creds(a) for a in args)
+        safe_err = _redact_url_creds((cp.stderr or "").strip())
+        raise InfraFailureError(f"git {safe_args} failed ({cp.returncode}): {safe_err}")
     return cp.stdout.strip()
 
 
@@ -291,7 +316,7 @@ def sync_isolated_checkout(store, repo_root, *, remote_url=None):
         _git_output(checkout, ["remote", "set-url", "origin", remote_url])
     _git_output(checkout, ["fetch", "--prune", "origin", "main"], timeout=300)
     main_sha = _git_output(checkout, ["rev-parse", "origin/main"])
-    ancestry_raw = _git_output(checkout, ["rev-list", "--first-parent", "-n", "500", "origin/main"])
+    ancestry_raw = _git_output(checkout, ["rev-list", "--first-parent", "origin/main"])
     ancestry = [line.strip() for line in ancestry_raw.splitlines() if line.strip()]
     return checkout, main_sha, ancestry, remote_url
 
@@ -338,37 +363,63 @@ def select_newest_green_commit(runs, ancestry):
     return None, None
 
 
-def fetch_green_runs(repo_slug, *, limit=50):
-    """Fetch completed push runs of build.yml on main via gh CLI."""
+def fetch_green_runs(repo_slug, *, max_pages=10):
+    """Fetch completed push runs of build.yml on main via paginated GitHub API."""
     if not repo_slug:
         raise InfraFailureError("could not determine GitHub owner/repo slug from origin remote")
     gh = shutil.which("gh")
     if not gh:
         raise InfraFailureError("gh CLI not found on PATH")
-    cmd = [
-        gh, "run", "list",
-        "--repo", repo_slug,
-        "--workflow", "build.yml",
-        "--branch", "main",
-        "--event", "push",
-        "--status", "completed",
-        "--limit", str(int(limit)),
-        "--json", "databaseId,headSha,headBranch,event,status,conclusion,createdAt,updatedAt",
-    ]
-    cp = _run_tree_kill(cmd, timeout=60)
-    if cp.returncode != 0:
-        raise InfraFailureError(f"gh run list failed ({cp.returncode}): {cp.stderr.strip()}")
-    try:
-        data = json.loads(cp.stdout or "[]")
-    except ValueError as exc:
-        raise InfraFailureError(f"gh run list returned invalid JSON: {exc}") from exc
-    if not isinstance(data, list):
-        raise InfraFailureError("gh run list did not return a JSON list")
-    return data
+    runs = []
+    for page in range(1, max(1, int(max_pages)) + 1):
+        endpoint = (
+            f"repos/{repo_slug}/actions/workflows/build.yml/runs"
+            f"?branch=main&event=push&status=completed&per_page=100&page={page}"
+        )
+        cp = _run_tree_kill([gh, "api", endpoint], timeout=60)
+        if cp.returncode != 0:
+            raise InfraFailureError(f"gh api {endpoint} failed ({cp.returncode}): {_redact_url_creds(cp.stderr.strip())}")
+        try:
+            data = json.loads(cp.stdout or "{}")
+        except ValueError as exc:
+            raise InfraFailureError(f"gh api returned invalid JSON: {exc}") from exc
+        page_runs = data.get("workflow_runs") if isinstance(data, dict) else None
+        if not isinstance(page_runs, list):
+            raise InfraFailureError("gh api response missing workflow_runs list")
+        for r in page_runs:
+            if not isinstance(r, dict):
+                continue
+            runs.append({
+                "databaseId": r.get("id"),
+                "headSha": r.get("head_sha"),
+                "headBranch": r.get("head_branch"),
+                "event": r.get("event"),
+                "status": r.get("status"),
+                "conclusion": r.get("conclusion"),
+                "createdAt": r.get("created_at"),
+                "updatedAt": r.get("updated_at"),
+            })
+        if len(page_runs) < 100 or any(
+            str(r.get("conclusion") or "").lower() == "success" for r in page_runs if isinstance(r, dict)
+        ):
+            break
+    return runs
+
+
+LEGACY_CASE_IDS = frozenset({
+    "button-Normal-Dark", "button-PointerOver-Dark", "button-Pressed-Dark", "button-Disabled-Dark",
+    "button-Normal-Light", "button-PointerOver-Light", "button-Pressed-Light", "button-Disabled-Light",
+    "accent-Normal-Dark", "accent-PointerOver-Dark", "accent-Pressed-Dark", "accent-Disabled-Dark",
+    "accent-Normal-Light", "accent-PointerOver-Light", "accent-Pressed-Light", "accent-Disabled-Light",
+    "probe-r4-s1", "probe-r8-s1", "probe-r16-s1",
+    "probe-r4-s15", "probe-r8-s15", "probe-r16-s15",
+    "probe-r4-s2", "probe-r8-s2", "probe-r16-s2",
+    "probe-asym-s1",
+})
 
 
 def expected_visual_cases(checkout):
-    """Return the exact set of expected (test_name, case_name) pairs for the visual suite."""
+    """Return the exact set of expected (test_name, case_name) pairs matching tests/test_ui.py."""
     cases = {
         ("test_rounded_clips_and_group_opacity_100_to_300", "probe-r8-s1_0"),
         ("test_rounded_clips_and_group_opacity_100_to_300", "probe-r8-s1_5"),
@@ -378,23 +429,9 @@ def expected_visual_cases(checkout):
     if not cases_json.is_file():
         raise InfraFailureError(f"missing reference manifest: {cases_json}")
     manifest = json.loads(cases_json.read_text(encoding="utf-8"))
-    # Select the 26 legacy button + probe cases (matching tests/test_ui.py select_legacy_cases).
-    legacy_controls = {"button", "accent", "probe"}
     for c in manifest.get("cases", []):
-        if c.get("control") not in legacy_controls:
-            continue
-        cid = c.get("id")
-        if cid and not (
-            cid.startswith("probe-")
-            or (
-                c.get("scale", 1.0) == 1.0
-                and c.get("direction", "LTR") == "LTR"
-                and not c.get("has_icon")
-                and not c.get("script")
-                and c.get("state") in ("Normal", "PointerOver", "Pressed", "Disabled")
-                and c.get("name", "") != "button-ReallyDisabled-Dark"
-            )
-        ):
+        cid = c.get("id") or c.get("name")
+        if cid not in LEGACY_CASE_IDS:
             continue
         if c.get("control") == "probe":
             case_name = c.get("id") or c["name"]
@@ -405,7 +442,7 @@ def expected_visual_cases(checkout):
 
 
 def validate_staged_visual_dump(staging_dir, run_id, expected_cases):
-    """Validate run_id, exact expected case inventory, and PNG triplets before promotion."""
+    """Validate run_id, exact expected case inventory (no missing/extra/duplicate), and PNG triplets."""
     staging_dir = Path(staging_dir)
     manifest_path = staging_dir / "manifest.json"
     if not manifest_path.is_file():
@@ -427,6 +464,8 @@ def validate_staged_visual_dump(staging_dir, run_id, expected_cases):
         if not isinstance(entry, dict):
             raise InfraFailureError("manifest entry is not an object")
         key = (str(entry.get("test") or ""), str(entry.get("case") or ""))
+        if key in seen:
+            raise InfraFailureError(f"duplicate visual dump entry for {key[0]}::{key[1]}")
         seen.add(key)
         if not entry.get("passed"):
             failed_cases.append(f"{key[0]}::{key[1]}")
@@ -441,6 +480,9 @@ def validate_staged_visual_dump(staging_dir, run_id, expected_cases):
     missing = sorted(expected_cases - seen)
     if missing:
         raise InfraFailureError(f"incomplete visual dump: missing {len(missing)} expected cases (first: {missing[:3]})")
+    extra = sorted(seen - expected_cases)
+    if extra:
+        raise InfraFailureError(f"unexpected extra visual dump cases: {len(extra)} (first: {extra[:3]})")
     return loaded, failed_cases
 
 
@@ -517,11 +559,29 @@ def run_visual_build_and_tests(
     if not _paths_overlap(exe_path, iso_build):
         raise InfraFailureError(f"visual binary escapes isolated build dir: {exe_path}")
 
-    # 2. Run ONLY the stored-reference visual comparison tests from the detached checkout's tests/ cwd.
+    # 2. Run ONLY the stored-reference visual comparison tests from the detached checkout's tests/ cwd,
+    # ensuring even legacy checkouts route control-shots.exe through tools/private_desktop.py.
     iso_visual = iso_build / "visual"
     if iso_visual.exists() or iso_visual.is_symlink():
         shutil.rmtree(iso_visual, ignore_errors=True)
-    ut_cmd = [sys.executable, "-B", "-m", "unittest", "-v", *VISUAL_TESTS]
+    test_runner_code = (
+        "import os, subprocess, sys, unittest\n"
+        "from pathlib import Path\n"
+        "helper_tools = Path(sys.argv[1])\n"
+        "tests = sys.argv[2:]\n"
+        "sys.path.insert(0, str(helper_tools))\n"
+        "import private_desktop\n"
+        "_orig_run = subprocess.run\n"
+        "def _wrapped_run(cmd, *a, **kw):\n"
+        "    if isinstance(cmd, (list, tuple)) and cmd and str(cmd[0]).lower().endswith('control-shots.exe'):\n"
+        "        return private_desktop.run(cmd, *a, **kw)\n"
+        "    return _orig_run(cmd, *a, **kw)\n"
+        "subprocess.run = _wrapped_run\n"
+        "suite = unittest.defaultTestLoader.loadTestsFromNames(tests)\n"
+        "res = unittest.TextTestRunner(verbosity=2).run(suite)\n"
+        "raise SystemExit(0 if res.wasSuccessful() else 1)\n"
+    )
+    ut_cmd = [sys.executable, "-B", "-c", test_runner_code, str(TOOLS_DIR), *VISUAL_TESTS]
     if bosun_bin:
         ut_cmd = [bosun_bin, "run", "--", *ut_cmd]
     cp_test = _run_tree_kill(ut_cmd, cwd=checkout / "tests", env=child_env, timeout=timeout)
@@ -575,6 +635,16 @@ def _swap_directory_fallback(target_path, source_dir):
         shutil.rmtree(backup_dir, ignore_errors=True)
 
 
+def _read_published_marker(directory):
+    marker = Path(directory) / PUBLISHED_MARKER
+    if not marker.is_file():
+        return None
+    try:
+        return marker.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+
+
 def ensure_visual_link(store, repo_root, *, build_dir=None):
     """Ensure <build_dir>/visual points to <store>/current without losing the previous page."""
     store = Path(store)
@@ -589,17 +659,26 @@ def ensure_visual_link(store, repo_root, *, build_dir=None):
     target = build_dir / "visual"
 
     if os.name == "nt":
-        # Try symlink first; fall back to atomic backup+swap directory copy if symlink privilege is absent.
+        # Try symlink first; fall back to atomic backup+swap directory copy if symlink privilege
+        # is absent or store/repo span different drive letters (ValueError from os.path.relpath).
         try:
             rel = os.path.relpath(str(current), str(target.parent))
             if target.is_symlink() and os.readlink(target) == rel:
                 return True
             if target.exists() and not target.is_symlink():
+                cur_id = _read_published_marker(current)
+                tgt_id = _read_published_marker(target)
+                if cur_id and tgt_id == cur_id:
+                    return True
                 _swap_directory_fallback(target, current)
                 return True
             _atomic_symlink_replace(target, rel)
             return True
-        except OSError:
+        except (OSError, ValueError):
+            cur_id = _read_published_marker(current)
+            tgt_id = _read_published_marker(target)
+            if target.is_dir() and not target.is_symlink() and cur_id and tgt_id == cur_id:
+                return True
             _swap_directory_fallback(target, current)
             return True
 
@@ -652,6 +731,13 @@ def recover_store(store, repo_root, *, build_dir=None):
     bdir = Path(build_dir) if build_dir is not None else (Path(repo_root) / "build" / _host_platform())
     if bdir.is_dir():
         target = bdir / "visual"
+        for copy_tmp in sorted(bdir.glob(".visual.copy.*")):
+            shutil.rmtree(copy_tmp, ignore_errors=True)
+        for backup_dir in sorted(bdir.glob(".visual.backup.*")):
+            if not target.exists() and not target.is_symlink():
+                os.replace(backup_dir, target)
+            else:
+                shutil.rmtree(backup_dir, ignore_errors=True)
         for legacy in sorted(bdir.glob(".visual-legacy-*")):
             if not target.exists() and not target.is_symlink():
                 if (store / "current" / "index.html").is_file():
@@ -695,6 +781,7 @@ def promote_staged_release(store, staging_dir, run_id, repo_root, *, build_dir=N
     releases_root = store / "releases"
     releases_root.mkdir(parents=True, exist_ok=True)
     release_dir = releases_root / run_id
+    (staging_dir / PUBLISHED_MARKER).write_text(f"{run_id}\n", encoding="utf-8")
     (staging_dir / COMPLETE_MARKER).write_text(_utc_now() + "\n", encoding="utf-8")
     os.replace(staging_dir, release_dir)
 
@@ -729,7 +816,7 @@ def refresh_metadata_release(store, repo_root, *, main_sha, build_dir=None):
     new_run_id = f"meta-{uuid.uuid4().hex[:12]}"
     staging_dir = store / "staging" / new_run_id
     staging_dir.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(current, staging_dir, ignore=shutil.ignore_patterns(COMPLETE_MARKER))
+    shutil.copytree(current, staging_dir, ignore=shutil.ignore_patterns(COMPLETE_MARKER, PUBLISHED_MARKER))
     meta["main_sha"] = main_sha
     meta["main_short"] = main_sha[:7]
     meta["behind_main"] = behind_main
@@ -796,12 +883,16 @@ def update_visual_page(
         recover_store(st, repo_root, build_dir=build_dir)
         try:
             checkout, main_sha, ancestry, resolved_remote = sync_isolated_checkout(st, repo_root, remote_url=remote_url)
+            slug = parse_github_slug(resolved_remote)
+            runs = (fetch_runs_fn or fetch_green_runs)(slug)
             if commit:
-                green_sha = _git_output(checkout, ["rev-parse", commit]).lower()
-                ci_run_id = None
+                req_sha = _git_output(checkout, ["rev-parse", commit]).lower()
+                if req_sha not in {a.lower() for a in ancestry}:
+                    raise InfraFailureError(f"commit {req_sha[:7]} is not on origin/main first-parent history")
+                green_sha, ci_run_id = select_newest_green_commit(runs, [req_sha])
+                if not green_sha:
+                    raise InfraFailureError(f"commit {req_sha[:7]} has no completed green push build.yml run on main")
             else:
-                slug = parse_github_slug(resolved_remote)
-                runs = (fetch_runs_fn or fetch_green_runs)(slug)
                 green_sha, ci_run_id = select_newest_green_commit(runs, ancestry)
 
             if not green_sha:
@@ -833,6 +924,7 @@ def update_visual_page(
                 write_state(st, state)
                 return {
                     "action": "metadata_refreshed" if refreshed else "up_to_date",
+                    "status": published.get("overall_status", "PASS"),
                     "commit": green_sha,
                     "main_sha": main_sha,
                     "behind_main": behind_main,
@@ -910,14 +1002,17 @@ def update_visual_page(
                 "release_dir": str(release_dir),
                 "state": state,
             }
-        except VisualPageError as exc:
+        except (VisualPageError, OSError, subprocess.SubprocessError) as exc:
+            err_msg = _redact_url_creds(str(exc))
             state.update({
                 "last_attempt_at": now,
                 "last_outcome": "infra_error",
-                "last_error": str(exc),
+                "last_error": err_msg,
             })
             write_state(st, state)
-            raise
+            if isinstance(exc, VisualPageError):
+                raise
+            raise InfraFailureError(err_msg) from exc
 
 
 # --- Scheduling (WSL/POSIX user crontab & native Windows Task Scheduler) ---
@@ -931,15 +1026,22 @@ def _cron_markers(repo_root):
 
 
 def _cron_path_value():
-    dirs = [str(Path.home() / "bin"), str(Path.home() / ".local" / "bin"), "/usr/local/bin", "/usr/bin", "/bin"]
-    py_exe = shutil.which("python.exe")
-    if py_exe:
-        pdir = str(Path(py_exe).parent)
-        if pdir not in dirs:
-            dirs.append(pdir)
+    dirs = []
+
+    def add_dir(d):
+        if d and d not in dirs:
+            dirs.append(d)
+
+    for exe_name in ("bosun", "gh", "git", "python.exe"):
+        found = shutil.which(exe_name)
+        if found:
+            add_dir(str(Path(found).parent))
+    add_dir(str(Path(sys.executable).parent))
+    for base in (str(Path.home() / "bin"), str(Path.home() / ".local" / "bin"), "/usr/local/bin", "/usr/bin", "/bin"):
+        add_dir(base)
     for extra in ("/mnt/c/Windows/System32", "/mnt/c/Windows"):
-        if Path(extra).is_dir() and extra not in dirs:
-            dirs.append(extra)
+        if Path(extra).is_dir():
+            add_dir(extra)
     return ":".join(dirs)
 
 
@@ -967,18 +1069,26 @@ def _strip_cron_block(text, begin, end):
     for line in lines:
         stripped = line.strip()
         if stripped == begin:
+            if skipping:
+                raise InfraFailureError("nested visual-page crontab begin marker; refusing to modify crontab")
             skipping = True
             continue
         if stripped == end:
-            skipping = False
-            continue
+            if skipping:
+                skipping = False
+                continue
         if not skipping:
             out.append(line)
+    if skipping:
+        raise InfraFailureError("unterminated visual-page crontab block (missing end marker); refusing to truncate crontab")
     return "".join(out)
 
 
 def _read_crontab_default():
-    cp = _run_tree_kill(["crontab", "-l"], timeout=30)
+    try:
+        cp = _run_tree_kill(["crontab", "-l"], timeout=30)
+    except FileNotFoundError as exc:
+        raise InfraFailureError("crontab executable not found on PATH") from exc
     if cp.returncode == 0:
         return cp.stdout
     err = (cp.stderr or "").lower()
@@ -988,7 +1098,10 @@ def _read_crontab_default():
 
 
 def _write_crontab_default(content):
-    proc = subprocess.run(["crontab", "-"], input=content, text=True, capture_output=True, timeout=30)
+    try:
+        proc = subprocess.run(["crontab", "-"], input=content, text=True, capture_output=True, timeout=30)
+    except FileNotFoundError as exc:
+        raise InfraFailureError("crontab executable not found on PATH") from exc
     if proc.returncode != 0:
         raise InfraFailureError(f"crontab install failed ({proc.returncode}): {proc.stderr.strip()}")
 
@@ -1076,7 +1189,7 @@ def uninstall_schedule(
     return {"backend": "crontab", "marker": begin, "installed": False}
 
 
-def get_status(repo_root=ROOT, *, store=None, build_dir=None, read_crontab_fn=None):
+def get_status(repo_root=ROOT, *, store=None, build_dir=None, backend=None, read_crontab_fn=None, schtasks_fn=None):
     """Return structured status for the visual page store, published release, link, and schedule."""
     repo_root = Path(repo_root).resolve()
     st = Path(store) if store is not None else default_store_root(repo_root)
@@ -1086,11 +1199,21 @@ def get_status(repo_root=ROOT, *, store=None, build_dir=None, read_crontab_fn=No
     published = read_published_meta(st)
     link_ok = (link_path / "index.html").is_file()
     scheduled = False
-    if os.name != "nt" or read_crontab_fn is not None:
+    use_schtasks = (backend == "schtasks") or (
+        backend is None and os.name == "nt" and read_crontab_fn is None
+    )
+    if use_schtasks:
+        try:
+            task_name = _windows_task_name(repo_root)
+            runner = schtasks_fn or (lambda args: _run_tree_kill(["schtasks", *args], timeout=30))
+            scheduled = runner(["/Query", "/TN", task_name]).returncode == 0
+        except (VisualPageError, OSError, subprocess.SubprocessError):
+            scheduled = False
+    else:
         try:
             begin, _ = _cron_markers(repo_root)
             scheduled = begin in (read_crontab_fn or _read_crontab_default)()
-        except VisualPageError:
+        except (VisualPageError, OSError, subprocess.SubprocessError):
             scheduled = False
     healthy = bool(
         published
