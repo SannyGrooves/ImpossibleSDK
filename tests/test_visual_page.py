@@ -565,15 +565,14 @@ class VisualPageTests(unittest.TestCase):
                         clip_obj.test_rounded_clips_and_group_opacity_100_to_300()
                 self.assertIn("rounded clip at scale 1.0 exceeded probe limit", str(clip_ctx.exception))
 
-                # 3. Inject early mask-geometry displacement into test_all_stored_controls_match_winui: all 10 extra cases still dumped!
-                orig_cmp = test_ui.compare_frames_with_layout_mask
-
-                def displace_icon_mask(mine, real, w, h, scale, cand, ref, **kw):
-                    shifted = [(n, x + 4.0, y, rw, rh) for (n, x, y, rw, rh) in cand]
-                    return orig_cmp(mine, real, w, h, scale, shifted, ref, **kw)
-
+                # 3. Inject early SDK icon-rect displacement into test_all_stored_controls_match_winui: all 10 extra cases still dumped!
                 extra_obj = test_ui.Drawing("test_all_stored_controls_match_winui")
-                with mock.patch.object(test_ui, "compare_frames_with_layout_mask", side_effect=displace_icon_mask):
+                orig_measure = extra_obj._measure_stored_icon_rect
+
+                def displaced_sdk_icon_rect():
+                    return [(n, x + 4.0, y, rw, rh) for (n, x, y, rw, rh) in orig_measure()]
+
+                with mock.patch.object(extra_obj, "_measure_stored_icon_rect", side_effect=displaced_sdk_icon_rect):
                     with self.assertRaises(AssertionError) as extra_ctx:
                         extra_obj.test_all_stored_controls_match_winui()
                 self.assertIn("button-Icon-Dark-s150", str(extra_ctx.exception))
@@ -941,14 +940,14 @@ class VisualPageTests(unittest.TestCase):
 
     def test_s39_full_inventory_png_integrity_pending_recovery_and_run_id_refresh(self):
         """D07 T01 s39: 100% stored inventory, non-raster fallback handling, full PNG decode & dim check, pending recovery, and ci_run_id refresh."""
-        # 1. All 36 stored raster cases in tests/reference/cases.json + 3 rounded clips = 39 expected cases.
+        # 1. Every stored raster case in tests/reference/cases.json + 3 rounded clips appears in expected_visual_cases(ROOT).
         expected_real = visual_page.expected_visual_cases(ROOT)
         stored_manifest = json.loads((ROOT / "tests" / "reference" / "cases.json").read_text(encoding="utf-8"))
         stored_raster_ids = {c["id"] for c in stored_manifest["cases"] if c.get("file") and c.get("basis") != "compiled-template"}
         expected_case_names = {cn for (_tn, cn) in expected_real}
-        self.assertEqual(len(stored_raster_ids), 36)
+        self.assertGreaterEqual(len(stored_raster_ids), 36)
         self.assertTrue(stored_raster_ids.issubset(expected_case_names), f"omitted stored cases: {stored_raster_ids - expected_case_names}")
-        self.assertEqual(len(expected_real), 39)
+        self.assertEqual(len(expected_real), len(stored_raster_ids) + 3)
 
         # 2. Synthetic stored control cases automatically appear in expected_visual_cases; non-raster fallbacks are accounted for without fabricating PNGs.
         with tempfile.TemporaryDirectory(prefix="vp_s39_") as td:
@@ -981,22 +980,41 @@ class VisualPageTests(unittest.TestCase):
             png_ours.write_bytes(b"\x89PNG\r\n\x1a\n")
             with self.assertRaises(visual_page.InfraFailureError):
                 visual_page.validate_staged_visual_dump(stg_bad, "r-png", {("t1", "c1"): (16, 8)})
+            # Valid CRCs + zlib but invalid scanline filter byte 5 MUST fail:
+            import struct as _st, zlib as _zl
+            def _png_chunk(ctype, payload):
+                return _st.pack(">I", len(payload)) + ctype + payload + _st.pack(">I", _zl.crc32(ctype + payload) & 0xFFFFFFFF)
+            bad_filt_png = (
+                b"\x89PNG\r\n\x1a\n"
+                + _png_chunk(b"IHDR", _st.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+                + _png_chunk(b"IDAT", _zl.compress(bytes([5, 0, 0, 0, 255])))
+                + _png_chunk(b"IEND", b"")
+            )
+            bad_f_path = td / "bad_filter.png"
+            bad_f_path.write_bytes(bad_filt_png)
+            with self.assertRaises(visual_page.InfraFailureError):
+                visual_page._verify_png_file(bad_f_path, expected_dims=(1, 1))
 
-            # 4. Recoverable pending_store_capture transition in reference/run.py (success, mid-swap failure rollback, and journal recovery).
+            # 4. Recoverable pending_store_capture transition in reference/run.py (hash check, failure rollback, and journal recovery).
             sys.path.insert(0, str(ROOT / "reference"))
             import run as ref_run
             cdir = td / "cases"
             cdir.mkdir()
+            orig_case = {"id": "c-pend-1", "control": "Button", "theme": "Dark"}
             pfile = cdir / "pending.json"
-            pfile.write_text(json.dumps({
-                "pending_store_capture": True,
-                "cases": [{"id": "c-pend-1", "control": "Button"}],
-            }), encoding="utf-8")
+            pfile.write_text(json.dumps({"pending_store_capture": True, "cases": [orig_case]}), encoding="utf-8")
             sdir = td / "ref_store"
             sdir.mkdir()
             (sdir / "cases.json").write_text("{}", encoding="utf-8")
-            entries = ref_run._stage_pending_spec_clears(cdir, ["c-pend-1"], sdir)
+            # Modified spec on disk during capture MUST be refused:
+            drifted = {"c-pend-1": {**orig_case, "theme": "Light"}}
+            with self.assertRaises(ValueError):
+                ref_run._stage_pending_spec_clears(cdir, drifted, sdir)
+            # Matching canonical hash stages cleanly:
+            expected_specs = {"c-pend-1": orig_case}
+            entries = ref_run._stage_pending_spec_clears(cdir, expected_specs, sdir)
             self.assertEqual(len(entries), 1)
+            ref_run._write_pending_journal(entries, sdir)
             # Simulate failure during os.replace -> original pending flag preserved and journal cleaned.
             with mock.patch.object(ref_run.os, "replace", side_effect=OSError("simulated disk full")):
                 with self.assertRaises(OSError):
@@ -1004,8 +1022,8 @@ class VisualPageTests(unittest.TestCase):
             self.assertTrue(json.loads(pfile.read_text(encoding="utf-8")).get("pending_store_capture"))
             self.assertFalse(ref_run._pending_journal_path(sdir).exists())
             # Simulate crash after journal written -> recover_pending_spec_commit completes forward recovery.
-            entries2 = ref_run._stage_pending_spec_clears(cdir, ["c-pend-1"], sdir)
-            ref_run._pending_journal_path(sdir).write_text(json.dumps({"store_backup": "", "entries": entries2}), encoding="utf-8")
+            entries2 = ref_run._stage_pending_spec_clears(cdir, expected_specs, sdir)
+            ref_run._write_pending_journal(entries2, sdir)
             self.assertTrue(ref_run.recover_pending_spec_commit(sdir))
             self.assertNotIn("pending_store_capture", json.loads(pfile.read_text(encoding="utf-8")))
             self.assertFalse(ref_run._pending_journal_path(sdir).exists())

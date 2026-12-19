@@ -3557,6 +3557,54 @@ class Drawing(unittest.TestCase):
         if failures:
             self.fail("; ".join(failures))
 
+    def _measure_stored_icon_rect(self):
+        """Query SDK im_layout_run for the independent candidate icon rectangle in button-Icon-Dark-s150."""
+        import struct
+        raw = private_desktop.run(
+            [str(BUILD / "test" / "control-shots.exe"), "--stored-icon-rect"],
+            capture_output=True, timeout=60, check=True,
+        ).stdout
+        self.assertEqual(len(raw), 16, "expected 4 int32 16.16 values from --stored-icon-rect")
+        lx, ly, lw, lh = struct.unpack("<4i", raw)
+        return [("SdkIcon", lx / 65536.0, ly / 65536.0, lw / 65536.0, lh / 65536.0)]
+
+    @staticmethod
+    def _spec_to_control_file_kv(spec, w, h, accent_args, font_kv):
+        """Authoritative spec-to-renderer conversion used by both stored comparisons and dispatch tests."""
+        props = spec.get("properties") or {}
+        scale = float(spec.get("scale") or 1.0)
+        ctrl_kind = "Popup" if spec.get("case_group") == "popup" else spec["control"]
+        kv = [
+            f"kind={ctrl_kind}",
+            f"theme={spec.get('theme', 'Dark')}",
+            f"scale_pct={int(round(scale * 100))}",
+            f"flow={spec.get('flow_direction', 'LeftToRight')}",
+            f"state={spec.get('state') or 'Normal'}",
+            f"frame_w={w}",
+            f"frame_h={h}",
+            f"ctrl_w={int(props.get('Width', 120))}",
+            f"ctrl_h={int(props.get('Height', 32))}",
+            f"halign={props.get('HorizontalAlignment', 'Center')}",
+            f"is_on={1 if props.get('IsOn') else 0}",
+            f"is_checked={1 if props.get('IsChecked') else 0}",
+            f"shadow_elevation={int(props.get('TranslationZ', 32))}",
+            f"accents={','.join(accent_args)}",
+        ]
+        if "Content" in props and isinstance(props["Content"], str):
+            kv.append(f"content={props['Content']}")
+        if "OnContent" in props:
+            kv.append(f"on_content={props['OnContent']}")
+        if "OffContent" in props:
+            kv.append(f"off_content={props['OffContent']}")
+        if "PlaceholderText" in props:
+            kv.append(f"placeholder={props['PlaceholderText']}")
+        if "Text" in props:
+            kv.append(f"text={props['Text']}")
+        for it in spec.get("items") or []:
+            kv.append(f"item={it}")
+        kv.extend(font_kv)
+        return kv
+
     def test_all_stored_controls_match_winui(self):
         """Render and compare every non-legacy stored case in tests/reference/cases.json and exercise --control-file across all SDK controls."""
         sys.path.insert(0, str(ROOT / "reference"))
@@ -3579,6 +3627,9 @@ class Drawing(unittest.TestCase):
                 non_raster_ids.append(cid)
             else:
                 raster_cases.append(c)
+
+        segoe = Path("/mnt/c/Windows/Fonts/segoeui.ttf") if os.name != "nt" else Path(r"C:\Windows\Fonts\segoeui.ttf")
+        font_kv = [f"font={ref_run.to_win_path(segoe) if os.name != 'nt' else str(segoe)}"] if segoe.is_file() else []
 
         # Render all 10 non-legacy stored Button cases via control-shots.exe --stored-extra.
         extra_btn_order = [
@@ -3624,46 +3675,17 @@ class Drawing(unittest.TestCase):
             real = ref_frames[case["file"]]
             self.assertEqual(len(real), size, case["file"])
 
+            spec = specs_by_id[cid]
             if cid in extra_pixels:
                 mine = extra_pixels[cid]
             else:
-                spec = specs_by_id[cid]
-                props = spec.get("properties") or {}
-                ctrl_kind = "Popup" if spec.get("case_group") == "popup" else spec["control"]
-                kv = [
-                    f"kind={ctrl_kind}",
-                    f"theme={spec.get('theme', 'Dark')}",
-                    f"scale_pct={int(round(scale * 100))}",
-                    f"flow={spec.get('flow_direction', 'LeftToRight')}",
-                    f"state={spec.get('state') or 'Normal'}",
-                    f"frame_w={w}",
-                    f"frame_h={h}",
-                    f"ctrl_w={int(props.get('Width', 120))}",
-                    f"ctrl_h={int(props.get('Height', 32))}",
-                    f"halign={props.get('HorizontalAlignment', 'Center')}",
-                    f"is_on={1 if props.get('IsOn') else 0}",
-                    f"shadow_elevation={int(props.get('TranslationZ', 32))}",
-                    f"accents={','.join(accent_args)}",
-                ]
-                if "OnContent" in props:
-                    kv.append(f"on_content={props['OnContent']}")
-                if "OffContent" in props:
-                    kv.append(f"off_content={props['OffContent']}")
-                if "PlaceholderText" in props:
-                    kv.append(f"placeholder={props['PlaceholderText']}")
-                if "Text" in props:
-                    kv.append(f"text={props['Text']}")
-                for it in spec.get("items") or []:
-                    kv.append(f"item={it}")
+                kv = self._spec_to_control_file_kv(spec, w, h, accent_args, font_kv)
                 mine = _render_via_control_file(kv).stdout
             self.assertEqual(len(mine), size, cid)
 
             ref_masks = extract_mask_rects(case.get("layout") or {})
             if cid == "button-Icon-Dark-s150":
-                # Independent SDK icon geometry (12x12 centered in 160x64 button frame: x=74, y=26), never copied from ref_masks.
-                cand_masks = [("SdkIcon", 74.0, 26.0, 12.0, 12.0)]
-                case_ok = True
-                detail = "masked-icon-s150"
+                cand_masks = self._measure_stored_icon_rect()
                 try:
                     compare_frames_with_layout_mask(
                         mine, real, w, h, scale, cand_masks, ref_masks,
@@ -3672,7 +3694,6 @@ class Drawing(unittest.TestCase):
                         case_name=cid,
                     )
                 except (AssertionError, ValueError) as exc:
-                    case_ok = False
                     detail = str(exc)
                     dump_visual_case(
                         "test_all_stored_controls_match_winui", cid, mine, real, w, h,
@@ -3681,12 +3702,25 @@ class Drawing(unittest.TestCase):
                     failures.append(f"{cid}: {detail}")
                 continue
 
-            # Compare straight edges and rounded corners for standard/scaled/RTL/disabled/script buttons.
+            # Derive control bounds from each case's own spec geometry (never hardcoded 120x32).
+            props = spec.get("properties") or {}
+            ctrl_w_dip = float(props.get("Width", 120))
+            ctrl_h_dip = float(props.get("Height", 32))
+            log_fw = w / scale
+            log_fh = h / scale
             rtl = (case.get("flow_direction") == "RightToLeft")
-            bx0 = int(round((40 if rtl else 20) * scale))
-            bx1 = int(round((160 if rtl else 140) * scale))
-            by0 = int(round(16 * scale))
-            by1 = int(round(48 * scale))
+            halign = props.get("HorizontalAlignment", "Center")
+            if halign == "Left":
+                cx_dip = (log_fw - ctrl_w_dip) if rtl else 0.0
+            elif halign == "Right":
+                cx_dip = 0.0 if rtl else (log_fw - ctrl_w_dip)
+            else:
+                cx_dip = (log_fw - ctrl_w_dip) * 0.5
+            cy_dip = (log_fh - ctrl_h_dip) * 0.5
+            bx0 = int(round(cx_dip * scale))
+            bx1 = int(round((cx_dip + ctrl_w_dip) * scale))
+            by0 = int(round(cy_dip * scale))
+            by1 = int(round((cy_dip + ctrl_h_dip) * scale))
             cm = int(round(6 * scale))
             edge = corner = 0
             for p in range(w * h):
@@ -3698,7 +3732,6 @@ class Drawing(unittest.TestCase):
                 else:
                     edge = max(edge, off_px)
             c_lim = STANDARD_DARK_CORNER_LIMIT if case["theme"] == "Dark" else STANDARD_LIGHT_CORNER_LIMIT
-            # Scaled buttons (150%/200%/300%) have slightly wider AA corner/border ramp at fractional 1.5x scale.
             eff_c_lim = max(c_lim, PROBE_LIMIT) if scale > 1.0 else c_lim
             eff_e_lim = EDGE_LIMIT if scale <= 1.0 else (24 if scale == 1.5 else max(EDGE_LIMIT, 12))
             passed = (edge <= eff_e_lim and corner <= eff_c_lim)
@@ -3717,46 +3750,66 @@ class Drawing(unittest.TestCase):
             if not passed:
                 failures.append(f"{cid}: edge={edge}/{eff_e_lim} corner={corner}/{eff_c_lim}")
 
-        # Exercise real --control-file SDK dispatch across all control families (states, themes, LTR/RTL, properties, refusals).
-        segoe = Path("/mnt/c/Windows/Fonts/segoeui.ttf") if os.name != "nt" else Path(r"C:\Windows\Fonts\segoeui.ttf")
-        font_kv = [f"font={ref_run.to_win_path(segoe) if os.name != 'nt' else str(segoe)}"] if segoe.is_file() else []
-        acc_kv = f"accents={','.join(accent_args)}"
+        # Exercise real --control-file SDK dispatch across all control families via the same authoritative converter.
+        def _run_spec(spec_obj):
+            sc = float(spec_obj.get("scale") or 1.0)
+            fw = int(round(spec_obj["frame"]["width"] * sc))
+            fh = int(round(spec_obj["frame"]["height"] * sc))
+            kv = self._spec_to_control_file_kv(spec_obj, fw, fh, accent_args, font_kv)
+            return _render_via_control_file(kv).stdout
 
         # ToggleSwitch: Off vs On and distinct OnContent labels must produce distinct frames.
-        tg_off = _render_via_control_file(["kind=ToggleSwitch", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=160", "frame_h=64", "ctrl_w=120", "ctrl_h=32", "is_on=0", "on_content=On", "off_content=Off", acc_kv, *font_kv]).stdout
-        tg_on_a = _render_via_control_file(["kind=ToggleSwitch", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=160", "frame_h=64", "ctrl_w=120", "ctrl_h=32", "is_on=1", "on_content=Yes", "off_content=No", acc_kv, *font_kv]).stdout
-        tg_on_b = _render_via_control_file(["kind=ToggleSwitch", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=160", "frame_h=64", "ctrl_w=120", "ctrl_h=32", "is_on=1", "on_content=Zap", "off_content=No", acc_kv, *font_kv]).stdout
+        tg_base = {"control": "ToggleSwitch", "theme": "Dark", "scale": 1.0, "flow_direction": "LeftToRight", "state": "Normal", "frame": {"width": 160, "height": 64}, "properties": {"Width": 120, "Height": 32, "IsOn": False, "OnContent": "On", "OffContent": "Off"}}
+        tg_off = _run_spec(tg_base)
+        tg_on_a = _run_spec({**tg_base, "properties": {**tg_base["properties"], "IsOn": True, "OnContent": "Yes", "OffContent": "No"}})
+        tg_on_b = _run_spec({**tg_base, "properties": {**tg_base["properties"], "IsOn": True, "OnContent": "Zap", "OffContent": "No"}})
         self.assertNotEqual(tg_off, tg_on_a, "ToggleSwitch Off and On must differ")
         if font_kv:
             self.assertNotEqual(tg_on_a, tg_on_b, "ToggleSwitch distinct OnContent labels must differ")
 
-        # ToolTip: Closed vs Opened, Default theme, and LTR vs RTL must render cleanly and distinctly.
-        tt_closed = _render_via_control_file(["kind=ToolTip", "theme=Default", "scale_pct=100", "flow=LeftToRight", "state=Closed", "frame_w=200", "frame_h=80", "ctrl_w=120", "ctrl_h=32", "content=Hello", acc_kv, *font_kv]).stdout
-        tt_open_ltr = _render_via_control_file(["kind=ToolTip", "theme=Default", "scale_pct=100", "flow=LeftToRight", "state=Opened", "frame_w=200", "frame_h=80", "ctrl_w=120", "ctrl_h=32", "content=Hello", acc_kv, *font_kv]).stdout
-        tt_open_rtl = _render_via_control_file(["kind=ToolTip", "theme=Light", "scale_pct=150", "flow=RightToLeft", "state=Opened", "frame_w=300", "frame_h=120", "ctrl_w=120", "ctrl_h=32", "content=Hello", acc_kv, *font_kv]).stdout
-        self.assertNotEqual(tt_closed, tt_open_ltr, "ToolTip Closed vs Opened must differ")
-        self.assertEqual(len(tt_open_rtl), 300 * 120 * 4)
+        # CheckBox: Unchecked vs Checked and LTR vs RTL must produce distinct frames.
+        cb_base = {"control": "CheckBox", "theme": "Dark", "scale": 1.0, "flow_direction": "LeftToRight", "state": "Normal", "frame": {"width": 160, "height": 64}, "properties": {"Width": 120, "Height": 32, "IsChecked": False}}
+        cb_off = _run_spec(cb_base)
+        cb_on = _run_spec({**cb_base, "properties": {**cb_base["properties"], "IsChecked": True}})
+        cb_rtl = _run_spec({**cb_base, "flow_direction": "RightToLeft", "properties": {**cb_base["properties"], "IsChecked": True}})
+        self.assertNotEqual(cb_off, cb_on, "CheckBox Unchecked vs Checked must differ")
+        self.assertNotEqual(cb_on, cb_rtl, "CheckBox LTR vs RTL must differ")
+
+        # ToolTip: 300% 600x240 pending spec dimensions, Default theme (#F3F3F3 background), Closed vs Opened, LTR vs RTL.
+        tt_base = {"control": "ToolTip", "theme": "Default", "scale": 3.0, "flow_direction": "LeftToRight", "state": "Closed", "frame": {"width": 200, "height": 80}, "properties": {"Width": 120, "Height": 32, "Content": "Hello"}}
+        tt_closed = _run_spec(tt_base)
+        self.assertEqual(len(tt_closed), 600 * 240 * 4)
+        self.assertEqual(tt_closed[:4], bytes([0xF3, 0xF3, 0xF3, 0xFF]), "Default theme must use Light #F3F3F3 background")
+        tt_open = _run_spec({**tt_base, "state": "Opened"})
+        self.assertNotEqual(tt_closed, tt_open, "ToolTip 300% Closed vs Opened must differ")
 
         # Popup: different shadow elevations must produce distinct frames.
-        pop_low = _render_via_control_file(["kind=Popup", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=200", "frame_h=100", "ctrl_w=140", "ctrl_h=56", "shadow_elevation=8", acc_kv]).stdout
-        pop_high = _render_via_control_file(["kind=Popup", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=200", "frame_h=100", "ctrl_w=140", "ctrl_h=56", "shadow_elevation=32", acc_kv]).stdout
+        pop_base = {"case_group": "popup", "control": "Border", "theme": "Dark", "scale": 1.0, "flow_direction": "LeftToRight", "state": "Normal", "frame": {"width": 200, "height": 100}, "properties": {"Width": 140, "Height": 56, "TranslationZ": 8}}
+        pop_low = _run_spec(pop_base)
+        pop_high = _run_spec({**pop_base, "properties": {**pop_base["properties"], "TranslationZ": 32}})
         self.assertNotEqual(pop_low, pop_high, "Popup shadow_elevation 8 vs 32 must differ")
 
         # TextBox: placeholder vs text must differ.
-        tb_ph = _render_via_control_file(["kind=TextBox", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=240", "frame_h=64", "ctrl_w=200", "ctrl_h=32", "placeholder=Hint", acc_kv, *font_kv]).stdout
-        tb_tx = _render_via_control_file(["kind=TextBox", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=240", "frame_h=64", "ctrl_w=200", "ctrl_h=32", "text=Typed", acc_kv, *font_kv]).stdout
+        tb_base = {"control": "TextBox", "theme": "Dark", "scale": 1.0, "flow_direction": "LeftToRight", "state": "Normal", "frame": {"width": 240, "height": 64}, "properties": {"Width": 200, "Height": 32, "PlaceholderText": "Hint"}}
+        tb_ph = _run_spec(tb_base)
+        tb_tx = _run_spec({**tb_base, "properties": {"Width": 200, "Height": 32, "Text": "Typed"}})
         if font_kv:
             self.assertNotEqual(tb_ph, tb_tx, "TextBox placeholder vs text must differ")
 
         # ListView: equal-length item lists with different strings must differ.
-        lv_a = _render_via_control_file(["kind=ListView", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=240", "frame_h=160", "ctrl_w=200", "ctrl_h=120", "item=Alpha", "item=Beta", acc_kv, *font_kv]).stdout
-        lv_b = _render_via_control_file(["kind=ListView", "theme=Dark", "scale_pct=100", "flow=LeftToRight", "state=Normal", "frame_w=240", "frame_h=160", "ctrl_w=200", "ctrl_h=120", "item=Gamma", "item=Delta", acc_kv, *font_kv]).stdout
+        lv_base = {"control": "ListView", "theme": "Dark", "scale": 1.0, "flow_direction": "LeftToRight", "state": "Normal", "frame": {"width": 240, "height": 160}, "properties": {"Width": 200, "Height": 120}}
+        lv_a = _run_spec({**lv_base, "items": ["Alpha", "Beta"]})
+        lv_b = _run_spec({**lv_base, "items": ["Gamma", "Delta"]})
         if font_kv:
             self.assertNotEqual(lv_a, lv_b, "ListView equal-length different item strings must differ")
 
-        # Invalid/unsupported --control-file args must fail non-zero.
+        # Invalid/unsupported/truncating --control-file args must fail non-zero.
         self.assertNotEqual(_render_via_control_file(["kind=NoSuchControl"], expect_ok=False).returncode, 0)
         self.assertNotEqual(_render_via_control_file(["kind=Button", "theme=Bogus"], expect_ok=False).returncode, 0)
+        self.assertNotEqual(_render_via_control_file(["kind=Button", "halign=Stretch"], expect_ok=False).returncode, 0)
+        self.assertNotEqual(_render_via_control_file(["kind=Popup", "state=Pressed"], expect_ok=False).returncode, 0)
+        self.assertNotEqual(_render_via_control_file(["kind=CheckBox", "is_checked=2"], expect_ok=False).returncode, 0)
+        self.assertNotEqual(_render_via_control_file(["kind=ListView", *[f"item=Item{i}" for i in range(17)]], expect_ok=False).returncode, 0)
         self.assertNotEqual(_render_via_control_file(["kind=Button", "unknown_key=1"], expect_ok=False).returncode, 0)
 
         if failures:

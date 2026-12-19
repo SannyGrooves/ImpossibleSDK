@@ -1222,24 +1222,26 @@ def recover_pending_spec_commit(store_dir):
     return True
 
 
-def _stage_pending_spec_clears(cases_dir, captured_ids, store_dir):
-    """Stage replacement JSON files clearing pending_store_capture for files whose cases were captured."""
+def _stage_pending_spec_clears(cases_dir, expected_specs, store_dir):
+    """Stage replacement JSON files clearing pending_store_capture only if specs remained readable and unchanged."""
     cdir = Path(cases_dir)
     if not cdir.is_dir():
         return []
-    captured = set(captured_ids)
     entries = []
     for fp in sorted(cdir.glob("*.json")):
-        try:
-            raw_text = fp.read_text(encoding="utf-8")
-            doc = json.loads(raw_text)
-        except (OSError, ValueError):
-            continue
+        raw_text = fp.read_text(encoding="utf-8")
+        doc = json.loads(raw_text)
         if not isinstance(doc, dict) or not doc.get("pending_store_capture"):
             continue
-        case_ids = {c.get("id") for c in doc.get("cases", []) if isinstance(c, dict) and c.get("id")}
-        if not case_ids or not case_ids.issubset(captured):
+        cases_list = doc.get("cases")
+        if not isinstance(cases_list, list) or not cases_list:
             continue
+        for c in cases_list:
+            cid = c.get("id") if isinstance(c, dict) else None
+            if not cid or cid not in expected_specs:
+                raise ValueError(f"{fp}: pending case {cid!r} missing from captured specs")
+            if canonical_case_hash(c) != canonical_case_hash(expected_specs[cid]):
+                raise ValueError(f"{fp}: pending case {cid!r} changed on disk during capture")
         updated = {k: v for k, v in doc.items() if k != "pending_store_capture"}
         staged = fp.parent / f".{fp.name}.pending-tmp"
         bak = fp.parent / f".{fp.name}.pending-bak"
@@ -1249,8 +1251,8 @@ def _stage_pending_spec_clears(cases_dir, captured_ids, store_dir):
     return entries
 
 
-def _commit_pending_spec_clears(entries, store_dir, backup_store=None):
-    """Atomically apply staged pending_store_capture clears with journaled rollback/recovery."""
+def _write_pending_journal(entries, store_dir, backup_store=None):
+    """Write the durable recovery journal BEFORE swapping the store so any crash recovers cleanly."""
     if not entries:
         return
     journal = _pending_journal_path(store_dir)
@@ -1259,6 +1261,13 @@ def _commit_pending_spec_clears(entries, store_dir, backup_store=None):
         "entries": entries,
     }
     journal.write_text(json.dumps(journal_payload, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def _commit_pending_spec_clears(entries, store_dir):
+    """Apply staged pending_store_capture clears after store swap; preserve recovery evidence on rollback failure."""
+    if not entries:
+        return
+    journal = _pending_journal_path(store_dir)
     swapped = []
     try:
         for item in entries:
@@ -1267,15 +1276,20 @@ def _commit_pending_spec_clears(entries, store_dir, backup_store=None):
             os.replace(staged, target)
             swapped.append(item)
     except Exception:
+        rollback_ok = True
         for item in reversed(swapped):
             bak = Path(item["backup"])
             target = Path(item["target"])
-            if bak.is_file():
-                os.replace(bak, target)
-        for item in entries:
-            Path(item["staged"]).unlink(missing_ok=True)
-            Path(item["backup"]).unlink(missing_ok=True)
-        journal.unlink(missing_ok=True)
+            try:
+                if bak.is_file():
+                    os.replace(bak, target)
+            except OSError:
+                rollback_ok = False
+        if rollback_ok:
+            for item in entries:
+                Path(item["staged"]).unlink(missing_ok=True)
+                Path(item["backup"]).unlink(missing_ok=True)
+            journal.unlink(missing_ok=True)
         raise
     for item in entries:
         Path(item["backup"]).unlink(missing_ok=True)
@@ -1333,13 +1347,14 @@ def publish_store(fresh_dir, store_dir, expected_specs, *, cases_dir=None):
             (stage / STORE_MARKER).write_text("impossible-sdk-reference-store\n", encoding="utf-8", newline="\n")
             validate_store_dir(stage, expected_specs, _locked=True, expected_provenance=prov)
 
+            recover_pending_spec_commit(store)
             if backup.exists():
                 if not _is_owned_backup(backup, is_store=True):
                     raise ValueError(f"{backup}: refuses to delete unrelated sibling backup directory")
                 shutil.rmtree(backup)
-            recover_pending_spec_commit(store)
-            pending_entries = _stage_pending_spec_clears(cases_dir, expected_specs.keys(), store) if cases_dir is not None else []
+            pending_entries = _stage_pending_spec_clears(cases_dir, expected_specs, store) if cases_dir is not None else []
             had_store = store.exists()
+            _write_pending_journal(pending_entries, store, backup_store=backup if had_store else None)
             if had_store:
                 store.rename(backup)
             try:
@@ -1347,15 +1362,16 @@ def publish_store(fresh_dir, store_dir, expected_specs, *, cases_dir=None):
                 if not (store / "cases.json").is_file():
                     raise RuntimeError(f"{store}: cases.json missing after swap")
                 if pending_entries:
-                    _commit_pending_spec_clears(pending_entries, store, backup_store=backup if had_store else None)
+                    _commit_pending_spec_clears(pending_entries, store)
             except Exception:
-                for item in pending_entries:
-                    Path(item["staged"]).unlink(missing_ok=True)
-                    Path(item["backup"]).unlink(missing_ok=True)
-                if had_store and backup.exists():
-                    if store.exists():
-                        shutil.rmtree(store, ignore_errors=True)
-                    backup.rename(store)
+                if not _pending_journal_path(store).exists():
+                    for item in pending_entries:
+                        Path(item["staged"]).unlink(missing_ok=True)
+                        Path(item["backup"]).unlink(missing_ok=True)
+                    if had_store and backup.exists():
+                        if store.exists():
+                            shutil.rmtree(store, ignore_errors=True)
+                        backup.rename(store)
                 raise
             if backup.exists():
                 shutil.rmtree(backup, ignore_errors=True)
@@ -1530,6 +1546,9 @@ def main(argv=None):
     if args.update_store and baseline is None and not args.skip_baseline and STORE.is_dir():
         baseline = STORE
 
+    if args.update_store:
+        with _store_lock(STORE):
+            recover_pending_spec_commit(STORE)
     # Snapshot case specifications BEFORE capture so publication hashes the exact private capture rendered by Reference.exe.
     specs = load_case_specs(CASES_DIR) if args.update_store else None
     result = capture(

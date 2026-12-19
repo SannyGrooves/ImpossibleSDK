@@ -539,6 +539,13 @@ def _verify_png_file(png_path, expected_dims=None):
         raise InfraFailureError(
             f"truncated PNG scanlines in {png_path}: got {len(raw)} bytes, expected {expected_raw}"
         )
+    stride = 1 + width * channels
+    for row in range(height):
+        filt_byte = raw[row * stride]
+        if filt_byte > 4:
+            raise InfraFailureError(
+                f"invalid PNG scanline filter byte {filt_byte} at row {row} in {png_path}"
+            )
     return width, height
 
 

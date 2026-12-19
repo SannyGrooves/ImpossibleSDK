@@ -22,7 +22,7 @@
 
 enum { MAX_W = 160, MAX_H = 128 };
 static uint32_t pixels[MAX_W * MAX_H];
-static uint32_t big_pixels[480 * 192];
+static uint32_t big_pixels[640 * 256];
 
 static int hex_digit(wchar_t c) {
     if (c >= L'0' && c <= L'9') return c - L'0';
@@ -290,10 +290,50 @@ static size_t str_len_c(const char *s) {
     return n;
 }
 
-static void copy_str_c(char *dst, size_t cap, const char *src) {
+static bool copy_str_checked(char *dst, size_t cap, const char *src) {
     size_t i = 0;
-    while (src[i] && i + 1u < cap) { dst[i] = src[i]; ++i; }
+    while (src[i]) {
+        if (i + 1u >= cap) return false;
+        dst[i] = src[i];
+        ++i;
+    }
     dst[i] = '\0';
+    return true;
+}
+
+static bool utf8_to_utf16_checked(const char *s, wchar_t *out, size_t cap) {
+    size_t n = 0;
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p) {
+        uint32_t cp = 0;
+        if (*p < 0x80u) { cp = *p++; }
+        else if ((*p & 0xE0u) == 0xC0u && (p[1] & 0xC0u) == 0x80u) {
+            cp = ((uint32_t)(p[0] & 0x1Fu) << 6) | (uint32_t)(p[1] & 0x3Fu);
+            if (cp < 0x80u) return false;
+            p += 2;
+        } else if ((*p & 0xF0u) == 0xE0u && (p[1] & 0xC0u) == 0x80u && (p[2] & 0xC0u) == 0x80u) {
+            cp = ((uint32_t)(p[0] & 0x0Fu) << 12) | ((uint32_t)(p[1] & 0x3Fu) << 6) | (uint32_t)(p[2] & 0x3Fu);
+            if (cp < 0x800u || (cp >= 0xD800u && cp <= 0xDFFFu)) return false;
+            p += 3;
+        } else if ((*p & 0xF8u) == 0xF0u && (p[1] & 0xC0u) == 0x80u && (p[2] & 0xC0u) == 0x80u && (p[3] & 0xC0u) == 0x80u) {
+            cp = ((uint32_t)(p[0] & 0x07u) << 18) | ((uint32_t)(p[1] & 0x3Fu) << 12) | ((uint32_t)(p[2] & 0x3Fu) << 6) | (uint32_t)(p[3] & 0x3Fu);
+            if (cp < 0x10000u || cp > 0x10FFFFu) return false;
+            p += 4;
+        } else {
+            return false;
+        }
+        if (cp <= 0xFFFFu) {
+            if (n + 1u >= cap) return false;
+            out[n++] = (wchar_t)cp;
+        } else {
+            if (n + 2u >= cap) return false;
+            cp -= 0x10000u;
+            out[n++] = (wchar_t)(0xD800u | (cp >> 10));
+            out[n++] = (wchar_t)(0xDC00u | (cp & 0x3FFu));
+        }
+    }
+    out[n] = L'\0';
+    return true;
 }
 
 static bool parse_int_c(const char *s, int *out) {
@@ -457,10 +497,64 @@ static int emit_stored_extra(HANDLE out) {
             };
         }
         im_draw_button(&s, r, IM_BUTTON, (im_button_state)extra[idx].state);
+        if (idx == 8) {
+            /* button-Icon-Dark-s150: layout and render the centered 12x12 icon child via im_layout_run. */
+            shot_arena_used = 0;
+            im_tree itree;
+            if (!im_tree_init(&itree, alloc)) return 1;
+            im_node *iroot = im_tree_create_node(&itree, IM_ELEM_GRID, "root");
+            im_node *ibtn = im_tree_create_node(&itree, IM_ELEM_BORDER, "btn");
+            im_node *iico = im_tree_create_node(&itree, IM_ELEM_BORDER, "icon");
+            if (!iroot || !ibtn || !iico) return 1;
+            ibtn->width = 120 * IM_ONE; ibtn->height = 32 * IM_ONE;
+            ibtn->h_align = IM_ALIGN_CENTER; ibtn->v_align = IM_ALIGN_CENTER;
+            iico->width = 12 * IM_ONE; iico->height = 12 * IM_ONE;
+            iico->h_align = IM_ALIGN_CENTER; iico->v_align = IM_ALIGN_CENTER;
+            im_tree_append_child(&itree, iroot, ibtn);
+            im_tree_append_child(&itree, ibtn, iico);
+            im_layout_run(&itree, iroot, 160 * IM_ONE, 64 * IM_ONE, sc);
+            im_rect ir_dip = iico->absolute_rect;
+            im_rect ir = {
+                (im_fixed)(((int64_t)ir_dip.left * sc) >> 16),
+                (im_fixed)(((int64_t)ir_dip.top * sc) >> 16),
+                (im_fixed)(((int64_t)ir_dip.right * sc) >> 16),
+                (im_fixed)(((int64_t)ir_dip.bottom * sc) >> 16)
+            };
+            im_radii r0 = {0, 0, 0, 0};
+            im_fill(&s, ir, r0, IM_BRUSH_TextFillColorPrimaryBrush);
+            im_tree_destroy(&itree);
+        }
         for (int p = 0; p < w * h; ++p) big_pixels[p] |= 0xFF000000u;
         if (!write_all(out, big_pixels, (size_t)w * (size_t)h * 4u)) return 1;
     }
     return 0;
+}
+
+/* Emit the SDK-measured logical icon rectangle (x y w h in 16.16 DIPs) for button-Icon-Dark-s150. */
+static int emit_stored_icon_rect(HANDLE out) {
+    im_allocator alloc = {sa_alloc, sa_realloc, sa_free, NULL};
+    shot_arena_used = 0;
+    im_tree itree;
+    if (!im_tree_init(&itree, alloc)) return 1;
+    im_node *iroot = im_tree_create_node(&itree, IM_ELEM_GRID, "root");
+    im_node *ibtn = im_tree_create_node(&itree, IM_ELEM_BORDER, "btn");
+    im_node *iico = im_tree_create_node(&itree, IM_ELEM_BORDER, "icon");
+    if (!iroot || !ibtn || !iico) return 1;
+    ibtn->width = 120 * IM_ONE; ibtn->height = 32 * IM_ONE;
+    ibtn->h_align = IM_ALIGN_CENTER; ibtn->v_align = IM_ALIGN_CENTER;
+    iico->width = 12 * IM_ONE; iico->height = 12 * IM_ONE;
+    iico->h_align = IM_ALIGN_CENTER; iico->v_align = IM_ALIGN_CENTER;
+    im_tree_append_child(&itree, iroot, ibtn);
+    im_tree_append_child(&itree, ibtn, iico);
+    im_layout_run(&itree, iroot, 160 * IM_ONE, 64 * IM_ONE, IM_ONE);
+    int32_t rect_vals[4] = {
+        iico->absolute_rect.left,
+        iico->absolute_rect.top,
+        iico->absolute_rect.right - iico->absolute_rect.left,
+        iico->absolute_rect.bottom - iico->absolute_rect.top
+    };
+    im_tree_destroy(&itree);
+    return write_all(out, rect_vals, sizeof(rect_vals)) ? 0 : 1;
 }
 
 typedef struct lv_shot_items {
@@ -500,13 +594,14 @@ static int emit_control_file(HANDLE out) {
     int frame_w = 160, frame_h = 64;
     int ctrl_w = 120, ctrl_h = 32;
     int is_on = 0;
+    int is_checked = 0;
     int shadow_elev = 32;
-    char content[128] = "";
-    char on_content[64] = "On";
-    char off_content[64] = "Off";
-    char text_val[128] = "";
-    char placeholder[128] = "";
-    char font_path[260] = "";
+    char content[256] = "";
+    char on_content[128] = "On";
+    char off_content[128] = "Off";
+    char text_val[256] = "";
+    char placeholder[256] = "";
+    char font_path[512] = "";
     lv_shot_items lv_items;
     lv_items.count = 0;
     uint32_t accents[7] = ACCENTS;
@@ -524,29 +619,29 @@ static int emit_control_file(HANDLE out) {
         *eq = '\0';
         const char *k = line;
         const char *v = eq + 1;
-        if (str_eq_c(k, "kind")) copy_str_c(kind, sizeof(kind), v);
-        else if (str_eq_c(k, "theme")) copy_str_c(theme_s, sizeof(theme_s), v);
-        else if (str_eq_c(k, "flow")) copy_str_c(flow_s, sizeof(flow_s), v);
-        else if (str_eq_c(k, "state")) copy_str_c(state_s, sizeof(state_s), v);
-        else if (str_eq_c(k, "halign")) copy_str_c(halign_s, sizeof(halign_s), v);
+        if (str_eq_c(k, "kind")) { if (!copy_str_checked(kind, sizeof(kind), v)) return 3; }
+        else if (str_eq_c(k, "theme")) { if (!copy_str_checked(theme_s, sizeof(theme_s), v)) return 3; }
+        else if (str_eq_c(k, "flow")) { if (!copy_str_checked(flow_s, sizeof(flow_s), v)) return 3; }
+        else if (str_eq_c(k, "state")) { if (!copy_str_checked(state_s, sizeof(state_s), v)) return 3; }
+        else if (str_eq_c(k, "halign")) { if (!copy_str_checked(halign_s, sizeof(halign_s), v)) return 3; }
         else if (str_eq_c(k, "scale_pct")) { if (!parse_int_c(v, &scale_pct)) return 3; }
         else if (str_eq_c(k, "frame_w")) { if (!parse_int_c(v, &frame_w)) return 3; }
         else if (str_eq_c(k, "frame_h")) { if (!parse_int_c(v, &frame_h)) return 3; }
         else if (str_eq_c(k, "ctrl_w")) { if (!parse_int_c(v, &ctrl_w)) return 3; }
         else if (str_eq_c(k, "ctrl_h")) { if (!parse_int_c(v, &ctrl_h)) return 3; }
         else if (str_eq_c(k, "is_on")) { if (!parse_int_c(v, &is_on) || (is_on != 0 && is_on != 1)) return 3; }
+        else if (str_eq_c(k, "is_checked")) { if (!parse_int_c(v, &is_checked) || (is_checked != 0 && is_checked != 1)) return 3; }
         else if (str_eq_c(k, "shadow_elevation")) { if (!parse_int_c(v, &shadow_elev) || shadow_elev < 0 || shadow_elev > 128) return 3; }
-        else if (str_eq_c(k, "content")) copy_str_c(content, sizeof(content), v);
-        else if (str_eq_c(k, "on_content")) copy_str_c(on_content, sizeof(on_content), v);
-        else if (str_eq_c(k, "off_content")) copy_str_c(off_content, sizeof(off_content), v);
-        else if (str_eq_c(k, "text")) copy_str_c(text_val, sizeof(text_val), v);
-        else if (str_eq_c(k, "placeholder")) copy_str_c(placeholder, sizeof(placeholder), v);
-        else if (str_eq_c(k, "font")) copy_str_c(font_path, sizeof(font_path), v);
+        else if (str_eq_c(k, "content")) { if (!copy_str_checked(content, sizeof(content), v)) return 3; }
+        else if (str_eq_c(k, "on_content")) { if (!copy_str_checked(on_content, sizeof(on_content), v)) return 3; }
+        else if (str_eq_c(k, "off_content")) { if (!copy_str_checked(off_content, sizeof(off_content), v)) return 3; }
+        else if (str_eq_c(k, "text")) { if (!copy_str_checked(text_val, sizeof(text_val), v)) return 3; }
+        else if (str_eq_c(k, "placeholder")) { if (!copy_str_checked(placeholder, sizeof(placeholder), v)) return 3; }
+        else if (str_eq_c(k, "font")) { if (!copy_str_checked(font_path, sizeof(font_path), v)) return 3; }
         else if (str_eq_c(k, "item")) {
-            if (lv_items.count < 16u) {
-                copy_str_c(lv_items.items[lv_items.count], sizeof(lv_items.items[0]), v);
-                ++lv_items.count;
-            }
+            if (lv_items.count >= 16u) return 3;
+            if (!copy_str_checked(lv_items.items[lv_items.count], sizeof(lv_items.items[0]), v)) return 3;
+            ++lv_items.count;
         } else if (str_eq_c(k, "accents")) {
             const char *ap = v;
             for (int i = 0; i < 7; ++i) {
@@ -566,9 +661,10 @@ static int emit_control_file(HANDLE out) {
         }
     }
 
+    /* Match reference/App.xaml.cs:2038-2040: Dark uses #202020, Light and Default use #F3F3F3. */
     int theme = 0;
-    if (str_eq_c(theme_s, "Dark") || str_eq_c(theme_s, "Default")) theme = 0;
-    else if (str_eq_c(theme_s, "Light")) theme = 1;
+    if (str_eq_c(theme_s, "Dark")) theme = 0;
+    else if (str_eq_c(theme_s, "Light") || str_eq_c(theme_s, "Default")) theme = 1;
     else return 3;
 
     bool rtl = false;
@@ -576,8 +672,9 @@ static int emit_control_file(HANDLE out) {
     else if (str_eq_c(flow_s, "RightToLeft")) rtl = true;
     else return 3;
 
+    if (!str_eq_c(halign_s, "Center") && !str_eq_c(halign_s, "Left") && !str_eq_c(halign_s, "Right")) return 3;
     if (scale_pct < 50 || scale_pct > 400) return 3;
-    if (frame_w < 1 || frame_h < 1 || frame_w > 480 || frame_h > 192) return 3;
+    if (frame_w < 1 || frame_h < 1 || frame_w > 640 || frame_h > 256) return 3;
     if ((size_t)frame_w * (size_t)frame_h > sizeof(big_pixels) / sizeof(big_pixels[0])) return 3;
     if (ctrl_w < 1 || ctrl_h < 1) return 3;
 
@@ -586,25 +683,22 @@ static int emit_control_file(HANDLE out) {
     im_font font_obj;
     const im_font *font_ptr = NULL;
     if (font_path[0]) {
-        wchar_t wfpath[260];
-        size_t fi = 0;
-        while (font_path[fi] && fi + 1u < 260u) { wfpath[fi] = (wchar_t)(unsigned char)font_path[fi]; ++fi; }
-        wfpath[fi] = L'\0';
+        wchar_t wfpath[512];
+        if (!utf8_to_utf16_checked(font_path, wfpath, 512)) return 3;
         HANDLE hff = CreateFileW(wfpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (hff != INVALID_HANDLE_VALUE) {
-            DWORD fgot = 0;
-            if (ReadFile(hff, font_buf, sizeof(font_buf), &fgot, NULL) && fgot > 0) {
-                if (im_font_init(&font_obj, font_buf, (size_t)fgot)) font_ptr = &font_obj;
-            }
-            CloseHandle(hff);
-        }
+        if (hff == INVALID_HANDLE_VALUE) return 3;
+        DWORD fgot = 0;
+        BOOL fok = ReadFile(hff, font_buf, sizeof(font_buf), &fgot, NULL);
+        CloseHandle(hff);
+        if (!fok || fgot == 0 || !im_font_init(&font_obj, font_buf, (size_t)fgot)) return 3;
+        font_ptr = &font_obj;
     }
 
     im_fixed sc = (im_fixed)(((int64_t)IM_ONE * scale_pct + 50) / 100);
     im_palette pal = {theme ? IM_LIGHT : IM_DARK, {0}};
     for (int k = 0; k < 7; ++k) pal.slot[k] = accents[k];
     im_surface s = {big_pixels, frame_w, frame_h, frame_w, pal, sc, NULL, NULL, NULL, false};
-    uint32_t bg = theme ? 0x00F3F3F3u : 0x00202020u;
+    uint32_t bg = theme ? 0xFFF3F3F3u : 0xFF202020u;
     for (int i = 0; i < frame_w * frame_h; ++i) big_pixels[i] = bg;
 
     int log_fw = (frame_w * 100 + scale_pct / 2) / scale_pct;
@@ -677,7 +771,24 @@ static int emit_control_file(HANDLE out) {
         } else if (!str_eq_c(state_s, "Closed")) {
             return 3;
         }
+    } else if (str_eq_c(kind, "CheckBox")) {
+        if (!str_eq_c(state_s, "Normal") && !str_eq_c(state_s, "PointerOver") &&
+            !str_eq_c(state_s, "Pressed") && !str_eq_c(state_s, "Disabled")) return 3;
+        im_fixed box_sz = (im_fixed)(20LL * sc);
+        im_fixed bx = rtl ? (bounds_px.right - box_sz) : bounds_px.left;
+        im_fixed by = bounds_px.top + ((bounds_px.bottom - bounds_px.top) - box_sz) / 2;
+        im_rect cb_box = {bx, by, bx + box_sz, by + box_sz};
+        im_radii r4 = {(im_fixed)(4LL * sc), (im_fixed)(4LL * sc), (im_fixed)(4LL * sc), (im_fixed)(4LL * sc)};
+        if (is_checked) {
+            im_fill(&s, cb_box, r4, IM_BRUSH_AccentFillColorDefaultBrush);
+            im_rect mark = {bx + (im_fixed)(5LL * sc), by + (im_fixed)(9LL * sc), bx + (im_fixed)(15LL * sc), by + (im_fixed)(12LL * sc)};
+            im_fill(&s, mark, (im_radii){0, 0, 0, 0}, IM_BRUSH_TextOnAccentFillColorPrimaryBrush);
+        } else {
+            im_fill(&s, cb_box, r4, IM_BRUSH_ControlAltFillColorSecondaryBrush);
+            im_stroke(&s, cb_box, r4, sc, IM_BRUSH_ControlStrongStrokeColorDefaultBrush);
+        }
     } else if (str_eq_c(kind, "Popup")) {
+        if (!str_eq_c(state_s, "Normal")) return 3;
         im_radii r8 = {
             (im_fixed)(8LL * sc), (im_fixed)(8LL * sc),
             (im_fixed)(8LL * sc), (im_fixed)(8LL * sc)
@@ -694,6 +805,7 @@ static int emit_control_file(HANDLE out) {
         return 3;
     }
 
+    for (int i = 0; i < frame_w * frame_h; ++i) big_pixels[i] |= 0xFF000000u;
     if (!write_all(out, big_pixels, (size_t)frame_w * (size_t)frame_h * 4u)) return 1;
     return 0;
 }
@@ -703,6 +815,7 @@ int im_main(void) {
     if (im_has_argument(L"--clip-shots")) return emit_clip_shots(out);
     if (im_has_argument(L"--path-shots")) return emit_path_shots(out);
     if (im_has_argument(L"--stored-extra")) return emit_stored_extra(out);
+    if (im_has_argument(L"--stored-icon-rect")) return emit_stored_icon_rect(out);
     if (im_has_argument(L"--control-file")) return emit_control_file(out);
     uint32_t accents[7] = ACCENTS;
     if (parse_accents(accents) < 0) return 2;
