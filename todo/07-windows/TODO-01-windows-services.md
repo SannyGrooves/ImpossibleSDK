@@ -67,7 +67,7 @@ title: "TODO-01 -- Windows Services"
 | 33 | §33 | Local private visual test page | §32, §31, D05 T01 §14 | [x] |
 | 34 | §34 | Mouse buttons, held mask and double-click | §1, §29 | [x] |
 | 35 | §35 | CI-only real keyboard and mouse input tests | §32, §33 | [x] |
-| 36 | §36 | Window minimize and session lock events | §1, §22 | [ ] |
+| 36 | §36 | Window minimize and session lock events | §1, §22 | [x] |
 | 37 | §37 | Top-level window placement save and restore | §1, §24, §25 | [ ] |
 | 38 | §38 | Visual page cron publish polish | §33 | [ ] |
 
@@ -1056,6 +1056,9 @@ Notify applications reliably when a window is minimized (including while already
 - [x] Commit: `windows: add window minimize and session lock events`
 
 **Test checkpoint:** Targeted window tests and `build.yml` exit 0.
+
+> **Verified:** 2026-12-19 | §36 | ced4706ca95f59743760b4f4d2733ba66ac56aa3
+> **Review:** `docs/reviews/d07-t01-s36.json`
 
 ## 37. Top-level window placement save and restore
 
