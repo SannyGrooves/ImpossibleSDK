@@ -163,3 +163,7 @@ LENS record: findings
 HIGHEST: P2
 RECURRING: 2
 RECONCILIATION: gaps
+
+- Filed: D05 T02 §23 (gap 1, `native-popup-opening-motion`) because per-popup native opening animation frame timer (`im_host` v5) is explicitly owned by D05 T02 §23 in `8136b43`
+- Filed: D05 T02 §23 (gap 3, `popup-reference-parity`) because operator-desktop WinUI reference store captures are explicitly owned by D05 T02 §23 in `8136b43`
+- Filed: D05 T02 §23 (gap 4, `popup-interaction-parity`) because paired WinUI dismissal/focus/automation dump comparisons are explicitly owned by D05 T02 §23 in `8136b43`

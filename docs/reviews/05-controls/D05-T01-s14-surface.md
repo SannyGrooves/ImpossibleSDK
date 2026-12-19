@@ -174,3 +174,6 @@ LENS record: findings
 HIGHEST: P2
 RECURRING: 2
 RECONCILIATION: gaps
+
+- Filed: D05 T02 §1 (gap 1, `tooltip-trimmed-text-integration`) because `TextBlock` trimmed-text overflow wiring to `im_tooltip_sync_from_text_layout` is explicitly recorded in D05 T02 §1 in `8136b43` at `todo/05-controls/TODO-02-more-controls.md:77`
+- Implemented: gap 2 (`tooltip-scaling-coverage`), compared real-font vs NULL-font glyph ink across 150%, 200%, and 300% DPI (strictly increasing `gdiff > prev_glyph_diff`) plus 200% `text_scale` painted glyph ink, in 8136b43 at tests/test_ui.py:12300; python3 -m unittest tests.test_ui.ToolTipTests -v -> 1/1 OK (7.1s)
