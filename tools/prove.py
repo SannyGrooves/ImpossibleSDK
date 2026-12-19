@@ -275,6 +275,7 @@ def main():
                    "tests.test_ui.Portable", "tests.test_parts.PortableParts",
                    "tests.test_parts.CxxThreading.test_cxx_threading_tsan",
                    "tests.test_thread.ThreadSanitizerHost",
+                   "tests.test_worker.WorkerThreadSanitizerHost",
                    "tests.test_seed.TestBuildPathToolchain",
                    "tests.test_shaders"],
                   cwd=SDK, check=True, timeout=600)

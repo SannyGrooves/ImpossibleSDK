@@ -137,7 +137,9 @@ if(NOT TARGET ImpossibleSDK)
         "${IMPOSSIBLE_SDK_DIR}/src/popup.c"
         "${IMPOSSIBLE_SDK_DIR}/src/clipboard.c"
         "${IMPOSSIBLE_SDK_DIR}/src/host.c"
-        "${IMPOSSIBLE_SDK_DIR}/src/thread.c")
+        "${IMPOSSIBLE_SDK_DIR}/src/thread.c"
+        "${IMPOSSIBLE_SDK_DIR}/src/worker.c"
+        "${IMPOSSIBLE_SDK_DIR}/src/worker_win.c")
     add_library(ImpossibleSDK STATIC
         ${_im_sdk_win_sources}
         "${IMPOSSIBLE_SDK_DIR}/src/mem.c"

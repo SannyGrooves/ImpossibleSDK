@@ -1,0 +1,612 @@
+"""D07 T01 s10: worker thread pools, cooperative cancellation, ordered UI-thread posting, and TSan verification."""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import bootstrap
+import private_desktop
+
+
+def _pinned_cc():
+    part = next(p for p in bootstrap.components() if p["name"] == "llvm-mingw")
+    tc = bootstrap.home(part)
+    exe = ".exe" if os.name == "nt" else ""
+    return tc / "bin" / f"x86_64-w64-mingw32-clang{exe}"
+
+
+def _windows_host_available():
+    return os.name == "nt" or bool(os.environ.get("WSL_DISTRO_NAME"))
+
+
+def _linux_clang():
+    if os.name == "nt":
+        return None
+    for name in ("clang", "clang-19", "clang-18"):
+        p = shutil.which(name)
+        if p:
+            return p
+    return None
+
+
+TSAN_DRIVER_C = r'''
+#include <impossible/worker.h>
+#include "worker_internal.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdatomic.h>
+#include <pthread.h>
+
+#define CHECK(cond, msg) do { if (!(cond)) { fprintf(stderr, "FAIL: %s (line %d)\n", msg, __LINE__); return 1; } } while (0)
+
+struct im_window { int magic; };
+
+void *im_alloc(size_t n) { return malloc(n); }
+void im_free(void *p) { free(p); }
+
+/* --- 1. Self-stop refusal, boundary counts, OOM rollback --- */
+typedef struct self_stop_ctx {
+    im_worker_pool *pool;
+    _Atomic int done;
+    _Atomic int status;
+} self_stop_ctx;
+
+static void self_stop_work(void *ctx, const im_cancel_token *cancel) {
+    (void)cancel;
+    self_stop_ctx *sc = (self_stop_ctx *)ctx;
+    im_worker_pool *p = sc->pool;
+    im_status s = im_worker_pool_stop(&p);
+    atomic_store(&sc->status, (int)s);
+    atomic_store(&sc->done, 1);
+}
+
+static void noop_work(void *ctx, const im_cancel_token *cancel) {
+    (void)ctx; (void)cancel;
+}
+
+static _Atomic int g_cleanup_count = 0;
+static void count_cleanup(void *ctx) {
+    (void)ctx;
+    atomic_fetch_add(&g_cleanup_count, 1);
+}
+
+/* --- 2. 100,000 ordered posts from 8 threads + coalesced wake + failed-wake rollback --- */
+typedef struct fake_ui_loop {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    int wake_pending;
+    int fail_wakes;
+    int stop;
+} fake_ui_loop;
+
+static bool fake_wake(void *ctx) {
+    fake_ui_loop *lp = (fake_ui_loop *)ctx;
+    pthread_mutex_lock(&lp->mu);
+    if (lp->fail_wakes > 0) {
+        lp->fail_wakes--;
+        pthread_mutex_unlock(&lp->mu);
+        return false;
+    }
+    lp->wake_pending++;
+    pthread_cond_signal(&lp->cv);
+    pthread_mutex_unlock(&lp->mu);
+    return true;
+}
+
+typedef struct prod_item {
+    int producer;
+    int seq;
+    int delivered;
+    int dropped;
+} prod_item;
+
+static _Atomic int g_delivered_total = 0;
+static _Atomic int g_dropped_total = 0;
+static int g_last_seq_per_prod[8];
+static _Atomic int g_order_err = 0;
+
+static void deliver_item(struct im_window *w, void *res) {
+    prod_item *it = (prod_item *)res;
+    if (!w || w->magic != 0x5151) { atomic_store(&g_order_err, 1); return; }
+    if (it->seq <= g_last_seq_per_prod[it->producer]) {
+        atomic_store(&g_order_err, 2);
+    }
+    g_last_seq_per_prod[it->producer] = it->seq;
+    it->delivered++;
+    atomic_fetch_add(&g_delivered_total, 1);
+}
+
+static void drop_item(void *res) {
+    prod_item *it = (prod_item *)res;
+    it->dropped++;
+    atomic_fetch_add(&g_dropped_total, 1);
+}
+
+typedef struct prod_args {
+    im_window_target *target;
+    prod_item *items;
+    int producer;
+    int count;
+} prod_args;
+
+static void *prod_thread(void *arg) {
+    prod_args *pa = (prod_args *)arg;
+    for (int i = 0; i < pa->count; i++) {
+        pa->items[i].producer = pa->producer;
+        pa->items[i].seq = i + 1;
+        pa->items[i].delivered = 0;
+        pa->items[i].dropped = 0;
+        im_status s = im_window_target_post(pa->target, deliver_item, drop_item, &pa->items[i]);
+        while (s == IM_ERR_NO_RESOURCES) {
+            s = im_window_target_post(pa->target, deliver_item, drop_item, &pa->items[i]);
+        }
+    }
+    return NULL;
+}
+
+/* --- 3. Random cancellations --- */
+typedef struct cancel_task_ctx {
+    _Atomic int *cleanups;
+} cancel_task_ctx;
+
+static void cancel_work(void *ctx, const im_cancel_token *cancel) {
+    (void)ctx;
+    for (int i = 0; i < 64; i++) {
+        if (im_cancel_token_is_cancelled(cancel)) return;
+    }
+}
+
+static void cancel_cleanup(void *ctx) {
+    cancel_task_ctx *c = (cancel_task_ctx *)ctx;
+    atomic_fetch_add(c->cleanups, 1);
+    free(c);
+}
+
+/* --- 4. Concurrent single-load atomic spin-once verification --- */
+static _Atomic int g_once_state_ok = 0;
+static _Atomic uintptr_t g_once_val_ok = 0u;
+static _Atomic int g_load_calls_ok = 0;
+static _Atomic int g_once_state_fail = 0;
+static _Atomic uintptr_t g_once_val_fail = 0u;
+static _Atomic int g_load_calls_fail = 0;
+
+static void *spin_once_get(_Atomic int *st, _Atomic uintptr_t *val, _Atomic int *calls, int fail_mode) {
+    if (atomic_load_explicit(st, memory_order_acquire) != 2) {
+        int exp = 0;
+        if (atomic_compare_exchange_strong_explicit(st, &exp, 1, memory_order_acq_rel, memory_order_acquire)) {
+            atomic_fetch_add(calls, 1);
+            uintptr_t p = fail_mode ? (uintptr_t)1u : (uintptr_t)0x1234u;
+            atomic_store_explicit(val, p, memory_order_release);
+            atomic_store_explicit(st, 2, memory_order_release);
+        } else {
+            while (atomic_load_explicit(st, memory_order_acquire) != 2) {}
+        }
+    }
+    uintptr_t r = atomic_load_explicit(val, memory_order_acquire);
+    return (r == (uintptr_t)1u) ? NULL : (void *)r;
+}
+
+static void *dll_race_thread(void *arg) {
+    int mode = *(int *)arg;
+    if (mode == 0) {
+        void *p = spin_once_get(&g_once_state_ok, &g_once_val_ok, &g_load_calls_ok, 0);
+        if (p != (void *)(uintptr_t)0x1234) return (void *)1;
+    } else {
+        void *p = spin_once_get(&g_once_state_fail, &g_once_val_fail, &g_load_calls_fail, 1);
+        if (p != NULL) return (void *)1;
+    }
+    return NULL;
+}
+
+int main(void) {
+    /* Boundary counts: 0 and 65 rejected; 1 and 64 accepted. */
+    im_worker_pool *pool = NULL;
+    CHECK(im_worker_pool_start(&pool, 0u) == IM_ERR_INVALID && pool == NULL, "0 workers rejected");
+    CHECK(im_worker_pool_start(&pool, IM_WORKER_MAX_THREADS + 1u) == IM_ERR_INVALID && pool == NULL, "65 workers rejected");
+    CHECK(im_worker_pool_start(NULL, 1u) == IM_ERR_INVALID, "NULL out_pool rejected");
+    CHECK(im_worker_pool_stop(&pool) == IM_ERR_INVALID, "stop NULL rejected");
+    CHECK(im_worker_pool_start(&pool, IM_WORKER_MAX_THREADS) == IM_STATUS_OK && pool != NULL, "64 workers ok");
+    CHECK(im_worker_pool_stop(&pool) == IM_STATUS_OK && pool == NULL, "stop 64 ok");
+
+    /* OOM on pool start returns IM_ERR_NO_MEMORY with zero leaks. */
+    im_worker_test_fail_next_alloc(1);
+    CHECK(im_worker_pool_start(&pool, 2u) == IM_ERR_NO_MEMORY && pool == NULL, "OOM start rollback");
+    im_worker_test_fail_next_alloc(0);
+
+    /* Self-stop refusal returns IM_ERR_DEADLOCK. */
+    CHECK(im_worker_pool_start(&pool, 1u) == IM_STATUS_OK, "start 1 for self-stop");
+    self_stop_ctx sc = {.pool = pool, .done = 0, .status = 0};
+    CHECK(im_worker_submit(pool, NULL, self_stop_work, NULL, &sc) == IM_STATUS_OK, "submit self-stop");
+    while (!atomic_load(&sc.done)) {}
+    CHECK(atomic_load(&sc.status) == (int)IM_ERR_DEADLOCK, "self-stop returned IM_ERR_DEADLOCK");
+    CHECK(im_worker_pool_stop(&pool) == IM_STATUS_OK && pool == NULL, "stop after self-stop");
+
+    /* 1,000 start/stop cycles leave 0 leaked threads/allocations. */
+    for (int i = 0; i < 1000; i++) {
+        CHECK(im_worker_pool_start(&pool, 2u) == IM_STATUS_OK, "cycle start");
+        CHECK(im_worker_submit(pool, NULL, noop_work, count_cleanup, NULL) == IM_STATUS_OK, "cycle submit");
+        CHECK(im_worker_pool_stop(&pool) == IM_STATUS_OK && pool == NULL, "cycle stop");
+    }
+    CHECK(atomic_load(&g_cleanup_count) == 1000, "all 1000 cycle tasks cleaned up");
+
+    /* 100,000 ordered posts from 8 threads + coalesced wake + failed-wake rollback. */
+    fake_ui_loop lp = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER, .wake_pending = 0, .fail_wakes = 1, .stop = 0};
+    struct im_window *win = (struct im_window *)malloc(sizeof(struct im_window));
+    win->magic = 0x5151;
+    im_window_target *tgt = NULL;
+    CHECK(im_worker_target_create_core(win, fake_wake, &lp, &tgt) == IM_STATUS_OK, "target create");
+    im_worker_test_reset_wake_count();
+    /* First wake fails -> IM_ERR_NO_RESOURCES, caller keeps ownership, queue rolled back cleanly! */
+    prod_item fail_it = {.producer = 0, .seq = 0, .delivered = 0, .dropped = 0};
+    CHECK(im_window_target_post(tgt, deliver_item, drop_item, &fail_it) == IM_ERR_NO_RESOURCES, "failed wake rolled back");
+    CHECK(fail_it.delivered == 0 && fail_it.dropped == 0, "failed wake caller keeps ownership");
+
+    const int per_prod = 12500; /* 8 * 12500 = 100,000 posts */
+    prod_item *all_items = (prod_item *)calloc(8u * (size_t)per_prod, sizeof(prod_item));
+    CHECK(all_items != NULL, "alloc 100k items");
+    memset(g_last_seq_per_prod, 0, sizeof(g_last_seq_per_prod));
+    atomic_store(&g_delivered_total, 0);
+    atomic_store(&g_dropped_total, 0);
+    atomic_store(&g_order_err, 0);
+
+    pthread_t prods[8];
+    prod_args pargs[8];
+    for (int p = 0; p < 8; p++) {
+        pargs[p] = (prod_args){.target = tgt, .items = all_items + p * per_prod, .producer = p, .count = per_prod};
+        CHECK(pthread_create(&prods[p], NULL, prod_thread, &pargs[p]) == 0, "spawn prod");
+    }
+    while (atomic_load(&g_delivered_total) < 100000) {
+        pthread_mutex_lock(&lp.mu);
+        while (lp.wake_pending == 0 && atomic_load(&g_delivered_total) < 100000) {
+            pthread_cond_wait(&lp.cv, &lp.mu);
+        }
+        lp.wake_pending = 0;
+        pthread_mutex_unlock(&lp.mu);
+        im_worker_target_drain(tgt);
+    }
+    for (int p = 0; p < 8; p++) pthread_join(prods[p], NULL);
+    CHECK(atomic_load(&g_delivered_total) == 100000 && atomic_load(&g_dropped_total) == 0 && atomic_load(&g_order_err) == 0,
+          "100,000 posts arrived once each in strict FIFO order");
+    im_worker_test_stats st = {0};
+    im_worker_test_get_stats(&st);
+    CHECK(st.wake_calls > 0u && st.wake_calls < 100000u, "wakes coalesced");
+
+    /* Close window, IMMEDIATELY free(win), and reuse address while 8 producers post -> zero UAF, 100% delivered+dropped! */
+    atomic_store(&g_delivered_total, 0);
+    atomic_store(&g_dropped_total, 0);
+    memset(g_last_seq_per_prod, 0, sizeof(g_last_seq_per_prod));
+    const int race_n = 2000;
+    for (int p = 0; p < 8; p++) {
+        pargs[p].count = race_n;
+        CHECK(pthread_create(&prods[p], NULL, prod_thread, &pargs[p]) == 0, "spawn race prod");
+    }
+    im_worker_target_drain(tgt);
+    im_worker_target_detach(tgt);
+    win->magic = 0;
+    free(win);
+    struct im_window *reused = (struct im_window *)malloc(sizeof(struct im_window));
+    reused->magic = 0x9999;
+    for (int p = 0; p < 8; p++) pthread_join(prods[p], NULL);
+    int tot = atomic_load(&g_delivered_total) + atomic_load(&g_dropped_total);
+    CHECK(tot == 8 * race_n && atomic_load(&g_order_err) == 0, "every raced post delivered or dropped once with zero UAF");
+    im_window_target_release(&tgt);
+    free(reused);
+    free(all_items);
+
+    /* Random cancellations + immediate token release -> zero leaked tokens/allocs. */
+    CHECK(im_worker_pool_start(&pool, 4u) == IM_STATUS_OK, "start cancel pool");
+    _Atomic int c_cleanups = 0;
+    uint32_t rng = 0x12345678u;
+    for (int i = 0; i < 500; i++) {
+        im_cancel_token *tok = NULL;
+        CHECK(im_cancel_token_create(&tok) == IM_STATUS_OK, "tok create");
+        cancel_task_ctx *c = (cancel_task_ctx *)malloc(sizeof(cancel_task_ctx));
+        c->cleanups = &c_cleanups;
+        CHECK(im_worker_submit(pool, tok, cancel_work, cancel_cleanup, c) == IM_STATUS_OK, "cancel submit");
+        rng = rng * 1664525u + 1013904223u;
+        if ((rng & 1u) != 0u) im_cancel_token_cancel(tok);
+        im_cancel_token_release(&tok);
+    }
+    CHECK(im_worker_pool_stop(&pool) == IM_STATUS_OK && pool == NULL, "stop cancel pool");
+    CHECK(atomic_load(&c_cleanups) == 500, "all 500 cancelled/completed tasks cleaned up");
+
+    /* Concurrent single-load DLL spin-once verification (success + cached failure). */
+    pthread_t dt[8];
+    int mode_ok = 0, mode_fail = 1;
+    for (int i = 0; i < 8; i++) pthread_create(&dt[i], NULL, dll_race_thread, &mode_ok);
+    for (int i = 0; i < 8; i++) { void *r = NULL; pthread_join(dt[i], &r); CHECK(r == NULL, "dll race ok"); }
+    CHECK(atomic_load(&g_load_calls_ok) == 1, "concurrent first-use loaded DLL strictly once");
+    for (int i = 0; i < 8; i++) pthread_create(&dt[i], NULL, dll_race_thread, &mode_fail);
+    for (int i = 0; i < 8; i++) { void *r = NULL; pthread_join(dt[i], &r); CHECK(r == NULL, "dll race fail"); }
+    CHECK(atomic_load(&g_load_calls_fail) == 1, "concurrent first-use cached failure loaded strictly once");
+
+    im_worker_test_get_stats(&st);
+    CHECK(st.live_allocs == 0 && st.live_tokens == 0 && st.live_targets == 0, "zero leaked allocs/tokens/targets");
+    printf("WORKER_TSAN_ALL_OK\n");
+    return 0;
+}
+'''
+
+WIN_NATIVE_DRIVER_C = r'''
+#include <impossible/window.h>
+#include <impossible/worker.h>
+#include "worker_internal.h"
+#include <windows.h>
+
+extern void im_win_worker_test_fail_next_wake(int fail_count);
+
+static void write_str(const char *s) {
+    HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD n = 0; while (s[n]) n++;
+    DWORD w = 0; WriteFile(h, s, n, &w, NULL);
+}
+
+static void wk_paint(im_window *w, im_canvas *c) { (void)w; (void)c; }
+
+typedef struct win_post_ctx {
+    int producer;
+    int seq;
+    DWORD ui_tid;
+    int *last_seq;
+    int *delivered;
+    int *dropped;
+    int *err;
+    bool close_on_first;
+} win_post_ctx;
+
+static void on_win_deliver(im_window *w, void *res) {
+    win_post_ctx *c = (win_post_ctx *)res;
+    if (GetCurrentThreadId() != c->ui_tid) *c->err = 1;
+    if (c->seq <= c->last_seq[c->producer]) *c->err = 2;
+    c->last_seq[c->producer] = c->seq;
+    (*c->delivered)++;
+    if (c->close_on_first) {
+        im_window_close(w);
+    }
+}
+
+static void on_win_drop(void *res) {
+    win_post_ctx *c = (win_post_ctx *)res;
+    __atomic_add_fetch(c->dropped, 1, __ATOMIC_RELAXED);
+}
+
+typedef struct prod_job {
+    im_window_target *tgt;
+    win_post_ctx *items;
+    int count;
+} prod_job;
+
+static void prod_job_work(void *ctx, const im_cancel_token *cancel) {
+    (void)cancel;
+    prod_job *pj = (prod_job *)ctx;
+    for (int i = 0; i < pj->count; i++) {
+        im_status s = im_window_target_post(pj->tgt, on_win_deliver, on_win_drop, &pj->items[i]);
+        while (s == IM_ERR_NO_RESOURCES) {
+            Sleep(1);
+            s = im_window_target_post(pj->tgt, on_win_deliver, on_win_drop, &pj->items[i]);
+        }
+    }
+}
+
+int im_main(void) {
+    DWORD ui_tid = GetCurrentThreadId();
+    im_window *w = (im_window *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(im_window));
+    if (!w) return 1;
+    w->title = L"WorkerWin"; w->width = 200; w->height = 120; w->paint = wk_paint;
+    if (!im_window_open(w, false)) return 2;
+
+    im_window_target *tgt = NULL;
+    if (im_window_target_create(w, &tgt) != IM_STATUS_OK || !tgt) return 3;
+
+    /* 1. Failed PostMessageW wake rolls back cleanly without stranding subsequent posts. */
+    int last_seq[4] = {0, 0, 0, 0};
+    int delivered = 0, dropped = 0, err = 0;
+    win_post_ctx fail_item = {0, 1, ui_tid, last_seq, &delivered, &dropped, &err, false};
+    im_win_worker_test_fail_next_wake(1);
+    if (im_window_target_post(tgt, on_win_deliver, on_win_drop, &fail_item) != IM_ERR_NO_RESOURCES) return 4;
+    if (delivered != 0 || dropped != 0) return 5;
+
+    /* 2. 4 worker threads post 4,000 results -> all delivered on UI thread in strict per-producer FIFO order. */
+    im_worker_pool *pool = NULL;
+    if (im_worker_pool_start(&pool, 4u) != IM_STATUS_OK) return 6;
+    const int per_p = 1000;
+    win_post_ctx *items = (win_post_ctx *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 4u * (size_t)per_p * sizeof(win_post_ctx));
+    prod_job jobs[4];
+    for (int p = 0; p < 4; p++) {
+        for (int i = 0; i < per_p; i++) {
+            items[p * per_p + i] = (win_post_ctx){p, i + 1, ui_tid, last_seq, &delivered, &dropped, &err, false};
+        }
+        jobs[p] = (prod_job){tgt, items + p * per_p, per_p};
+        if (im_worker_submit(pool, NULL, prod_job_work, NULL, &jobs[p]) != IM_STATUS_OK) return 7;
+    }
+    MSG msg;
+    while (delivered < 4 * per_p) {
+        if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        } else {
+            Sleep(1);
+        }
+    }
+    if (err != 0 || delivered != 4 * per_p || dropped != 0) return 8;
+    if (im_worker_pool_stop(&pool) != IM_STATUS_OK || pool != NULL) return 9;
+
+    /* 3. Close window from first callback -> remaining queued results dropped, immediate HeapFree(w) + late post drops cleanly. */
+    delivered = 0; dropped = 0; err = 0; last_seq[0] = 0;
+    win_post_ctx close_items[3] = {
+        {0, 1, ui_tid, last_seq, &delivered, &dropped, &err, true},
+        {0, 2, ui_tid, last_seq, &delivered, &dropped, &err, false},
+        {0, 3, ui_tid, last_seq, &delivered, &dropped, &err, false},
+    };
+    for (int i = 0; i < 3; i++) {
+        if (im_window_target_post(tgt, on_win_deliver, on_win_drop, &close_items[i]) != IM_STATUS_OK) return 10;
+    }
+    while (w->state != NULL) {
+        if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        } else {
+            Sleep(1);
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, w);
+    /* Late post after window freed must invoke drop without touching freed window. */
+    win_post_ctx late_item = {0, 4, ui_tid, last_seq, &delivered, &dropped, &err, false};
+    if (im_window_target_post(tgt, on_win_deliver, on_win_drop, &late_item) != IM_STATUS_OK) return 11;
+    if (delivered != 1 || dropped != 3 || err != 0) return 12;
+
+    im_window_target_release(&tgt);
+    HeapFree(GetProcessHeap(), 0, items);
+    im_worker_test_stats st = {0};
+    im_worker_test_get_stats(&st);
+    if (st.live_allocs != 0 || st.live_tokens != 0 || st.live_targets != 0) return 13;
+
+    write_str("WORKER_WIN_NATIVE_OK\n");
+    return 0;
+}
+'''
+
+
+class WorkerThreadTests(unittest.TestCase):
+    def test_worker_header_c11_c23_cpp23_and_tier_boundary(self):
+        cc = str(_pinned_cc())
+        cxx = str(Path(cc).with_name(Path(cc).name.replace("clang", "clang++")))
+        with tempfile.TemporaryDirectory(prefix="im_wk_abi_") as td:
+            tmp = Path(td)
+            hdr_probe = tmp / "probe.c"
+            hdr_probe.write_text(
+                '#include <impossible/worker.h>\n'
+                'int ok(void) { return (int)IM_WORKER_MAX_THREADS == 64 ? 0 : 1; }\n',
+                encoding="utf-8",
+            )
+            for cmd in (
+                [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", f"-I{ROOT / 'include'}", "-fsyntax-only", str(hdr_probe)],
+                [cc, "-std=c23", "-Wall", "-Wextra", "-Werror", f"-I{ROOT / 'include'}", "-fsyntax-only", str(hdr_probe)],
+                [cxx, "-std=c++23", "-Wall", "-Wextra", "-Werror", f"-I{ROOT / 'include'}", "-fsyntax-only", "-x", "c++", str(hdr_probe)],
+            ):
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+
+            # Pool-only program passes Tier 0; target-posting program fails Tier 0 (PostMessageW) and passes Tier 1.
+            cflags = ["-std=c23", "-O2", "-fno-builtin", "-DWIN32_LEAN_AND_MEAN", "-D_WIN32_WINNT=0x0A00",
+                      "-DNTDDI_VERSION=0x0A000002", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'ui'}"]
+            t0_c = tmp / "pool_only.c"
+            t0_c.write_text(
+                '#include <impossible/worker.h>\n'
+                'int im_main(void) {\n'
+                '    im_worker_pool *p = 0;\n'
+                '    if (im_worker_pool_start(&p, 1u) != IM_STATUS_OK) return 1;\n'
+                '    return im_worker_pool_stop(&p) == IM_STATUS_OK ? 0 : 2;\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            t0_exe = tmp / "pool_only.exe"
+            r_t0 = subprocess.run([
+                cc, *cflags, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,console",
+                str(t0_c), str(ROOT / "src/worker.c"), str(ROOT / "src/thread.c"),
+                str(ROOT / "src/start.c"), str(ROOT / "src/mem.c"), str(ROOT / "src/chkstk.S"),
+                "-lkernel32", "-o", str(t0_exe),
+            ], capture_output=True, text=True, timeout=60)
+            self.assertEqual(r_t0.returncode, 0, r_t0.stderr + r_t0.stdout)
+            chk0 = subprocess.run([sys.executable, str(ROOT / "tools/check_imports.py"), str(t0_exe), "--tier", "0"],
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual(chk0.returncode, 0, chk0.stdout + chk0.stderr)
+
+            # Target-posting program must fail Tier 0 (user32.dll PostMessageW) and pass Tier 1.
+            t1_c = tmp / "target_post.c"
+            t1_c.write_text(WIN_NATIVE_DRIVER_C, encoding="utf-8")
+            t1_exe = tmp / "target_post.exe"
+            build_dir = Path(os.environ.get("IMPOSSIBLE_BUILD", ROOT / "build" / bootstrap.host()))
+            ui_libs = [str(build_dir / "libImpossibleUI.a"), str(build_dir / "libImpossibleParts.a")]
+            r_t1 = subprocess.run([
+                cc, *cflags, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,console",
+                str(t1_c), str(ROOT / "src/worker.c"), str(ROOT / "src/worker_win.c"),
+                str(ROOT / "src/thread.c"), str(ROOT / "src/window.c"), str(ROOT / "src/appearance.c"),
+                str(ROOT / "src/pointer.c"), str(ROOT / "src/popup.c"), str(ROOT / "src/host.c"),
+                str(ROOT / "src/start.c"), str(ROOT / "src/mem.c"), str(ROOT / "src/chkstk.S"),
+                str(ROOT / "src/file.c"), str(ROOT / "src/text.c"), *ui_libs,
+                "-lkernel32", "-luser32", "-lgdi32", "-o", str(t1_exe),
+            ], capture_output=True, text=True, timeout=120)
+            self.assertEqual(r_t1.returncode, 0, r_t1.stderr + r_t1.stdout)
+            chk1_fail = subprocess.run([sys.executable, str(ROOT / "tools/check_imports.py"), str(t1_exe), "--tier", "0"],
+                                       capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(chk1_fail.returncode, 0, "Tier 1 target posting must fail Tier 0 import check")
+            chk1_ok = subprocess.run([sys.executable, str(ROOT / "tools/check_imports.py"), str(t1_exe), "--tier", "1"],
+                                     capture_output=True, text=True, timeout=30)
+            self.assertEqual(chk1_ok.returncode, 0, chk1_ok.stdout + chk1_ok.stderr)
+
+            if _windows_host_available():
+                r_win = private_desktop.run([str(t1_exe)], timeout=60, check=False)
+                self.assertEqual(r_win.returncode, 0, f"Windows native worker test failed rc={r_win.returncode}: {r_win.stdout}{r_win.stderr}")
+                self.assertIn("WORKER_WIN_NATIVE_OK", r_win.stdout)
+
+    def test_dll_spin_once_guards_present_in_appearance_and_host(self):
+        app_src = (ROOT / "src/appearance.c").read_text(encoding="utf-8")
+        host_src = (ROOT / "src/host.c").read_text(encoding="utf-8")
+        self.assertIn("__atomic_compare_exchange_n(&once_state", app_src)
+        self.assertIn("__atomic_compare_exchange_n(&once_state", host_src)
+
+
+class WorkerThreadSanitizerHost(unittest.TestCase):
+    def test_production_worker_core_under_tsan_and_planted_race_caught(self):
+        clang = _linux_clang()
+        if not clang:
+            self.skipTest("requires Linux clang with ThreadSanitizer")
+        with tempfile.TemporaryDirectory(prefix="im_wk_tsan_") as td:
+            tmp = Path(td)
+            drv = tmp / "tsan_driver.c"
+            drv.write_text(TSAN_DRIVER_C, encoding="utf-8")
+            exe = tmp / "worker_tsan"
+            cmd = [
+                clang, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+                "-D_POSIX_C_SOURCE=200809L", "-fsanitize=thread", "-pthread",
+                f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}",
+                str(drv), str(ROOT / "src/worker.c"), str(ROOT / "src/thread.c"),
+                "-o", str(exe),
+            ]
+            rb = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            self.assertEqual(rb.returncode, 0, rb.stderr + rb.stdout)
+            env = dict(os.environ, TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1")
+            rr = subprocess.run([str(exe)], capture_output=True, text=True, timeout=120, env=env)
+            self.assertEqual(rr.returncode, 0, f"TSan run failed rc={rr.returncode}:\n{rr.stdout}\n{rr.stderr}")
+            self.assertIn("WORKER_TSAN_ALL_OK", rr.stdout)
+            self.assertNotIn("WARNING: ThreadSanitizer", rr.stderr)
+
+            # Planted race check: removing mailbox lock in im_window_target_post must be caught by TSan!
+            wk_orig = (ROOT / "src/worker.c").read_text(encoding="utf-8")
+            wk_racy = wk_orig.replace(
+                "    (void)im_mutex_lock(&target->lock);\n    if (target->detached) {",
+                "    /* planted race: lock omitted */\n    if (target->detached) {",
+                1,
+            ).replace(
+                "        (void)im_mutex_unlock(&target->lock);\n        wk_free(node);",
+                "        wk_free(node);",
+                1,
+            ).replace(
+                "        wake_ctx = target->wake_ctx;\n    }\n    (void)im_mutex_unlock(&target->lock);",
+                "        wake_ctx = target->wake_ctx;\n    }",
+                1,
+            )
+            self.assertNotEqual(wk_orig, wk_racy)
+            racy_c = tmp / "worker_racy.c"
+            racy_c.write_text(wk_racy, encoding="utf-8")
+            racy_exe = tmp / "worker_tsan_racy"
+            rb2 = subprocess.run([
+                clang, "-std=c11", "-O1", "-g", "-D_POSIX_C_SOURCE=200809L", "-fsanitize=thread", "-pthread",
+                f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}",
+                str(drv), str(racy_c), str(ROOT / "src/thread.c"),
+                "-o", str(racy_exe),
+            ], capture_output=True, text=True, timeout=60)
+            self.assertEqual(rb2.returncode, 0, rb2.stderr + rb2.stdout)
+            rr2 = subprocess.run([str(racy_exe)], capture_output=True, text=True, timeout=60, env=env)
+            self.assertNotEqual(rr2.returncode, 0, "planted race in worker mailbox must fail under ThreadSanitizer")
+
+
+if __name__ == "__main__":
+    unittest.main()

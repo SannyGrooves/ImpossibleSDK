@@ -899,6 +899,20 @@ static void fail(im_window *window) {
     }
 }
 
+static void detach_window_worker(im_window_state *st) {
+    if (!st || !st->worker_detach_fn) return;
+    void (*fn)(void *) = st->worker_detach_fn;
+    void *ctx = st->worker_ctx;
+    st->worker_drain_fn = NULL;
+    st->worker_detach_fn = NULL;
+    st->worker_ctx = NULL;
+    fn(ctx);
+}
+
+bool im_win_is_ui_thread(void) {
+    return g_ui_thread_id == 0u || GetCurrentThreadId() == g_ui_thread_id;
+}
+
 static void finish_window_teardown(im_window *window) {
     if (!window) return;
     im_window_state *st = window->state;
@@ -911,6 +925,7 @@ static void finish_window_teardown(im_window *window) {
         if (g_capture_owner == st) g_capture_owner = NULL;
         st->closing = true;
         window->active = false;
+        detach_window_worker(st);
         st->dispatch_depth++;
         im_win_popup_dismiss_for_owner(window);
         st->dispatch_depth--;
@@ -1642,6 +1657,13 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
             }
         }
         break;
+    case IM_MSG_WORKER_RESULT:
+        if (window_is_live(window) && st->worker_drain_fn && st->worker_ctx) {
+            void (*drain)(void *) = st->worker_drain_fn;
+            void *ctx = st->worker_ctx;
+            drain(ctx);
+        }
+        break;
     case WM_SETCURSOR:
         if (LOWORD(longer) == HTCLIENT) {
             HCURSOR active = (window->state && window->state->cursor)
@@ -1984,6 +2006,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         break;
     case WM_DESTROY:
         if (window->state) {
+            detach_window_worker(window->state);
             wts_unregister_window(window, handle);
             if (g_capture_owner == window->state) g_capture_owner = NULL;
             window->state->closing = true;
@@ -2330,6 +2353,7 @@ bool im_window_close(im_window *window) {
     }
     window->state->closing = true;
     window->active = false;
+    detach_window_worker(window->state);
     window->state->dispatch_depth++;
     im_win_popup_dismiss_for_owner(window);
     window->state->dispatch_depth--;

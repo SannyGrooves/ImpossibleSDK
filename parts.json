@@ -12,6 +12,8 @@
     "src/clipboard.c",
     "src/host.c",
     "src/thread.c",
+    "src/worker.c",
+    "src/worker_win.c",
     "src/gpu/gpu_win.c"
   ],
   "parts": [

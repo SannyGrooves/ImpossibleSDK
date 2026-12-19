@@ -18,15 +18,25 @@
 typedef LONG (WINAPI *reg_get_value_fn)(HKEY, LPCWSTR, LPCWSTR, DWORD, LPDWORD, PVOID, LPDWORD);
 
 static reg_get_value_fn resolve_reg_get_value(void) {
+    static int once_state = 0; /* 0 = uninit, 1 = loading, 2 = done */
     static void *cached_fn = NULL;
-    void *p = __atomic_load_n(&cached_fn, __ATOMIC_ACQUIRE);
-    if (!p) {
-        HMODULE advapi = LoadLibraryW(L"advapi32.dll");
-        void *fn = advapi ? (void *)GetProcAddress(advapi, "RegGetValueW") : NULL;
-        p = fn ? fn : (void *)(uintptr_t)1;
-        __atomic_store_n(&cached_fn, p, __ATOMIC_RELEASE);
+    if (__atomic_load_n(&once_state, __ATOMIC_ACQUIRE) != 2) {
+        int expected = 0;
+        if (__atomic_compare_exchange_n(&once_state, &expected, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            HMODULE advapi = LoadLibraryW(L"advapi32.dll");
+            void *fn = advapi ? (void *)GetProcAddress(advapi, "RegGetValueW") : NULL;
+            __atomic_store_n(&cached_fn, fn ? fn : (void *)(uintptr_t)1, __ATOMIC_RELEASE);
+            __atomic_store_n(&once_state, 2, __ATOMIC_RELEASE);
+        } else {
+            while (__atomic_load_n(&once_state, __ATOMIC_ACQUIRE) != 2) {
+#if defined(__x86_64__) || defined(__i386__)
+                __builtin_ia32_pause();
+#endif
+            }
+        }
     }
-    return (p == (void *)(uintptr_t)1) ? NULL : (reg_get_value_fn)p;
+    void *p = __atomic_load_n(&cached_fn, __ATOMIC_ACQUIRE);
+    return (!p || p == (void *)(uintptr_t)1) ? NULL : (reg_get_value_fn)p;
 }
 
 static const im_win_appearance_ops *g_appearance_ops = NULL;

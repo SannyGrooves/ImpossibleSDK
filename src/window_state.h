@@ -7,6 +7,7 @@
 #include "../ui/theme.h"
 
 #define IM_WIN_MAX_TRACKED_POINTERS 256u
+#define IM_MSG_WORKER_RESULT (WM_APP + 4)
 
 typedef struct im_window_state {
     HWND native;
@@ -62,6 +63,9 @@ typedef struct im_window_state {
     bool skip_initial_dpi_fit;
     bool placement_work_active;
     RECT placement_active_work;
+    void (*worker_drain_fn)(void *ctx);
+    void (*worker_detach_fn)(void *ctx);
+    void *worker_ctx;
     uint32_t painted_epoch;
     bool has_full_paint;
     bool painted_active;
@@ -136,6 +140,9 @@ bool im_win_popup_place_with_ops(const im_win_popup_place_ops *ops,
 
 /* Wake an active SDK message loop when its exit condition is met (defined in src/window.c, called from window/popup proc exit). */
 void im_win_maybe_wake_loop(void);
+
+/* True when called on the active window UI thread (or before any window is open). */
+bool im_win_is_ui_thread(void);
 
 /* Test-only fault-injection and observation hooks for window lifecycle, activation, and invalidation. */
 void im_win_test_fail_next_create(int fail_flag);

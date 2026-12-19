@@ -295,15 +295,25 @@ void im_win_host_init(im_host *host, im_window *window) {
 typedef LANGID (WINAPI *get_thread_ui_lang_fn)(void);
 
 static bool win_thread_uses_turkic_casing(void) {
+    static int once_state = 0; /* 0 = uninit, 1 = loading, 2 = done */
     static void *cached_fn = NULL;
-    void *p = __atomic_load_n(&cached_fn, __ATOMIC_ACQUIRE);
-    if (!p) {
-        HMODULE k32 = LoadLibraryW(L"kernel32.dll");
-        void *fn = k32 ? (void *)GetProcAddress(k32, "GetThreadUILanguage") : NULL;
-        p = fn ? fn : (void *)(uintptr_t)1;
-        __atomic_store_n(&cached_fn, p, __ATOMIC_RELEASE);
+    if (__atomic_load_n(&once_state, __ATOMIC_ACQUIRE) != 2) {
+        int expected = 0;
+        if (__atomic_compare_exchange_n(&once_state, &expected, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            HMODULE k32 = LoadLibraryW(L"kernel32.dll");
+            void *fn = k32 ? (void *)GetProcAddress(k32, "GetThreadUILanguage") : NULL;
+            __atomic_store_n(&cached_fn, fn ? fn : (void *)(uintptr_t)1, __ATOMIC_RELEASE);
+            __atomic_store_n(&once_state, 2, __ATOMIC_RELEASE);
+        } else {
+            while (__atomic_load_n(&once_state, __ATOMIC_ACQUIRE) != 2) {
+#if defined(__x86_64__) || defined(__i386__)
+                __builtin_ia32_pause();
+#endif
+            }
+        }
     }
-    if (p == (void *)(uintptr_t)1) return false;
+    void *p = __atomic_load_n(&cached_fn, __ATOMIC_ACQUIRE);
+    if (!p || p == (void *)(uintptr_t)1) return false;
     uint16_t primary = (uint16_t)(((get_thread_ui_lang_fn)p)() & 0x3FFu);
     return primary == 0x1Fu /* LANG_TURKISH */ || primary == 0x2Cu /* LANG_AZERI */;
 }

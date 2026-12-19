@@ -45,6 +45,7 @@ _MODULE_WEIGHTS = {
     "test_bootstrap": 9,
     "test_file_reader": 2,
     "test_thread": 2,
+    "test_worker": 2,
     "test_winvm": 1,
     "test_new_app": 1,
     "test_icons": 1,
