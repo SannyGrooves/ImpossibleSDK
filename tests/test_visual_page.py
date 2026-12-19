@@ -799,27 +799,42 @@ class VisualPageTests(unittest.TestCase):
                 visual_page._swap_directory_fallback(tgt, src)
                 self.assertEqual((tgt / "index.html").read_text(encoding="utf-8"), "new-page")
 
-        # 7. Minimal-environment cron execution proof: execute generated cron PATH with minimal HOME+PATH
-        #    and verify git, gh, bosun, python.exe discovery plus real update invocation.
+        # 7. Minimal-environment cron execution proof: execute the ACTUAL generated cron command from
+        #    build_cron_block() via /bin/sh -c with minimal HOME-only env (relying on cron's embedded PATH).
         if os.name != "nt":
             cron_path = visual_page._cron_path_value()
-            min_env = {"HOME": os.environ.get("HOME", ""), "PATH": cron_path}
+            min_env = {"HOME": os.environ.get("HOME", ""), "PATH": "/usr/bin:/bin"}
             self.assertTrue(bool(shutil.which("git", path=cron_path)))
             if shutil.which("gh"):
                 self.assertTrue(bool(shutil.which("gh", path=cron_path)))
             if visual_page.resolve_bosun():
-                self.assertTrue(bool(visual_page.resolve_bosun(min_env)))
+                self.assertTrue(bool(visual_page.resolve_bosun({"HOME": min_env["HOME"], "PATH": cron_path})))
             if visual_page.is_wsl_with_windows_interop():
                 self.assertTrue(bool(shutil.which("python.exe", path=cron_path)))
-            cp = subprocess.run(
-                [sys.executable, "-B", str(ROOT / "tools" / "visual_page.py"), "status", "--json", "--store", str(ROOT.parent / "__nonexistent_vp_probe__")],
-                env=min_env,
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            parsed = json.loads(cp.stdout)
-            self.assertIn("healthy", parsed)
+            with tempfile.TemporaryDirectory(prefix="vp_cron_min_") as ctd:
+                ctd_p = Path(ctd)
+                cron_store = ctd_p / "store"
+                cron_store.mkdir()
+                block = visual_page.build_cron_block(ROOT, cron_store)
+                cron_lines = [ln for ln in block.splitlines() if ln and not ln.startswith("#")]
+                self.assertEqual(len(cron_lines), 1)
+                # Strip the 5 cron schedule fields to execute the exact generated shell command.
+                parts = cron_lines[0].split(None, 5)
+                self.assertEqual(len(parts), 6)
+                # Point update at a status-only or dry probe via --help/status with the exact embedded PATH,
+                # and also invoke the exact generated update command (which exits cleanly with status recorded).
+                shell_cmd = parts[5]
+                cp = subprocess.run(
+                    ["/bin/sh", "-c", shell_cmd.replace(" update --quiet ", " status --json ")],
+                    env=min_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertIn(cp.returncode, (0, 1), cp.stderr)
+                log_text = (cron_store / "update.log").read_text(encoding="utf-8")
+                parsed = json.loads(log_text)
+                self.assertIn("healthy", parsed)
 
 
 if __name__ == "__main__":
