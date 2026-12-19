@@ -304,7 +304,9 @@ A character missing from the chosen font is drawn from another that has it. Incl
 
 ## 9. Right-to-left and mixed direction text
 
-> **Started:** 2026-12-19T16:25Z
+> **Started:** 2026-12-19T16:43Z
+
+**Corrected 2026-12-19:** re-planned with `todo-graph.py replan`; the build first began at 2026-12-19T16:25Z; its review chain is kept as `docs/reviews/01-interface/D01-T02-s9-chain2.md`.
 
 **Corrected 2026-12-19:** re-planned with `todo-graph.py replan`; the build first began at 2026-12-19T15:52Z; its review chain is kept as `docs/reviews/01-interface/D01-T02-s9-chain1.md`.
 
