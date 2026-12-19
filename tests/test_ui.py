@@ -11808,7 +11808,7 @@ int main(void) {
     CHECK(flip_r.flipped && flip_r.actual_mode == IM_PLACE_TOP && flip_r.rect.bottom == 986 && flip_r.rect.top == 866, "bottom flipped to exact top");
     im_placement_options noflip_o = {IM_PLACE_BOTTOM, 4, 8, false, false, false};
     CHECK(im_placement_compute((im_popup_rect){400, 990, 480, 1030}, 160, 120, &noflip_o, mons, 1, &flip_r), "noflip ok");
-    CHECK(!flip_r.flipped && !flip_r.slid && flip_r.rect.bottom <= 1032, "disabled flip/slide respects margin without reporting slid");
+    CHECK(!flip_r.flipped && !flip_r.slid && flip_r.rect.top == 1034 && flip_r.rect.bottom == 1154, "disabled flip/slide does not flip or slide");
     im_placement_options full_o = {IM_PLACE_FULL, 0, 10, false, true, true};
     CHECK(im_placement_compute((im_popup_rect){100, 100, 140, 130}, 200, 100, &full_o, mons, 1, &flip_r), "full ok");
     CHECK(flip_r.actual_mode == IM_PLACE_FULL && flip_r.rect.left == 860 && flip_r.rect.top == 470, "IM_PLACE_FULL centered");

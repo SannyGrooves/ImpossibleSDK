@@ -136,6 +136,7 @@ typedef struct im_popup_manager {
     const struct im_host *host;
     bool reduced_motion;
     bool owner_clipped_override;
+    bool destroying;
 } im_popup_manager;
 
 /* Initialize a pop-up manager with caller-supplied allocator (for its single shared im_shadow_cache)

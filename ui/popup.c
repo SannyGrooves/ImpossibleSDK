@@ -34,7 +34,7 @@ int32_t im_popup_select_monitor(im_popup_rect anchor, const im_popup_monitor *mo
 
     /* 1. Monitor with largest positive overlap area (matching Windows MonitorFromRect); tie-break by center containment. */
     int32_t best_overlap_idx = -1;
-    int64_t best_overlap_area = 0;
+    unsigned __int128 best_overlap_area = 0;
     bool best_has_center = false;
     for (int32_t i = 0; i < monitor_count; i++) {
         if (!monitor_valid(monitors[i])) continue;
@@ -44,7 +44,7 @@ int32_t im_popup_select_monitor(im_popup_rect anchor, const im_popup_monitor *mo
         int64_t or_ = ax2 < w.right ? ax2 : w.right;
         int64_t ob = ay2 < w.bottom ? ay2 : w.bottom;
         if (or_ > ol && ob > ot) {
-            int64_t area = (or_ - ol) * (ob - ot);
+            unsigned __int128 area = (unsigned __int128)(uint64_t)(or_ - ol) * (unsigned __int128)(uint64_t)(ob - ot);
             bool has_center = (cx >= w.left && cx < w.right && cy >= w.top && cy < w.bottom);
             if (area > best_overlap_area || (area == best_overlap_area && has_center && !best_has_center)) {
                 best_overlap_area = area;
@@ -233,7 +233,8 @@ void im_popup_manager_init(im_popup_manager *mgr, im_allocator alloc, size_t sha
 
 void im_popup_manager_destroy(im_popup_manager *mgr) {
     if (!mgr) return;
-    /* Snapshot open IDs so a reentrant on_closed callback opening a replacement cannot loop forever. */
+    mgr->destroying = true;
+    /* Snapshot open IDs so a reentrant on_closed callback cannot open replacements during teardown. */
     im_popup_id snap[IM_POPUP_MAX_OPEN];
     uint32_t n = mgr->count;
     if (n > IM_POPUP_MAX_OPEN) n = IM_POPUP_MAX_OPEN;
@@ -321,11 +322,13 @@ static void popup_host_on_paint(im_host_popup_handle handle, IM_CONTEXT void *us
         im_popup_entry *e = &mgr->stack[i];
         if (!e->open || e->host_popup_handle != (uint64_t)handle) continue;
         e->host_scale = (surface->scale > 0) ? surface->scale : IM_ONE;
-        /* Paint ONLY this entry in its own window-local (0,0)-(w,h) DIP coordinates. */
+        /* Native host pop-ups have no per-popup animation tick timer; paint at settled IM_ONE progress
+           so an idle native pop-up can never stall partially transparent. */
         im_fixed w_dip = e->desc.bounds.right - e->desc.bounds.left;
         im_fixed h_dip = e->desc.bounds.bottom - e->desc.bounds.top;
         im_rect local = {0, 0, w_dip, h_dip};
-        popup_paint_entry(mgr, e, surface, local, local, host_trans, now_ms);
+        popup_paint_entry(mgr, e, surface, local, local, host_trans, e->opened_ms + IM_POPUP_OPEN_DURATION_MS);
+        (void)now_ms;
         break;
     }
 }
@@ -382,7 +385,7 @@ bool im_popup_mgr_on_host_closed(im_popup_manager *mgr, uint64_t host_popup_hand
 }
 
 bool im_popup_mgr_open(im_popup_manager *mgr, const im_popup_desc *desc, uint32_t now_ms, im_popup_id *out_id) {
-    if (!mgr || !desc || mgr->count >= IM_POPUP_MAX_OPEN) return false;
+    if (!mgr || !desc || mgr->destroying || mgr->count >= IM_POPUP_MAX_OPEN) return false;
     if (desc->bounds.right <= desc->bounds.left || desc->bounds.bottom <= desc->bounds.top) return false;
     if (desc->parent_popup != IM_POPUP_NONE && popup_find_index(mgr, desc->parent_popup) < 0) return false;
 
@@ -400,7 +403,9 @@ bool im_popup_mgr_open(im_popup_manager *mgr, const im_popup_desc *desc, uint32_
     if (desc->host_mode == IM_POPUP_HOST_OWN_WINDOW && mgr->host) {
         im_host_popup_desc hdesc;
         popup_memzero(&hdesc, sizeof(hdesc));
-        hdesc.anchor_dip = desc->bounds;
+        /* Pass zero-height anchor at (bounds.left, bounds.top) so IM_POPUP_BELOW places the native window
+           at desc->bounds rather than shifting it down a second time below desc->bounds.bottom. */
+        hdesc.anchor_dip = (im_rect){desc->bounds.left, desc->bounds.top, desc->bounds.left, desc->bounds.top};
         int64_t hw64 = ((int64_t)desc->bounds.right - (int64_t)desc->bounds.left) >> 16;
         int64_t hh64 = ((int64_t)desc->bounds.bottom - (int64_t)desc->bounds.top) >> 16;
         hdesc.width_dip = (hw64 > 0 && hw64 <= 0x7FFFFFFF) ? (int32_t)hw64 : 1;
@@ -506,11 +511,19 @@ bool im_popup_mgr_close(im_popup_manager *mgr, im_popup_id id, im_popup_close_re
         (void)im_host_popup_close(mgr->host, (im_host_popup_handle)closing.host_popup_handle);
     }
 
+    /* Only restore saved focus if closing was the topmost focus-taking popup; never steal focus from a foreground sibling. */
+    bool has_higher_focus_popup = false;
+    for (uint32_t k = 0u; k < mgr->count; k++) {
+        if (mgr->stack[k].open && mgr->stack[k].desc.move_focus_in) {
+            has_higher_focus_popup = true;
+            break;
+        }
+    }
     if (mgr->peer_tree) {
         if (closing.peer_id != IM_PEER_NONE && im_peer_is_alive(mgr->peer_tree, closing.peer_id)) {
             (void)im_peer_remove(mgr->peer_tree, closing.peer_id);
         }
-        if (closing.desc.move_focus_in) {
+        if (closing.desc.move_focus_in && !has_higher_focus_popup) {
             if (closing.prev_focus_peer != IM_PEER_NONE && im_peer_is_alive(mgr->peer_tree, closing.prev_focus_peer)) {
                 (void)im_peer_set_focus(mgr->peer_tree, closing.prev_focus_peer);
             } else {
@@ -550,7 +563,8 @@ im_fixed im_popup_open_progress(const im_popup_manager *mgr, im_popup_id id, uin
     int32_t idx = popup_find_index(mgr, id);
     if (idx < 0) return 0;
     if (mgr->reduced_motion) return IM_ONE;
-    uint32_t dt = now_ms >= mgr->stack[idx].opened_ms ? (now_ms - mgr->stack[idx].opened_ms) : 0u;
+    uint32_t dt = now_ms - mgr->stack[idx].opened_ms;
+    if (dt > 0x7FFFFFFFu) dt = 0u;
     if (dt >= IM_POPUP_OPEN_DURATION_MS) return IM_ONE;
     /* Cubic ease-out 1 - (1 - t)^3 in 16.16 fixed point (zero floating point). */
     int64_t t = ((int64_t)dt * (int64_t)IM_ONE) / (int64_t)IM_POPUP_OPEN_DURATION_MS;
@@ -644,67 +658,10 @@ bool im_popup_manager_paint(im_popup_manager *mgr, im_surface *surface, im_rect 
     }
     for (uint32_t i = 0u; i < mgr->count; i++) {
         const im_popup_entry *e = &mgr->stack[i];
-        if (!e->open) continue;
-        im_fixed prog = im_popup_open_progress(mgr, e->id, now_ms);
-        uint32_t alpha_scale = (uint32_t)(((int64_t)prog * 255 + (IM_ONE / 2)) >> 16);
-        if (alpha_scale > 255u) alpha_scale = 255u;
-
-        im_rect ob_px = {
-            (im_fixed)(((int64_t)owner_bounds.left * (int64_t)dpi) >> 16),
-            (im_fixed)(((int64_t)owner_bounds.top * (int64_t)dpi) >> 16),
-            (im_fixed)(((int64_t)owner_bounds.right * (int64_t)dpi) >> 16),
-            (im_fixed)(((int64_t)owner_bounds.bottom * (int64_t)dpi) >> 16)
-        };
-
-        /* 1. Optional LightDismissOverlay behind modal/overlay pop-up using WinUI SmokeFillColorDefault. */
-        if (e->desc.draw_overlay) {
-            uint32_t ov_base = im_brush_over(&surface->palette, IM_BRUSH_SmokeFillColorDefault, 0, IM_ONE, IM_ONE);
-            uint32_t ov_a = (((ov_base >> 24) & 255u) * alpha_scale + 127u) / 255u;
-            uint32_t ov_col = (ov_a << 24) | (ov_base & 0x00FFFFFFu);
-            im_radii zr = {0, 0, 0, 0};
-            im_fill_argb(surface, ob_px, zr, ov_col);
-        }
-
-        /* 2. Opening slide-in offset (WinUI 8 DIP vertical entrance slide scaled by (1 - prog)) + over-page clipping. */
+        if (!e->open || e->host_popup_handle != 0u) continue;
         im_rect eff_dip = e->desc.bounds;
         (void)im_popup_effective_bounds(mgr, e->id, owner_bounds, &eff_dip);
-        if (eff_dip.right <= eff_dip.left || eff_dip.bottom <= eff_dip.top) continue;
-        int64_t slide_y = ((int64_t)(IM_ONE - prog) * (int64_t)(8 * IM_ONE) + (IM_ONE / 2)) >> 16;
-        im_rect r = {
-            (im_fixed)(((int64_t)eff_dip.left * (int64_t)dpi) >> 16),
-            (im_fixed)((((int64_t)eff_dip.top - slide_y) * (int64_t)dpi) >> 16),
-            (im_fixed)(((int64_t)eff_dip.right * (int64_t)dpi) >> 16),
-            (im_fixed)((((int64_t)eff_dip.bottom - slide_y) * (int64_t)dpi) >> 16)
-        };
-        im_fixed rad_dip = e->desc.corner_radius > 0 ? e->desc.corner_radius : (8 * IM_ONE);
-        im_fixed rad = (im_fixed)(((int64_t)rad_dip * (int64_t)dpi) >> 16);
-        im_radii rr = {rad, rad, rad, rad};
-        im_fixed elev = e->desc.elevation_z > 0 ? e->desc.elevation_z : (32 * IM_ONE);
-
-        /* 3. Elevation shadow through the single shared im_shadow_cache. */
-        im_shadow_cache *sc = mgr->shadow_cache_ready ? &mgr->shadow_cache : NULL;
-        (void)im_shadow_draw(surface, sc, r, rr, elev);
-
-        /* 4. Acrylic (via im_material_draw) or solid theme fill + WinUI SurfaceStrokeColorFlyout border. */
-        if (e->desc.use_acrylic && alpha_scale == 255u) {
-            (void)im_material_draw(surface, NULL, r, rr, IM_MATERIAL_ACRYLIC_IN_APP, NULL, &surface->palette, host_trans, host_trans);
-        } else {
-            uint32_t fill_base = im_brush_over(&surface->palette,
-                                               (e->desc.use_acrylic && host_trans) ? IM_BRUSH_AcrylicInAppFillColorDefaultBrush
-                                                                                   : IM_BRUSH_SolidBackgroundFillColorBase,
-                                               0, IM_ONE, IM_ONE);
-            uint32_t fa = (((fill_base >> 24) & 255u) * alpha_scale + 127u) / 255u;
-            im_fill_argb(surface, r, rr, (fa << 24) | (fill_base & 0x00FFFFFFu));
-        }
-
-        uint32_t stroke_base = im_brush_over(&surface->palette, IM_BRUSH_SurfaceStrokeColorFlyout, 0, IM_ONE, IM_ONE);
-        uint32_t sa = (((stroke_base >> 24) & 255u) * alpha_scale + 127u) / 255u;
-        im_stroke_argb(surface, r, rr, dpi, (sa << 24) | (stroke_base & 0x00FFFFFFu));
-
-        /* 5. Interior content callback. */
-        if (e->desc.paint_content) {
-            e->desc.paint_content(surface, r, prog, e->desc.user_ctx);
-        }
+        popup_paint_entry(mgr, e, surface, owner_bounds, eff_dip, host_trans, now_ms);
     }
     return true;
 }

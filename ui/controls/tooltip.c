@@ -91,11 +91,44 @@ static void tt_free_prev_help(im_tooltip *tt) {
     }
 }
 
+typedef struct tt_scratch_pool {
+    uint8_t buf[16384];
+    size_t used;
+} tt_scratch_pool;
+
+static IM_MEMORY void *tt_scratch_alloc(IM_CONTEXT void *ctx, size_t size) {
+    tt_scratch_pool *p = (tt_scratch_pool *)ctx;
+    if (!p || size == 0u) return NULL;
+    size_t aligned = (p->used + 15u) & ~(size_t)15u;
+    if (aligned > sizeof(p->buf) || size > sizeof(p->buf) - aligned) return NULL;
+    p->used = aligned + size;
+    return p->buf + aligned;
+}
+
+static IM_MEMORY void *tt_scratch_realloc(IM_CONTEXT void *ctx, IM_MEMORY void *ptr, size_t old_size, size_t new_size) {
+    void *np = tt_scratch_alloc(ctx, new_size);
+    if (!np) return NULL;
+    if (ptr && old_size > 0u) {
+        size_t copy = old_size < new_size ? old_size : new_size;
+        const uint8_t *s = (const uint8_t *)ptr;
+        uint8_t *d = (uint8_t *)np;
+        for (size_t i = 0u; i < copy; i++) d[i] = s[i];
+    }
+    return np;
+}
+
+static void tt_scratch_free(IM_CONTEXT void *ctx, IM_MEMORY void *ptr, size_t size) {
+    (void)ctx; (void)ptr; (void)size;
+}
+
 static void tt_restore_owner_help_text(im_tooltip *tt) {
     if (!tt || !tt->owns_owner_help_text) return;
     if (tt->peer_tree && tt->owner_peer_id != IM_PEER_NONE && im_peer_is_alive(tt->peer_tree, tt->owner_peer_id)) {
         const char *prev = tt->prev_owner_help_heap ? tt->prev_owner_help_heap : tt->prev_owner_help;
-        (void)im_peer_set_help_text(tt->peer_tree, tt->owner_peer_id, prev, tt->prev_owner_help_len);
+        im_peer_result rr = im_peer_set_help_text(tt->peer_tree, tt->owner_peer_id, prev, tt->prev_owner_help_len);
+        if (rr != IM_PEER_OK && rr != IM_PEER_ERR_REMOVED) {
+            return; /* Preserve saved HelpText for retry when restoration fails (e.g. OOM). */
+        }
     }
     tt_free_prev_help(tt);
     tt->owns_owner_help_text = false;
@@ -659,7 +692,16 @@ void im_tooltip_paint(const im_tooltip *tt, im_surface *surface, uint32_t now_ms
         im_fixed inner_w = inner_right - inner_left;
         if (inner_w <= 0) return;
 
-        if (tt->font && tt->alloc.alloc) {
+        if (tt->font) {
+            tt_scratch_pool scratch;
+            im_allocator draw_alloc = tt->alloc;
+            bool using_scratch = (draw_alloc.alloc == NULL);
+            if (using_scratch) {
+                draw_alloc.ctx = &scratch;
+                draw_alloc.alloc = tt_scratch_alloc;
+                draw_alloc.realloc = tt_scratch_realloc;
+                draw_alloc.free = tt_scratch_free;
+            }
             im_font_metrics fm = im_font_get_metrics(tt->font);
             im_fixed ascent_px = im_font_scale_units(tt->font, fm.ascent, font_px);
             im_fixed base_y = inner_top + ascent_px;
@@ -690,7 +732,8 @@ void im_tooltip_paint(const im_tooltip *tt, im_surface *surface, uint32_t now_ms
                     if (cp == '\r' || cp == '\n') continue;
                     uint16_t gid = im_font_glyph_index(tt->font, cp);
                     im_fixed adv_px = (im_fixed)(((int64_t)tt_glyph_advance_dip(tt->font, cp, font_dip) * (int64_t)dpi) >> 16);
-                    (void)im_font_draw_glyph(surface, tt->alloc, tt->font, gid, cur_x, base_y, font_px, fg);
+                    if (using_scratch) scratch.used = 0u;
+                    (void)im_font_draw_glyph(surface, draw_alloc, tt->font, gid, cur_x, base_y, font_px, fg);
                     cur_x += adv_px;
                 }
                 base_y += line_h_px;
@@ -806,19 +849,14 @@ im_peer_result im_tooltip_create_peer(im_tooltip *tt, im_peer_tree *tree, im_pee
     im_peer_id id = IM_PEER_NONE;
     im_peer_result r = im_peer_create(tree, parent, &desc, &id);
     if (r != IM_PEER_OK) return r;
-    im_peer_tree *prev_tree = tt->peer_tree;
-    im_peer_id prev_id = tt->peer_id;
-    im_peer_id prev_owner = tt->owner_peer_id;
-    tt->peer_tree = tree;
-    tt->peer_id = id;
+    /* Bind new owner HelpText BEFORE replacing tt->peer_tree so cross-tree rebinding restores the OLD tree's owner. */
     im_peer_result hr = tt_bind_owner_help_text(tt, tree, owner_peer);
     if (hr != IM_PEER_OK) {
-        tt->peer_tree = prev_tree;
-        tt->peer_id = prev_id;
-        tt->owner_peer_id = prev_owner;
         (void)im_peer_remove(tree, id);
         return hr;
     }
+    tt->peer_tree = tree;
+    tt->peer_id = id;
     if (old_tree && old_id != IM_PEER_NONE) {
         (void)im_peer_remove(old_tree, old_id);
         if (!im_peer_is_alive(tree, id)) {
