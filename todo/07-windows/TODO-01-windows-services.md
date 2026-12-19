@@ -1074,7 +1074,7 @@ Save a top-level window's normal placement, notify applications when interactive
 
 Follow-up polish for `D07 T01 §33` exercising the unmodified scheduled cron `update --quiet` command end-to-end against a fresh green commit under cron's minimal environment.
 
-**Phase:** 99
+**Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** no
 

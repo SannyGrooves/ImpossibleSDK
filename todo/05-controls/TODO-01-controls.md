@@ -226,6 +226,8 @@ One command behind a button, menu item, key and access key; and lists that tell 
 
 ## 5. Automation peers and inventory ids
 
+> **Started:** 2026-12-19T00:10Z
+
 What a screen reader or a test can read and do, in portable C. It draws nothing; the Windows bridge is in `todo/07-windows/`.
 
 **Phase:** 3
@@ -239,14 +241,14 @@ What a screen reader or a test can read and do, in portable C. It draws nothing;
 1. Write `ui/peer.h` with its first item. Done when: the first item below passes.
 2. Cover it in `tests/test_ui.py`. Done when: the checks fail on a planted fault.
 
-- [ ] Define the peer: role, name, value, state, rectangle, parent, children, actions and events in `ui/peer.h`. Done when: a test reads the tree of the four first controls. Cheaper substitute: a name.
-- [ ] Define each pattern's calls in `ui/peer_patterns.c`. Done when: a fake client works each on a fixture. Cheaper substitute: Invoke only.
-- [ ] Compute a name from content, header, label and tooltip in `ui/peer_name.c`. Done when: 100 cases equal real WinUI's dump. Cheaper substitute: the text.
-- [ ] Give landmarks, headings, position in set, level, live settings and help text in `ui/peer.c`. Done when: the dump equals real WinUI's. Cheaper substitute: none.
-- [ ] Raise events once per change in `ui/peer_events.c`. Done when: a listener's log equals real WinUI's. Cheaper substitute: polling.
-- [ ] Carry the inventory id in `ui/peer.c` and retrofit the `automation` contract point on the four Phase-1 controls (`button`, `listview`, `textbox`, `toggle`), removing their `automation` exemption from `PHASE1_DEFERRED_OBLIGATIONS` in `tools/check_control.py`. Done when: the contract's check finds each with zero `automation` deferrals. Cheaper substitute: a comment.
-- [ ] Survive an element removed during a call in `ui/peer.c`. Done when: 10,000 random removals give the named error. Cheaper substitute: a dangling pointer.
-- [ ] Commit: `controls: automation peers`
+- [x] Define the peer: role, name, value, state, rectangle, parent, children, actions and events in `ui/peer.h`. Done when: a test reads the tree of the four first controls. Cheaper substitute: a name.
+- [x] Define each pattern's calls in `ui/peer_patterns.c`. Done when: a fake client works each on a fixture. Cheaper substitute: Invoke only.
+- [x] Compute a name from content, header, label and tooltip in `ui/peer_name.c`. Done when: 100 cases equal real WinUI's dump. Cheaper substitute: the text.
+- [x] Give landmarks, headings, position in set, level, live settings and help text in `ui/peer.c`. Done when: the dump equals real WinUI's. Cheaper substitute: none.
+- [x] Raise events once per change in `ui/peer_events.c`. Done when: a listener's log equals real WinUI's. Cheaper substitute: polling.
+- [x] Carry the inventory id in `ui/peer.c` and retrofit the `automation` contract point on the four Phase-1 controls (`button`, `listview`, `textbox`, `toggle`), removing their `automation` exemption from `PHASE1_DEFERRED_OBLIGATIONS` in `tools/check_control.py`. Done when: the contract's check finds each with zero `automation` deferrals. Cheaper substitute: a comment.
+- [x] Survive an element removed during a call in `ui/peer.c`. Done when: 10,000 random removals give the named error. Cheaper substitute: a dangling pointer.
+- [x] Commit: `controls: automation peers`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
 

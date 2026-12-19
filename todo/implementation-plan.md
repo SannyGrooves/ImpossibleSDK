@@ -61,7 +61,7 @@ Sections: 13 | Checklist items: 68
 
 ### Phase 3: All controls
 
-Sections: 115 | Checklist items: 1122
+Sections: 117 | Checklist items: 1126
 
 | Status | Reference   | Deliverable                                         | Needs                         | Items |
 | ------ | ----------- | --------------------------------------------------- | ----------------------------- | ----- |
@@ -147,6 +147,7 @@ Sections: 115 | Checklist items: 1122
 | [ ]    | D05 T02 §19 | Ink tool bar                                        | windows-host, display-session | 11    |
 | [ ]    | D05 T02 §20 | Resize gripper and backdrop element                 | windows-host, display-session | 11    |
 | [ ]    | D05 T02 §21 | Layout panel and monochrome overlay                 | windows-host, display-session | 5     |
+| [ ]    | D05 T02 §23 | Pop-up and tooltip store polish                     | windows-host, display-session | 2     |
 | [ ]    | D05 T03 §1  | Message box                                         | windows-host, display-session | 9     |
 | [ ]    | D05 T03 §2  | Text input dialog                                   | windows-host, display-session | 8     |
 | [ ]    | D05 T03 §7  | Colour dialog                                       | windows-host, display-session | 7     |
@@ -180,6 +181,7 @@ Sections: 115 | Checklist items: 1122
 | [ ]    | D07 T01 §35 | CI-only real keyboard and mouse input tests         | windows-host, display-session | 3     |
 | [ ]    | D07 T01 §36 | Window minimize and session lock events             | windows-host, display-session | 3     |
 | [ ]    | D07 T01 §37 | Top-level window placement save and restore         | windows-host, display-session | 3     |
+| [ ]    | D07 T01 §38 | Visual page cron publish polish                     | windows-host, display-session | 2     |
 
 ### Phase 4: Formats and services
 
@@ -322,17 +324,15 @@ Sections: 50 | Checklist items: 261
 
 ### Phase 99: Manual, operator only
 
-Sections: 6 | Checklist items: 16
+Sections: 4 | Checklist items: 12
 
 | Status | Reference   | Deliverable                       | Needs                                   | Items |
 | ------ | ----------- | --------------------------------- | --------------------------------------- | ----- |
 | [ ]    | D01 T01 §20 | Native 150% DPI fractional layout | windows-host, display-session, operator | 3     |
 | [x]    | D01 T01 §21 | Transition and bench P3 polish    | none                                    | 2     |
-| [ ]    | D05 T02 §23 | Pop-up and tooltip store polish   | windows-host, display-session           | 2     |
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
-| [ ]    | D07 T01 §38 | Visual page cron publish polish   | windows-host, display-session           | 2     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
 Progress: 85/271 verified sections, 37 ready to run now.
 
-Checklist: 474/1943 items completed (includes Commit items).
+Checklist: 482/1943 items completed (includes Commit items).

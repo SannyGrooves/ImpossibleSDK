@@ -753,18 +753,18 @@ The gallery, the matrix, the screen reader and the speed budgets over everything
 
 ## 23. Pop-up and tooltip store polish
 
-Follow-up polish for `D05 T01 §3` and `D05 T01 §14` operator-desktop WinUI reference store captures (multi-anchor 500-target WinUI rectangle parity, 10-frame rendered opening parity, production `backdrop_active` surface propagation, and high-contrast tooltip frame equality).
+Follow-up polish for `D05 T01 §5` (automation peer live control-type/event parity, long-value OOM suffix notification, and stored-button `AutomationId`), `D05 T01 §3` (multi-anchor WinUI flyout rectangle/opening/backdrop store captures), and `D05 T01 §14` (high-contrast tooltip WinUI reference frame equality).
 
-**Phase:** 99
+**Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** no
 
 **Build order:**
 
-1. Capture operator-desktop WinUI reference frames (including HighContrast tooltip frames and multi-anchor flyout frames) via `reference/run.py --update-store` and wire pixel/rectangle assertions in `tests/test_live.py` and `tests/test_ui.py`. Done when: `tests/test_live.py` and `tests/test_ui.py` verify every captured frame and production backdrop surface propagation.
+1. Capture operator-desktop WinUI reference frames (including HighContrast tooltip frames and multi-anchor flyout frames) via `reference/run.py --update-store`, preserve per-control-type peer parity and automation event checks in `tests/test_live.py`, and remove equal-truncated suppression on long-value OOM in `ui/peer_events.c`. Done when: `tests/test_live.py` and `tests/test_ui.py` verify every captured frame and edge case.
 
-- [ ] Capture and verify operator-desktop WinUI reference frames for flyout placement/opening/backdrop (`D05 T01 §3`) and high-contrast tooltip states (`D05 T01 §14`). Done when: `tests/test_live.py` and `tests/test_ui.py` pass against the updated store. Cheaper substitute: synthetic oracle only.
-- [ ] Commit: `controls: pop-up and tooltip WinUI store parity polish`
+- [ ] Capture and verify operator-desktop WinUI reference frames for flyout placement/opening/backdrop (`D05 T01 §3`) and high-contrast tooltip states (`D05 T01 §14`), and finish automation peer control-type parity and OOM suffix notification (`D05 T01 §5`). Done when: `tests/test_live.py` and `tests/test_ui.py` pass against the updated store. Cheaper substitute: synthetic oracle only.
+- [ ] Commit: `controls: pop-up, tooltip, and peer store parity polish`
 
 **Test checkpoint:** `tests/test_ui.py` and `build.yml` exit 0.
 
