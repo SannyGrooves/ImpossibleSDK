@@ -5126,7 +5126,7 @@ static int test_mouse_buttons_and_double_click(void) {
         write_str("mouse_buttons: release after callback recapture failed\n");
         im_window_close(&w2); im_window_close(&w1); return 1;
     }
-    /* Callback transfers capture to h2 during final chord release: h2 must retain capture. */
+    /* Callback transfers capture to h2 during intermediate primary release of a chord: h2 must retain capture. */
     r1.transfer_hwnd = h2;
     r1.transfer_capture_on_up = true;
     SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
