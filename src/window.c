@@ -1009,11 +1009,16 @@ static bool sync_window_number_format(im_window *window, HWND handle, bool notif
         return false;
     }
     st->number_format_retry_pending = false;
-    bool had = st->has_number_format;
-    bool changed = !had || !im_win_number_format_equal(&st->last_number_format, &fresh);
+    im_number_format prev;
+    if (st->has_number_format) {
+        prev = st->last_number_format;
+    } else {
+        im_number_format_default(&prev);
+    }
+    bool changed = !im_win_number_format_equal(&prev, &fresh);
     st->last_number_format = fresh;
     st->has_number_format = true;
-    if (notify_if_changed && had && changed && !st->opening && !st->closing && !st->close_pending) {
+    if (notify_if_changed && changed && !st->opening && !st->closing && !st->close_pending) {
         im_event nev = {.kind = IM_NUMBER_FORMAT_CHANGED, .active = window->active};
         send(window, handle, nev);
     }
@@ -1330,6 +1335,15 @@ static bool send(im_window *window, HWND handle, im_event event) {
     if (event.kind != IM_NUMBER_FORMAT_CHANGED && st->number_format_retry_pending) {
         sync_window_number_format(window, handle, true);
         if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) {
+            return false;
+        }
+        if (event.kind == IM_WINDOW_ACTIVE_CHANGED && st->activation_epoch != entry_epoch) {
+            return false;
+        }
+        if (event.kind == IM_WINDOW_MINIMIZED_CHANGED && st->minimize_epoch != entry_min_epoch) {
+            return false;
+        }
+        if (event.kind == IM_SESSION_LOCK_CHANGED && st->session_lock_epoch != entry_sess_epoch) {
             return false;
         }
     }

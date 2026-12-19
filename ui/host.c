@@ -371,18 +371,22 @@ bool im_number_format_parse_grouping(const char *sgrouping, uint8_t *out_primary
     for (uint32_t i = 0u; i + 1u < count; i++) {
         if (parts[i] == 0u) return false;
     }
-    uint8_t primary = parts[0];
-    uint8_t secondary = 0u;
     if (count == 1u) {
-        secondary = 0u;
-    } else if (parts[count - 1u] == 0u) {
-        secondary = (count == 2u) ? parts[0] : parts[1];
-    } else {
-        secondary = parts[1];
+        *out_primary = parts[0];
+        *out_secondary = 0u;
+        return true;
     }
-    *out_primary = primary;
-    *out_secondary = secondary;
-    return true;
+    if (count == 2u && parts[1] == 0u) {
+        *out_primary = parts[0];
+        *out_secondary = parts[0];
+        return true;
+    }
+    if (count == 3u && parts[2] == 0u) {
+        *out_primary = parts[0];
+        *out_secondary = parts[1];
+        return true;
+    }
+    return false;
 }
 
 im_host_result im_host_number_format(const im_host *host, im_number_format *out) {

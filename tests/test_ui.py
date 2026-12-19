@@ -13292,9 +13292,16 @@ class NumberFormatTests(unittest.TestCase):
 
             # Planted fault B: break 3;2;0 secondary grouping in ui/host.c.
             m2 = td / "host_nogrp.c"
-            t2 = "secondary = (count == 2u) ? parts[0] : parts[1];"
+            t2 = "    if (count == 3u && parts[2] == 0u) {\n        *out_primary = parts[0];\n        *out_secondary = parts[1];"
             self.assertIn(t2, hsrc)
-            m2.write_text(hsrc.replace(t2, "secondary = parts[0];", 1), encoding="utf-8")
+            m2.write_text(
+                hsrc.replace(
+                    t2,
+                    "    if (count == 3u && parts[2] == 0u) {\n        *out_primary = parts[0];\n        *out_secondary = parts[0];",
+                    1,
+                ),
+                encoding="utf-8",
+            )
             self.assertNotEqual(_run(m2, "fb").returncode, 0, "planted fault (3;2;0 secondary grouping) must fail")
 
     def test_windows_live_number_format_and_settingchange(self):
@@ -13305,6 +13312,63 @@ class NumberFormatTests(unittest.TestCase):
         res = private_desktop.run([str(exe)], capture_output=True, text=True, cwd=str(ROOT), timeout=60)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("TEST_NUMBER_FORMAT OK", res.stdout)
+
+        # Planted fault C: mutating src/settings.c to pass invariant locale (L"") instead of
+        # LOCALE_NAME_USER_DEFAULT must fail the user-override contract check.
+        cc = _find_c_compiler()
+        if cc is None:
+            return
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            harness = td / "mut_locale_harness.c"
+            harness.write_text(
+                '#include <impossible/settings.h>\n'
+                '#include <windows.h>\n'
+                'static int fake_gli(void *u, LPCWSTR loc, LCTYPE lt, LPWSTR buf, int cap) {\n'
+                '    (void)u;\n'
+                '    if (loc != NULL || (lt & LOCALE_NOUSEROVERRIDE) != 0u) return 0;\n'
+                '    const wchar_t *s = L"1";\n'
+                '    if (lt == LOCALE_SDECIMAL) s = L",";\n'
+                '    else if (lt == LOCALE_STHOUSAND) s = L".";\n'
+                '    else if (lt == LOCALE_SGROUPING) s = L"3;0";\n'
+                '    else if (lt == LOCALE_SNEGATIVESIGN) s = L"-";\n'
+                '    else if (lt == LOCALE_SNATIVEDIGITS) s = L"0123456789";\n'
+                '    int n = 0; while (s[n]) n++;\n'
+                '    if (n + 1 > cap) return 0;\n'
+                '    for (int i = 0; i <= n; i++) buf[i] = s[i];\n'
+                '    return n + 1;\n'
+                '}\n'
+                'int main(void) {\n'
+                '    im_win_locale_ops ops = { fake_gli, NULL };\n'
+                '    im_win_set_locale_ops(&ops);\n'
+                '    im_number_format nf;\n'
+                '    return im_number_format_read(&nf) ? 0 : 1;\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            def _run_settings(settings_c: Path, tag: str):
+                out_exe = td / f"nf_loc_{tag}.exe"
+                cmd = [
+                    cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                    f"-I{ROOT / 'include'}", f"-I{ROOT / 'ui'}", f"-I{ROOT / 'src'}",
+                    str(harness), str(settings_c), str(ROOT / "ui" / "host.c"),
+                    str(ROOT / "ui" / "theme.c"), str(ROOT / "ui" / "theme_data.c"),
+                    "-o", str(out_exe),
+                ]
+                r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(ROOT), timeout=60)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                return private_desktop.run([str(out_exe)], capture_output=True, text=True, cwd=str(ROOT), timeout=30)
+
+            self.assertEqual(_run_settings(ROOT / "src" / "settings.c", "ok").returncode, 0)
+            ssrc = (ROOT / "src" / "settings.c").read_text(encoding="utf-8")
+            m3 = td / "settings_invariant.c"
+            t3 = "call_get_locale_info(ops, LOCALE_NAME_USER_DEFAULT, lctype, buf, cap)"
+            self.assertIn(t3, ssrc)
+            m3.write_text(
+                ssrc.replace(t3, 'call_get_locale_info(ops, L"", lctype, buf, cap)', 1),
+                encoding="utf-8",
+            )
+            self.assertNotEqual(_run_settings(m3, "inv").returncode, 0, "planted fault (invariant locale) must fail")
 
 
 if __name__ == "__main__":

@@ -90,9 +90,10 @@ static size_t encode_utf8_cp(uint32_t cp, char out[4]) {
 }
 
 /* Convert NUL-terminated UTF-16 string to UTF-8 within dst[0..cap-1].
-   Rejects lone surrogates; truncates cleanly at UTF-8 codepoint boundaries. */
+   Zero-fills dst, rejects lone surrogates, and returns false if UTF-8 exceeds cap - 1. */
 static bool utf16_to_utf8(const wchar_t *src, char *dst, size_t cap) {
     if (!src || !dst || cap == 0u) return false;
+    for (size_t z = 0u; z < cap; z++) dst[z] = '\0';
     size_t out_i = 0u;
     for (size_t i = 0u; src[i] != L'\0'; i++) {
         uint32_t w = (uint32_t)(uint16_t)src[i];
@@ -107,8 +108,7 @@ static bool utf16_to_utf8(const wchar_t *src, char *dst, size_t cap) {
         }
         char enc[4];
         size_t n = encode_utf8_cp(cp, enc);
-        if (n == 0u) return false;
-        if (out_i + n >= cap) break;
+        if (n == 0u || out_i + n >= cap) return false;
         for (size_t k = 0u; k < n; k++) dst[out_i++] = enc[k];
     }
     dst[out_i] = '\0';
@@ -118,8 +118,12 @@ static bool utf16_to_utf8(const wchar_t *src, char *dst, size_t cap) {
 static bool parse_native_digits(const wchar_t *src, char out_digits[10][8]) {
     if (!src) return false;
     char tmp[10][8];
+    for (uint32_t d = 0u; d < 10u; d++) {
+        for (size_t k = 0u; k < 8u; k++) tmp[d][k] = '\0';
+    }
     uint32_t count = 0u;
-    for (size_t i = 0u; src[i] != L'\0' && count < 10u; i++) {
+    for (size_t i = 0u; src[i] != L'\0'; i++) {
+        if (count >= 10u) return false;
         uint32_t w = (uint32_t)(uint16_t)src[i];
         uint32_t cp = w;
         if (w >= 0xD800u && w <= 0xDBFFu) {
@@ -152,12 +156,24 @@ static bool query_locale_str(const im_win_locale_ops *ops, LCTYPE lctype, wchar_
     return true;
 }
 
+static bool cstr_equal_n(const char *a, const char *b, size_t cap) {
+    for (size_t i = 0u; i < cap; i++) {
+        if (a[i] != b[i]) return false;
+        if (a[i] == '\0') return true;
+    }
+    return true;
+}
+
 bool im_win_number_format_equal(const im_number_format *a, const im_number_format *b) {
     if (!a || !b) return a == b;
-    const uint8_t *pa = (const uint8_t *)a;
-    const uint8_t *pb = (const uint8_t *)b;
-    for (size_t i = 0u; i < sizeof(*a); i++) {
-        if (pa[i] != pb[i]) return false;
+    if (!cstr_equal_n(a->decimal_sep, b->decimal_sep, sizeof(a->decimal_sep))) return false;
+    if (!cstr_equal_n(a->grouping_sep, b->grouping_sep, sizeof(a->grouping_sep))) return false;
+    if (!cstr_equal_n(a->negative_sign, b->negative_sign, sizeof(a->negative_sign))) return false;
+    if (a->primary_group != b->primary_group) return false;
+    if (a->secondary_group != b->secondary_group) return false;
+    if (a->digit_sub != b->digit_sub) return false;
+    for (uint32_t d = 0u; d < 10u; d++) {
+        if (!cstr_equal_n(a->digits[d], b->digits[d], sizeof(a->digits[d]))) return false;
     }
     return true;
 }
@@ -178,7 +194,7 @@ bool im_number_format_read(im_number_format *out) {
     if (!query_locale_str(ops, LOCALE_SNATIVEDIGITS, wdig, 32)) return false;
     if (!query_locale_str(ops, LOCALE_IDIGITSUBSTITUTION, wsub, 16)) return false;
 
-    char udec[16], uthou[16], ugrp[32], uneg[16], usub[16];
+    char udec[8], uthou[8], ugrp[32], uneg[8], usub[16];
     if (utf16_to_utf8(wdec, udec, sizeof(udec)) && udec[0] != '\0') {
         for (size_t i = 0u; i < sizeof(cand.decimal_sep); i++) cand.decimal_sep[i] = udec[i];
     }

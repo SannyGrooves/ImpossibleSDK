@@ -223,12 +223,14 @@ im_host_result im_host_appearance(const im_host *host, im_appearance *out);
 /* Fill out with deterministic portable defaults ("." decimal, "," grouping, 3;0 grouping, ASCII 0..9, "-" negative). */
 void im_number_format_default(im_number_format *out);
 
-/* Parse a Windows LOCALE_SGROUPING string (e.g. "3;0" -> 3,3; "3;2;0" -> 3,2; "3" -> 3,0; "0" -> 0,0).
-   Returns false on NULL or malformed strings without modifying out_primary/out_secondary. */
+/* Parse a Windows LOCALE_SGROUPING string representable in two-level grouping
+   ("0" -> 0,0; "N" -> N,0; "N;0" -> N,N; "N;M;0" -> N,M).
+   Returns false on NULL, malformed, finite multi-group, or >2-level patterns without modifying outputs. */
 bool im_number_format_parse_grouping(const char *sgrouping, uint8_t *out_primary, uint8_t *out_secondary);
 
 /* Read the user's live regional number formatting settings via host;
-   fills deterministic defaults and returns IM_HOST_UNSUPPORTED on v1..v5 hosts or IM_HOST_FAILED on callback error. */
+   fills deterministic defaults, returns IM_HOST_INVALID on bad arguments, IM_HOST_UNSUPPORTED on v1..v5 hosts,
+   and propagates any non-IM_HOST_OK status returned by the host callback. */
 im_host_result im_host_number_format(const im_host *host, im_number_format *out);
 
 #ifdef __cplusplus
