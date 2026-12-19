@@ -651,7 +651,7 @@ class FileStorageWindows(unittest.TestCase):
              "        im_free(abs_dir);\n"
              "        return IM_EXISTS;\n"
              "    }",
-             "FAIL: occupied dir did not stage"),
+             "FAIL: occupied dir returns IM_EXISTS"),
         ]
         with tempfile.TemporaryDirectory(prefix="fst_mut_") as td:
             tmp = Path(td)
