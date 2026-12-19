@@ -760,12 +760,12 @@ static void test_paragraph_and_text_integration(void) {
     bw_u32(&gdef, 0x00010000u); bw_u16(&gdef, 12u); bw_u16(&gdef, 0u); bw_u16(&gdef, 0u); bw_u16(&gdef, 0u);
     bw_u16(&gdef, 1u); bw_u16(&gdef, 1u); bw_u16(&gdef, 3u); bw_u16(&gdef, 1u); bw_u16(&gdef, 1u); bw_u16(&gdef, 3u);
 
-    /* GPOS (NO GSUB!): L0=PairPos(kern: 'A','V' -> -200), L1=MarkToBase(mark: 3 on 1 -> base(300, 500), mark(100, 200)) */
+    /* GPOS (NO GSUB!): L0=PairPos(kern: 'A','V' -> -200, 'A',' ' -> -200), L1=MarkToBase(mark: 3 on 1 -> base(300, 500), mark(100, 200)) */
     buf_w s0 = {0};
     bw_u16(&s0, 1u); bw_u16(&s0, 12u); bw_u16(&s0, 0x0004u); bw_u16(&s0, 0u);
     bw_u16(&s0, 1u); bw_u16(&s0, 18u);
     bw_u16(&s0, 1u); bw_u16(&s0, 1u); bw_u16(&s0, 1u);
-    bw_u16(&s0, 1u); bw_u16(&s0, 2u); bw_i16(&s0, -200);
+    bw_u16(&s0, 2u); bw_u16(&s0, 2u); bw_i16(&s0, -200); bw_u16(&s0, 4u); bw_i16(&s0, -200);
 
     buf_w s1 = {0};
     bw_u16(&s1, 1u); bw_u16(&s1, 12u); bw_u16(&s1, 18u); bw_u16(&s1, 1u); bw_u16(&s1, 24u); bw_u16(&s1, 36u);
@@ -902,14 +902,17 @@ static void test_paragraph_and_text_integration(void) {
     assert(para.lines[0].width == 18 * IM_ONE);
     im_paragraph_destroy(&para);
 
-    /* Word-ellipsis pullback on "A AAV" (A=12, ' '=6, A=12, A(before V)=8 -> "A AA"=38 + 6=44; with max_width=46:
-       before reshape "A AA"+… = 44 <= 46; after reshape "A AA"+… = 48 > 46 -> retreats to word "A"+… = 18 <= 46!). */
+    /* Word-ellipsis pullback crossing a legal word boundary on "A A V":
+       PairPos('A',' ') = -200 (-4px), so before reshape: 'A'(8) + ' '(6) + 'A'(8) = 22px + '…'(6) = 28px <= 30px!
+       Initial word cut at legal break after "A A" picks "A A"; after reshaping "A A" without the trailing ' ',
+       the second 'A' loses its -4px kern and grows to 12px: 'A'(8) + ' '(6) + 'A'(12) = 26px + '…'(6) = 32px > 30px!
+       Post-reshape word-ellipsis pullback MUST retreat to "A"+"…" = 12px + 6px = 18px <= 30px! */
     pr.byte_start = 0u; pr.byte_end = 5u;
-    ps.max_width = 46 * IM_ONE;
+    ps.max_width = 30 * IM_ONE;
     ps.max_lines = 1u;
     ps.wrap = IM_PARA_NO_WRAP;
     ps.trim = IM_PARA_TRIM_WORD_ELLIPSIS;
-    assert(im_paragraph_build(&para, al, "A AAV", 5u, &pr, 1u, &ps));
+    assert(im_paragraph_build(&para, al, "A A V", 5u, &pr, 1u, &ps));
     assert(para.line_count == 1u);
     assert(para.glyph_count == 2u && para.glyphs[0].glyph_id == 1u && para.glyphs[1].is_ellipsis);
     assert(para.lines[0].width == 18 * IM_ONE);
