@@ -92,6 +92,7 @@ typedef struct uia_fixture {
     volatile LONG modal_active;
     volatile LONG modal_finished;
     HANDLE modal_release_event;
+    HANDLE stall_started_event;
     im_peer_toggle_state toggle_state;
     char value_buf[128];
     char password_buf[128];
@@ -457,6 +458,7 @@ static bool fixture_init(uia_fixture *f) {
     f->win_vis = IM_WINDOW_VISUAL_NORMAL;
     f->win_interact = IM_WINDOW_INTERACTION_READY_FOR_USER_INTERACTION;
     f->modal_release_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    f->stall_started_event = CreateEventW(NULL, TRUE, FALSE, NULL);
 
     memset(&f->win, 0, sizeof(f->win));
     f->win.title = L"UIA Test Fixture";
@@ -893,8 +895,8 @@ static DWORD WINAPI client_full_thread(LPVOID raw) {
     if (FAILED(hr)) { fprintf(stderr, "CoInitializeEx failed 0x%08lx\n", (unsigned long)hr); return 1; }
 
     IUIAutomation *uia = NULL;
-    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
-    if (FAILED(hr) || !uia) { fprintf(stderr, "CoCreateInstance CUIAutomation failed 0x%08lx\n", (unsigned long)hr); CoUninitialize(); return 1; }
+    hr = CoCreateInstance(&CLSID_CUIAutomation8, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia);
+    if (FAILED(hr) || !uia) { fprintf(stderr, "CoCreateInstance CUIAutomation8 failed 0x%08lx\n", (unsigned long)hr); CoUninitialize(); return 1; }
 
     /* 1. Access root while NO event listeners are registered (UiaClientsAreListening() == FALSE). */
     IUIAutomationElement *root = NULL;
@@ -920,21 +922,26 @@ static DWORD WINAPI client_full_thread(LPVOID raw) {
         fprintf(stderr, "WindowPattern missing on root\n"); goto done;
     }
     BOOL idle = TRUE;
-    /* Exercise WaitForInputIdle(30) while the UI thread is genuinely stalled for 120 ms! */
-    PostMessageW(ctx->hwnd, WM_UIA_TEST_STALL, 120, 0);
-    Sleep(15);
+    /* Set win_idle_ready = 1 BEFORE stalling so an immediate-FALSE bug cannot pass,
+       wait for stall_started_event so the UI thread is confirmed inside Sleep(140),
+       and assert BOTH lower (>= 25 ms) and upper (< 110 ms) bounds on WaitForInputIdle(40). */
+    InterlockedExchange(&f->win_idle_ready, 1);
+    ResetEvent(f->stall_started_event);
+    PostMessageW(ctx->hwnd, WM_UIA_TEST_STALL, 140, 0);
+    if (WaitForSingleObject(f->stall_started_event, 2000) != WAIT_OBJECT_0) {
+        fprintf(stderr, "UI stall never started\n"); goto done;
+    }
     ULONGLONG idle_t0 = GetTickCount64();
-    hr = IUIAutomationWindowPattern_WaitForInputIdle(winp, 30, &idle);
+    hr = IUIAutomationWindowPattern_WaitForInputIdle(winp, 40, &idle);
     ULONGLONG idle_dt = GetTickCount64() - idle_t0;
-    if (FAILED(hr) || idle != FALSE || idle_dt >= 95u) {
+    if (FAILED(hr) || idle != FALSE || idle_dt < 25u || idle_dt >= 110u) {
         fprintf(stderr, "WaitForInputIdle bounded timeout failed: hr=0x%08lx idle=%d dt=%llu ms\n",
                 (unsigned long)hr, (int)idle, (unsigned long long)idle_dt);
         goto done;
     }
-    Sleep(120); /* let stall finish */
-    InterlockedExchange(&f->win_idle_ready, 1);
+    Sleep(140); /* let stall finish */
     hr = IUIAutomationWindowPattern_WaitForInputIdle(winp, 100, &idle);
-    if (FAILED(hr) || idle != TRUE) { fprintf(stderr, "WaitForInputIdle expected TRUE when idle\n"); goto done; }
+    if (FAILED(hr) || idle != TRUE) { fprintf(stderr, "WaitForInputIdle expected TRUE after stall\n"); goto done; }
     enum WindowInteractionState wis = WindowInteractionState_Running;
     IUIAutomationWindowPattern_get_CurrentWindowInteractionState(winp, &wis);
     if (wis != WindowInteractionState_ReadyForUserInteraction) { fprintf(stderr, "WindowInteractionState mismatch\n"); goto done; }
@@ -1032,31 +1039,52 @@ static DWORD WINAPI client_full_thread(LPVOID raw) {
         rc_after.left >= rc_before.left) {
         fprintf(stderr, "btn_invoke bounding rect did not track negative-X move\n"); goto done;
     }
-    /* Verify DPI transition (96 -> 144 = 1.5x screen width/height -> restore 96) */
+    /* Verify exact DPI transition (96 -> 144 = 1.5x of 120x40 DIP -> exact 180x60 +-1 px -> restore 96) */
     SendMessageW(ctx->hwnd, WM_UIA_TEST_SETDPI, 144, 0);
     RECT rc_dpi = {0};
     if (FAILED(IUIAutomationElement_get_CurrentBoundingRectangle(el_btn, &rc_dpi)) ||
-        (rc_dpi.right - rc_dpi.left) < 170 || (rc_dpi.bottom - rc_dpi.top) < 55) {
-        fprintf(stderr, "btn_invoke bounding rect did not scale at 144 DPI\n"); goto done;
+        abs((rc_dpi.right - rc_dpi.left) - 180) > 1 || abs((rc_dpi.bottom - rc_dpi.top) - 60) > 1) {
+        fprintf(stderr, "btn_invoke 144 DPI rect expected 180x60, got %ldx%ld\n",
+                (long)(rc_dpi.right - rc_dpi.left), (long)(rc_dpi.bottom - rc_dpi.top));
+        goto done;
     }
     SendMessageW(ctx->hwnd, WM_UIA_TEST_SETDPI, 96, 0);
     SetWindowPos(ctx->hwnd, NULL, 40, 40, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     RECT rc_hit = {0};
     IUIAutomationElement_get_CurrentBoundingRectangle(el_btn, &rc_hit);
-    POINT pt_in = { (rc_hit.left + rc_hit.right) / 2, (rc_hit.top + rc_hit.bottom) / 2 };
-    IUIAutomationElement *hit_el = NULL;
-    if (FAILED(IUIAutomation_ElementFromPoint(uia, pt_in, &hit_el)) || !hit_el) {
-        fprintf(stderr, "ElementFromPoint failed on btn_invoke center\n"); goto done;
+    /* Boundary hit-testing: inside top-left, inside bottom-right, and just outside left edge */
+    POINT inside_pts[2] = {
+        { rc_hit.left + 1, rc_hit.top + 1 },
+        { rc_hit.right - 2, rc_hit.bottom - 2 },
+    };
+    for (int pi = 0; pi < 2; pi++) {
+        IUIAutomationElement *hit_el = NULL;
+        if (FAILED(IUIAutomation_ElementFromPoint(uia, inside_pts[pi], &hit_el)) || !hit_el) {
+            fprintf(stderr, "ElementFromPoint failed on inside boundary %d\n", pi); goto done;
+        }
+        BSTR hit_aid = NULL;
+        IUIAutomationElement_get_CurrentAutomationId(hit_el, &hit_aid);
+        IUIAutomationElement_Release(hit_el);
+        if (!hit_aid || wcscmp(hit_aid, L"btn_invoke") != 0) {
+            fprintf(stderr, "ElementFromPoint boundary %d identity mismatch: %ls\n", pi, hit_aid ? hit_aid : L"(null)");
+            if (hit_aid) SysFreeString(hit_aid);
+            goto done;
+        }
+        SysFreeString(hit_aid);
     }
-    BSTR hit_aid = NULL;
-    IUIAutomationElement_get_CurrentAutomationId(hit_el, &hit_aid);
-    IUIAutomationElement_Release(hit_el);
-    if (!hit_aid || wcscmp(hit_aid, L"btn_invoke") != 0) {
-        fprintf(stderr, "ElementFromPoint identity mismatch: %ls\n", hit_aid ? hit_aid : L"(null)");
-        if (hit_aid) SysFreeString(hit_aid);
-        goto done;
+    POINT pt_out = { rc_hit.left - 3, rc_hit.top + 1 };
+    IUIAutomationElement *out_el = NULL;
+    if (SUCCEEDED(IUIAutomation_ElementFromPoint(uia, pt_out, &out_el)) && out_el) {
+        BSTR out_aid = NULL;
+        IUIAutomationElement_get_CurrentAutomationId(out_el, &out_aid);
+        IUIAutomationElement_Release(out_el);
+        if (out_aid && wcscmp(out_aid, L"btn_invoke") == 0) {
+            fprintf(stderr, "ElementFromPoint outside left boundary hit btn_invoke\n");
+            SysFreeString(out_aid);
+            goto done;
+        }
+        if (out_aid) SysFreeString(out_aid);
     }
-    SysFreeString(hit_aid);
     IUIAutomationElement_Release(el_btn);
     IUIAutomationElement_Release(el_dis);
 
@@ -1350,26 +1378,26 @@ static DWORD WINAPI client_full_thread(LPVOID raw) {
     IUIAutomation_AddStructureChangedEventHandler(uia, root, TreeScope_Subtree, NULL, &evc.struct_iface);
     IUIAutomation_AddFocusChangedEventHandler(uia, NULL, &evc.focus_iface);
     IUIAutomation5 *uia5 = NULL;
-    bool has_notify_client = false;
-    if (SUCCEEDED(IUIAutomation_QueryInterface(uia, &IID_IUIAutomation5, (void **)&uia5)) && uia5) {
-        if (SUCCEEDED(IUIAutomation5_AddNotificationEventHandler(uia5, root, TreeScope_Subtree, NULL, &evc.notify_iface))) {
-            has_notify_client = true;
-        }
+    if (FAILED(IUIAutomation_QueryInterface(uia, &IID_IUIAutomation5, (void **)&uia5)) || !uia5) {
+        fprintf(stderr, "IUIAutomation5 unavailable for NotificationEventHandler\n"); goto done;
+    }
+    if (FAILED(IUIAutomation5_AddNotificationEventHandler(uia5, root, TreeScope_Subtree, NULL, &evc.notify_iface))) {
+        IUIAutomation5_Release(uia5);
+        fprintf(stderr, "AddNotificationEventHandler failed\n"); goto done;
     }
 
     /* Trigger mutations on UI thread (including unchanged-state no-ops to prove silence!) */
     SendMessageW(ctx->hwnd, WM_UIA_TEST_MUTATE, 0, 0);
     for (int i = 0; i < 40; i++) {
         if (evc.prop_bounds_hits >= 1 && evc.prop_bounds_valid >= 1 && evc.prop_enabled_hits >= 2 &&
-            evc.prop_offscreen_hits >= 2 && evc.struct_added_hits >= 1 &&
-            evc.struct_removed_hits >= 1 && evc.struct_removed_rtid_ok >= 1 &&
-            (evc.focus_hits >= 1 || evc.auto_focus_hits >= 1) &&
-            (!has_notify_client || evc.notify_payload_ok >= 1)) break;
+            evc.prop_offscreen_hits >= 4 && evc.struct_added_hits >= 3 &&
+            evc.struct_removed_hits >= 3 && evc.struct_removed_rtid_ok >= 3 &&
+            evc.focus_hits >= 2 && evc.notify_payload_ok >= 1) break;
         Sleep(25);
     }
     Sleep(50); /* allow any spurious duplicate events to surface before exact assertions */
     IUIAutomation_RemoveAllEventHandlers(uia);
-    if (uia5) IUIAutomation5_Release(uia5);
+    IUIAutomation5_Release(uia5);
 
     if (evc.prop_bounds_hits != 1 || evc.prop_bounds_valid != 1) {
         fprintf(stderr, "BoundingRectangle expected exact 1/1, got %ld/%ld\n", evc.prop_bounds_hits, evc.prop_bounds_valid); goto done;
@@ -1385,27 +1413,29 @@ static DWORD WINAPI client_full_thread(LPVOID raw) {
         fprintf(stderr, "StructureChanged expected exact 3/3/3, got %ld/%ld/%ld\n",
                 evc.struct_added_hits, evc.struct_removed_hits, evc.struct_removed_rtid_ok); goto done;
     }
-    if (evc.focus_hits < 1 && evc.auto_focus_hits < 1) { fprintf(stderr, "FocusChanged event missing\n"); goto done; }
-    if (has_notify_client && (evc.notify_client_hits != 1 || evc.notify_payload_ok != 1)) {
+    /* Exact 2 HasKeyboardFocus property transitions: old focused btn_invoke (T->F) + new chk_toggle (F->T). */
+    if (evc.focus_hits != 2) { fprintf(stderr, "FocusChanged HasKeyboardFocus expected exact 2, got %ld\n", evc.focus_hits); goto done; }
+    if (evc.notify_client_hits != 1 || evc.notify_payload_ok != 1) {
         fprintf(stderr, "Client Notification expected exact 1/1, got %ld/%ld\n", evc.notify_client_hits, evc.notify_payload_ok); goto done;
     }
-#ifdef IM_UIA_TEST_HOOKS
-    if (im_uia_test_get_notify_count() != 1) {
-        fprintf(stderr, "Notification event expected 1, got %d\n", im_uia_test_get_notify_count()); goto done;
-    }
-#endif
 
-    /* Synchronous cross-thread WM_CLOSE while retaining root element */
+    /* Synchronous cross-thread WM_CLOSE while retaining root element, verifying post-close failure HRESULT */
+    if (ctx->hwnd) {
+        SendMessageW(ctx->hwnd, WM_CLOSE, 0, 0);
+        ctx->hwnd = NULL;
+    }
+    BSTR dead_name = NULL;
+    HRESULT hr_dead = IUIAutomationElement_get_CurrentName(root, &dead_name);
+    if (dead_name) SysFreeString(dead_name);
+    if (SUCCEEDED(hr_dead)) {
+        fprintf(stderr, "Retained root element unexpectedly succeeded after synchronous WM_CLOSE\n");
+        goto done;
+    }
     ctx->rc = 0;
 done:
     if (ctx->hwnd) SendMessageW(ctx->hwnd, WM_CLOSE, 0, 0);
     if (ctx->ui_tid) PostThreadMessageW(ctx->ui_tid, WM_QUIT, 0, 0);
-    if (root) {
-        BSTR dead_name = NULL;
-        (void)IUIAutomationElement_get_CurrentName(root, &dead_name);
-        if (dead_name) SysFreeString(dead_name);
-        IUIAutomationElement_Release(root);
-    }
+    if (root) IUIAutomationElement_Release(root);
     if (uia) IUIAutomation_Release(uia);
     CoUninitialize();
     return (DWORD)ctx->rc;
@@ -1413,6 +1443,7 @@ done:
 
 static LRESULT CALLBACK mutate_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, WNDPROC orig, uia_fixture *f) {
     if (msg == WM_UIA_TEST_STALL) {
+        if (f && f->stall_started_event) SetEvent(f->stall_started_event);
         Sleep((DWORD)wParam);
         return 0;
     }
@@ -1538,25 +1569,41 @@ static int run_mode_gallery_spawn(const char *gallery_path) {
                             child = next;
                         }
                     }
-                    IUIAutomationElement *lv = find_by_aid(uia, root, L"GalleryListView");
-                    BOOL lv_ok = FALSE;
-                    if (lv) {
-                        RECT lv_rc = {0};
-                        HRESULT hr_sf = IUIAutomationElement_SetFocus(lv);
-                        if (SUCCEEDED(IUIAutomationElement_get_CurrentBoundingRectangle(lv, &lv_rc)) &&
-                            (lv_rc.right - lv_rc.left) > 50 && (lv_rc.bottom - lv_rc.top) > 50 &&
-                            SUCCEEDED(hr_sf)) {
-                            lv_ok = TRUE;
+                    /* Verify exact gallery peer tree equivalence: GalleryButton, GalleryToggle, GalleryTextBox, GalleryListView */
+                    static const wchar_t *k_gal_ids[4] = {
+                        L"GalleryButton", L"GalleryToggle", L"GalleryTextBox", L"GalleryListView"
+                    };
+                    bool all_found = true;
+                    BOOL focus_readback_ok = FALSE;
+                    for (int gi = 0; gi < 4; gi++) {
+                        IUIAutomationElement *gel = find_by_aid(uia, root, k_gal_ids[gi]);
+                        if (!gel) {
+                            fprintf(stderr, "gallery missing peer %ls\n", k_gal_ids[gi]);
+                            all_found = false;
+                            break;
                         }
-                        IUIAutomationElement_Release(lv);
+                        RECT grc = {0};
+                        if (FAILED(IUIAutomationElement_get_CurrentBoundingRectangle(gel, &grc)) ||
+                            (grc.right - grc.left) <= 0 || (grc.bottom - grc.top) <= 0) {
+                            fprintf(stderr, "gallery peer %ls has empty bounding rect\n", k_gal_ids[gi]);
+                            all_found = false;
+                        }
+                        if (gi == 0) {
+                            HRESULT hr_sf = IUIAutomationElement_SetFocus(gel);
+                            BOOL has_focus = FALSE;
+                            (void)IUIAutomationElement_get_CurrentHasKeyboardFocus(gel, &has_focus);
+                            if (SUCCEEDED(hr_sf) && has_focus) focus_readback_ok = TRUE;
+                        }
+                        IUIAutomationElement_Release(gel);
                     }
                     if (walker) IUIAutomationTreeWalker_Release(walker);
                     IUIAutomationElement_Release(root);
-                    if (count >= 2 && lv_ok) {
+                    if (count >= 4 && all_found && focus_readback_ok) {
                         printf("GALLERY_UIA_OK children=%d\n", count);
                         rc = 0;
                     } else {
-                        fprintf(stderr, "gallery UIA tree incomplete: children=%d lv_ok=%d\n", count, (int)lv_ok);
+                        fprintf(stderr, "gallery UIA tree incomplete: children=%d all_found=%d focus_ok=%d\n",
+                                count, (int)all_found, (int)focus_readback_ok);
                     }
                 }
                 IUIAutomation_Release(uia);
@@ -1608,6 +1655,7 @@ static int run_mode_lifetime_stress(void) {
         CHECK(fixture_init(&f), "deferred disc fixture");
         CHECK(im_uia_attach(&f.win, f.tree), "attach");
         im_uia_bridge *b = (im_uia_bridge *)f.win.state->uia_ctx;
+        im_uia_bridge_addref(b); /* keep bridge inspectable after window close */
         b->activated = true;
         im_uia_provider *p = im_uia_provider_create(b, f.btn_invoke, false);
         CHECK(p != NULL, "prov create");
@@ -1616,11 +1664,14 @@ static int run_mode_lifetime_stress(void) {
         im_uia_set_test_hooks(&h);
         uint32_t done_before = im_uia_test_deferred_disc_completed();
         im_window_close(&f.win);
-        for (int i = 0; i < 40 && im_uia_test_deferred_disc_pending() > 0u; i++) Sleep(10);
+        /* Release caller's local ref so ONLY the deferred worker holds a ref until it disconnects and releases p. */
+        IRawElementProviderSimple_Release(&p->simple);
+        for (int i = 0; i < 40 && (im_uia_test_deferred_disc_pending() > 0u || b->live_providers > 0u); i++) Sleep(10);
         CHECK(im_uia_test_deferred_disc_pending() == 0u, "deferred disconnect worker must drain after teardown");
         CHECK(im_uia_test_deferred_disc_completed() > done_before, "deferred disconnect worker must have executed >= 1 item");
+        CHECK(b->live_providers == 0u, "deferred disconnect worker must release retained provider ref (live_providers == 0)");
         im_uia_set_test_hooks(NULL);
-        IRawElementProviderSimple_Release(&p->simple);
+        im_uia_bridge_release(b);
         im_peer_tree_destroy(f.tree);
     }
 #endif
