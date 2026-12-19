@@ -240,8 +240,8 @@ static void test_transformed_drawing(void) {
     im_transform r90 = im_transform_rotate_at(FX(90), FX(S / 2), FX(S / 2));
 
     /* Compare transformed 90-deg chevron against an UNTRANSFORMED (transform == NULL) reference. */
-    im_surface s_base = {base, S, S, S, pal, IM_ONE, NULL, NULL, NULL};
-    im_surface s_rot = {rot90, S, S, S, pal, IM_ONE, NULL, &r90, NULL};
+    im_surface s_base = {base, S, S, S, pal, IM_ONE, NULL, NULL, NULL, false};
+    im_surface s_rot = {rot90, S, S, S, pal, IM_ONE, NULL, &r90, NULL, false};
     draw_asymmetric_chevron(&s_base);
     draw_asymmetric_chevron(&s_rot);
 
@@ -287,7 +287,7 @@ static void test_transformed_drawing(void) {
     memset(sing_buf, 0, (size_t)(S * S) * sizeof(uint32_t));
     uint8_t one_px[1] = {255};
     im_transform half_tr = im_transform_translate(IM_ONE / 2, 0);
-    im_surface s_half = {sing_buf, S, S, S, pal, IM_ONE, NULL, &half_tr, NULL};
+    im_surface s_half = {sing_buf, S, S, S, pal, IM_ONE, NULL, &half_tr, NULL, false};
     im_draw_alpha_mask(&s_half, (im_rect){FX(4), FX(4), FX(5), FX(5)}, one_px, 1, 1, 1, 0xFFFFFFFFu);
     int p0 = (int)(sing_buf[4 * S + 4] & 255u);
     int p1 = (int)(sing_buf[4 * S + 5] & 255u);
@@ -298,7 +298,7 @@ static void test_transformed_drawing(void) {
        at (x=6, y=12), u=-0.6875 (0.3125) and v=+0.0625 (0.9375) => round(0.3125 * 0.9375 * 255) = 75. */
     memset(sing_buf, 0, (size_t)(S * S) * sizeof(uint32_t));
     im_transform mag8 = im_transform_scale(FX(8), FX(8));
-    im_surface s_mag = {sing_buf, S, S, S, pal, IM_ONE, NULL, &mag8, NULL};
+    im_surface s_mag = {sing_buf, S, S, S, pal, IM_ONE, NULL, &mag8, NULL, false};
     im_draw_alpha_mask(&s_mag, (im_rect){FX(1), FX(1), FX(2), FX(2)}, one_px, 1, 1, 1, 0xFFFFFFFFu);
     int mag_edge = (int)(sing_buf[12 * S + 6] & 255u);
     CHECK(mag_edge >= 73 && mag_edge <= 77,
@@ -308,7 +308,7 @@ static void test_transformed_drawing(void) {
        must clip wide Q30 bounds to viewport without disappearing, giving pixel (0,0) ~half coverage (~128). */
     memset(sing_buf, 0, (size_t)(S * S) * sizeof(uint32_t));
     im_transform mag8x = im_transform_scale(FX(8), IM_ONE);
-    im_surface s_wide = {sing_buf, S, S, S, pal, IM_ONE, NULL, &mag8x, NULL};
+    im_surface s_wide = {sing_buf, S, S, S, pal, IM_ONE, NULL, &mag8x, NULL, false};
     im_draw_alpha_mask(&s_wide, (im_rect){0, 0, FX(3000), IM_ONE}, one_px, 1, 1, 1, 0xFFFFFFFFu);
     int wide_px = (int)(sing_buf[0] & 255u);
     CHECK(wide_px >= 125 && wide_px <= 131,
@@ -318,7 +318,7 @@ static void test_transformed_drawing(void) {
        __int128 forward bounds clipping keeps visible pixel (0,0) at ~128/255 without overflow drop. */
     memset(sing_buf, 0, (size_t)(S * S) * sizeof(uint32_t));
     im_transform mag16k = im_transform_scale(FX(16384), IM_ONE);
-    im_surface s_huge = {sing_buf, S, S, S, pal, IM_ONE, NULL, &mag16k, NULL};
+    im_surface s_huge = {sing_buf, S, S, S, pal, IM_ONE, NULL, &mag16k, NULL, false};
     im_draw_alpha_mask(&s_huge, (im_rect){0, 0, FX(16384), IM_ONE}, one_px, 1, 1, 1, 0xFFFFFFFFu);
     int huge_px = (int)(sing_buf[0] & 255u);
     CHECK(huge_px >= 125 && huge_px <= 131,
@@ -327,7 +327,7 @@ static void test_transformed_drawing(void) {
     /* Wide zoomed shape AND picture: [0, 4096) x [0, 1) at 8x horizontal zoom (right = 32768 > 16.16 max)
        must render pixel (0, 0) fully opaque through both im_fill_argb and im_picture_draw. */
     memset(sing_buf, 0, (size_t)(S * S) * sizeof(uint32_t));
-    im_surface s_zoom8 = {sing_buf, S, S, S, pal, IM_ONE, NULL, &mag8x, NULL};
+    im_surface s_zoom8 = {sing_buf, S, S, S, pal, IM_ONE, NULL, &mag8x, NULL, false};
     im_fill_argb(&s_zoom8, (im_rect){0, 0, FX(4096), IM_ONE}, (im_radii){0, 0, 0, 0}, 0xFF336699u);
     CHECK(sing_buf[0] == 0x00336699u, "wide 8x zoomed shape (right=32768) renders pixel (0,0) opaque");
 
@@ -345,7 +345,7 @@ static void test_transformed_drawing(void) {
     CHECK(gbuf != NULL, "alloc gradient buffer");
     if (gbuf) {
         im_transform r30 = im_transform_rotate_at(FX(90), FX(32), FX(32));
-        im_surface s_grad = {gbuf, GS, GS, GS, pal, IM_ONE, NULL, &r30, NULL};
+        im_surface s_grad = {gbuf, GS, GS, GS, pal, IM_ONE, NULL, &r30, NULL, false};
         im_stroke(&s_grad, (im_rect){FX(16), FX(16), FX(48), FX(48)}, (im_radii){FX(4), FX(4), FX(4), FX(4)},
                   FX(4), IM_BRUSH_ButtonBorderBrush);
         /* Local top edge (y=18) rotates 90 deg CW around (32,32) to device (46, 32).
@@ -359,7 +359,7 @@ static void test_transformed_drawing(void) {
         memset(gbuf, 0, (size_t)(GS * GS) * sizeof(uint32_t));
         im_transform sk;
         CHECK(im_transform_skew(FX(25), 0, &sk), "25-deg skew builds");
-        im_surface s_skew = {gbuf, GS, GS, GS, pal, IM_ONE, NULL, &sk, NULL};
+        im_surface s_skew = {gbuf, GS, GS, GS, pal, IM_ONE, NULL, &sk, NULL, false};
         im_fill_argb(&s_skew, (im_rect){FX(10), FX(10), FX(30), FX(30)}, (im_radii){FX(4), FX(4), FX(4), FX(4)}, 0xFF33AA55u);
         /* At y=25, x_dev = x_local + 25 * tan(25 deg) ~= x_local + 11.66 => x_local=20 maps to x_dev~=32. */
         CHECK(gbuf[25 * GS + 32] == 0x0033AA55u && gbuf[25 * GS + 12] == 0x00000000u,
@@ -372,7 +372,7 @@ static void test_transformed_drawing(void) {
     uint32_t *sing_ref = (uint32_t *)heap_alloc_zero((size_t)(S * S) * sizeof(uint32_t));
     for (int i = 0; i < S * S; i++) sing_ref[i] = 0x00123456u;
     im_transform ztr = im_transform_scale(0, 0);
-    im_surface s_sing = {sing_buf, S, S, S, pal, IM_ONE, NULL, &ztr, NULL};
+    im_surface s_sing = {sing_buf, S, S, S, pal, IM_ONE, NULL, &ztr, NULL, false};
     im_fill_argb(&s_sing, (im_rect){0, 0, FX(S), FX(S)}, (im_radii){0, 0, 0, 0}, 0xFFFF0000u);
     im_draw_alpha_mask(&s_sing, (im_rect){0, 0, FX(8), FX(8)}, glyph, 8, 8, 8, 0xFFFF0000u);
     CHECK(bytes_eq(sing_buf, sing_ref, (size_t)(S * S) * sizeof(uint32_t)),
@@ -411,7 +411,7 @@ static void test_pictures_and_compositor(void) {
     /* Invalid inputs refused cleanly. */
     im_palette pal = make_dark_palette();
     uint32_t dummy[16];
-    im_surface s_dummy = {dummy, 4, 4, 4, pal, IM_ONE, NULL, NULL, NULL};
+    im_surface s_dummy = {dummy, 4, 4, 4, pal, IM_ONE, NULL, NULL, NULL, false};
     im_picture bad_pic = {pic_px, SW, SH, SW - 1};
     CHECK(!im_picture_draw(&s_dummy, &bad_pic, (im_rect){0, 0, FX(4), FX(4)}, IM_STRETCH_FILL),
           "invalid stride picture refused");
@@ -427,7 +427,7 @@ static void test_pictures_and_compositor(void) {
 
     for (int mode = 0; mode < 4; mode++) {
         for (int i = 0; i < CW * CH; i++) canvas[i] = SENTINEL;
-        im_surface s = {canvas, CW, CH, CW, pal, IM_ONE + (IM_ONE / 2), NULL, NULL, NULL}; /* 150% DPI */
+        im_surface s = {canvas, CW, CH, CW, pal, IM_ONE + (IM_ONE / 2), NULL, NULL, NULL, false}; /* 150% DPI */
         CHECK(im_picture_draw(&s, &pic, dst, (im_stretch)mode), "im_picture_draw succeeds");
         write_str(STD_OUTPUT_HANDLE, "PIC ");
         write_i64(STD_OUTPUT_HANDLE, mode);
@@ -445,7 +445,7 @@ static void test_pictures_and_compositor(void) {
         uint32_t out_2x[8 * 8];
         memset(out_2x, 0, sizeof(out_2x));
         im_transform tr2x = im_transform_scale(FX(2), FX(2));
-        im_surface s2x = {out_2x, 8, 8, 8, pal, FX(2), NULL, &tr2x, NULL};
+        im_surface s2x = {out_2x, 8, 8, 8, pal, FX(2), NULL, &tr2x, NULL, false};
         CHECK(im_picture_draw(&s2x, &one_p, (im_rect){0, 0, FX(4), FX(4)}, IM_STRETCH_NONE), "2x transformed NONE draws");
         int lit = 0;
         for (int i = 0; i < 64; i++) if (out_2x[i] == 0x0000FF00u) lit++;
@@ -459,7 +459,7 @@ static void test_pictures_and_compositor(void) {
         if (strip && thumb) {
             for (int i = 0; i < 1000; i++) strip[i] = (i >= 450 && i < 550) ? 0xFF11AA22u : 0xFFAA1122u;
             im_picture sp = {strip, 1000, 1, 1000};
-            im_surface st = {thumb, 100, 100, 100, pal, IM_ONE, NULL, NULL, NULL};
+            im_surface st = {thumb, 100, 100, 100, pal, IM_ONE, NULL, NULL, NULL, false};
             CHECK(im_picture_draw(&st, &sp, (im_rect){0, 0, FX(100), FX(100)}, IM_STRETCH_UNIFORM_TO_FILL),
                   "UniformToFill 1000x1 strip into 100x100 succeeds");
             CHECK(thumb[50 * 100 + 50] == 0x0011AA22u, "UniformToFill samples centered crop of 1000x1 strip");
@@ -481,7 +481,7 @@ static void test_pictures_and_compositor(void) {
         uint32_t off_buf[16 * 16], fb_buf[16 * 16];
         for (int i = 0; i < 256; i++) { off_buf[i] = bg; fb_buf[i] = bg; }
 
-        im_surface s_off = {off_buf, 16, 16, 16, pal, IM_ONE, NULL, &pic_tr, NULL};
+        im_surface s_off = {off_buf, 16, 16, 16, pal, IM_ONE, NULL, &pic_tr, NULL, false};
         im_layer_ctx l_off;
         CHECK(im_layer_init(&l_off, &s_off, alloc, 1024 * 1024), "init offscreen layer");
         im_radii cr = {FX(3), FX(3), FX(3), FX(3)};
@@ -493,7 +493,7 @@ static void test_pictures_and_compositor(void) {
         im_layer_pop(&l_off);
         im_layer_destroy(&l_off);
 
-        im_surface s_fb = {fb_buf, 16, 16, 16, pal, IM_ONE, NULL, &pic_tr, NULL};
+        im_surface s_fb = {fb_buf, 16, 16, 16, pal, IM_ONE, NULL, &pic_tr, NULL, false};
         im_layer_ctx l_fb;
         CHECK(im_layer_init(&l_fb, &s_fb, alloc, 0), "init fallback layer");
         CHECK(im_layer_push(&l_fb, (im_rect){FX(2) + IM_ONE / 2, FX(2) + IM_ONE / 2, FX(14), FX(14)}, 128, true, cr) == IM_LAYER_FALLBACK,
@@ -566,7 +566,7 @@ static void test_nine_slice(void) {
 
     for (int si = 0; si < 5; si++) {
         memset(dst, 0, (size_t)(DW * DH) * sizeof(uint32_t));
-        im_surface s = {dst, DW, DH, DW, pal, scales[si], NULL, NULL, NULL};
+        im_surface s = {dst, DW, DH, DW, pal, scales[si], NULL, NULL, NULL, false};
         CHECK(im_picture_draw_nine_slice(&s, &pic, (im_rect){0, 0, FX(DW), FX(DH)}, slice), "nine-slice draws");
         int csz = expected_corner[si];
         /* Check exact boundary pixels: inside TL corner vs immediately across into T and L edges,
@@ -596,7 +596,7 @@ static void test_nine_slice(void) {
         im_picture apic = {asrc, 12, 12, 12};
         memset(dst, 0, (size_t)(DW * DH) * sizeof(uint32_t));
         im_nine_slice asym_slice = {2, 2, 6, 4};
-        im_surface s_small = {dst, DW, DH, DW, pal, 2 * IM_ONE, NULL, NULL, NULL};
+        im_surface s_small = {dst, DW, DH, DW, pal, 2 * IM_ONE, NULL, NULL, NULL, false};
         CHECK(im_picture_draw_nine_slice(&s_small, &apic, (im_rect){0, 0, FX(8), FX(6)}, asym_slice),
               "asymmetric compressed nine-slice draws");
         CHECK(dst[1 * DW + 1] == (COL_TL & 0x00FFFFFFu) && dst[1 * DW + 2] == (COL_TR & 0x00FFFFFFu) &&
@@ -612,7 +612,7 @@ static void test_nine_slice(void) {
                 pat[y * 12 + x] = 0xFF000000u | ((uint32_t)(x * 20) << 16) | ((uint32_t)(y * 20) << 8) | 0x55u;
         im_picture ppic = {pat, 12, 12, 12};
         memset(dst, 0, (size_t)(DW * DH) * sizeof(uint32_t));
-        im_surface sp = {dst, DW, DH, DW, pal, IM_ONE, NULL, NULL, NULL};
+        im_surface sp = {dst, DW, DH, DW, pal, IM_ONE, NULL, NULL, NULL, false};
         CHECK(im_picture_draw_nine_slice(&sp, &ppic, (im_rect){0, 0, FX(30), FX(30)}, (im_nine_slice){4, 4, 4, 4}),
               "patterned nine-slice draws");
         CHECK(dst[0 * DW + 0] == (pat[0] & 0x00FFFFFFu) &&
@@ -696,8 +696,8 @@ static void test_shared_transform_and_input(void) {
     uint32_t *pix_part = (uint32_t *)heap_alloc_zero((size_t)(W * H) * sizeof(uint32_t));
     uint32_t *pix_full = (uint32_t *)heap_alloc_zero((size_t)(W * H) * sizeof(uint32_t));
     im_palette pal = make_dark_palette();
-    im_surface s_part = {pix_part, W, H, W, pal, SCALE, NULL, NULL, NULL};
-    im_surface s_full = {pix_full, W, H, W, pal, SCALE, NULL, NULL, NULL};
+    im_surface s_part = {pix_part, W, H, W, pal, SCALE, NULL, NULL, NULL, false};
+    im_surface s_full = {pix_full, W, H, W, pal, SCALE, NULL, NULL, NULL, false};
     im_layer_ctx l_part;
     CHECK(im_layer_init(&l_part, &s_part, alloc, 1024 * 1024), "init shared scene layer");
 
@@ -804,8 +804,8 @@ static void test_shared_transform_and_input(void) {
             im_node_set_render_transform(zbox, &z8, 0, 0);
 
             im_layer_ctx zl_part, zl_full;
-            im_surface zs_part = { zp_part, ZW, ZH, ZW, pal, IM_ONE, &zl_part, NULL, NULL };
-            im_surface zs_full = { zp_full, ZW, ZH, ZW, pal, IM_ONE, &zl_full, NULL, NULL };
+            im_surface zs_part = { zp_part, ZW, ZH, ZW, pal, IM_ONE, &zl_part, NULL, NULL, false };
+            im_surface zs_full = { zp_full, ZW, ZH, ZW, pal, IM_ONE, &zl_full, NULL, NULL, false };
             im_layer_init(&zl_part, &zs_part, alloc, 1024u * 1024u);
             im_layer_init(&zl_full, &zs_full, alloc, 1024u * 1024u);
             im_dirty_list zd;
@@ -873,7 +873,7 @@ static void test_shared_transform_and_input(void) {
         uint32_t lp_pix[16 * 4];
         for (int i = 0; i < 16 * 4; i++) lp_pix[i] = 0x00000000u;
         im_layer_ctx lp_ctx;
-        im_surface lp_surf = { lp_pix, 16, 4, 16, pal, IM_ONE, &lp_ctx, NULL, NULL };
+        im_surface lp_surf = { lp_pix, 16, 4, 16, pal, IM_ONE, &lp_ctx, NULL, NULL, false };
         im_layer_init(&lp_ctx, &lp_surf, alloc, 1024u * 1024u);
         uint32_t white_px[1] = { 0xFFFFFFFFu };
         im_picture white_pic = { white_px, 1, 1, 1 };
@@ -931,8 +931,8 @@ static void test_shared_transform_and_input(void) {
         im_node_set_paint_outset(gnode, (im_thickness){gpad_x, gpad_y, gpad_x, gpad_y});
 
         im_layer_ctx gl_part, gl_full;
-        im_surface gs_part = { gp_part, GW, GH, GW, pal, IM_ONE, &gl_part, NULL, NULL };
-        im_surface gs_full = { gp_full, GW, GH, GW, pal, IM_ONE, &gl_full, NULL, NULL };
+        im_surface gs_part = { gp_part, GW, GH, GW, pal, IM_ONE, &gl_part, NULL, NULL, false };
+        im_surface gs_full = { gp_full, GW, GH, GW, pal, IM_ONE, &gl_full, NULL, NULL, false };
         im_layer_init(&gl_part, &gs_part, alloc, 1024u * 1024u);
         im_layer_init(&gl_full, &gs_full, alloc, 1024u * 1024u);
         im_dirty_list gd;

@@ -123,7 +123,7 @@ static void emit_live_shots(im_allocator alloc) {
     im_node *btns[2] = { light_btn, dark_btn };
     for (int fi = 0; fi < 2; fi++) {
         for (int i = 0; i < 160 * 64; i++) pix[i] = 0xFF202020u;
-        im_surface s = { pix, 160, 64, 160, win_dark, IM_ONE, NULL, NULL, NULL };
+        im_surface s = { pix, 160, 64, 160, win_dark, IM_ONE, NULL, NULL, NULL, false };
         im_state_machine sm;
         im_states_init(&sm, IM_TEMPLATE_BUTTON, &win_dark);
         im_states_set_resource_context(&sm, btns[fi], &win_dark);
@@ -251,7 +251,7 @@ static void emit_live_shared_tree(im_allocator alloc, const im_accent_shades *os
         }
         uint32_t *pix = frames[phase];
         for (int i = 0; i < W * H; i++) pix[i] = 0xFF202020u;
-        im_surface s = { pix, W, H, W, win_dark, IM_ONE, NULL, NULL, NULL };
+        im_surface s = { pix, W, H, W, win_dark, IM_ONE, NULL, NULL, NULL, false };
         for (int pi = 0; pi < 2; pi++) {
             int panel_y = (pi == 0) ? 8 : 108;
             for (int row = 0; row < 3; row++) {
@@ -321,7 +321,7 @@ static void emit_live_contrast(im_allocator alloc, const uint32_t sc[8]) {
     t.root = win;
 
     for (int i = 0; i < W * H; i++) pix[i] = sc[0] | 0xFF000000u;
-    im_surface s = { pix, W, H, W, hc, IM_ONE, NULL, NULL, NULL };
+    im_surface s = { pix, W, H, W, hc, IM_ONE, NULL, NULL, NULL, false };
 
     for (int row = 0; row < 3; row++) {
         for (int col = 0; col < 4; col++) {
@@ -534,8 +534,8 @@ int im_main(void) {
         for (int st = 0; st < 3; st++) {
             for (int bs = 0; bs < 4; bs++) {
                 for (int i = 0; i < 160 * 64; i++) { pix_a[i] = 0x00202020u; pix_b[i] = 0x00202020u; }
-                im_surface sa = { pix_a, 160, 64, 160, win_dark, IM_ONE, NULL, NULL, NULL };
-                im_surface sb = { pix_b, 160, 64, 160, win_light, IM_ONE, NULL, NULL, NULL };
+                im_surface sa = { pix_a, 160, 64, 160, win_dark, IM_ONE, NULL, NULL, NULL, false };
+                im_surface sb = { pix_b, 160, 64, 160, win_light, IM_ONE, NULL, NULL, NULL, false };
                 im_draw_button_for_node(&sa, lbtn, &win_dark, bnd, (im_button_style)st, (im_button_state)bs);
                 im_draw_button(&sb, bnd, (im_button_style)st, (im_button_state)bs);
                 CHECK(buf_eq(pix_a, pix_b, 160 * 64), "Light-panel inheriting button matches direct Light window button");
@@ -543,8 +543,8 @@ int im_main(void) {
         }
         /* State-machine renderer also matches Light reference pixel-for-pixel while Dark sibling matches Dark. */
         for (int i = 0; i < 160 * 64; i++) { pix_a[i] = 0x00202020u; pix_b[i] = 0x00202020u; }
-        im_surface sa = { pix_a, 160, 64, 160, win_dark, IM_ONE, NULL, NULL, NULL };
-        im_surface sb = { pix_b, 160, 64, 160, win_light, IM_ONE, NULL, NULL, NULL };
+        im_surface sa = { pix_a, 160, 64, 160, win_dark, IM_ONE, NULL, NULL, NULL, false };
+        im_surface sb = { pix_b, 160, 64, 160, win_light, IM_ONE, NULL, NULL, NULL, false };
         im_state_machine sm_l, sm_ref;
         im_states_init(&sm_l, IM_TEMPLATE_BUTTON, &win_dark);
         im_states_set_resource_context(&sm_l, lbtn, &win_dark);
@@ -656,7 +656,7 @@ int im_main(void) {
         im_fixed big_cr[4] = { FX(12), FX(12), FX(12), FX(12) };
         CHECK(im_resources_set_value_override_by_name(&t, child, IM_REQ_THEME_DEFAULT, "ControlCornerRadius", big_cr),
               "Override ControlCornerRadius by string succeeds");
-        im_surface surf = { NULL, 160, 64, 160, win_dark, IM_ONE, NULL, NULL, NULL };
+        im_surface surf = { NULL, 160, 64, 160, win_dark, IM_ONE, NULL, NULL, NULL, false };
         im_rect fr; im_radii frad, srad; im_fixed th;
         im_button_geometry_for_node(&surf, child, &win_dark, (im_rect){0, 0, FX(120), FX(32)}, false, &fr, &frad, &srad, &th);
         CHECK(srad.top_left == FX(12), "Button geometry honors ControlCornerRadius value override");
@@ -808,7 +808,7 @@ int im_main(void) {
                   p2.slot[IM_SLOT_COLOR_BUTTON_FACE]    == want[ci][2],
                   "Contrast preset populates all 10 slots accurately and keeps ControlAccent independent");
             for (int i = 0; i < 160 * 64; i++) pix[i] = 0x00111111u;
-            im_surface s = { pix, 160, 64, 160, p1, IM_ONE, NULL, NULL, NULL };
+            im_surface s = { pix, 160, 64, 160, p1, IM_ONE, NULL, NULL, NULL, false };
             im_draw_button(&s, (im_rect){ FX(20), FX(16), FX(140), FX(48) }, IM_BUTTON, IM_REST);
             CHECK((pix[32 * 160 + 80] & 0xFFFFFFu) == (want[ci][2] & 0xFFFFFFu),
                   "Rendered contrast button center pixel matches preset ButtonFace");
@@ -884,7 +884,7 @@ int im_main(void) {
         static uint32_t fb_dirty[140 * 48];
         static uint32_t fb_full[140 * 48];
         for (int i = 0; i < 140 * 48; i++) { fb_dirty[i] = 0xFF101010u; fb_full[i] = 0xFF101010u; }
-        im_surface s_dirty = { fb_dirty, 140, 48, 140, win_dark, IM_ONE, NULL, NULL, NULL };
+        im_surface s_dirty = { fb_dirty, 140, 48, 140, win_dark, IM_ONE, NULL, NULL, NULL, false };
         im_draw_button_for_node(&s_dirty, btn, &win_dark, btn->absolute_rect, IM_BUTTON, IM_REST);
         im_draw_button_for_node(&s_dirty, sib, &win_dark, sib->absolute_rect, IM_BUTTON, IM_REST);
         /* Verify asymmetric border edges: left=2 (x=1 magenta, x=3 not), bottom=8 (y=25..31 magenta). */
@@ -917,7 +917,7 @@ int im_main(void) {
         im_layer_pop(&lctx);
         s_dirty.layers = NULL;
         im_layer_destroy(&lctx);
-        im_surface s_full = { fb_full, 140, 48, 140, win_dark, IM_ONE, NULL, NULL, NULL };
+        im_surface s_full = { fb_full, 140, 48, 140, win_dark, IM_ONE, NULL, NULL, NULL, false };
         im_draw_button_for_node(&s_full, btn, &win_dark, btn->absolute_rect, IM_BUTTON, IM_REST);
         im_draw_button_for_node(&s_full, sib, &win_dark, sib->absolute_rect, IM_BUTTON, IM_REST);
         bool pix_eq = true;
@@ -929,7 +929,7 @@ int im_main(void) {
         /* Both im_draw_button_for_node and im_states_draw_button render asymmetric 4-edge rounded borders identically! */
         static uint32_t fb_sm_asym[140 * 48];
         for (int i = 0; i < 140 * 48; i++) fb_sm_asym[i] = 0xFF101010u;
-        im_surface s_sm_asym = { fb_sm_asym, 140, 48, 140, win_dark, IM_ONE, NULL, NULL, NULL };
+        im_surface s_sm_asym = { fb_sm_asym, 140, 48, 140, win_dark, IM_ONE, NULL, NULL, NULL, false };
         im_state_machine sm_asym;
         im_states_init(&sm_asym, IM_TEMPLATE_BUTTON, &win_dark);
         im_states_set_resource_context(&sm_asym, btn, &win_dark);

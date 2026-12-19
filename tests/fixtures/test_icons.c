@@ -175,8 +175,8 @@ static void test_unavailable_style_fallback(im_allocator alloc) {
             /* 16 px grid */
             fill_buf(reg16, 16 * 16, bg);
             fill_buf(alt16, 16 * 16, bg);
-            im_surface sr16 = { reg16, 16, 16, 16, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
-            im_surface sa16 = { alt16, 16, 16, 16, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+            im_surface sr16 = { reg16, 16, 16, 16, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
+            im_surface sa16 = { alt16, 16, 16, 16, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
             bool ok1 = im_icon_draw(&sr16, alloc, (im_icon_id)id, IM_ICON_REGULAR, (im_rect){0, 0, FX(16), FX(16)}, fg, acc, false);
             bool ok2 = im_icon_draw(&sa16, alloc, (im_icon_id)id, (im_icon_style)st, (im_rect){0, 0, FX(16), FX(16)}, fg, acc, false);
             if (!ok1 || !ok2 || !bufs_equal(reg16, alt16, 16 * 16)) {
@@ -186,8 +186,8 @@ static void test_unavailable_style_fallback(im_allocator alloc) {
             /* 20 px grid */
             fill_buf(reg20, 20 * 20, bg);
             fill_buf(alt20, 20 * 20, bg);
-            im_surface sr20 = { reg20, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
-            im_surface sa20 = { alt20, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+            im_surface sr20 = { reg20, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
+            im_surface sa20 = { alt20, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
             bool ok3 = im_icon_draw(&sr20, alloc, (im_icon_id)id, IM_ICON_REGULAR, (im_rect){0, 0, FX(20), FX(20)}, fg, acc, false);
             bool ok4 = im_icon_draw(&sa20, alloc, (im_icon_id)id, (im_icon_style)st, (im_rect){0, 0, FX(20), FX(20)}, fg, acc, false);
             if (!ok3 || !ok4 || !bufs_equal(reg20, alt20, 20 * 20)) {
@@ -209,9 +209,9 @@ static void test_dpi_grid_and_rectangular_slot(im_allocator alloc) {
     fill_buf(b, 20 * 20, bg);
     fill_buf(c16, 16 * 16, bg);
 
-    im_surface sa = { a, 20, 20, 20, {IM_DARK, {0}}, (im_fixed)(IM_ONE * 5 / 4), NULL, NULL, NULL };
-    im_surface sb = { b, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
-    im_surface sc = { c16, 16, 16, 16, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+    im_surface sa = { a, 20, 20, 20, {IM_DARK, {0}}, (im_fixed)(IM_ONE * 5 / 4), NULL, NULL, NULL, false };
+    im_surface sb = { b, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
+    im_surface sc = { c16, 16, 16, 16, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
 
     CHECK(im_icon_draw(&sa, alloc, IM_ICON_SETTINGS, IM_ICON_REGULAR, (im_rect){0, 0, FX(16), FX(16)}, fg, fg, false),
           "draw 16 DIP @ 125%");
@@ -225,7 +225,7 @@ static void test_dpi_grid_and_rectangular_slot(im_allocator alloc) {
     /* Rectangular caption slot 46 x 32 DIPs: icon must be centered in a 32x32 square with 7px left/right margins. */
     uint32_t rect_buf[46 * 32];
     fill_buf(rect_buf, 46 * 32, bg);
-    im_surface sr = { rect_buf, 46, 32, 46, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+    im_surface sr = { rect_buf, 46, 32, 46, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
     CHECK(im_icon_draw(&sr, alloc, IM_ICON_WINDOW_MAXIMIZE, IM_ICON_REGULAR, (im_rect){0, 0, FX(46), FX(32)}, fg, fg, false),
           "draw maximize in 46x32 slot");
     int min_x = 46, max_x = -1, min_y = 32, max_y = -1;
@@ -263,8 +263,8 @@ static void test_rtl_mirroring(im_allocator alloc) {
     const uint32_t bg = 0x00101010u;
     const uint32_t fg = 0xFFFFFFFFu;
     uint32_t ltr[20 * 20], rtl[20 * 20];
-    im_surface sl = { ltr, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
-    im_surface sr = { rtl, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+    im_surface sl = { ltr, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
+    im_surface sr = { rtl, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
 
     for (size_t i = 0; i < sizeof(dir_icons) / sizeof(dir_icons[0]); i++) {
         im_icon_id id = dir_icons[i];
@@ -300,7 +300,7 @@ static void test_rtl_mirroring(im_allocator alloc) {
 static void test_missing_and_empty(im_allocator alloc) {
     const uint32_t bg = 0x00222222u;
     uint32_t buf[20 * 20];
-    im_surface s = { buf, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+    im_surface s = { buf, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
 
     /* Exercise the public im_icon_draw NDEBUG build-mode switch directly. */
     fill_buf(buf, 20 * 20, bg);
@@ -339,7 +339,7 @@ static void test_opacity_rotation_bounds_and_stroke(im_allocator alloc) {
     /* 1. Group opacity on overlapping strokes (Add at 50% opacity): center intersection must match arm, not double-darken. */
     uint32_t add_buf[16 * 16];
     fill_buf(add_buf, 16 * 16, 0x00000000u);
-    im_surface sadd = { add_buf, 16, 16, 16, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+    im_surface sadd = { add_buf, 16, 16, 16, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
     CHECK(im_icon_draw_ex(&sadd, alloc, IM_ICON_ADD, IM_ICON_REGULAR, (im_rect){0, 0, FX(16), FX(16)},
                           0xFFFFFFFFu, 0xFF0078D4u, NULL, NULL, IM_ONE / 2, IM_ONE, false, false),
           "draw Add at 50% opacity");
@@ -356,7 +356,7 @@ static void test_opacity_rotation_bounds_and_stroke(im_allocator alloc) {
           "16-DIP at 125% selects 20px optical grid");
     uint32_t rot_buf[32 * 32];
     fill_buf(rot_buf, 32 * 32, 0x00101010u);
-    im_surface srot = { rot_buf, 32, 32, 32, {IM_DARK, {0}}, IM_ONE, NULL, &rot45, NULL };
+    im_surface srot = { rot_buf, 32, 32, 32, {IM_DARK, {0}}, IM_ONE, NULL, &rot45, NULL, false };
     CHECK(im_icon_draw(&srot, alloc, IM_ICON_SETTINGS, IM_ICON_REGULAR, (im_rect){FX(8), FX(8), FX(24), FX(24)},
                        0xFFFFFFFFu, 0xFF0078D4u, false), "draw 16-DIP rotated 45 deg");
     CHECK(count_changed(rot_buf, 32 * 32, 0x00101010u) > 20, "rotated 16-DIP icon paints visible pixels");
@@ -365,7 +365,7 @@ static void test_opacity_rotation_bounds_and_stroke(im_allocator alloc) {
           must not overflow int32_t and must actually paint visible pixels (not return early as empty). */
     uint32_t wide_buf[20 * 20];
     fill_buf(wide_buf, 20 * 20, 0x00101010u);
-    im_surface swide = { wide_buf, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+    im_surface swide = { wide_buf, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
     CHECK(im_icon_draw(&swide, alloc, IM_ICON_ADD, IM_ICON_REGULAR,
                        (im_rect){FX(-18740), FX(-18740), FX(21260), FX(21260)},
                        0xFFFFFFFFu, 0xFF0078D4u, false), "wide 40000-DIP bounds draw without overflow");
@@ -377,8 +377,8 @@ static void test_opacity_rotation_bounds_and_stroke(im_allocator alloc) {
     uint32_t st1[20 * 20], st2[20 * 20];
     fill_buf(st1, 20 * 20, 0x00101010u);
     fill_buf(st2, 20 * 20, 0x00101010u);
-    im_surface s1 = { st1, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
-    im_surface s2 = { st2, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+    im_surface s1 = { st1, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
+    im_surface s2 = { st2, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
     CHECK(im_icon_draw_ex(&s1, alloc, IM_ICON_WINDOW_MAXIMIZE, IM_ICON_REGULAR, (im_rect){0, 0, FX(20), FX(20)},
                           0xFFFFFFFFu, 0xFF0078D4u, NULL, NULL, IM_ONE, IM_ONE, false, false), "stroke scale 1");
     CHECK(im_icon_draw_ex(&s2, alloc, IM_ICON_WINDOW_MAXIMIZE, IM_ICON_REGULAR, (im_rect){0, 0, FX(20), FX(20)},
@@ -410,7 +410,7 @@ static void test_opacity_rotation_bounds_and_stroke(im_allocator alloc) {
         im_states_init(&sm, IM_TEMPLATE_BUTTON, &pal);
         uint32_t ps_buf[20 * 20];
         fill_buf(ps_buf, 20 * 20, 0x00101010u);
-        im_surface sps = { ps_buf, 20, 20, 20, pal, IM_ONE, NULL, NULL, NULL };
+        im_surface sps = { ps_buf, 20, 20, 20, pal, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_states_draw_path_node(&sm, p, &sps, alloc, NULL, 0), "draw PlaySolid with Fill+Stroke");
         int red_px = 0, blue_px = 0;
         for (int i = 0; i < 20 * 20; i++) {
@@ -429,7 +429,7 @@ static void test_opacity_rotation_bounds_and_stroke(im_allocator alloc) {
         uint32_t oom_buf[20 * 20], oom_ref[20 * 20];
         fill_buf(oom_ref, 20 * 20, 0x00101010u);
         fill_buf(oom_buf, 20 * 20, 0x00101010u);
-        im_surface soom = { oom_buf, 20, 20, 20, pal, IM_ONE, NULL, NULL, NULL };
+        im_surface soom = { oom_buf, 20, 20, 20, pal, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_states_draw_path_node(&sm, p, &soom, probe_a, NULL, 0), "PlaySolid Fill+Stroke OOM probe");
         int n_allocs = probe_hc.call_count;
         CHECK(n_allocs >= 6 && probe_hc.live_allocs == 0, "PlaySolid Fill+Stroke performs >=6 allocs with 0 leaks");
@@ -457,7 +457,7 @@ static void test_oom_atomic(HANDLE heap) {
     heap_ctx probe = { heap, -1, 0, 0, 0 };
     im_allocator pa = { h_alloc, h_realloc, h_free, &probe };
     fill_buf(buf, 20 * 20, bg);
-    im_surface sp = { buf, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+    im_surface sp = { buf, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
     CHECK(im_icon_draw(&sp, pa, IM_ICON_SETTINGS, IM_ICON_ACCENT, (im_rect){0, 0, FX(20), FX(20)},
                        0xFFFFFFFFu, 0xFF0078D4u, false), "OOM probe draw succeeds");
     int total_allocs = probe.call_count;
@@ -469,7 +469,7 @@ static void test_oom_atomic(HANDLE heap) {
         heap_ctx hc = { heap, k, 0, 0, 0 };
         im_allocator a = { h_alloc, h_realloc, h_free, &hc };
         fill_buf(buf, 20 * 20, bg);
-        im_surface s = { buf, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface s = { buf, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
         bool ok = im_icon_draw(&s, a, IM_ICON_SETTINGS, IM_ICON_ACCENT, (im_rect){0, 0, FX(20), FX(20)},
                                0xFFFFFFFFu, 0xFF0078D4u, false);
         if (ok || !bufs_equal(buf, ref, 20 * 20) || hc.live_allocs != 0 || hc.live_bytes != 0) {
@@ -482,7 +482,7 @@ static void test_oom_atomic(HANDLE heap) {
     heap_ctx retry = { heap, -1, 0, 0, 0 };
     im_allocator ra = { h_alloc, h_realloc, h_free, &retry };
     fill_buf(buf, 20 * 20, bg);
-    im_surface sr = { buf, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+    im_surface sr = { buf, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
     CHECK(im_icon_draw(&sr, ra, IM_ICON_SETTINGS, IM_ICON_ACCENT, (im_rect){0, 0, FX(20), FX(20)},
                        0xFFFFFFFFu, 0xFF0078D4u, false), "retry after OOM succeeds");
     CHECK(count_changed(buf, 20 * 20, bg) > 20, "retry after OOM draws icon");
@@ -520,7 +520,7 @@ static void test_template_consumers_and_inherited_rtl(im_allocator alloc) {
         im_layout_measure(&tree, root, (im_size){FX(200), FX(48)}, IM_ONE);
         im_layout_arrange(&tree, root, (im_rect){0, 0, FX(200), FX(48)}, IM_ONE);
         fill_buf(buf1, 200 * 48, bg);
-        im_surface s1 = { buf1, 200, 48, 200, pal, IM_ONE, NULL, NULL, NULL };
+        im_surface s1 = { buf1, 200, 48, 200, pal, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_states_draw_tree(&sm, root, &s1, alloc, 0), "draw lvi collapsed");
         CHECK(count_changed(buf1, 200 * 48, bg) == 0, "MultiSelectCheck collapsed draws 0 pixels");
 
@@ -531,7 +531,7 @@ static void test_template_consumers_and_inherited_rtl(im_allocator alloc) {
         im_layout_measure(&tree, root, (im_size){FX(200), FX(48)}, IM_ONE);
         im_layout_arrange(&tree, root, (im_rect){0, 0, FX(200), FX(48)}, IM_ONE);
         fill_buf(buf2, 200 * 48, bg);
-        im_surface s2 = { buf2, 200, 48, 200, pal, IM_ONE, NULL, NULL, NULL };
+        im_surface s2 = { buf2, 200, 48, 200, pal, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_states_draw_tree(&sm, root, &s2, alloc, 1000), "draw lvi selected");
         CHECK(count_changed(buf2, 200 * 48, bg) > 10, "MultiSelectCheck visible draws pixels");
 
@@ -541,7 +541,7 @@ static void test_template_consumers_and_inherited_rtl(im_allocator alloc) {
         im_layout_measure(&tree, root, (im_size){FX(200), FX(48)}, IM_ONE);
         im_layout_arrange(&tree, root, (im_rect){0, 0, FX(200), FX(48)}, IM_ONE);
         fill_buf(buf3, 200 * 48, bg);
-        im_surface s3 = { buf3, 200, 48, 200, pal, IM_ONE, NULL, NULL, NULL };
+        im_surface s3 = { buf3, 200, 48, 200, pal, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_states_draw_tree(&sm, root, &s3, alloc, 2000), "draw lvi pressed-selected");
         CHECK(count_changed(buf3, 200 * 48, bg) > 10, "MultiSelectCheck pressed-selected still draws pixels");
         CHECK(!bufs_equal(buf2, buf3, 200 * 48), "MultiSelectCheck changes foreground between Selected and PressedSelected");
@@ -558,7 +558,7 @@ static void test_template_consumers_and_inherited_rtl(im_allocator alloc) {
         im_layout_measure(&tree, root, (im_size){FX(200), FX(48)}, IM_ONE);
         im_layout_arrange(&tree, root, (im_rect){0, 0, FX(200), FX(48)}, IM_ONE);
         fill_buf(buf4, 200 * 48, bg);
-        im_surface s4 = { buf4, 200, 48, 200, pal, IM_ONE, NULL, NULL, NULL };
+        im_surface s4 = { buf4, 200, 48, 200, pal, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_states_draw_tree(&sm, root, &s4, alloc, 3000), "draw lvi returned to selected");
         CHECK(bufs_equal(buf2, buf4, 200 * 48), "returning PressedSelected -> Selected restores exact Selected pixels");
 
@@ -568,7 +568,7 @@ static void test_template_consumers_and_inherited_rtl(im_allocator alloc) {
         im_layout_measure(&tree, root, (im_size){FX(200), FX(48)}, IM_ONE);
         im_layout_arrange(&tree, root, (im_rect){0, 0, FX(200), FX(48)}, IM_ONE);
         fill_buf(buf5, 200 * 48, bg);
-        im_surface s5 = { buf5, 200, 48, 200, pal, IM_ONE, NULL, NULL, NULL };
+        im_surface s5 = { buf5, 200, 48, 200, pal, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_states_draw_tree(&sm, root, &s5, alloc, 4000), "draw lvi re-collapsed");
         CHECK(count_changed(buf5, 200 * 48, bg) == 0, "MultiSelectCheck re-collapsed draws 0 pixels");
 
@@ -578,7 +578,7 @@ static void test_template_consumers_and_inherited_rtl(im_allocator alloc) {
         im_layout_measure(&tree, root, (im_size){FX(200), FX(48)}, IM_ONE);
         im_layout_arrange(&tree, root, (im_rect){0, 0, FX(200), FX(48)}, IM_ONE);
         fill_buf(buf6, 200 * 48, bg);
-        im_surface s6 = { buf6, 200, 48, 200, pal, IM_ONE, NULL, NULL, NULL };
+        im_surface s6 = { buf6, 200, 48, 200, pal, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_states_draw_tree(&sm, root, &s6, alloc, 5000), "draw lvi re-enabled");
         CHECK(bufs_equal(buf2, buf6, 200 * 48), "re-enabling MultiSelectEnabled restores exact visible check");
 
@@ -623,9 +623,9 @@ static void test_template_consumers_and_inherited_rtl(im_allocator alloc) {
         fill_buf(b_trans, 32 * 32, bg);
         fill_buf(b_stretch, 32 * 32, bg);
         fill_buf(b_ref16, 32 * 32, bg);
-        im_surface st = { b_trans, 32, 32, 32, pal, IM_ONE, NULL, NULL, NULL };
-        im_surface ss = { b_stretch, 32, 32, 32, pal, IM_ONE, NULL, NULL, NULL };
-        im_surface sr = { b_ref16, 32, 32, 32, pal, IM_ONE, NULL, NULL, NULL };
+        im_surface st = { b_trans, 32, 32, 32, pal, IM_ONE, NULL, NULL, NULL, false };
+        im_surface ss = { b_stretch, 32, 32, 32, pal, IM_ONE, NULL, NULL, NULL, false };
+        im_surface sr = { b_ref16, 32, 32, 32, pal, IM_ONE, NULL, NULL, NULL, false };
 
         CHECK(im_states_draw_tree(&sm, trans_ic, &st, alloc, 0), "draw transparent FontIcon");
         CHECK(count_changed(b_trans, 32 * 32, bg) == 0, "explicit transparent Foreground draws 0 pixels (does not inherit)");
@@ -662,7 +662,7 @@ static void test_template_consumers_and_inherited_rtl(im_allocator alloc) {
         im_layout_measure(&tree, root, (im_size){FX(40), FX(40)}, IM_ONE);
         im_layout_arrange(&tree, root, (im_rect){0, 0, FX(40), FX(40)}, IM_ONE);
         fill_buf(buf_norm, 40 * 40, bg);
-        im_surface sn = { buf_norm, 40, 40, 40, pal, IM_ONE, NULL, NULL, NULL };
+        im_surface sn = { buf_norm, 40, 40, 40, pal, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_states_draw_tree(&sm, root, &sn, alloc, 0), "draw DeleteButton Normal");
         CHECK(count_changed(buf_norm, 40 * 40, bg) > 10, "DeleteButton Normal draws dismiss icon");
 
@@ -671,7 +671,7 @@ static void test_template_consumers_and_inherited_rtl(im_allocator alloc) {
         im_layout_measure(&tree, root, (im_size){FX(40), FX(40)}, IM_ONE);
         im_layout_arrange(&tree, root, (im_rect){0, 0, FX(40), FX(40)}, IM_ONE);
         fill_buf(buf_press, 40 * 40, bg);
-        im_surface sp = { buf_press, 40, 40, 40, pal, IM_ONE, NULL, NULL, NULL };
+        im_surface sp = { buf_press, 40, 40, 40, pal, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_states_draw_tree(&sm, root, &sp, alloc, 1000), "draw DeleteButton Pressed");
         CHECK(count_changed(buf_press, 40 * 40, bg) > 10, "DeleteButton Pressed draws dismiss icon");
         CHECK(!bufs_equal(buf_norm, buf_press, 40 * 40), "DeleteButton changes foreground between Normal and Pressed");
@@ -723,10 +723,10 @@ static void test_template_consumers_and_inherited_rtl(im_allocator alloc) {
         fill_buf(b_ref_ltr, 20 * 20, bg);
         fill_buf(b_ref_rtl, 20 * 20, bg);
 
-        im_surface s_rtl = { b_rtl, 20, 20, 20, pal, IM_ONE, NULL, NULL, NULL };
-        im_surface s_ltr = { b_ltr, 20, 20, 20, pal, IM_ONE, NULL, NULL, NULL };
-        im_surface s_rl = { b_ref_ltr, 20, 20, 20, pal, IM_ONE, NULL, NULL, NULL };
-        im_surface s_rr = { b_ref_rtl, 20, 20, 20, pal, IM_ONE, NULL, NULL, NULL };
+        im_surface s_rtl = { b_rtl, 20, 20, 20, pal, IM_ONE, NULL, NULL, NULL, false };
+        im_surface s_ltr = { b_ltr, 20, 20, 20, pal, IM_ONE, NULL, NULL, NULL, false };
+        im_surface s_rl = { b_ref_ltr, 20, 20, 20, pal, IM_ONE, NULL, NULL, NULL, false };
+        im_surface s_rr = { b_ref_rtl, 20, 20, 20, pal, IM_ONE, NULL, NULL, NULL, false };
 
         CHECK(im_states_draw_path_node(&sm, child_rtl, &s_rtl, alloc, NULL, 0), "draw inherited RTL path icon");
         CHECK(im_states_draw_path_node(&sm, child_ltr, &s_ltr, alloc, NULL, 0), "draw child LTR override path icon");
@@ -784,9 +784,9 @@ static void test_optical_grid_selection(im_allocator alloc) {
         fill_buf(b18_a, 18 * 18, bg);
         fill_buf(b18_b, 18 * 18, bg);
         fill_buf(b18_20, 18 * 18, bg);
-        im_surface s18_a = { b18_a, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
-        im_surface s18_b = { b18_b, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
-        im_surface s18_20 = { b18_20, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface s18_a = { b18_a, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
+        im_surface s18_b = { b18_b, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
+        im_surface s18_20 = { b18_20, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_icon_draw(&s18_a, alloc, id, IM_ICON_REGULAR, r18, fg, acc, false), "draw 18px default");
         CHECK(im_icon_draw_grid(&s18_b, alloc, id, IM_ICON_REGULAR, IM_ICON_GRID_AUTO, r18, fg, acc, false), "draw_grid 18px AUTO");
         CHECK(im_icon_draw_grid(&s18_20, alloc, id, IM_ICON_REGULAR, IM_ICON_GRID_20, r18, fg, acc, false), "draw_grid 18px GRID_20");
@@ -796,7 +796,7 @@ static void test_optical_grid_selection(im_allocator alloc) {
         for (int i = 0; i < 3; i++) {
             uint32_t b18_bad[18 * 18];
             fill_buf(b18_bad, 18 * 18, bg);
-            im_surface s18_bad = { b18_bad, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+            im_surface s18_bad = { b18_bad, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
             CHECK(im_icon_draw_grid(&s18_bad, alloc, id, IM_ICON_REGULAR, bad_grids[i], r18, fg, acc, false), "draw_grid bad at 18px");
             CHECK(bufs_equal(b18_a, b18_bad, 18 * 18), "draw_grid out-of-range at 18px matches AUTO");
         }
@@ -804,9 +804,9 @@ static void test_optical_grid_selection(im_allocator alloc) {
         fill_buf(b24_a, 24 * 24, bg);
         fill_buf(b24_b, 24 * 24, bg);
         fill_buf(b24_16, 24 * 24, bg);
-        im_surface s24_a = { b24_a, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
-        im_surface s24_b = { b24_b, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
-        im_surface s24_16 = { b24_16, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface s24_a = { b24_a, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
+        im_surface s24_b = { b24_b, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
+        im_surface s24_16 = { b24_16, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_icon_draw(&s24_a, alloc, id, IM_ICON_REGULAR, r24, fg, acc, false), "draw 24px default");
         CHECK(im_icon_draw_grid(&s24_b, alloc, id, IM_ICON_REGULAR, IM_ICON_GRID_AUTO, r24, fg, acc, false), "draw_grid 24px AUTO");
         CHECK(im_icon_draw_grid(&s24_16, alloc, id, IM_ICON_REGULAR, IM_ICON_GRID_16, r24, fg, acc, false), "draw_grid 24px GRID_16");
@@ -816,7 +816,7 @@ static void test_optical_grid_selection(im_allocator alloc) {
         for (int i = 0; i < 3; i++) {
             uint32_t b24_bad[24 * 24];
             fill_buf(b24_bad, 24 * 24, bg);
-            im_surface s24_bad = { b24_bad, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+            im_surface s24_bad = { b24_bad, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
             CHECK(im_icon_draw_grid(&s24_bad, alloc, id, IM_ICON_REGULAR, bad_grids[i], r24, fg, acc, false), "draw_grid bad at 24px");
             CHECK(bufs_equal(b24_a, b24_bad, 24 * 24), "draw_grid out-of-range at 24px matches AUTO");
         }
@@ -827,8 +827,8 @@ static void test_optical_grid_selection(im_allocator alloc) {
         uint32_t dpi_auto[32 * 32], dpi_16[32 * 32];
         fill_buf(dpi_auto, 32 * 32, bg);
         fill_buf(dpi_16, 32 * 32, bg);
-        im_surface sa = { dpi_auto, 32, 32, 32, {IM_DARK, {0}}, FX(2), NULL, NULL, NULL };
-        im_surface s16 = { dpi_16, 32, 32, 32, {IM_DARK, {0}}, FX(2), NULL, NULL, NULL };
+        im_surface sa = { dpi_auto, 32, 32, 32, {IM_DARK, {0}}, FX(2), NULL, NULL, NULL, false };
+        im_surface s16 = { dpi_16, 32, 32, 32, {IM_DARK, {0}}, FX(2), NULL, NULL, NULL, false };
         CHECK(im_icon_draw_grid(&sa, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, IM_ICON_GRID_AUTO, r16, fg, acc, false), "2x DPI AUTO");
         CHECK(im_icon_draw_grid(&s16, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, IM_ICON_GRID_16, r16, fg, acc, false), "2x DPI GRID_16");
         CHECK(!bufs_equal(dpi_auto, dpi_16, 32 * 32), "GRID_16 at 16 DIP x 2x DPI differs from AUTO (20px grid)");
@@ -836,8 +836,8 @@ static void test_optical_grid_selection(im_allocator alloc) {
         uint32_t rot_auto[32 * 32], rot_20[32 * 32];
         fill_buf(rot_auto, 32 * 32, bg);
         fill_buf(rot_20, 32 * 32, bg);
-        im_surface sra = { rot_auto, 32, 32, 32, {IM_DARK, {0}}, IM_ONE, NULL, &rot45, NULL };
-        im_surface sr20 = { rot_20, 32, 32, 32, {IM_DARK, {0}}, IM_ONE, NULL, &rot45, NULL };
+        im_surface sra = { rot_auto, 32, 32, 32, {IM_DARK, {0}}, IM_ONE, NULL, &rot45, NULL, false };
+        im_surface sr20 = { rot_20, 32, 32, 32, {IM_DARK, {0}}, IM_ONE, NULL, &rot45, NULL, false };
         im_rect rrot = {FX(8), FX(8), FX(24), FX(24)};
         CHECK(im_icon_draw_grid(&sra, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, IM_ICON_GRID_AUTO, rrot, fg, acc, false), "rot45 AUTO");
         CHECK(im_icon_draw_grid(&sr20, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, IM_ICON_GRID_20, rrot, fg, acc, false), "rot45 GRID_20");
@@ -857,7 +857,7 @@ static void test_optical_grid_selection(im_allocator alloc) {
         for (int r = 0; r < 3; r++) {
             for (int m = 0; m < 3; m++) {
                 fill_buf(buf, 20 * 20, bg);
-                im_surface s = { buf, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+                im_surface s = { buf, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
                 CHECK(im_icon_draw_grid(&s, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, modes[m], empty_rects[r], fg, acc, false),
                       "empty/inverted bounds succeed");
                 CHECK(bufs_equal(buf, ref, 20 * 20), "empty/inverted bounds leave pixels untouched");
@@ -871,8 +871,8 @@ static void test_optical_grid_selection(im_allocator alloc) {
         uint32_t ex_a[20 * 20], ex_b[20 * 20];
         fill_buf(ex_a, 20 * 20, bg);
         fill_buf(ex_b, 20 * 20, bg);
-        im_surface sa = { ex_a, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
-        im_surface sb = { ex_b, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface sa = { ex_a, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
+        im_surface sb = { ex_b, 20, 20, 20, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
         im_rect r20 = {0, 0, FX(20), FX(20)};
         CHECK(im_icon_draw_ex(&sa, alloc, IM_ICON_BACK, IM_ICON_REGULAR, r20, fg, acc,
                               const_blue_shader, &shader_col, IM_ONE / 2, FX(2), true, false), "draw_ex non-default");
@@ -893,8 +893,8 @@ static void test_optical_grid_selection(im_allocator alloc) {
         fill_buf(ex18_auto, 18 * 18, bg);
         fill_buf(ex18_20, 18 * 18, bg);
         fill_buf(ex18_ref, 18 * 18, bg);
-        im_surface se18_a = { ex18_auto, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
-        im_surface se18_20 = { ex18_20, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface se18_a = { ex18_auto, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
+        im_surface se18_20 = { ex18_20, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_icon_draw_ex_grid(&se18_a, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, IM_ICON_GRID_AUTO, r18, fg, acc,
                                    const_blue_shader, &shader_col, IM_ONE / 2, FX(2), false, false),
               "draw_ex_grid 18px AUTO non-default");
@@ -908,8 +908,8 @@ static void test_optical_grid_selection(im_allocator alloc) {
         fill_buf(ex24_auto, 24 * 24, bg);
         fill_buf(ex24_16, 24 * 24, bg);
         fill_buf(ex24_ref, 24 * 24, bg);
-        im_surface se24_a = { ex24_auto, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
-        im_surface se24_16 = { ex24_16, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface se24_a = { ex24_auto, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
+        im_surface se24_16 = { ex24_16, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_icon_draw_ex_grid(&se24_a, alloc, IM_ICON_PAUSE, IM_ICON_REGULAR, IM_ICON_GRID_AUTO, r24, fg, acc,
                                    const_blue_shader, &shader_col, IM_ONE / 2, FX(2), false, false),
               "draw_ex_grid 24px AUTO non-default");
@@ -928,10 +928,10 @@ static void test_optical_grid_selection(im_allocator alloc) {
         fill_buf(ref18, 18 * 18, bg);
         fill_buf(fs24, 24 * 24, bg);
         fill_buf(ref24, 24 * 24, bg);
-        im_surface sfs18 = { fs18, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
-        im_surface sr18 = { ref18, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
-        im_surface sfs24 = { fs24, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
-        im_surface sr24 = { ref24, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+        im_surface sfs18 = { fs18, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
+        im_surface sr18 = { ref18, 18, 18, 18, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
+        im_surface sfs24 = { fs24, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
+        im_surface sr24 = { ref24, 24, 24, 24, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_icon_draw_filled_and_stroked(&sfs18, alloc, IM_ICON_FLAG, IM_ICON_REGULAR, r18,
                                               fg, acc, NULL, NULL, 0u, NULL, NULL, IM_ONE, 0, false, false),
               "filled_and_stroked 18px");
@@ -968,7 +968,7 @@ static int dump_all_authored(im_allocator alloc, const wchar_t *out_path) {
                 uint8_t grid = gi ? 20u : 16u;
                 int n = (int)grid * (int)grid;
                 fill_buf(pixels, n, bg);
-                im_surface s = { pixels, grid, grid, grid, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+                im_surface s = { pixels, grid, grid, grid, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
                 if (!im_icon_draw(&s, alloc, (im_icon_id)id, (im_icon_style)st,
                                   (im_rect){0, 0, FX(grid), FX(grid)}, fg, acc, false)) {
                     CloseHandle(f);
@@ -1010,7 +1010,7 @@ static int dump_optical_grids(im_allocator alloc, const wchar_t *out_path) {
             uint8_t sz = cases[c].sz;
             int n = (int)sz * (int)sz;
             fill_buf(pixels, n, bg);
-            im_surface s = { pixels, sz, sz, sz, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL };
+            im_surface s = { pixels, sz, sz, sz, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false };
             if (!im_icon_draw_grid(&s, alloc, ids[i], IM_ICON_REGULAR, cases[c].mode,
                                    (im_rect){0, 0, FX(sz), FX(sz)}, fg, acc, false)) {
                 CloseHandle(f);

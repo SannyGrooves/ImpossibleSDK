@@ -260,8 +260,8 @@ static void test_button_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, con
     uint32_t px_foc[140 * 64], px_unfoc[140 * 64];
     fill_px(px_foc, 140 * 64, 0x00181818u);
     fill_px(px_unfoc, 140 * 64, 0x00181818u);
-    im_surface sf = { px_foc, 140, 64, 140, *dark, IM_ONE, NULL, NULL, NULL };
-    im_surface su = { px_unfoc, 140, 64, 140, *dark, IM_ONE, NULL, NULL, NULL };
+    im_surface sf = { px_foc, 140, 64, 140, *dark, IM_ONE, NULL, NULL, NULL, false };
+    im_surface su = { px_unfoc, 140, 64, 140, *dark, IM_ONE, NULL, NULL, NULL, false };
     im_button_draw(&btn, &sf, b, alloc, 60u);
     check(im_engine_focus_set(fm, NULL, IM_FOCUS_UNFOCUSED), "clear focus");
     im_button_draw(&btn, &su, b, alloc, 60u);
@@ -277,7 +277,7 @@ static void test_button_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, con
     fill_px(px_unfoc, 140 * 64, 0x00181818u);
     im_button_draw(&btn_std, &su, b, alloc, 60u);
     check(im_button_refresh_theme(&btn_std, light, 65u), "btn refresh theme Dark->Light");
-    im_surface sl = { px_light, 140, 64, 140, *light, IM_ONE, NULL, NULL, NULL };
+    im_surface sl = { px_light, 140, 64, 140, *light, IM_ONE, NULL, NULL, NULL, false };
     im_button_draw(&btn_std, &sl, b, alloc, 65u);
     check(!px_equal(px_unfoc, px_light, 140 * 64), "btn Dark vs Light theme differs visually");
     im_button_destroy(&btn_std);
@@ -379,8 +379,8 @@ static void test_toggle_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, con
     uint32_t px_on[140 * 64], px_off[140 * 64];
     fill_px(px_on, 140 * 64, 0x00181818u);
     fill_px(px_off, 140 * 64, 0x00181818u);
-    im_surface s_on = { px_on, 140, 64, 140, *dark, IM_ONE, NULL, NULL, NULL };
-    im_surface s_off = { px_off, 140, 64, 140, *dark, IM_ONE, NULL, NULL, NULL };
+    im_surface s_on = { px_on, 140, 64, 140, *dark, IM_ONE, NULL, NULL, NULL, false };
+    im_surface s_off = { px_off, 140, 64, 140, *dark, IM_ONE, NULL, NULL, NULL, false };
     im_toggle_set_on(&tg, true, 1250u);
     im_toggle_draw(&tg, &s_on, b, alloc, 1250u);
     im_toggle_set_on(&tg, false, 1260u);
@@ -503,7 +503,7 @@ static void test_textbox_on_engine(im_eng_test_ctx *ectx, test_heap *th, im_allo
     check(im_engine_focus_set(fm, node, IM_FOCUS_KEYBOARD), "focus tb via keyboard");
     uint32_t px[240 * 64];
     fill_px(px, 240 * 64, 0x00181818u);
-    im_surface surf = { px, 240, 64, 240, *dark, IM_ONE, NULL, NULL, NULL };
+    im_surface surf = { px, 240, 64, 240, *dark, IM_ONE, NULL, NULL, NULL, false };
     im_textbox_draw(&tb, &surf, b, 110u);
     check(px_changed(px, 0x00181818u, 240 * 64) > 200, "tb draws visible pixels");
     im_textbox_destroy(&tb);
@@ -600,8 +600,8 @@ static void test_listview_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, c
     uint32_t px_foc[200 * 160], px_unfoc[200 * 160];
     fill_px(px_foc, 200 * 160, 0x00181818u);
     fill_px(px_unfoc, 200 * 160, 0x00181818u);
-    im_surface sf = { px_foc, 200, 160, 200, *dark, IM_ONE, NULL, NULL, NULL };
-    im_surface su = { px_unfoc, 200, 160, 200, *dark, IM_ONE, NULL, NULL, NULL };
+    im_surface sf = { px_foc, 200, 160, 200, *dark, IM_ONE, NULL, NULL, NULL, false };
+    im_surface su = { px_unfoc, 200, 160, 200, *dark, IM_ONE, NULL, NULL, NULL, false };
     im_listview_draw(&lv, &sf, b, 50u);
     check(lv.last_drawn_rows > 0u && lv.last_drawn_rows <= 6u, "lv virtualizes 100k rows to viewport");
     check(im_engine_focus_set(fm, NULL, IM_FOCUS_UNFOCUSED), "clear lv focus");
@@ -613,8 +613,8 @@ static void test_listview_on_engine(im_eng_test_ctx *ectx, im_allocator alloc, c
     uint32_t px_single_ph[200 * 160], px_single_empty[200 * 160];
     fill_px(px_single_ph, 200 * 160, 0x00181818u);
     fill_px(px_single_empty, 200 * 160, 0x00181818u);
-    im_surface ss_ph = { px_single_ph, 200, 160, 200, *dark, IM_ONE, NULL, NULL, NULL };
-    im_surface ss_empty = { px_single_empty, 200, 160, 200, *dark, IM_ONE, NULL, NULL, NULL };
+    im_surface ss_ph = { px_single_ph, 200, 160, 200, *dark, IM_ONE, NULL, NULL, NULL, false };
+    im_surface ss_empty = { px_single_empty, 200, 160, 200, *dark, IM_ONE, NULL, NULL, NULL, false };
     im_listview_set_selection_mode(&lv, IM_LIST_SELECT_SINGLE);
     row3_is_placeholder = true;
     im_listview_draw(&lv, &ss_ph, b, 55u);

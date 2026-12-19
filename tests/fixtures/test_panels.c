@@ -356,7 +356,7 @@ int im_main(void) {
         uint32_t pix[40 * 40];
         im_palette pal;
         for (size_t pi = 0; pi < sizeof(pal); pi++) ((uint8_t *)&pal)[pi] = 0;
-        im_surface surf = { pix, 40, 40, 40, pal, IM_ONE, NULL, NULL, NULL };
+        im_surface surf = { pix, 40, 40, 40, pal, IM_ONE, NULL, NULL, NULL, false };
         for (int pi = 0; pi < 40 * 40; pi++) pix[pi] = 0u;
         for (uint32_t oi = 0; oi < 3u; oi++) {
             uint32_t col = (order[oi] == a) ? 0xFFFF0000u : ((order[oi] == b) ? 0xFF0000FFu : 0xFF00FF00u);
@@ -1086,7 +1086,7 @@ int im_main(void) {
             sm.tables = tbls;
             static uint32_t cbuf[32 * 32];
             for (int i = 0; i < 32 * 32; i++) cbuf[i] = 0xFF000000u;
-            im_surface cs = { cbuf, 32, 32, 32, pal, IM_ONE, NULL, NULL, NULL };
+            im_surface cs = { cbuf, 32, 32, 32, pal, IM_ONE, NULL, NULL, NULL, false };
             CHECK(im_states_draw_tree(&sm, cv, &cs, alloc, 0u), "C8: im_states_draw_tree initial paint");
             uint32_t px_before = cbuf[12 * 32 + 12];
             im_node_set_canvas_z(p0, 5);
@@ -1189,7 +1189,7 @@ int im_main(void) {
             im_palette pal = { .theme = IM_DARK };
             im_states_init(&sm, IM_TEMPLATE_BUTTON, &pal);
             static uint32_t obuf[16 * 16];
-            im_surface os = { obuf, 16, 16, 16, pal, IM_ONE, NULL, NULL, NULL };
+            im_surface os = { obuf, 16, 16, 16, pal, IM_ONE, NULL, NULL, NULL, false };
             bool draw_ok = im_states_draw_tree(&sm, cv, &os, alloc, 0u);
             im_node *hit_oom = im_input_hit_test(cv, IM_ONE, FX(10), FX(10), NULL, NULL);
             hctx.limit = sv_lim;

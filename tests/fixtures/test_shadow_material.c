@@ -99,7 +99,7 @@ static int shadow_dump(const wchar_t *cmd, im_allocator alloc) {
     if (!px) return 2;
     for (int i = 0; i < w * h; i++) px[i] = ground;
     im_palette pal = { .theme = dark ? IM_DARK : IM_LIGHT };
-    im_surface s = { px, w, h, w, pal, scale, NULL, NULL, NULL };
+    im_surface s = { px, w, h, w, pal, scale, NULL, NULL, NULL, false };
     im_shadow_cache cache;
     im_shadow_cache_init(&cache, alloc, 0u);
     im_fixed r_px = (im_fixed)(((int64_t)rad_dip * (int64_t)scale) );
@@ -203,7 +203,7 @@ int im_main(void) {
 
         /* Frame 1 (cold): computes 1 blur, leaves hollow center #FFFFFF, darkens bottom more than top! */
         for (int i = 0; i < 160 * 160; i++) { pix1[i] = 0x00FFFFFFu; pix2[i] = 0x00FFFFFFu; pix_dark[i] = 0x00FFFFFFu; }
-        im_surface s1 = { pix1, 160, 160, 160, pal_light, IM_ONE, NULL, NULL, NULL };
+        im_surface s1 = { pix1, 160, 160, 160, pal_light, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_shadow_draw(&s1, &cache, caster, rad, FX(32)) && cache.blur_computations == 1u && cache.cache_hits == 0u,
               "Cold shadow draw computes 1 blur");
         CHECK(pix1[70 * 160 + 80] == 0x00FFFFFFu, "Hollow caster interior receives zero shadow");
@@ -212,13 +212,13 @@ int im_main(void) {
         CHECK(below < 0xFFu && below < above, "Directional Y offset darkens below caster more than above");
 
         /* Frame 2 (warm): exact same pixels with 0 new blur computations! */
-        im_surface s2 = { pix2, 160, 160, 160, pal_light, IM_ONE, NULL, NULL, NULL };
+        im_surface s2 = { pix2, 160, 160, 160, pal_light, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_shadow_draw(&s2, &cache, caster, rad, FX(32)) && cache.blur_computations == 1u && cache.cache_hits == 1u,
               "Warm shadow draw hits cache with 0 new blurs");
         CHECK(buf_eq(pix1, pix2, 160 * 160), "Warm cached shadow produces identical pixels to cold frame");
 
         /* Switching to Dark theme reuses the same cached mask (0 new blurs) and composites darker! */
-        im_surface sd = { pix_dark, 160, 160, 160, pal_dark, IM_ONE, NULL, NULL, NULL };
+        im_surface sd = { pix_dark, 160, 160, 160, pal_dark, IM_ONE, NULL, NULL, NULL, false };
         CHECK(im_shadow_draw(&sd, &cache, caster, rad, FX(32)) && cache.blur_computations == 1u && cache.cache_hits == 2u,
               "Theme switch reuses cached shadow mask without re-blurring");
         CHECK((pix_dark[106 * 160 + 80] & 0xFFu) < below, "Dark theme shadow composites stronger opacity than Light");
@@ -254,7 +254,7 @@ int im_main(void) {
         static uint32_t pix[160 * 100];
         im_palette pal_dark = { .theme = IM_DARK };
         im_accent_fill_palette(&pal_dark, 0xFF0078D7u);
-        im_surface s = { pix, 160, 100, 160, pal_dark, IM_ONE, NULL, NULL, NULL };
+        im_surface s = { pix, 160, 100, 160, pal_dark, IM_ONE, NULL, NULL, NULL, false };
 
         im_material_list list;
         im_material_list_init(&list, alloc);
@@ -289,7 +289,7 @@ int im_main(void) {
                   "host transparency preference read through the table");
             static uint32_t fpix[160 * 100];
             for (int i = 0; i < 160 * 100; i++) fpix[i] = 0x00123456u;
-            im_surface fs = { fpix, 160, 100, 160, pal_dark, IM_ONE, NULL, NULL, NULL };
+            im_surface fs = { fpix, 160, 100, 160, pal_dark, IM_ONE, NULL, NULL, NULL, false };
             im_material_list frame;
             im_material_list_init(&frame, alloc);
             CHECK(im_material_draw(&fs, &frame, (im_rect){0, 0, FX(160), FX(100)}, (im_radii){0,0,0,0},
@@ -395,7 +395,7 @@ int im_main(void) {
            AND zero pixels outside im_shadow_outset may be darkened, AND translated shadow follows transform,
            AND cache==NULL works, AND bounded LRU evicts the oldest entry while keeping refreshed entry warm! */
         {
-            im_surface sg = { pix, 160, 100, 160, pal_dark, IM_ONE, NULL, NULL, NULL };
+            im_surface sg = { pix, 160, 100, 160, pal_dark, IM_ONE, NULL, NULL, NULL, false };
             for (int i = 0; i < 160 * 100; i++) pix[i] = 0x00FFFFFFu;
             im_rect cb = { FX(40), FX(20), FX(80), FX(60) };
             im_radii cr = { 0, 0, 0, 0 };
@@ -559,8 +559,8 @@ int im_main(void) {
         {
             static uint32_t spix1[120 * 120], spix2[120 * 120];
             for (int i = 0; i < 120 * 120; i++) { spix1[i] = 0x00F3F3F3u; spix2[i] = 0x00F3F3F3u; }
-            im_surface s1 = { spix1, 120, 120, 120, pal_light, IM_ONE, NULL, NULL, NULL };
-            im_surface s2 = { spix2, 120, 120, 120, pal_light, IM_ONE, NULL, NULL, NULL };
+            im_surface s1 = { spix1, 120, 120, 120, pal_light, IM_ONE, NULL, NULL, NULL, false };
+            im_surface s2 = { spix2, 120, 120, 120, pal_light, IM_ONE, NULL, NULL, NULL, false };
             im_rect cb = { FX(30), FX(30), FX(90), FX(90) };
             CHECK(im_shadow_draw(&s1, NULL, cb, (im_radii){FX(8), 0, 0, 0}, FX(16)), "R1-3 unequal radii shadow");
             CHECK(im_shadow_draw(&s2, NULL, cb, (im_radii){FX(8), FX(8), FX(8), FX(8)}, FX(16)), "R1-3 uniform max radii shadow");

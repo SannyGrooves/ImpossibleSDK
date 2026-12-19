@@ -389,7 +389,7 @@ static void test_two_ring_focus_visual(void) {
     im_focus_manager fm;
     im_focus_init(&fm, &tree);
 
-    im_surface surf = { g_fb, 160, 64, 160, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL };
+    im_surface surf = { g_fb, 160, 64, 160, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL, false };
 
     /* 1. Unfocused, Pointer focus, Programmatic focus, and use_system_focus_visuals=false draw ZERO pixels */
     for (int i = 0; i < 160 * 64; i++) g_fb[i] = 0x00202020u;
@@ -485,7 +485,7 @@ static int render_focus_case(const char *theme_name, const char *out_path) {
     bool is_light = str_eq(theme_name, "light");
     uint32_t bg = is_light ? 0x00F3F3F3u : 0x00202020u;
     for (int i = 0; i < 160 * 64; i++) g_fb[i] = bg;
-    im_surface surf = { g_fb, 160, 64, 160, { .theme = is_light ? IM_LIGHT : IM_DARK }, IM_ONE, NULL, NULL, NULL };
+    im_surface surf = { g_fb, 160, 64, 160, { .theme = is_light ? IM_LIGHT : IM_DARK }, IM_ONE, NULL, NULL, NULL, false };
     im_draw_button(&surf, btn->absolute_rect, IM_BUTTON, IM_REST);
     im_input_draw_focus_visual(&surf, btn);
 
@@ -639,7 +639,7 @@ static void paint_focus_scene(uint32_t *fb, im_node *btn, bool is_light, im_fixe
     uint32_t bg = is_light ? 0x00F3F3F3u : 0x00202020u;
     uint32_t *dst = clip ? g_fb_scratch : fb;
     for (int i = 0; i < 160 * 64; i++) dst[i] = bg;
-    im_surface surf = { dst, 160, 64, 160, { .theme = is_light ? IM_LIGHT : IM_DARK }, scale, NULL, NULL, NULL };
+    im_surface surf = { dst, 160, 64, 160, { .theme = is_light ? IM_LIGHT : IM_DARK }, scale, NULL, NULL, NULL, false };
     if (btn && im_node_is_effectively_visible(btn)) {
         im_rect drawn = btn->absolute_rect;
         if (btn->has_render_transform) {
@@ -916,7 +916,7 @@ static void test_round1_regressions(void) {
     im_fixed scales[3] = { IM_ONE + IM_ONE / 2, 2 * IM_ONE, 3 * IM_ONE };
     for (int si = 0; si < 3; si++) {
         for (int i = 0; i < 160 * 64; i++) g_fb_full[i] = 0x00112233u;
-        im_surface sc_surf = { g_fb_full, 160, 64, 160, { 0 }, scales[si], NULL, NULL, NULL };
+        im_surface sc_surf = { g_fb_full, 160, 64, 160, { 0 }, scales[si], NULL, NULL, NULL, false };
         im_palette_init_contrast(&sc_surf.palette, IM_CONTRAST_AQUATIC, 0xFF0078D4u);
         uint32_t exp_outer = im_brush_over(&sc_surf.palette, IM_BRUSH_FocusStrokeColorOuterBrush, 0, IM_ONE, scales[si]) & 0x00FFFFFFu;
         uint32_t exp_inner = im_brush_over(&sc_surf.palette, IM_BRUSH_FocusStrokeColorInnerBrush, 0, IM_ONE, scales[si]) & 0x00FFFFFFu;
@@ -933,7 +933,7 @@ static void test_round1_regressions(void) {
 
     /* Real surface clip check: clip via im_layer_ctx to [0..60) x [0..64) and verify ZERO pixels written at x >= 60 (R4-7). */
     for (int i = 0; i < 160 * 64; i++) g_fb_full[i] = 0x00112233u;
-    im_surface clip_surf = { g_fb_full, 160, 64, 160, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL };
+    im_surface clip_surf = { g_fb_full, 160, 64, 160, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL, false };
     im_layer_ctx lctx;
     im_layer_init(&lctx, &clip_surf, make_alloc(&ac), 0);
     im_layer_push_clip_rect(&lctx, (im_rect){ 0, 0, 60 * IM_ONE, 64 * IM_ONE });
@@ -975,7 +975,7 @@ static void test_round1_regressions(void) {
     im_dirty_collect_tree(&dl, &ft, froot, IM_ONE);
     for (int i = 0; i < 160 * 64; i++) { g_fb_full[i] = 0x00202020u; g_fb_dirty[i] = 0x00202020u; }
     {
-        im_surface s1 = { g_fb_full, 160, 64, 160, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL };
+        im_surface s1 = { g_fb_full, 160, 64, 160, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL, false };
         im_draw_button(&s1, fbtn->absolute_rect, IM_BUTTON, IM_REST);
         im_draw_button(&s1, fbtn2->absolute_rect, IM_BUTTON, IM_REST);
         im_input_draw_focus_visual(&s1, fbtn);
@@ -992,7 +992,7 @@ static void test_round1_regressions(void) {
     im_dirty_collect_tree(&dl, &ft, froot, IM_ONE);
     {
         for (int i = 0; i < 160 * 64; i++) g_fb_full[i] = 0x00202020u;
-        im_surface s2 = { g_fb_full, 160, 64, 160, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL };
+        im_surface s2 = { g_fb_full, 160, 64, 160, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL, false };
         im_draw_button(&s2, fbtn->absolute_rect, IM_BUTTON, IM_REST);
         im_draw_button(&s2, fbtn2->absolute_rect, IM_BUTTON, IM_REST);
         im_input_draw_focus_visual(&s2, fbtn);
@@ -1000,7 +1000,7 @@ static void test_round1_regressions(void) {
     }
     for (uint32_t di = 0; di < dl.count; di++) {
         im_irect r = dl.rects[di];
-        im_surface sd = { g_fb_dirty, 160, 64, 160, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL };
+        im_surface sd = { g_fb_dirty, 160, 64, 160, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL, false };
         im_layer_ctx dctx;
         im_layer_init(&dctx, &sd, make_alloc(&ac), 0);
         im_layer_push_clip_rect(&dctx, (im_rect){ r.left * IM_ONE, r.top * IM_ONE, r.right * IM_ONE, r.bottom * IM_ONE });

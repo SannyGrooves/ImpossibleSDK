@@ -544,8 +544,8 @@ int im_main(void) {
         CHECK(pix_full != NULL && pix_dirty != NULL, "Allocated test surfaces");
 
         im_palette pal = { IM_DARK, { 0 } };
-        im_surface s_full = { pix_full, W, H, W, pal, IM_ONE, NULL, NULL, NULL };
-        im_surface s_dirty = { pix_dirty, W, H, W, pal, IM_ONE, NULL, NULL, NULL };
+        im_surface s_full = { pix_full, W, H, W, pal, IM_ONE, NULL, NULL, NULL, false };
+        im_surface s_dirty = { pix_dirty, W, H, W, pal, IM_ONE, NULL, NULL, NULL, false };
         clear_surface(&s_full, 0x00101010u);
         clear_surface(&s_dirty, 0x00101010u);
 

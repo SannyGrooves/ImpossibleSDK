@@ -320,7 +320,7 @@ static void test_synthetic_cff_and_ttc_and_composite(void) {
 
     uint32_t pixels[48 * 48];
     for (int i = 0; i < 48 * 48; ++i) pixels[i] = 0x00000000u;
-    im_surface surf = { pixels, 48, 48, 48, { 0 }, IM_ONE, NULL, NULL, NULL };
+    im_surface surf = { pixels, 48, 48, 48, { 0 }, IM_ONE, NULL, NULL, NULL, false };
     check(im_font_draw_glyph(&surf, alloc, &cff_font, 1u, 4 * IM_ONE, 40 * IM_ONE, 32 * IM_ONE, 0xFFFFFFFFu),
           "CFF glyph 1 (hstem+hintmask+gsubr+lsubr) draws");
     int lit = 0;
@@ -639,7 +639,7 @@ static int run_all_glyphs(const char *font_path) {
     im_allocator alloc = make_alloc(&actx);
 
     uint32_t pixels[48 * 48];
-    im_surface surf = { pixels, 48, 48, 48, { 0 }, IM_ONE, NULL, NULL, NULL };
+    im_surface surf = { pixels, 48, 48, 48, { 0 }, IM_ONE, NULL, NULL, NULL, false };
 
     uint32_t ok_count = 0, empty_count = 0, inked_count = 0, partial_count = 0;
     for (uint32_t g = 0; g < font.metrics.num_glyphs; ++g) {
@@ -723,7 +723,7 @@ static int run_metrics(const char *font_path, im_fixed size_px) {
     test_alloc_ctx actx = { .fail_after = -1 };
     im_allocator alloc = make_alloc(&actx);
     uint32_t pixels[48 * 48];
-    im_surface surf = { pixels, 48, 48, 48, { 0 }, IM_ONE, NULL, NULL, NULL };
+    im_surface surf = { pixels, 48, 48, 48, { 0 }, IM_ONE, NULL, NULL, NULL, false };
     const int ox = 12;
     const int oy = 32;
 

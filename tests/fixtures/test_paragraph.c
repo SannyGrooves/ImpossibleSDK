@@ -584,7 +584,7 @@ static bool test_wide_coords_and_decor_pixels(im_allocator alloc, const im_font 
     uint32_t *px = (uint32_t *)raw_alloc((size_t)sw * sh * 4u);
     if (!px) return fail("oom px");
     for (uint32_t i = 0; i < sw * sh; ++i) px[i] = 0xFF000000u;
-    im_surface surf = { px, (int32_t)sw, (int32_t)sh, (int32_t)sw, {0}, IM_ONE, NULL, NULL, NULL };
+    im_surface surf = { px, (int32_t)sw, (int32_t)sh, (int32_t)sw, {0}, IM_ONE, NULL, NULL, NULL, false };
     /* Scroll into the middle (~20,000 px) and verify highlight + glyphs both paint. */
     if (!im_paragraph_draw(&surf, alloc, &pl, -(int64_t)20000 * IM_ONE, 4 * IM_ONE)) return fail("long line mid draw");
     uint32_t mid_hi = 0, mid_fg = 0;
@@ -722,7 +722,7 @@ static bool test_incremental_10k_and_random_edits(im_allocator alloc, const im_f
     uint32_t *px = (uint32_t *)raw_alloc((size_t)sw * sh * 4u);
     if (!px) return fail("oom 10k px");
     for (uint32_t i = 0; i < sw * sh; ++i) px[i] = 0xFF000000u;
-    im_surface surf = { px, (int32_t)sw, (int32_t)sh, (int32_t)sw, {0}, IM_ONE, NULL, NULL, NULL };
+    im_surface surf = { px, (int32_t)sw, (int32_t)sh, (int32_t)sw, {0}, IM_ONE, NULL, NULL, NULL, false };
     if (!im_paragraph_draw(&surf, alloc, &p10k, 4 * IM_ONE, -y_last + 4 * IM_ONE)) return fail("10k tail draw");
     if (count_nonbg(px, sw * sh, 0xFF000000u) == 0) return fail("10k tail drew 0 pixels");
     raw_free(px);

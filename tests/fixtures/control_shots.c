@@ -113,7 +113,7 @@ static int emit_clip_shots(HANDLE out) {
         int left = (w - bw) / 2, top = (h - bh) / 2;
         im_fixed sc = (im_fixed)((int64_t)IM_ONE * scales[i].num / scales[i].den);
         im_fixed rad = (im_fixed)(8LL * sc);
-        im_surface s = {big, w, h, w, {IM_DARK, {0}}, sc, NULL, NULL, NULL};
+        im_surface s = {big, w, h, w, {IM_DARK, {0}}, sc, NULL, NULL, NULL, false};
         for (int p = 0; p < w * h; p++) big[p] = 0;
         shot_arena_used = 0;
         im_layer_ctx ctx;
@@ -131,7 +131,7 @@ static int emit_clip_shots(HANDLE out) {
         int h = 64 * scales[i].num / scales[i].den;
         im_fixed sc = (im_fixed)((int64_t)IM_ONE * scales[i].num / scales[i].den);
         im_fixed rad = (im_fixed)(8LL * sc);
-        im_surface s = {big, w, h, w, {IM_DARK, {0}}, sc, NULL, NULL, NULL};
+        im_surface s = {big, w, h, w, {IM_DARK, {0}}, sc, NULL, NULL, NULL, false};
         for (int p = 0; p < w * h; p++) big[p] = 0x00202020;
         shot_arena_used = 0;
         im_layer_ctx ctx;
@@ -155,7 +155,7 @@ static int emit_clip_shots(HANDLE out) {
         int h = 64 * scales[i].num / scales[i].den;
         im_fixed sc = (im_fixed)((int64_t)IM_ONE * scales[i].num / scales[i].den);
         im_fixed rad = (im_fixed)(8LL * sc);
-        im_surface s = {big, w, h, w, {IM_DARK, {0}}, sc, NULL, NULL, NULL};
+        im_surface s = {big, w, h, w, {IM_DARK, {0}}, sc, NULL, NULL, NULL, false};
         for (int p = 0; p < w * h; p++) big[p] = 0x00202020;
         shot_arena_used = 0;
         im_layer_ctx ctx;
@@ -182,7 +182,7 @@ static int emit_path_shots(HANDLE out) {
     /* 1. Stroked Path: M 12,48 L 28,16 L 52,44 with Round start cap, Square end cap, Round join, thickness 6. */
     {
         for (int i = 0; i < 64 * 64; i++) buf[i] = 0x00202020u;
-        im_surface s = {buf, 64, 64, 64, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL};
+        im_surface s = {buf, 64, 64, 64, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false};
         shot_arena_used = 0;
         im_path p;
         if (!im_path_init(&p, alloc, IM_FILL_EVEN_ODD)) return 1;
@@ -199,7 +199,7 @@ static int emit_path_shots(HANDLE out) {
     /* 2. LinearGradientBrush on 48x32 centered Border in 64x64: (0,0)->(1,1) with translucent middle stop. */
     {
         for (int i = 0; i < 64 * 64; i++) buf[i] = 0x00202020u;
-        im_surface s = {buf, 64, 64, 64, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL};
+        im_surface s = {buf, 64, 64, 64, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false};
         im_gradient_stop stops[3] = {
             {0, 0xFFFF2020u},
             {IM_ONE / 2, 0x8020FF20u},
@@ -214,7 +214,7 @@ static int emit_path_shots(HANDLE out) {
           including translucent midpoint stop to discriminate straight vs premultiplied interpolation against live WinUI. */
     {
         for (int i = 0; i < 64 * 64; i++) buf[i] = 0x00202020u;
-        im_surface s = {buf, 64, 64, 64, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL};
+        im_surface s = {buf, 64, 64, 64, {IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false};
         im_gradient_stop stops[3] = {
             {0, 0xFFFFFF40u},
             {IM_ONE / 2, 0x8020FF20u},
@@ -250,7 +250,7 @@ static int emit_path_shots(HANDLE out) {
         if (!pf || !ps) return 1;
 
         for (int i = 0; i < 64 * 64; i++) buf[i] = 0x00F3F3F3u;
-        im_surface s = {buf, 64, 64, 64, pal, IM_ONE, NULL, NULL, NULL};
+        im_surface s = {buf, 64, 64, 64, pal, IM_ONE, NULL, NULL, NULL, false};
         if (!im_states_draw_path_node(&sm, pf, &s, alloc, NULL, 0)) return 1;
         if (!write_all(out, buf, 64 * 64 * 4)) return 1;
 
@@ -273,7 +273,7 @@ int im_main(void) {
         for (int style = 0; style < 2; style++)
             for (int state = 0; state < 4; state++) {
                 enum { W = 160, H = 64 };
-                im_surface surface = {pixels, W, H, W, {theme ? IM_LIGHT : IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL};
+                im_surface surface = {pixels, W, H, W, {theme ? IM_LIGHT : IM_DARK, {0}}, IM_ONE, NULL, NULL, NULL, false};
                 for (int k = 0; k < 7; k++) surface.palette.slot[k] = accents[k];
                 for (int i = 0; i < W * H; i++) pixels[i] = theme ? 0xF3F3F3 : 0x202020;
                 im_draw_button(&surface, (im_rect){20 * pad, 16 * pad, 140 * pad, 48 * pad}, (im_button_style)style, (im_button_state)state);
@@ -305,7 +305,7 @@ int im_main(void) {
         int left = (w - bw) / 2;
         int top = (h - bh) / 2;
         im_fixed scale = (im_fixed)((int64_t)IM_ONE * probes[idx].scale_num / probes[idx].scale_den);
-        im_surface surface = {pixels, w, h, w, {IM_DARK, {0}}, scale, NULL, NULL, NULL};
+        im_surface surface = {pixels, w, h, w, {IM_DARK, {0}}, scale, NULL, NULL, NULL, false};
         for (int i = 0; i < w * h; i++) pixels[i] = 0;
         im_radii radii = {
             (im_fixed)((int64_t)probes[idx].radii[0] * scale),

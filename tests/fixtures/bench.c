@@ -165,9 +165,9 @@ static int verify_parity(void) {
     }
     im_rect full_r = { FX(0), FX(0), FX(32), FX(1) };
     im_radii zr = {0, 0, 0, 0};
-    im_surface sp = { ka_plain, 32, 1, 32, pal, IM_ONE, NULL, NULL, NULL };
-    im_surface ss = { ka_scalar, 32, 1, 32, pal, IM_ONE, NULL, NULL, NULL };
-    im_surface sv = { ka_simd, 32, 1, 32, pal, IM_ONE, NULL, NULL, NULL };
+    im_surface sp = { ka_plain, 32, 1, 32, pal, IM_ONE, NULL, NULL, NULL, false };
+    im_surface ss = { ka_scalar, 32, 1, 32, pal, IM_ONE, NULL, NULL, NULL, false };
+    im_surface sv = { ka_simd, 32, 1, 32, pal, IM_ONE, NULL, NULL, NULL, false };
 
     im_draw_set_simd_ops(NULL);
     im_draw_set_force_plain(true);
@@ -229,7 +229,7 @@ static int verify_parity(void) {
     {
         static uint32_t verbatim_buf[32];
         for (int i = 0; i < 32; i++) verbatim_buf[i] = 0xDEADBEEFu;
-        im_surface svb = { verbatim_buf, 32, 1, 32, pal, IM_ONE, NULL, NULL, NULL };
+        im_surface svb = { verbatim_buf, 32, 1, 32, pal, IM_ONE, NULL, NULL, NULL, false };
         im_draw_simd_ops verbatim_ops = { verbatim_fill_span_opaque, NULL };
         im_draw_set_simd_ops(&verbatim_ops);
         im_fill_argb(&svb, tail_r, zr, 0xFF123456u);
@@ -277,9 +277,9 @@ static int verify_parity(void) {
         for (int side = 0; side < 2; side++) {
             for (int i = 0; i < 2 + 32 * 16 + 2; i++) gp[i] = gs[i] = gv[i] = GUARD;
             for (int i = 0; i < 32 * 16; i++) gp[2 + i] = gs[2 + i] = gv[2 + i] = 0x00112233u;
-            im_surface sgp = { gp + 2, 32, 16, 32, pal, IM_ONE, NULL, NULL, NULL };
-            im_surface sgs = { gs + 2, 32, 16, 32, pal, IM_ONE, NULL, NULL, NULL };
-            im_surface sgv = { gv + 2, 32, 16, 32, pal, IM_ONE, NULL, NULL, NULL };
+            im_surface sgp = { gp + 2, 32, 16, 32, pal, IM_ONE, NULL, NULL, NULL, false };
+            im_surface sgs = { gs + 2, 32, 16, 32, pal, IM_ONE, NULL, NULL, NULL, false };
+            im_surface sgv = { gv + 2, 32, 16, 32, pal, IM_ONE, NULL, NULL, NULL, false };
             /* side 0: stroke crosses right edge with real vertical hole [5,11) wholly right of surface (x in [33,57));
                side 1: stroke crosses left edge with real vertical hole [5,11) wholly left of surface (x in [-25,-1)). */
             im_rect sr = (side == 0)
@@ -315,9 +315,9 @@ static int verify_parity(void) {
     fill_pattern(g_pix, W * H);
     fill_pattern(g_alt, W * H);
 
-    im_surface s_plain = { g_ref, W, H, W, pal, IM_ONE, NULL, NULL, NULL };
-    im_surface s_fast  = { g_pix, W, H, W, pal, IM_ONE, NULL, NULL, NULL };
-    im_surface s_simd  = { g_alt, W, H, W, pal, IM_ONE, NULL, NULL, NULL };
+    im_surface s_plain = { g_ref, W, H, W, pal, IM_ONE, NULL, NULL, NULL, false };
+    im_surface s_fast  = { g_pix, W, H, W, pal, IM_ONE, NULL, NULL, NULL, false };
+    im_surface s_simd  = { g_alt, W, H, W, pal, IM_ONE, NULL, NULL, NULL, false };
 
     uint64_t total_opaque = 0, total_const = 0, total_simd = 0;
     for (int iter = 0; iter < 120; iter++) {
@@ -578,7 +578,7 @@ static int verify_scroll(im_allocator alloc) {
 static void run_scene(const char *name, im_allocator alloc, bool plant_slow) {
     im_palette pal = { .theme = IM_DARK };
     im_accent_fill_palette(&pal, 0xFF0078D7u);
-    im_surface s = { g_pix, BENCH_W, BENCH_H, BENCH_W, pal, IM_ONE, NULL, NULL, NULL };
+    im_surface s = { g_pix, BENCH_W, BENCH_H, BENCH_W, pal, IM_ONE, NULL, NULL, NULL, false };
     im_radii zr = {0, 0, 0, 0};
     im_radii r12 = { FX(12), FX(12), FX(12), FX(12) };
     int extra = plant_slow ? 32 : 1;
@@ -763,7 +763,7 @@ int im_main(void) {
     select_cycle_counter();
     {
         im_palette wp = { .theme = IM_DARK };
-        im_surface ws = { g_pix, BENCH_W, BENCH_H, BENCH_W, wp, IM_ONE, NULL, NULL, NULL };
+        im_surface ws = { g_pix, BENCH_W, BENCH_H, BENCH_W, wp, IM_ONE, NULL, NULL, NULL, false };
         im_radii zr = {0, 0, 0, 0};
         uint64_t warm_t0 = 0, warm_now = 0;
         if (!read_cycles(&warm_t0)) return 1;

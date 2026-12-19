@@ -381,9 +381,9 @@ static void run_unit_tests(const im_font *real_font) {
         fill_u32(fb_a, 64 * 64, 0x00101010u);
         fill_u32(fb_b, 64 * 64, 0x00101010u);
         fill_u32(fb_ref_b, 64 * 64, 0x00101010u);
-        im_surface sa = { fb_a, 64, 64, 64, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &cache };
-        im_surface sb = { fb_b, 64, 64, 64, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &cache };
-        im_surface sref = { fb_ref_b, 64, 64, 64, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL };
+        im_surface sa = { fb_a, 64, 64, 64, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &cache, false };
+        im_surface sb = { fb_b, 64, 64, 64, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &cache, false };
+        im_surface sref = { fb_ref_b, 64, 64, 64, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL, false };
 
         /* Load face A, draw glyph 1, then overwrite the SAME im_font struct with face B. */
         im_font f;
@@ -434,7 +434,7 @@ static void run_unit_tests(const im_font *real_font) {
         check(buf_eq(fb_a, fb_ref_b, 64 * 64), "empty glyph leaves pixels unchanged");
 
         /* NULL framebuffer (pixels == NULL, layers == NULL): both cold miss and warm hit succeed without crash. */
-        im_surface s_null = { NULL, 64, 64, 64, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &cache };
+        im_surface s_null = { NULL, 64, 64, 64, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &cache, false };
         im_glyph_cache_clear(&cache);
         im_glyph_cache_reset_stats(&cache);
         check(im_font_draw_glyph(&s_null, s_alloc, &fa, 1u, 8 * IM_ONE, 48 * IM_ONE, 32 * IM_ONE, 0xFFFFFFFFu), "NULL pixels cold miss safe");
@@ -456,8 +456,8 @@ static void run_unit_tests(const im_font *real_font) {
         check(g_cap_g != 0u, "real font has 'G'");
 
         static uint32_t fb_c[96 * 96], fb_u[96 * 96];
-        im_surface sc = { fb_c, 96, 96, 96, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &cache };
-        im_surface su = { fb_u, 96, 96, 96, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL };
+        im_surface sc = { fb_c, 96, 96, 96, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &cache, false };
+        im_surface su = { fb_u, 96, 96, 96, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL, false };
 
         /* Prime cache with a glyph partially clipped by a narrow clip rect. */
         im_layer_ctx lc, lu;
@@ -499,7 +499,7 @@ static void run_unit_tests(const im_font *real_font) {
            im_font_glyph_outline + im_path_fill_argb reference (explicit snapped device origin for
            translation, original unsnapped fractional origin for scale/rotate/skew). */
         static uint32_t fb_indep[96 * 96];
-        im_surface sindep = { fb_indep, 96, 96, 96, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL };
+        im_surface sindep = { fb_indep, 96, 96, 96, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL, false };
         im_transform trs[4] = {
             { IM_TR_ONE, 0, 0, IM_TR_ONE, (5 * IM_TR_ONE) / 4, -(3 * IM_TR_ONE) / 2 }, /* pure translation (+1.25, -1.5) */
             { (3 * IM_TR_ONE) / 2, 0, 0, (3 * IM_TR_ONE) / 2, 0, 0 },                 /* scale */
@@ -597,9 +597,9 @@ static void run_unit_tests(const im_font *real_font) {
                 im_glyph_cache zcache;
                 check(im_glyph_cache_init(&zcache, c_alloc, 0u), "zero-cap cache init");
                 im_transform tr_w = { IM_TR_ONE, 0, 0, IM_TR_ONE, 16 * IM_TR_ONE, 0 };
-                im_surface swc = { w_cached, WW, WH, WW, { .theme = IM_DARK }, IM_ONE, NULL, &tr_w, &cache };
-                im_surface swz = { w_zero,   WW, WH, WW, { .theme = IM_DARK }, IM_ONE, NULL, &tr_w, &zcache };
-                im_surface swu = { w_unc,    WW, WH, WW, { .theme = IM_DARK }, IM_ONE, NULL, &tr_w, NULL };
+                im_surface swc = { w_cached, WW, WH, WW, { .theme = IM_DARK }, IM_ONE, NULL, &tr_w, &cache, false };
+                im_surface swz = { w_zero,   WW, WH, WW, { .theme = IM_DARK }, IM_ONE, NULL, &tr_w, &zcache, false };
+                im_surface swu = { w_unc,    WW, WH, WW, { .theme = IM_DARK }, IM_ONE, NULL, &tr_w, NULL, false };
                 check(im_font_draw_glyph(&swc, s_alloc, real_font, g_cap_g, 32760 * IM_ONE, 24 * IM_ONE, 16 * IM_ONE, 0xFFFFFFFFu), "wide cached");
                 check(im_font_draw_glyph(&swz, s_alloc, real_font, g_cap_g, 32760 * IM_ONE, 24 * IM_ONE, 16 * IM_ONE, 0xFFFFFFFFu), "wide zero-cap");
                 check(im_font_draw_glyph(&swu, s_alloc, real_font, g_cap_g, 32760 * IM_ONE, 24 * IM_ONE, 16 * IM_ONE, 0xFFFFFFFFu), "wide uncached");
@@ -672,7 +672,7 @@ static void run_unit_tests(const im_font *real_font) {
            so all 4 entries have equal size and a 3-entry budget evicts exactly 1 entry (phase 1)! */
         im_glyph_cache probe;
         check(im_glyph_cache_init(&probe, c_alloc, 64u * 1024u), "probe init");
-        im_surface sp = { fb_c, 64, 64, 64, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &probe };
+        im_surface sp = { fb_c, 64, 64, 64, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &probe, false };
         im_font_draw_glyph(&sp, s_alloc, real_font, gA, 8 * IM_ONE, 32 * IM_ONE, 14 * IM_ONE, 0xFFFFFFFFu);
         size_t one_entry = probe.bytes_used - probe.bucket_bytes;
         sp.glyphs = NULL;
@@ -682,7 +682,7 @@ static void run_unit_tests(const im_font *real_font) {
         size_t lru_budget = 128u + one_entry * 3u + (one_entry / 2u);
         im_glyph_cache lru;
         check(im_glyph_cache_init(&lru, c_alloc, lru_budget), "lru init");
-        im_surface sl = { fb_c, 64, 64, 64, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &lru };
+        im_surface sl = { fb_c, 64, 64, 64, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &lru, false };
         im_font_draw_glyph(&sl, s_alloc, real_font, gA, 8 * IM_ONE + 0 * (IM_ONE / 4), 32 * IM_ONE, 14 * IM_ONE, 0xFFFFFFFFu); /* p0 */
         im_font_draw_glyph(&sl, s_alloc, real_font, gA, 8 * IM_ONE + 1 * (IM_ONE / 4), 32 * IM_ONE, 14 * IM_ONE, 0xFFFFFFFFu); /* p1 */
         im_font_draw_glyph(&sl, s_alloc, real_font, gA, 8 * IM_ONE + 2 * (IM_ONE / 4), 32 * IM_ONE, 14 * IM_ONE, 0xFFFFFFFFu); /* p2 */
@@ -713,7 +713,7 @@ static void run_unit_tests(const im_font *real_font) {
         uint64_t cache_calls_before = c_ctx.alloc_calls;
         fill_u32(fb_c, 64 * 64, 0x00101010u);
         fill_u32(fb_u, 64 * 64, 0x00101010u);
-        im_surface su = { fb_u, 64, 64, 64, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL };
+        im_surface su = { fb_u, 64, 64, 64, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL, false };
         s_ctx.fail_above_bytes = 32u * 1024u;
         c_ctx.fail_above_bytes = 32u * 1024u;
         s_ctx.max_req_bytes = 0u;
@@ -754,8 +754,8 @@ static void run_unit_tests(const im_font *real_font) {
         im_fixed sizes[4] = { 10 * IM_ONE, 12 * IM_ONE, 14 * IM_ONE, 16 * IM_ONE };
 
         static uint32_t fb_c[48 * 48], fb_u[48 * 48];
-        im_surface sc = { fb_c, 48, 48, 48, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &cache };
-        im_surface su = { fb_u, 48, 48, 48, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL };
+        im_surface sc = { fb_c, 48, 48, 48, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &cache, false };
+        im_surface su = { fb_u, 48, 48, 48, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL, false };
 
         for (uint32_t it = 0; it < 1000000u; ++it) {
             uint32_t r = next_rng();
@@ -820,7 +820,7 @@ static int run_scroll_workload(const im_font *font, const char *txt, size_t txt_
     if (!im_glyph_cache_init(&cache, c_alloc, max_bytes)) return 1;
 
     static uint32_t fb[640 * 32];
-    im_surface surf = { fb, 640, 32, 640, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &cache };
+    im_surface surf = { fb, 640, 32, 640, { .theme = IM_DARK }, IM_ONE, NULL, NULL, &cache, false };
     im_text_style style = {
         .font = font,
         .font_size = 14 * IM_ONE,

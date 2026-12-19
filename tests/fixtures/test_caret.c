@@ -466,7 +466,7 @@ static bool test_selection_and_draw(im_allocator alloc, const im_font *selawk) {
     const uint32_t sw = 128, sh = 64;
     uint32_t *px = (uint32_t *)raw_alloc(sw * sh * sizeof(uint32_t));
     for (uint32_t i = 0; i < sw * sh; ++i) px[i] = 0xFF000000u;
-    im_surface surf = { px, sw, sh, sw, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL };
+    im_surface surf = { px, sw, sh, sw, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL, false };
     int64_t ox = 10 * IM_ONE;
     int64_t oy = -ptall.lines[nlines - 1u].y + 8 * IM_ONE;
     im_caret_pos sa = { (nlines - 1u) * 5u, IM_CARET_LEADING };
@@ -479,7 +479,7 @@ static bool test_selection_and_draw(im_allocator alloc, const im_font *selawk) {
     /* Transformed surface: local x = -10 px translated +20 px onto surface must NOT be clipped prematurely. */
     im_transform tx = im_transform_translate(20 * IM_ONE, 0);
     for (uint32_t i = 0; i < sw * sh; ++i) px[i] = 0xFF000000u;
-    im_surface tsurf = { px, sw, sh, sw, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL };
+    im_surface tsurf = { px, sw, sh, sw, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL, false };
     tsurf.transform = &tx;
     if (!im_caret_draw_selection(&tsurf, &ptall, sa, sb, -10 * IM_ONE, oy, 0xFF0044AAu)) return fail("xform draw selection");
     if (!im_caret_draw_caret(&tsurf, &ptall, sa, 2 * IM_ONE, -10 * IM_ONE, oy, 0xFFFF2200u)) return fail("xform draw caret");
@@ -577,7 +577,7 @@ static bool test_blink_state_machine(im_allocator alloc, const im_font *selawk) 
     im_paragraph p;
     if (!im_paragraph_build(&p, alloc, "Hi", 2, r, 1, &st)) return fail("blink para");
     uint32_t fb[32 * 32];
-    im_surface surf = { fb, 32, 32, 32, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL };
+    im_surface surf = { fb, 32, 32, 32, { .theme = IM_DARK }, IM_ONE, NULL, NULL, NULL, false };
     for (uint32_t i = 0; i < 32 * 32; ++i) fb[i] = 0xFF000000u;
     if (bl.visible) im_caret_draw_caret(&surf, &p, (im_caret_pos){ 1, IM_CARET_LEADING }, 2 * IM_ONE, 0, 0, 0xFFFFFFFFu);
     if (count_color(fb, 32 * 32, 0x00FFFFFFu) != 0) return fail("off blink drew pixels");
