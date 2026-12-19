@@ -170,6 +170,10 @@ The layer that menus, lists, tips and dialogs open in.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
 **Chrome:** none of its own; the gallery window hosts it.
 
+**Corrected 2026-12-19:** `include/impossible/window.h` already exports `im_popup_open`/`im_popup_close`/`im_popup_is_open` for native Windows pop-ups, so the portable pop-up manager in `ui/popup.h` uses `im_popup_mgr_open`/`im_popup_mgr_close`/`im_popup_mgr_is_open` alongside `im_placement_compute` in `ui/placement.h`. Premultiplied-alpha compositing over active system backdrops is controlled via `im_surface.premul_alpha` in `ui/draw.h`, `ui/draw.c`, and `ui/layer.c`.
+
+**Threat model:** Platforms: Windows 11 x64 (llvm-mingw C23/C++23) and freestanding x86_64-elf (`ui/` portable, no OS/float/libc), plus Python 3.12+ test harnesses on Linux/WSL and Windows. Concurrent writers: none on `im_popup_manager` (single UI-thread state, caller-synchronized); `im_shadow_cache` is owned exclusively by one manager instance. Hostile or special filesystem objects: none (portable `ui/popup.c` and `ui/placement.c` perform zero filesystem I/O). Input origin: untrusted or extreme caller/window placement coordinates (zero/negative sizes, 32-bit coordinate bounds, empty monitor lists, mixed-DPI multi-monitor spans), unbounded nested pop-up opens (capped at `IM_POPUP_MAX_OPEN`), detached/destroyed automation peers during focus save/trap/return, and premultiplied-alpha compositing over active system backdrops (alpha clamped to `[0, 255]`, clipped to surface bounds).
+
 **Build order:**
 
 1. Write `ui/popup.c` with its first item. Done when: the first item below passes.
@@ -532,6 +536,10 @@ A short text over an element, by pointer and by keyboard.
 **Job:** the user learns what an element is.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
 **Chrome:** none of its own; the gallery window hosts it.
+
+**Corrected 2026-12-19:** `tests/state_matrix.json` does not exist yet in the repository; the control state matrix lives in `reference/cases/tooltip.json` (validated by `tools/check_control.py tooltip` point 13 `matrix_row`, marked `pending_store_capture: true` until the operator runs `reference/run.py --update-store` on their desktop). `tools/winui/resources.py` and `tools/winui/templates.py` extract `AcrylicBrush_themeresources.xaml` from the pinned WinUI commit so `DefaultToolTipStyle` compiles cleanly into `IM_TEMPLATE_TOOL_TIP` (`IM_ENGINE_TEMPLATE_TOOL_TIP` in `ui/engine.h`).
+
+**Threat model:** Platforms: Windows 11 x64 (llvm-mingw C23/C++23) and freestanding x86_64-elf (`ui/controls/tooltip.c` portable, no OS/float/libc, engine boundary via `ui/engine.h` only), plus Python 3.12+ tooling (`tools/winui/resources.py`, `tools/winui/templates.py`, `tools/check_control.py`, `reference/run.py`) on Linux/WSL and Windows. Concurrent writers: single UI-thread `im_tooltip` and `im_tooltip_service` state; reference store locking in `reference/run.py` guards `tests/reference/` against concurrent readers/writers. Hostile or special filesystem objects: `ui/controls/tooltip.c` performs zero filesystem I/O; `tools/winui/templates.py` reads pinned WinUI XAML via `git archive` and `reference/run.py` rejects symlinks/foreign files and duplicate JSON keys. Input origin: untrusted or extreme tooltip text/rectangles (NULL pointers, empty/oversized UTF-8 strings, zero/inverted work areas or owner rectangles, 32-bit timestamp wraparound in 1000 ms/400 ms/5000 ms timers, rapid open/close/destroy cycles while bound to an automation peer tree).
 
 **Build order:**
 
