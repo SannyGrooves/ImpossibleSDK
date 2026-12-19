@@ -77,11 +77,19 @@ static void count_cleanup(void *ctx) {
 }
 
 static _Atomic int g_reentrant_stop_status = 0;
+static _Atomic int g_gate_entered = 0;
+static _Atomic int g_gate_release = 0;
 static im_worker_pool *g_reentrant_pool = NULL;
+static void gate_work(void *ctx, const im_cancel_token *cancel) {
+    (void)ctx; (void)cancel;
+    atomic_store(&g_gate_entered, 1);
+    while (!atomic_load(&g_gate_release)) {}
+}
 static void reentrant_stop_cleanup(void *ctx) {
     (void)ctx;
     im_worker_pool *p = g_reentrant_pool;
     atomic_store(&g_reentrant_stop_status, (int)im_worker_pool_stop(&p));
+    atomic_store(&g_gate_release, 1);
 }
 
 static int g_nested_order[4];
@@ -178,10 +186,14 @@ typedef struct cancel_task_ctx {
     _Atomic int *cleanups;
 } cancel_task_ctx;
 
+static _Atomic int g_cancel_observed = 0;
 static void cancel_work(void *ctx, const im_cancel_token *cancel) {
     (void)ctx;
     for (int i = 0; i < 64; i++) {
-        if (im_cancel_token_is_cancelled(cancel)) return;
+        if (im_cancel_token_is_cancelled(cancel)) {
+            atomic_fetch_add(&g_cancel_observed, 1);
+            return;
+        }
     }
 }
 
@@ -250,15 +262,36 @@ int main(void) {
     CHECK(atomic_load(&sc.status) == (int)IM_ERR_DEADLOCK, "self-stop returned IM_ERR_DEADLOCK");
     CHECK(im_worker_pool_stop(&pool) == IM_STATUS_OK && pool == NULL, "stop after self-stop");
 
-    /* Re-entrant stop from queued on_cleanup returns IM_ERR_BUSY without double-freeing pool. */
+    /* Re-entrant stop from queued on_cleanup is deterministically guaranteed to run and returns IM_ERR_BUSY. */
     CHECK(im_worker_pool_start(&pool, 1u) == IM_STATUS_OK, "start for reentrant stop");
     g_reentrant_pool = pool;
     atomic_store(&g_reentrant_stop_status, 0);
-    /* Block the single worker briefly or submit enough tasks so at least one is cleaned up on stop. */
-    for (int i = 0; i < 32; i++) {
-        (void)im_worker_submit(pool, NULL, noop_work, reentrant_stop_cleanup, NULL);
-    }
+    atomic_store(&g_gate_entered, 0);
+    atomic_store(&g_gate_release, 0);
+    CHECK(im_worker_submit(pool, NULL, gate_work, NULL, NULL) == IM_STATUS_OK, "submit gate");
+    while (!atomic_load(&g_gate_entered)) {}
+    CHECK(im_worker_submit(pool, NULL, noop_work, reentrant_stop_cleanup, NULL) == IM_STATUS_OK, "submit queued reentrant");
     CHECK(im_worker_pool_stop(&pool) == IM_STATUS_OK && pool == NULL, "outer stop ok");
+    CHECK(atomic_load(&g_reentrant_stop_status) == (int)IM_ERR_BUSY, "reentrant stop returned IM_ERR_BUSY");
+
+    /* Continuation wake failure with > 64 items never strands accepted items. */
+    fake_ui_loop clp = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER, .wake_pending = 0, .fail_wakes = 0, .stop = 0};
+    struct im_window cwin = {.magic = 0x5151};
+    im_window_target *ctgt = NULL;
+    CHECK(im_worker_target_create_core(&cwin, fake_wake, &clp, &ctgt) == IM_STATUS_OK, "cont target");
+    prod_item citems[80];
+    memset(citems, 0, sizeof(citems));
+    atomic_store(&g_delivered_total, 0);
+    memset(g_last_seq_per_prod, 0, sizeof(g_last_seq_per_prod));
+    for (int i = 0; i < 80; i++) {
+        citems[i].producer = 0; citems[i].seq = i + 1;
+        CHECK(im_window_target_post(ctgt, deliver_item, drop_item, &citems[i]) == IM_STATUS_OK, "post cont item");
+    }
+    clp.fail_wakes = 1; /* force continuation wake after batch 64 to fail */
+    im_worker_target_drain(ctgt);
+    CHECK(atomic_load(&g_delivered_total) == 80, "failed continuation wake drained all 80 items without stranding");
+    im_worker_target_detach(ctgt);
+    im_window_target_release(&ctgt);
 
     /* Nested UI dispatch preserves strict FIFO (A, B, C — never A, C, B) and bounded batch <= 64. */
     fake_ui_loop nlp = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER, .wake_pending = 0, .fail_wakes = 0, .stop = 0};

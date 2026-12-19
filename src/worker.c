@@ -129,9 +129,12 @@ typedef struct wk_task {
 struct im_worker_pool {
     im_mutex lock;
     im_cond cv;
+    im_cond stop_cv;
     im_thread *threads[IM_WORKER_MAX_THREADS];
+    uint64_t worker_ids[IM_WORKER_MAX_THREADS];
     uint32_t thread_count;
     uint32_t stop_claimed;
+    uint32_t submit_state; /* bit 31 = closing admission; bits 0..30 = active in-flight im_worker_submit callers */
     bool stopping;
     wk_task *head;
     wk_task *tail;
@@ -184,19 +187,22 @@ im_status im_worker_pool_start(im_worker_pool **out_pool, uint32_t thread_count)
     if (!pool) return IM_ERR_NO_MEMORY;
     pool->lock = (im_mutex)IM_MUTEX_INIT;
     pool->cv = (im_cond)IM_COND_INIT;
+    pool->stop_cv = (im_cond)IM_COND_INIT;
 
-    /* Eagerly initialize lock and condition variable before starting workers so POSIX lazy alloc cannot fail later. */
+    /* Eagerly initialize lock and condition variables before starting workers so POSIX lazy alloc cannot fail later. */
     im_status init_s = im_mutex_lock(&pool->lock);
     if (init_s != IM_STATUS_OK) {
         wk_free(pool);
         return init_s;
     }
     im_status cv_s = im_cond_signal(&pool->cv);
+    im_status scv_s = (cv_s == IM_STATUS_OK) ? im_cond_signal(&pool->stop_cv) : cv_s;
     (void)im_mutex_unlock(&pool->lock);
-    if (cv_s != IM_STATUS_OK) {
+    if (scv_s != IM_STATUS_OK) {
+        (void)im_cond_destroy(&pool->cv);
         (void)im_mutex_destroy(&pool->lock);
         wk_free(pool);
-        return cv_s;
+        return scv_s;
     }
 
     im_status st = IM_STATUS_OK;
@@ -215,12 +221,14 @@ im_status im_worker_pool_start(im_worker_pool **out_pool, uint32_t thread_count)
                 }
             }
             if (all_joined) {
+                (void)im_cond_destroy(&pool->stop_cv);
                 (void)im_cond_destroy(&pool->cv);
                 (void)im_mutex_destroy(&pool->lock);
                 wk_free(pool);
             }
             return st;
         }
+        pool->worker_ids[i] = im_thread_handle_id(pool->threads[i]);
         pool->thread_count = i + 1u;
     }
     *out_pool = pool;
@@ -231,21 +239,28 @@ im_status im_worker_pool_stop(im_worker_pool **pool) {
     if (!pool || !*pool) return IM_ERR_INVALID;
     im_worker_pool *p = *pool;
 
-    /* Refuse self-stop from one of the pool's own worker threads. */
-    uint64_t self_id = im_thread_id();
-    for (uint32_t i = 0u; i < p->thread_count; i++) {
-        if (p->threads[i] && im_thread_handle_id(p->threads[i]) == self_id) {
-            return IM_ERR_DEADLOCK;
-        }
-    }
-
-    /* Single shutdown owner: reject overlapping or re-entrant stop (e.g. from queued on_cleanup) without freeing p. */
+    /* Single shutdown owner FIRST before touching thread handles: overlapping/re-entrant callers get IM_ERR_BUSY. */
     uint32_t expected = 0u;
     if (!__atomic_compare_exchange_n(&p->stop_claimed, &expected, 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         return IM_ERR_BUSY;
     }
 
+    /* Refuse self-stop from one of the pool's own worker threads using immutable worker_ids. */
+    uint64_t self_id = im_thread_id();
+    for (uint32_t i = 0u; i < p->thread_count; i++) {
+        if (p->worker_ids[i] == self_id) {
+            __atomic_store_n(&p->stop_claimed, 0u, __ATOMIC_RELEASE);
+            return IM_ERR_DEADLOCK;
+        }
+    }
+
+    /* Close admission atomically so no new submitter can enter, and wait for any in-flight submitters to exit
+       before destroying synchronization primitives and freeing p. */
+    __atomic_or_fetch(&p->submit_state, 0x80000000u, __ATOMIC_ACQ_REL);
     (void)im_mutex_lock(&p->lock);
+    while ((__atomic_load_n(&p->submit_state, __ATOMIC_ACQUIRE) & 0x7FFFFFFFu) != 0u) {
+        (void)im_cond_wait(&p->stop_cv, &p->lock);
+    }
     p->stopping = true;
     wk_task *queued = p->head;
     p->head = NULL;
@@ -275,6 +290,7 @@ im_status im_worker_pool_stop(im_worker_pool **pool) {
         return join_err;
     }
 
+    (void)im_cond_destroy(&p->stop_cv);
     (void)im_cond_destroy(&p->cv);
     (void)im_mutex_destroy(&p->lock);
     wk_free(p);
@@ -287,34 +303,51 @@ im_status im_worker_submit(im_worker_pool *pool, im_cancel_token *token,
                            void (*on_cleanup)(IM_CONTEXT void *ctx),
                            IM_CONTEXT void *ctx) {
     if (!pool || !work) return IM_ERR_INVALID;
-    /* Acquire lock before allocating so submit-vs-stop cannot race into freed storage if serialized by admission. */
+    /* Acquire an in-flight submit reference atomically; fails IM_ERR_BUSY once stop closes admission. */
+    uint32_t cur = __atomic_load_n(&pool->submit_state, __ATOMIC_ACQUIRE);
+    for (;;) {
+        if ((cur & 0x80000000u) != 0u) return IM_ERR_BUSY;
+        if (__atomic_compare_exchange_n(&pool->submit_state, &cur, cur + 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            break;
+        }
+    }
+    im_status res = IM_STATUS_OK;
     im_status ls = im_mutex_lock(&pool->lock);
-    if (ls != IM_STATUS_OK) return ls;
-    if (pool->stopping) {
+    if (ls != IM_STATUS_OK) {
+        res = ls;
+    } else if (pool->stopping) {
         (void)im_mutex_unlock(&pool->lock);
-        return IM_ERR_BUSY;
-    }
-    wk_task *task = (wk_task *)wk_alloc_zero(sizeof(wk_task));
-    if (!task) {
-        (void)im_mutex_unlock(&pool->lock);
-        return IM_ERR_NO_MEMORY;
-    }
-    task->work = work;
-    task->on_cleanup = on_cleanup;
-    task->ctx = ctx;
-    if (token) {
-        im_cancel_token_retain(token);
-        task->token = token;
-    }
-    if (pool->tail) {
-        pool->tail->next = task;
+        res = IM_ERR_BUSY;
     } else {
-        pool->head = task;
+        wk_task *task = (wk_task *)wk_alloc_zero(sizeof(wk_task));
+        if (!task) {
+            (void)im_mutex_unlock(&pool->lock);
+            res = IM_ERR_NO_MEMORY;
+        } else {
+            task->work = work;
+            task->on_cleanup = on_cleanup;
+            task->ctx = ctx;
+            if (token) {
+                im_cancel_token_retain(token);
+                task->token = token;
+            }
+            if (pool->tail) {
+                pool->tail->next = task;
+            } else {
+                pool->head = task;
+            }
+            pool->tail = task;
+            (void)im_cond_signal(&pool->cv);
+            (void)im_mutex_unlock(&pool->lock);
+        }
     }
-    pool->tail = task;
-    (void)im_cond_signal(&pool->cv);
-    (void)im_mutex_unlock(&pool->lock);
-    return IM_STATUS_OK;
+    uint32_t after = __atomic_sub_fetch(&pool->submit_state, 1u, __ATOMIC_ACQ_REL);
+    if (after == 0x80000000u) {
+        (void)im_mutex_lock(&pool->lock);
+        (void)im_cond_broadcast(&pool->stop_cv);
+        (void)im_mutex_unlock(&pool->lock);
+    }
+    return res;
 }
 
 /* --- Reference-counted FIFO UI-thread result target --- */
@@ -454,47 +487,53 @@ void im_worker_target_drain(IM_CONTEXT void *target_ptr) {
     t->draining = true;
     t->wake_posted = false;
 
-    /* Pop at most IM_WORKER_DRAIN_BATCH_MAX items so floods never starve UI input or paint. */
-    wk_result_node *batch_head = t->head;
-    wk_result_node *batch_tail = NULL;
-    uint32_t count = 0u;
-    wk_result_node *cur = batch_head;
-    while (cur && count < IM_WORKER_DRAIN_BATCH_MAX) {
-        batch_tail = cur;
-        cur = cur->next;
-        count++;
-    }
-    if (batch_tail) {
-        t->head = batch_tail->next;
-        batch_tail->next = NULL;
-        if (!t->head) t->tail = NULL;
-    }
-    struct im_window *win = t->window;
-    (void)im_mutex_unlock(&t->lock);
-
-    wk_result_node *node = batch_head;
-    while (node) {
-        wk_result_node *next = node->next;
-        bool is_detached = (__atomic_load_n(&t->detached_fast, __ATOMIC_ACQUIRE) != 0u);
-        if (is_detached) {
-            if (node->drop) node->drop(node->result);
-        } else {
-            node->deliver(win, node->result);
+    for (;;) {
+        /* Pop at most IM_WORKER_DRAIN_BATCH_MAX items so floods never starve UI input or paint. */
+        wk_result_node *batch_head = t->head;
+        wk_result_node *batch_tail = NULL;
+        uint32_t count = 0u;
+        wk_result_node *cur = batch_head;
+        while (cur && count < IM_WORKER_DRAIN_BATCH_MAX) {
+            batch_tail = cur;
+            cur = cur->next;
+            count++;
         }
-        wk_free(node);
-        node = next;
-    }
+        if (batch_tail) {
+            t->head = batch_tail->next;
+            batch_tail->next = NULL;
+            if (!t->head) t->tail = NULL;
+        }
+        struct im_window *win = t->window;
+        (void)im_mutex_unlock(&t->lock);
 
-    (void)im_mutex_lock(&t->lock);
-    t->draining = false;
-    if (!t->detached && t->head && !t->wake_posted) {
+        wk_result_node *node = batch_head;
+        while (node) {
+            wk_result_node *next = node->next;
+            bool is_detached = (__atomic_load_n(&t->detached_fast, __ATOMIC_ACQUIRE) != 0u);
+            if (is_detached) {
+                if (node->drop) node->drop(node->result);
+            } else {
+                node->deliver(win, node->result);
+            }
+            wk_free(node);
+            node = next;
+        }
+
+        (void)im_mutex_lock(&t->lock);
+        if (!t->detached && t->head && !t->wake_posted) {
 #ifdef IM_WORKER_TEST_HOOKS
-        __atomic_add_fetch(&g_wake_calls, 1u, __ATOMIC_RELAXED);
+            __atomic_add_fetch(&g_wake_calls, 1u, __ATOMIC_RELAXED);
 #endif
-        if (t->wake_fn(t->wake_ctx)) {
-            t->wake_posted = true;
+            if (t->wake_fn(t->wake_ctx)) {
+                t->wake_posted = true;
+                break;
+            }
+            /* Continuation wake failed: keep draining so accepted items are never stranded. */
+            continue;
         }
+        break;
     }
+    t->draining = false;
     (void)im_mutex_unlock(&t->lock);
 
     wk_target_release_raw(t);
