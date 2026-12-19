@@ -22,6 +22,11 @@ import private_desktop
 import tiers as tiers_mod
 
 
+def _ui_static_libs():
+    bdir = Path(os.environ.get("IMPOSSIBLE_BUILD") or (ROOT / "build" / ("windows" if os.name == "nt" else "linux")))
+    return [str(bdir / "libImpossibleUI.a"), str(bdir / "libImpossibleParts.a")]
+
+
 def _run_kill_tree(cmd, *, cwd=None, env=None, timeout=180, startupinfo=None):
     """Run cmd and kill its entire process tree on timeout or error."""
     if cmd and private_desktop.is_windows_exe(cmd[0]):
@@ -1013,11 +1018,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
             base_srcs = [
                 ("appearance", ROOT / "src/appearance.c"),
                 ("popup", ROOT / "src/popup.c"),
-                ("ui_popup", ROOT / "ui/popup.c"),
                 ("host", ROOT / "src/host.c"),
-                ("accent", ROOT / "ui/accent.c"),
-                ("theme", ROOT / "ui/theme.c"),
-                ("theme_data", ROOT / "ui/theme_data.c"),
                 ("start", ROOT / "src/start.c"),
                 ("mem", ROOT / "src/mem.c"),
                 ("chkstk", ROOT / "src/chkstk.S"),
@@ -1031,6 +1032,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 rc = _run_kill_tree([cc, *cflags, "-c", str(src), "-o", str(obj)], timeout=60)
                 self.assertEqual(rc.returncode, 0, f"compile {name}: {rc.stderr}{rc.stdout}")
                 base_objs.append(str(obj))
+            base_objs.extend(_ui_static_libs())
 
             orig_win = (ROOT / "src/window.c").read_text(encoding="utf-8")
             orig_ptr = (ROOT / "src/pointer.c").read_text(encoding="utf-8")
@@ -1237,11 +1239,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 ROOT / "src/pointer.c",
                 ROOT / "src/appearance.c",
                 ROOT / "src/popup.c",
-                ROOT / "ui/popup.c",
                 ROOT / "src/host.c",
-                ROOT / "ui/accent.c",
-                ROOT / "ui/theme.c",
-                ROOT / "ui/theme_data.c",
                 ROOT / "src/start.c",
                 ROOT / "src/mem.c",
                 ROOT / "src/chkstk.S",
@@ -1255,6 +1253,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 rc = _run_kill_tree([cc, *cflags, "-c", str(src), "-o", str(obj)], timeout=60)
                 self.assertEqual(rc.returncode, 0, f"compile {src.name}: {rc.stderr}{rc.stdout}")
                 base_objs.append(str(obj))
+            base_objs.extend(_ui_static_libs())
 
             orig_win = (ROOT / "src/window.c").read_text(encoding="utf-8")
             base_win_o = tmp / "window_ok.o"
@@ -1364,10 +1363,6 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 ROOT / "src/pointer.c",
                 ROOT / "src/appearance.c",
                 ROOT / "src/popup.c",
-                ROOT / "ui/popup.c",
-                ROOT / "ui/accent.c",
-                ROOT / "ui/theme.c",
-                ROOT / "ui/theme_data.c",
                 ROOT / "src/start.c",
                 ROOT / "src/mem.c",
                 ROOT / "src/chkstk.S",
@@ -1381,6 +1376,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 rc = _run_kill_tree([cc, *cflags, "-c", str(src), "-o", str(obj)], timeout=60)
                 self.assertEqual(rc.returncode, 0, f"compile {src.name}: {rc.stderr}{rc.stdout}")
                 shared_objs.append(str(obj))
+            shared_objs.extend(_ui_static_libs())
 
             ok_win_o = tmp / "window_ok.o"
             ok_host_o = tmp / "host_ok.o"
@@ -1598,8 +1594,8 @@ class OpaqueWindowBoundary(unittest.TestCase):
             r_build = _run_kill_tree([
                 cc, "-std=c11", "-O2", "-DWIN32_LEAN_AND_MEAN", "-D_WIN32_WINNT=0x0A00", "-DNTDDI_VERSION=0x0A000002",
                 f"-I{ROOT / 'include'}", f"-I{ROOT / 'ui'}",
-                str(harness), str(win_obj), str(ROOT / "src/appearance.c"), str(ROOT / "src/pointer.c"), str(ROOT / "src/popup.c"), str(ROOT / "ui/popup.c"),
-                str(ROOT / "src/host.c"), str(ROOT / "ui/accent.c"), str(ROOT / "ui/theme.c"), str(ROOT / "ui/theme_data.c"),
+                str(harness), str(win_obj), str(ROOT / "src/appearance.c"), str(ROOT / "src/pointer.c"), str(ROOT / "src/popup.c"),
+                str(ROOT / "src/host.c"), *_ui_static_libs(),
                 "-lgdi32", "-luser32", "-o", str(exe),
             ])
             self.assertEqual(r_build.returncode, 0, r_build.stderr + r_build.stdout)

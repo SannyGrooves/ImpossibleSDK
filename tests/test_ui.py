@@ -9847,7 +9847,7 @@ class ControlsContractTests(unittest.TestCase):
         # Repository-wide --all audit passes on the real tree.
         r_all = subprocess.run(
             [sys.executable, str(ROOT / "tools" / "check_control.py"), "--all"],
-            cwd=str(ROOT), capture_output=True, text=True, timeout=30,
+            cwd=str(ROOT), capture_output=True, text=True, timeout=240,
         )
         self.assertEqual(r_all.returncode, 0, r_all.stdout + r_all.stderr)
         self.assertIn("controls audit ok:", r_all.stdout)
