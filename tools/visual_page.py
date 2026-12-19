@@ -642,16 +642,18 @@ def _atomic_symlink_replace(link_path, target_str):
 
 
 def _swap_directory_fallback(target_path, source_dir):
-    """Fallback directory swap with backup+rollback when symlinks are unavailable (Windows)."""
+    """Atomic directory copy-and-swap with backup+rollback (used on WSL and Windows fallback)."""
     target_path = Path(target_path)
     source_dir = Path(source_dir)
     target_path.parent.mkdir(parents=True, exist_ok=True)
     staged_copy = target_path.parent / f".{target_path.name}.copy.{os.getpid()}.{uuid.uuid4().hex[:8]}"
     backup_dir = target_path.parent / f".{target_path.name}.backup.{os.getpid()}.{uuid.uuid4().hex[:8]}"
-    shutil.copytree(source_dir, staged_copy)
+    shutil.copytree(source_dir, staged_copy, symlinks=False)
     moved_old = False
+    old_symlink_target = None
     try:
         if target_path.is_symlink():
+            old_symlink_target = os.readlink(target_path)
             target_path.unlink()
         elif target_path.exists():
             os.replace(target_path, backup_dir)
@@ -660,7 +662,12 @@ def _swap_directory_fallback(target_path, source_dir):
     except OSError:
         if staged_copy.exists():
             shutil.rmtree(staged_copy, ignore_errors=True)
-        if moved_old and backup_dir.exists() and not target_path.exists():
+        if old_symlink_target is not None and not target_path.exists() and not target_path.is_symlink():
+            try:
+                os.symlink(old_symlink_target, target_path)
+            except OSError as rb_exc:
+                sys.stderr.write(f"visual_page: symlink rollback failed for {target_path}: {rb_exc}\n")
+        elif moved_old and backup_dir.exists() and not target_path.exists():
             try:
                 os.replace(backup_dir, target_path)
             except OSError as rb_exc:
@@ -716,6 +723,16 @@ def ensure_visual_link(store, repo_root, *, build_dir=None):
                 return True
             _swap_directory_fallback(target, current)
             return True
+
+    if is_wsl_with_windows_interop():
+        # Windows blocks remote-to-remote symlinks over \\wsl.localhost by default, so publish a real
+        # directory with real files at build/linux/visual and copy only when PUBLISHED_MARKER changes.
+        cur_id = _read_published_marker(current)
+        tgt_id = _read_published_marker(target)
+        if target.is_dir() and not target.is_symlink() and cur_id and tgt_id == cur_id:
+            return True
+        _swap_directory_fallback(target, current)
+        return True
 
     rel = os.path.relpath(str(current), str(target.parent))
     if target.is_symlink() and os.readlink(target) == rel:
