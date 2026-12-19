@@ -81,6 +81,11 @@ class CiOnlyRealInputTests(unittest.TestCase):
         ]
         for label, extra in negative_cases:
             env = {**base_env, **extra}
+            if os.name != "nt":
+                # Ensure WSL transmits CI/GITHUB_ACTIONS/RUNNER_ENVIRONMENT into Windows test-ci-input.exe.
+                existing_wslenv = env.get("WSLENV", "")
+                fwd = "CI/u:GITHUB_ACTIONS/u:RUNNER_ENVIRONMENT/u"
+                env["WSLENV"] = f"{existing_wslenv}:{fwd}" if existing_wslenv else fwd
             cp = private_desktop.run(
                 [str(exe)],
                 env=env,
@@ -90,8 +95,7 @@ class CiOnlyRealInputTests(unittest.TestCase):
                 force_private=True,
             )
             self.assertEqual(cp.returncode, 77, f"{label}: expected exit 77, got {cp.returncode}: {cp.stdout}{cp.stderr}")
-            self.assertIn(REFUSAL_TEXT, cp.stdout, f"{label}: missing refusal diagnostic")
-            self.assertNotIn("PROBE_OK", cp.stdout, f"{label}: must refuse before probing input desktop")
+            self.assertEqual(cp.stdout.strip(), REFUSAL_TEXT, f"{label}: unexpected refusal output {cp.stdout!r}")
 
     def test_ci_only_real_keyboard_and_mouse_input(self):
         """Runs real OpenInputDesktop + SendInput + optional InjectTouchInput suite strictly on GitHub-hosted Windows CI."""
@@ -100,6 +104,9 @@ class CiOnlyRealInputTests(unittest.TestCase):
         exe = BUILD / "test" / "test-ci-input.exe"
         self.assertTrue(exe.is_file(), f"missing compiled CI input fixture: {exe}")
         cp = private_desktop.run([str(exe)], capture_output=True, text=True, timeout=60)
+        if cp.stdout:
+            sys.stdout.write(cp.stdout)
+            sys.stdout.flush()
         self.assertEqual(
             cp.returncode,
             0,

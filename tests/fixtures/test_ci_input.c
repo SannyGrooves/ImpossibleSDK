@@ -13,6 +13,17 @@ static void print_str(const char *s) {
     WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)n, &written, NULL);
 }
 
+static void print_wstr_ascii(const wchar_t *ws) {
+    char buf[128];
+    size_t n = 0;
+    while (ws && ws[n] && n + 1 < sizeof(buf)) {
+        wchar_t ch = ws[n];
+        buf[n++] = (ch >= 0x20 && ch < 0x7F) ? (char)ch : '?';
+    }
+    buf[n] = '\0';
+    print_str(buf);
+}
+
 static void print_u64(uint64_t v) {
     char buf[32];
     int n = 0;
@@ -110,14 +121,15 @@ static bool load_win_apis(void) {
 }
 
 typedef struct win_rec {
+    im_window *win;
     int down_count;
     int up_count;
     int move_count;
     int outside_move_count;
     int outside_up_count;
     int leave_count;
-    int wheel_pos_count;
-    int wheel_neg_count;
+    int wheel_count;
+    int32_t wheel_dys[8];
     int key_down_count;
     int key_up_count;
     uint32_t last_key_down;
@@ -136,12 +148,14 @@ typedef struct win_rec {
 } win_rec;
 
 static void rec_reset(win_rec *r) {
-    bool was_active = r->is_active;
-    int w = r->width, h = r->height;
+    im_window *w = r->win;
+    bool was_active = w ? im_window_is_active(w) : r->is_active;
+    int width = r->width, height = r->height;
     for (size_t i = 0; i < sizeof(*r); ++i) ((unsigned char *)r)[i] = 0;
+    r->win = w;
     r->is_active = was_active;
-    r->width = w;
-    r->height = h;
+    r->width = width;
+    r->height = height;
 }
 
 static void on_paint(im_window *w, im_canvas *c) {
@@ -170,8 +184,8 @@ static bool on_event(im_window *w, const im_event *ev) {
         r->leave_count++;
         return true;
     case IM_POINTER_WHEEL:
-        if (ev->dy > 0) r->wheel_pos_count++;
-        else if (ev->dy < 0) r->wheel_neg_count++;
+        if (r->wheel_count < 8) r->wheel_dys[r->wheel_count] = ev->dy;
+        r->wheel_count++;
         return true;
     case IM_KEY_DOWN:
         r->key_down_count++;
@@ -206,9 +220,10 @@ static bool on_event(im_window *w, const im_event *ev) {
 
 typedef bool (*wait_pred_fn)(void *ctx);
 
-static void pump_pending_messages(void) {
+static void pump_bounded(ULONGLONG deadline) {
     MSG msg;
-    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+    for (int i = 0; i < 64 && g_api.GetTickCount64() < deadline; ++i) {
+        if (!PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) break;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
@@ -217,7 +232,7 @@ static void pump_pending_messages(void) {
 static bool wait_until(wait_pred_fn pred, void *ctx, DWORD timeout_ms) {
     ULONGLONG deadline = g_api.GetTickCount64() + (ULONGLONG)timeout_ms;
     for (;;) {
-        pump_pending_messages();
+        pump_bounded(deadline);
         if (pred(ctx)) return true;
         ULONGLONG now = g_api.GetTickCount64();
         if (now >= deadline) return false;
@@ -227,7 +242,7 @@ static bool wait_until(wait_pred_fn pred, void *ctx, DWORD timeout_ms) {
     }
 }
 
-static void send_mouse_abs(int sx, int sy, DWORD extra_flags, DWORD mouse_data) {
+static bool send_mouse_abs(int sx, int sy, DWORD extra_flags, DWORD mouse_data) {
     int vx = g_api.GetSystemMetrics(SM_XVIRTUALSCREEN);
     int vy = g_api.GetSystemMetrics(SM_YVIRTUALSCREEN);
     int vw = g_api.GetSystemMetrics(SM_CXVIRTUALSCREEN);
@@ -243,22 +258,22 @@ static void send_mouse_abs(int sx, int sy, DWORD extra_flags, DWORD mouse_data) 
     in.mi.dy = ny;
     in.mi.mouseData = mouse_data;
     in.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | extra_flags;
-    (void)g_api.SendInput(1, &in, sizeof(in));
+    return g_api.SendInput(1, &in, sizeof(in)) == 1u;
 }
 
-static void send_mouse_click(int sx, int sy) {
-    send_mouse_abs(sx, sy, 0, 0);
-    send_mouse_abs(sx, sy, MOUSEEVENTF_LEFTDOWN, 0);
-    send_mouse_abs(sx, sy, MOUSEEVENTF_LEFTUP, 0);
+static bool send_mouse_click(int sx, int sy) {
+    return send_mouse_abs(sx, sy, 0, 0) &&
+           send_mouse_abs(sx, sy, MOUSEEVENTF_LEFTDOWN, 0) &&
+           send_mouse_abs(sx, sy, MOUSEEVENTF_LEFTUP, 0);
 }
 
-static void send_key(WORD vk, bool up) {
+static bool send_key(WORD vk, bool up) {
     INPUT in;
     for (size_t i = 0; i < sizeof(in); ++i) ((unsigned char *)&in)[i] = 0;
     in.type = INPUT_KEYBOARD;
     in.ki.wVk = vk;
     in.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
-    (void)g_api.SendInput(1, &in, sizeof(in));
+    return g_api.SendInput(1, &in, sizeof(in)) == 1u;
 }
 
 static void release_all_injected_inputs(void) {
@@ -270,13 +285,19 @@ static void release_all_injected_inputs(void) {
     (void)g_api.SendInput(1, &mup, sizeof(mup));
     const WORD keys[] = {VK_CONTROL, VK_MENU, VK_TAB, 'A', 'H', 'I', 'K', 'X', 'Y', 'Z'};
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
-        send_key(keys[i], true);
+        (void)send_key(keys[i], true);
     }
-    pump_pending_messages();
+    pump_bounded(g_api.GetTickCount64() + 100u);
 }
 
-static bool pred_active(void *p) { return ((win_rec *)p)->is_active; }
-static bool pred_up(void *p) { return ((win_rec *)p)->up_count > 0; }
+static bool pred_active(void *p) {
+    win_rec *r = (win_rec *)p;
+    return r->is_active || (r->win && im_window_is_active(r->win));
+}
+static bool pred_click(void *p) {
+    win_rec *r = (win_rec *)p;
+    return r->down_count > 0 && r->up_count > 0;
+}
 static bool pred_key_a(void *p) {
     win_rec *r = (win_rec *)p;
     return r->down_count > 0 && r->up_count > 0 && r->key_down_count > 0 && r->key_up_count > 0 && r->text_len > 0;
@@ -287,10 +308,7 @@ static bool pred_outside_drag(void *p) {
     win_rec *r = (win_rec *)p;
     return r->down_count > 0 && r->outside_move_count > 0 && r->outside_up_count > 0;
 }
-static bool pred_wheel(void *p) {
-    win_rec *r = (win_rec *)p;
-    return r->wheel_pos_count > 0 && r->wheel_neg_count > 0;
-}
+static bool pred_wheel(void *p) { return ((win_rec *)p)->wheel_count >= 2; }
 static bool pred_move(void *p) { return ((win_rec *)p)->move_count > 0; }
 static bool pred_leave(void *p) { return ((win_rec *)p)->leave_count > 0; }
 static bool pred_touch(void *p) {
@@ -302,6 +320,17 @@ static POINT client_to_screen_pt(im_window *w, int cx, int cy) {
     POINT pt = {cx, cy};
     if (w && w->state && w->state->native) g_api.ClientToScreen(w->state->native, &pt);
     return pt;
+}
+
+static bool inject_touch_with_retry(const POINTER_TOUCH_INFO *ti, DWORD timeout_ms) {
+    ULONGLONG deadline = g_api.GetTickCount64() + (ULONGLONG)timeout_ms;
+    for (;;) {
+        if (g_api.InjectTouchInput(1, ti)) return true;
+        DWORD err = GetLastError();
+        if (err != ERROR_NOT_READY || g_api.GetTickCount64() >= deadline) return false;
+        pump_bounded(deadline);
+        (void)g_api.MsgWaitForMultipleObjects(0, NULL, FALSE, 5u, QS_ALLINPUT);
+    }
 }
 
 int im_main(void) {
@@ -322,6 +351,8 @@ int im_main(void) {
     im_window wa = {0}, wb = {0};
     bool wa_open = false, wb_open = false;
     win_rec ra = {0}, rb = {0};
+    ra.win = &wa;
+    rb.win = &wb;
     int exit_code = 1;
 
     /* 1. Probe OpenInputDesktop + SendInput (one click + one key) on real SDK window. */
@@ -334,6 +365,7 @@ int im_main(void) {
     }
     wchar_t dname[64];
     DWORD dlen = 0;
+    for (size_t i = 0; i < 64; ++i) dname[i] = 0;
     if (!g_api.GetUserObjectInformationW(hdesk, UOI_NAME, dname, sizeof(dname), &dlen)) {
         print_str("PROBE_FAIL: GetUserObjectInformationW failed\n");
         goto cleanup;
@@ -352,6 +384,7 @@ int im_main(void) {
         goto cleanup;
     }
     wa_open = true;
+    ra.is_active = im_window_is_active(&wa);
     g_api.SetWindowPos(wa.state->native, HWND_TOP, 100, 100, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
     g_api.SetForegroundWindow(wa.state->native);
     if (!wait_until(pred_active, &ra, 3000)) {
@@ -360,14 +393,21 @@ int im_main(void) {
     }
     rec_reset(&ra);
     POINT pt_a = client_to_screen_pt(&wa, 160, 120);
-    send_mouse_click(pt_a.x, pt_a.y);
-    send_key('A', false);
-    send_key('A', true);
+    if (!send_mouse_click(pt_a.x, pt_a.y) || !send_key('A', false) || !send_key('A', true)) {
+        print_str("PROBE_FAIL: SendInput returned 0\n");
+        goto cleanup;
+    }
     if (!wait_until(pred_key_a, &ra, 3000) || ra.last_key_down != 'A') {
         print_str("PROBE_FAIL: SendInput click/key not delivered to SDK window\n");
         goto cleanup;
     }
-    print_str("PROBE_OK: click=1 key=A\n");
+    print_str("PROBE_OK: desktop=");
+    print_wstr_ascii(dname);
+    print_str(" down="); print_u64((uint64_t)ra.down_count);
+    print_str(" up="); print_u64((uint64_t)ra.up_count);
+    print_str(" key_down="); print_u64((uint64_t)ra.key_down_count);
+    print_str(" text="); print_u64((uint64_t)ra.text_len);
+    print_str("\n");
 
     /* 2. Overlapping windows: click top (B), live hole fall-through (A), close fall-through (A). */
     rb.width = 220;
@@ -383,6 +423,7 @@ int im_main(void) {
         goto cleanup;
     }
     wb_open = true;
+    rb.is_active = im_window_is_active(&wb);
     g_api.SetWindowPos(wb.state->native, HWND_TOP, 140, 130, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
     g_api.SetForegroundWindow(wb.state->native);
     if (!wait_until(pred_active, &rb, 3000)) {
@@ -393,8 +434,11 @@ int im_main(void) {
     rec_reset(&ra);
     rec_reset(&rb);
     POINT pt_b_solid = client_to_screen_pt(&wb, 25, 25);
-    send_mouse_click(pt_b_solid.x, pt_b_solid.y);
-    if (!wait_until(pred_up, &rb, 3000) || ra.down_count != 0) {
+    if (!send_mouse_click(pt_b_solid.x, pt_b_solid.y)) {
+        print_str("FAIL: overlap SendInput failed\n");
+        goto cleanup;
+    }
+    if (!wait_until(pred_click, &rb, 3000) || rb.down_count != 1 || rb.up_count != 1 || ra.down_count != 0 || ra.up_count != 0) {
         print_str("FAIL: overlap click did not go exclusively to top window B\n");
         goto cleanup;
     }
@@ -413,12 +457,15 @@ int im_main(void) {
     g_api.CombineRgn(r_full, r_full, r_hole, RGN_DIFF);
     g_api.DeleteObject(r_hole);
     g_api.SetWindowRgn(wb.state->native, r_full, TRUE);
-    pump_pending_messages();
+    pump_bounded(g_api.GetTickCount64() + 100u);
 
     rec_reset(&ra);
     rec_reset(&rb);
-    send_mouse_click(hole_scr.x, hole_scr.y);
-    if (!wait_until(pred_up, &ra, 3000) || rb.down_count != 0) {
+    if (!send_mouse_click(hole_scr.x, hole_scr.y)) {
+        print_str("FAIL: hole SendInput failed\n");
+        goto cleanup;
+    }
+    if (!wait_until(pred_click, &ra, 3000) || ra.down_count != 1 || ra.up_count != 1 || rb.down_count != 0 || rb.up_count != 0) {
         print_str("FAIL: click through live hole did not reach window A exclusively\n");
         goto cleanup;
     }
@@ -427,14 +474,17 @@ int im_main(void) {
     /* Restore solid B, bring B on top, then close B and click the exact same solid point -> reaches A. */
     g_api.SetWindowRgn(wb.state->native, NULL, TRUE);
     g_api.SetWindowPos(wb.state->native, HWND_TOP, 140, 130, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
-    pump_pending_messages();
+    pump_bounded(g_api.GetTickCount64() + 100u);
     im_window_close(&wb);
     wb_open = false;
-    pump_pending_messages();
+    pump_bounded(g_api.GetTickCount64() + 100u);
 
     rec_reset(&ra);
-    send_mouse_click(pt_b_solid.x, pt_b_solid.y);
-    if (!wait_until(pred_up, &ra, 3000)) {
+    if (!send_mouse_click(pt_b_solid.x, pt_b_solid.y)) {
+        print_str("FAIL: close-fallthrough SendInput failed\n");
+        goto cleanup;
+    }
+    if (!wait_until(pred_click, &ra, 3000) || ra.down_count != 1 || ra.up_count != 1) {
         print_str("FAIL: click after closing top window B did not reach A\n");
         goto cleanup;
     }
@@ -446,22 +496,26 @@ int im_main(void) {
         goto cleanup;
     }
     wb_open = true;
+    rb.is_active = im_window_is_active(&wb);
     g_api.SetWindowPos(wa.state->native, HWND_TOP, 60, 100, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
     g_api.SetWindowPos(wb.state->native, HWND_TOP, 440, 100, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
-    pump_pending_messages();
+    pump_bounded(g_api.GetTickCount64() + 100u);
 
     POINT pt_a2 = client_to_screen_pt(&wa, 120, 120);
     POINT pt_b2 = client_to_screen_pt(&wb, 110, 80);
 
     rec_reset(&ra);
     rec_reset(&rb);
-    send_mouse_click(pt_a2.x, pt_a2.y);
-    if (!wait_until(pred_active, &ra, 3000)) {
+    if (!send_mouse_click(pt_a2.x, pt_a2.y) || !wait_until(pred_active, &ra, 3000)) {
         print_str("FAIL: click did not activate A\n");
         goto cleanup;
     }
-    send_key('X', false);
-    send_key('X', true);
+    rec_reset(&ra);
+    rec_reset(&rb);
+    if (!send_key('X', false) || !send_key('X', true)) {
+        print_str("FAIL: key X SendInput failed\n");
+        goto cleanup;
+    }
     if (!wait_until(pred_key_down, &ra, 3000) || ra.last_key_down != 'X' || rb.key_down_count != 0) {
         print_str("FAIL: key X did not follow click focus to A exclusively\n");
         goto cleanup;
@@ -469,13 +523,16 @@ int im_main(void) {
 
     rec_reset(&ra);
     rec_reset(&rb);
-    send_mouse_click(pt_b2.x, pt_b2.y);
-    if (!wait_until(pred_active, &rb, 3000) || ra.focus_lost_count == 0) {
+    if (!send_mouse_click(pt_b2.x, pt_b2.y) || !wait_until(pred_active, &rb, 3000) || ra.focus_lost_count == 0) {
         print_str("FAIL: click did not switch focus from A to B\n");
         goto cleanup;
     }
-    send_key('Y', false);
-    send_key('Y', true);
+    rec_reset(&ra);
+    rec_reset(&rb);
+    if (!send_key('Y', false) || !send_key('Y', true)) {
+        print_str("FAIL: key Y SendInput failed\n");
+        goto cleanup;
+    }
     if (!wait_until(pred_key_down, &rb, 3000) || rb.last_key_down != 'Y' || ra.key_down_count != 0) {
         print_str("FAIL: key Y did not follow click focus to B exclusively\n");
         goto cleanup;
@@ -484,113 +541,125 @@ int im_main(void) {
 
     rec_reset(&ra);
     rec_reset(&rb);
-    send_key(VK_MENU, false);
-    send_key(VK_TAB, false);
-    send_key(VK_TAB, true);
-    send_key(VK_MENU, true);
+    if (!send_key(VK_MENU, false) || !send_key(VK_TAB, false) || !send_key(VK_TAB, true) || !send_key(VK_MENU, true)) {
+        print_str("FAIL: Alt+Tab SendInput failed\n");
+        goto cleanup;
+    }
     if (!wait_until(pred_active, &ra, 3000) || rb.focus_lost_count == 0) {
         print_str("FAIL: Alt+Tab did not switch activation back to A\n");
         goto cleanup;
     }
-    send_key('Z', false);
-    send_key('Z', true);
+    /* Reset after Alt+Tab switch completes so WM_SYSKEYDOWN on B during switch is not counted against Z exclusivity. */
+    rec_reset(&ra);
+    rec_reset(&rb);
+    if (!send_key('Z', false) || !send_key('Z', true)) {
+        print_str("FAIL: key Z SendInput failed\n");
+        goto cleanup;
+    }
     if (!wait_until(pred_key_down, &ra, 3000) || ra.last_key_down != 'Z' || rb.key_down_count != 0) {
         print_str("FAIL: key Z did not follow Alt+Tab focus to A exclusively\n");
         goto cleanup;
     }
     print_str("ALTTAB_OK\n");
 
-    im_window_close(&wb);
-    wb_open = false;
-    pump_pending_messages();
-
-    /* 4. Typed text ("hi") + modifier shortcut (Ctrl+K then plain K verifying Ctrl release). */
+    /* 4. Typed text (exact "hi") + modifier shortcut (Ctrl+K then plain K verifying Ctrl release). */
     rec_reset(&ra);
-    send_key('H', false); send_key('H', true);
-    send_key('I', false); send_key('I', true);
-    if (!wait_until(pred_hi, &ra, 3000) ||
-        (ra.text_cps[0] != 'h' && ra.text_cps[0] != 'H') ||
-        (ra.text_cps[1] != 'i' && ra.text_cps[1] != 'I')) {
-        print_str("FAIL: typed text hi not received\n");
+    if (!send_key('H', false) || !send_key('H', true) || !send_key('I', false) || !send_key('I', true)) {
+        print_str("FAIL: typed text SendInput failed\n");
+        goto cleanup;
+    }
+    if (!wait_until(pred_hi, &ra, 3000) || ra.text_len != 2 || ra.text_cps[0] != 'h' || ra.text_cps[1] != 'i') {
+        print_str("FAIL: exact typed text hi not received\n");
         goto cleanup;
     }
     print_str("TYPED_TEXT_OK\n");
 
     rec_reset(&ra);
-    send_key(VK_CONTROL, false);
-    send_key('K', false);
-    send_key('K', true);
-    send_key(VK_CONTROL, true);
+    if (!send_key(VK_CONTROL, false) || !send_key('K', false) || !send_key('K', true) || !send_key(VK_CONTROL, true)) {
+        print_str("FAIL: Ctrl+K SendInput failed\n");
+        goto cleanup;
+    }
     if (!wait_until(pred_key_down, &ra, 3000) || ra.last_key_down != 'K' || (ra.last_key_mods & IM_MOD_CTRL) == 0) {
         print_str("FAIL: Ctrl+K shortcut modifier not received\n");
         goto cleanup;
     }
     rec_reset(&ra);
-    send_key('K', false);
-    send_key('K', true);
+    if (!send_key('K', false) || !send_key('K', true)) {
+        print_str("FAIL: plain K SendInput failed\n");
+        goto cleanup;
+    }
     if (!wait_until(pred_key_down, &ra, 3000) || ra.last_key_down != 'K' || (ra.last_key_mods & IM_MOD_CTRL) != 0) {
         print_str("FAIL: Ctrl remained held after release\n");
         goto cleanup;
     }
     print_str("SHORTCUT_OK\n");
 
-    /* 5. Mouse-capture drag leaving window + release outside + restored normal routing. */
+    /* 5. Mouse-capture drag leaving A + release outside + prove capture released by clicking B (A gets 0, B gets 1). */
     rec_reset(&ra);
+    rec_reset(&rb);
     POINT drag_in = client_to_screen_pt(&wa, 160, 120);
     POINT drag_out = client_to_screen_pt(&wa, 420, 120);
-    send_mouse_abs(drag_in.x, drag_in.y, 0, 0);
-    send_mouse_abs(drag_in.x, drag_in.y, MOUSEEVENTF_LEFTDOWN, 0);
-    send_mouse_abs(drag_out.x, drag_out.y, 0, 0);
-    send_mouse_abs(drag_out.x, drag_out.y, MOUSEEVENTF_LEFTUP, 0);
+    if (!send_mouse_abs(drag_in.x, drag_in.y, 0, 0) ||
+        !send_mouse_abs(drag_in.x, drag_in.y, MOUSEEVENTF_LEFTDOWN, 0) ||
+        !send_mouse_abs(drag_out.x, drag_out.y, 0, 0) ||
+        !send_mouse_abs(drag_out.x, drag_out.y, MOUSEEVENTF_LEFTUP, 0)) {
+        print_str("FAIL: capture drag SendInput failed\n");
+        goto cleanup;
+    }
     if (!wait_until(pred_outside_drag, &ra, 3000)) {
         print_str("FAIL: capture drag outside window did not deliver move/up\n");
         goto cleanup;
     }
     rec_reset(&ra);
-    send_mouse_click(drag_in.x, drag_in.y);
-    if (!wait_until(pred_up, &ra, 3000)) {
-        print_str("FAIL: click after capture drag release failed\n");
+    rec_reset(&rb);
+    if (!send_mouse_click(pt_b2.x, pt_b2.y) || !wait_until(pred_click, &rb, 3000) || ra.down_count != 0) {
+        print_str("FAIL: capture was not released after outside button up (click on B misrouted)\n");
         goto cleanup;
     }
     print_str("CAPTURE_DRAG_OK\n");
 
-    /* 6. Signed mouse wheel (+120 and -120). */
+    im_window_close(&wb);
+    wb_open = false;
+    g_api.SetForegroundWindow(wa.state->native);
+    pump_bounded(g_api.GetTickCount64() + 100u);
+
+    /* 6. Signed mouse wheel (+120 then -120 in exact order). */
     rec_reset(&ra);
-    send_mouse_abs(drag_in.x, drag_in.y, MOUSEEVENTF_WHEEL, (DWORD)120);
-    send_mouse_abs(drag_in.x, drag_in.y, MOUSEEVENTF_WHEEL, (DWORD)(int32_t)-120);
-    if (!wait_until(pred_wheel, &ra, 3000)) {
-        print_str("FAIL: signed wheel +/-120 not received\n");
+    if (!send_mouse_abs(drag_in.x, drag_in.y, MOUSEEVENTF_WHEEL, (DWORD)120) ||
+        !send_mouse_abs(drag_in.x, drag_in.y, MOUSEEVENTF_WHEEL, (DWORD)(int32_t)-120)) {
+        print_str("FAIL: wheel SendInput failed\n");
+        goto cleanup;
+    }
+    if (!wait_until(pred_wheel, &ra, 3000) || ra.wheel_dys[0] <= 0 || ra.wheel_dys[1] >= 0) {
+        print_str("FAIL: signed wheel +120 then -120 not received in order\n");
         goto cleanup;
     }
     print_str("WHEEL_OK\n");
 
     /* 7. Hover enter, leave, and re-enter. */
     rec_reset(&ra);
-    send_mouse_abs(drag_in.x + 5, drag_in.y + 5, 0, 0);
-    if (!wait_until(pred_move, &ra, 3000)) {
+    if (!send_mouse_abs(drag_in.x + 5, drag_in.y + 5, 0, 0) || !wait_until(pred_move, &ra, 3000)) {
         print_str("FAIL: hover enter move not received\n");
         goto cleanup;
     }
-    send_mouse_abs(drag_out.x + 40, drag_out.y + 40, 0, 0);
-    if (!wait_until(pred_leave, &ra, 3000)) {
+    if (!send_mouse_abs(drag_out.x + 40, drag_out.y + 40, 0, 0) || !wait_until(pred_leave, &ra, 3000)) {
         print_str("FAIL: hover leave not received\n");
         goto cleanup;
     }
     rec_reset(&ra);
-    send_mouse_abs(drag_in.x, drag_in.y, 0, 0);
-    if (!wait_until(pred_move, &ra, 3000)) {
+    if (!send_mouse_abs(drag_in.x, drag_in.y, 0, 0) || !wait_until(pred_move, &ra, 3000)) {
         print_str("FAIL: hover re-enter move not received\n");
         goto cleanup;
     }
     print_str("HOVER_OK\n");
 
-    /* 8. Optional injected touch tap if runner supports touch injection. */
+    /* 8. Optional injected touch tap (only missing exports or InitializeTouchInjection refusal counts as unsupported). */
     if (!g_api.InitializeTouchInjection || !g_api.InjectTouchInput) {
         print_str("TOUCH_UNSUPPORTED: exports_missing\n");
     } else if (!g_api.InitializeTouchInjection(1, TOUCH_FEEDBACK_NONE)) {
         DWORD err = GetLastError();
         if (err == ERROR_NOT_SUPPORTED || err == ERROR_ACCESS_DENIED || err == ERROR_INVALID_PARAMETER) {
-            print_str("TOUCH_UNSUPPORTED: err=");
+            print_str("TOUCH_UNSUPPORTED: init_err=");
             print_u64((uint64_t)err);
             print_str("\n");
         } else {
@@ -615,27 +684,24 @@ int im_main(void) {
         ti.rcContact.bottom = drag_in.y + 4;
         ti.pressure = 512;
         ti.pointerInfo.pointerFlags = POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
-        if (!g_api.InjectTouchInput(1, &ti)) {
-            DWORD err = GetLastError();
-            if (err == ERROR_NOT_SUPPORTED || err == ERROR_ACCESS_DENIED) {
-                print_str("TOUCH_UNSUPPORTED: inject_err=");
-                print_u64((uint64_t)err);
-                print_str("\n");
-            } else {
-                print_str("FAIL: InjectTouchInput down failed err=");
-                print_u64((uint64_t)err);
-                print_str("\n");
-                goto cleanup;
-            }
-        } else {
-            ti.pointerInfo.pointerFlags = POINTER_FLAG_UP;
-            (void)g_api.InjectTouchInput(1, &ti);
-            if (!wait_until(pred_touch, &ra, 3000)) {
-                print_str("FAIL: InjectTouchInput succeeded but SDK window received no IM_TOUCH_DOWN/UP\n");
-                goto cleanup;
-            }
-            print_str("TOUCH_OK\n");
+        if (!inject_touch_with_retry(&ti, 1000)) {
+            print_str("FAIL: InjectTouchInput down failed err=");
+            print_u64((uint64_t)GetLastError());
+            print_str("\n");
+            goto cleanup;
         }
+        ti.pointerInfo.pointerFlags = POINTER_FLAG_UP;
+        if (!inject_touch_with_retry(&ti, 1000)) {
+            print_str("FAIL: InjectTouchInput up failed err=");
+            print_u64((uint64_t)GetLastError());
+            print_str("\n");
+            goto cleanup;
+        }
+        if (!wait_until(pred_touch, &ra, 3000)) {
+            print_str("FAIL: InjectTouchInput succeeded but SDK window received no IM_TOUCH_DOWN/UP\n");
+            goto cleanup;
+        }
+        print_str("TOUCH_OK\n");
     }
 
     print_str("CI_INPUT_ALL_OK\n");
