@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import errno
+import json
 import os
 import shutil
 import signal
@@ -937,9 +938,20 @@ def _read_pgid_fd() -> int | None:
         return None
 
 
-def _run_linux_pgid_exec(parent_pid: int, cmd: list[str]) -> int:
-    """Supervise cmd in its own session with zero PID-registration race on parent death."""
+def _run_linux_pgid_exec(parent_pid: int, status_fd: int, cmd: list[str]) -> int:
+    """Supervise cmd in its own session with zero PID-registration race and lossless status/error transport."""
     child_pgid = [0]
+
+    def _write_status(payload: dict) -> None:
+        if status_fd >= 0:
+            try:
+                os.write(status_fd, json.dumps(payload).encode("utf-8"))
+            except OSError:
+                pass
+            try:
+                os.close(status_fd)
+            except OSError:
+                pass
 
     def _kill_child_tree() -> None:
         pgid = child_pgid[0]
@@ -963,7 +975,7 @@ def _run_linux_pgid_exec(parent_pid: int, cmd: list[str]) -> int:
         return 125
 
     pgid_fd = _read_pgid_fd()
-    child_kw: dict = {"preexec_fn": _make_linux_pgid_preexec(pgid_fd)}
+    child_kw: dict = {"preexec_fn": _make_linux_pgid_preexec(pgid_fd), "close_fds": True}
     if pgid_fd is not None:
         child_kw["pass_fds"] = (pgid_fd,)
 
@@ -971,7 +983,11 @@ def _run_linux_pgid_exec(parent_pid: int, cmd: list[str]) -> int:
     # delivers SIGTERM only after child_pgid[0] is recorded.
     signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
     try:
-        child = subprocess.Popen(cmd, **child_kw)
+        try:
+            child = subprocess.Popen(cmd, **child_kw)
+        except OSError as exc:
+            _write_status({"errno": exc.errno, "strerror": exc.strerror or str(exc), "filename": exc.filename})
+            return 126
         child_pgid[0] = child.pid
     finally:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
@@ -980,7 +996,9 @@ def _run_linux_pgid_exec(parent_pid: int, cmd: list[str]) -> int:
         _kill_child_tree()
         return 125
     try:
-        return child.wait()
+        rc = child.wait()
+        _write_status({"rc": rc})
+        return 0
     finally:
         _kill_child_tree()
         try:
@@ -1002,11 +1020,13 @@ def _run_direct_kill_tree_linux(
     check: bool = False,
     max_output_bytes: int | None = None,
 ) -> subprocess.CompletedProcess:
+    status_r, status_w = os.pipe()
     sup_cmd = [
         sys.executable,
         str(Path(__file__).resolve()),
         "--_linux-pgid-exec",
         str(os.getpid()),
+        str(status_w),
         "--",
         *cmd,
     ]
@@ -1021,13 +1041,19 @@ def _run_direct_kill_tree_linux(
         kw["stdout"] = subprocess.PIPE
         kw["stderr"] = subprocess.PIPE
     pgid_fd = _read_pgid_fd()
+    pass_fds = [status_w]
     if pgid_fd is not None:
-        kw["pass_fds"] = (pgid_fd,)
+        pass_fds.append(pgid_fd)
+    kw["pass_fds"] = tuple(pass_fds)
 
-    proc = subprocess.Popen(sup_cmd, **kw)
+    try:
+        proc = subprocess.Popen(sup_cmd, **kw)
+    finally:
+        os.close(status_w)
     out_chunks: list = []
     err_chunks: list = []
     threads: list[threading.Thread] = []
+    status_raw = b""
     try:
         if capture_output:
             t1 = threading.Thread(
@@ -1076,11 +1102,28 @@ def _run_direct_kill_tree_linux(
             pass
         for t in threads:
             t.join(timeout=5)
+        try:
+            chunks = []
+            while True:
+                part = os.read(status_r, 4096)
+                if not part:
+                    break
+                chunks.append(part)
+            status_raw = b"".join(chunks)
+        finally:
+            os.close(status_r)
+    rc = proc.returncode
+    if status_raw:
+        info = json.loads(status_raw.decode("utf-8"))
+        if "errno" in info:
+            raise OSError(info["errno"], info.get("strerror", "exec failed"), info.get("filename"))
+        if "rc" in info:
+            rc = int(info["rc"])
     out = ("".join(out_chunks) if text else b"".join(out_chunks)) if capture_output else None
     err = ("".join(err_chunks) if text else b"".join(err_chunks)) if capture_output else None
-    if check and proc.returncode != 0:
-        raise subprocess.CalledProcessError(proc.returncode, cmd, output=out, stderr=err)
-    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    if check and rc != 0:
+        raise subprocess.CalledProcessError(rc, cmd, output=out, stderr=err)
+    return subprocess.CompletedProcess(cmd, rc, out, err)
 
 
 def _run_wsl_windows(
@@ -1578,6 +1621,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 5 and sys.argv[1] == "--_linux-pgid-exec" and sys.argv[3] == "--":
-        sys.exit(_run_linux_pgid_exec(int(sys.argv[2]), sys.argv[4:]))
+    if len(sys.argv) >= 6 and sys.argv[1] == "--_linux-pgid-exec" and sys.argv[4] == "--":
+        sys.exit(_run_linux_pgid_exec(int(sys.argv[2]), int(sys.argv[3]), sys.argv[5:]))
     sys.exit(main())

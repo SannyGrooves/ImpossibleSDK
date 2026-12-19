@@ -175,7 +175,7 @@ class PosixRunTreeTests(unittest.TestCase):
             # Planted-fault mutation: disabling os.killpg in the supervisor lets the grandchild survive normal exit.
             pid_file3 = Path(td) / "grandchild_mut.pid"
             with mock.patch.object(private_desktop.os, "killpg", side_effect=lambda *a, **kw: None):
-                private_desktop._run_linux_pgid_exec(os.getppid(), [sys.executable, "-c", spawn_script, str(pid_file3)])
+                private_desktop._run_linux_pgid_exec(os.getppid(), -1, [sys.executable, "-c", spawn_script, str(pid_file3)])
             gc_pid3 = int(pid_file3.read_text(encoding="utf-8").strip())
             try:
                 self.assertTrue(_pid_alive_posix(gc_pid3), "planted mutation should leave grandchild alive")
@@ -283,6 +283,14 @@ class PosixRunTreeTests(unittest.TestCase):
         joined = "".join(dest)
         self.assertLessEqual(len(joined.encode("utf-8")), 10)
         self.assertEqual(joined, "é" * 5)
+
+    def test_posix_signal_exit_status_and_launch_error_preserved(self):
+        r_sig = windows_capture.run_tree(["/bin/sh", "-c", "kill -TERM $$"], check=False, capture_output=True)
+        self.assertEqual(r_sig.returncode, -signal.SIGTERM)
+        r_241 = windows_capture.run_tree(["/bin/sh", "-c", "exit 241"], check=False, capture_output=True)
+        self.assertEqual(r_241.returncode, 241)
+        with self.assertRaises(FileNotFoundError):
+            windows_capture.run_tree(["/no/such/impossible/command"], check=False, capture_output=True)
 
 
 @unittest.skipUnless(os.name == "nt" or windows_capture.is_wsl(), "Windows execution tests run on Windows and WSL")
