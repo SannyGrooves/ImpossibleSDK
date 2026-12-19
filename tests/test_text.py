@@ -1405,7 +1405,8 @@ class GposPositioningTest(unittest.TestCase):
             sys.path.insert(0, str(ROOT / "tools"))
             try:
                 import bootstrap as _bs
-                return str(_bs.ensure_llvm() / "bin" / "clang.exe")
+                part = next(p for p in _bs.components() if p["name"] == "llvm-mingw")
+                return str(_bs.home(part) / "bin" / "clang.exe")
             finally:
                 sys.path.pop(0)
         import shutil
@@ -1414,8 +1415,8 @@ class GposPositioningTest(unittest.TestCase):
             sys.path.insert(0, str(ROOT / "tools"))
             try:
                 import bootstrap as _bs
-                name = "clang" + (".exe" if os.name == "nt" else "")
-                cc = str(_bs.ensure_llvm() / "bin" / name)
+                part = next(p for p in _bs.components() if p["name"] == "llvm-mingw")
+                cc = str(_bs.home(part) / "bin" / "clang")
             finally:
                 sys.path.pop(0)
         return cc
