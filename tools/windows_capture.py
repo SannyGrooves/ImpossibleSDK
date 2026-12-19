@@ -293,6 +293,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not cmd:
         parser.error("command is required after --")
 
+    if args.exit_code_file:
+        Path(args.exit_code_file).unlink(missing_ok=True)
+
     try:
         res = run_windows_capture(
             cmd[0],

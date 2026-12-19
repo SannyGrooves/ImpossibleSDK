@@ -375,6 +375,7 @@ class WindowsCaptureExecutionTests(unittest.TestCase):
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                start_new_session=True,
             )
             gc_pid = 0
             try:
@@ -383,10 +384,11 @@ class WindowsCaptureExecutionTests(unittest.TestCase):
                     time.sleep(0.05)
                 self.assertTrue(pid_file.is_file(), "grandchild PID file was not created")
                 gc_pid = int(pid_file.read_text(encoding="utf-8").strip())
-                self.assertTrue(_pid_alive_posix(gc_pid), f"grandchild {gc_pid} not alive before runner SIGKILL")
-                os.kill(runner.pid, signal.SIGKILL)
+                self.assertTrue(_pid_alive_posix(gc_pid), f"grandchild {gc_pid} not alive before runner killpg")
+                # Kill the runner's entire process group; guardian is in its own session and still kills grandchild.
+                os.killpg(runner.pid, signal.SIGKILL)
                 runner.wait(timeout=5)
-                self.assertTrue(_wait_pid_dead_posix(gc_pid, timeout=4.0), f"grandchild {gc_pid} survived abrupt runner SIGKILL")
+                self.assertTrue(_wait_pid_dead_posix(gc_pid, timeout=4.0), f"grandchild {gc_pid} survived runner killpg")
             finally:
                 if runner.poll() is None:
                     runner.kill()
@@ -413,12 +415,25 @@ class WindowsCaptureExecutionTests(unittest.TestCase):
                 ])
                 self.assertEqual(rc, expected_cli, f"CLI exit mismatch for child code {code}")
                 self.assertEqual(int(ec_file.read_text(encoding="utf-8").strip()), code)
+            # Reuse the same exit-code file from 124 on a genuine timeout: stale file must be removed.
+            reused_ec = out_dir / "ec_124.txt"
+            self.assertTrue(reused_ec.is_file())
             rc_to = windows_capture.main([
                 "--timeout", "0.8",
+                "--exit-code-file", str(reused_ec),
                 "--",
                 prog, *prefix_args, "-c", "import time; time.sleep(10)",
             ])
             self.assertEqual(rc_to, 124)
+            self.assertFalse(reused_ec.exists(), "stale --exit-code-file survived genuine timeout")
+
+    def test_multibyte_utf8_text_capture_respects_byte_limit(self):
+        import io
+        dest: list = []
+        private_desktop._drain_stream_bounded(io.StringIO("é" * 50), dest, 10, True)
+        joined = "".join(dest)
+        self.assertLessEqual(len(joined.encode("utf-8")), 10)
+        self.assertEqual(joined, "é" * 5)
 
     def test_find_windows_python_rejects_unsuitable_or_missing(self):
         with self.assertRaises(FileNotFoundError):

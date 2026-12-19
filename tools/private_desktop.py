@@ -857,7 +857,7 @@ def find_windows_python(env: dict[str, str] | None = None, *, validate: bool = T
 
 
 def _drain_stream_bounded(stream, dest: list, max_bytes: int | None, text: bool) -> None:
-    """Drain stream until EOF, retaining at most max_bytes (or chars in text mode) to prevent OOM."""
+    """Drain stream until EOF, retaining at most max_bytes UTF-8/raw bytes to prevent OOM."""
     kept = 0
     chunk_size = 65536
     try:
@@ -869,9 +869,21 @@ def _drain_stream_bounded(stream, dest: list, max_bytes: int | None, text: bool)
                 dest.append(chunk)
             elif kept < max_bytes:
                 rem = max_bytes - kept
-                piece = chunk[:rem]
-                dest.append(piece)
-                kept += len(piece)
+                if isinstance(chunk, str):
+                    raw = chunk.encode("utf-8")
+                    if len(raw) <= rem:
+                        dest.append(chunk)
+                        kept += len(raw)
+                    else:
+                        # Trim to complete UTF-8 scalar boundary within rem bytes.
+                        sliced = raw[:rem]
+                        piece = sliced.decode("utf-8", errors="ignore")
+                        dest.append(piece)
+                        kept += len(piece.encode("utf-8"))
+                else:
+                    piece = chunk[:rem]
+                    dest.append(piece)
+                    kept += len(piece)
     finally:
         try:
             stream.close()
@@ -944,19 +956,17 @@ def _run_linux_pgid_guard(target_pgid: int, parent_pid: int) -> int:
 
 
 def _spawn_linux_pgid_guardian(target_pgid: int) -> subprocess.Popen | None:
-    """Spawn a tiny guardian that SIGKILLs target_pgid if this runner dies abruptly (even SIGKILL)."""
+    """Spawn a guardian in its own session that SIGKILLs target_pgid if this runner dies (even by killpg)."""
     if os.name == "nt":
         return None
-    try:
-        return subprocess.Popen(
-            [sys.executable, str(Path(__file__).resolve()), "--_linux-pgid-guard", str(target_pgid), str(os.getpid())],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-        )
-    except OSError:
-        return None
+    return subprocess.Popen(
+        [sys.executable, str(Path(__file__).resolve()), "--_linux-pgid-guard", str(target_pgid), str(os.getpid())],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        close_fds=True,
+    )
 
 
 def _run_direct_kill_tree_linux(
@@ -987,11 +997,12 @@ def _run_direct_kill_tree_linux(
     kw["preexec_fn"] = _make_linux_pgid_preexec(pgid_fd)
 
     proc = subprocess.Popen(cmd, **kw)
-    guardian = _spawn_linux_pgid_guardian(proc.pid)
+    guardian = None
     out_chunks: list = []
     err_chunks: list = []
     threads: list[threading.Thread] = []
     try:
+        guardian = _spawn_linux_pgid_guardian(proc.pid)
         if capture_output:
             t1 = threading.Thread(
                 target=_drain_stream_bounded,
