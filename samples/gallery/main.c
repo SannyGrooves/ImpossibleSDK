@@ -441,6 +441,7 @@ static bool gallery_event(im_window *window, const im_event *wev) {
 static void gallery_tick(im_window *window) {
     gallery_state *st = (gallery_state *)window->user;
     if (!st->initialized) return;
+    if (!st->use_virtual_clock) st->timer_armed = false;
     st->tick_count++;
     uint32_t now_ms = gallery_now_ms(st);
     bool rep = false, r1 = false, r2 = false;
@@ -658,6 +659,8 @@ static void timed_walk_paint(im_window *window, im_canvas *canvas) {
         tw->saw_idle_cancel = true;
         tw->passed = tw->saw_repeat_clicks && tw->saw_blink_or_steady && tw->saw_idle_cancel;
         (void)im_window_close(window);
+    } else if (tw->stage >= 1 && (im_host_now_ms(&tw->g.host) - tw->stage_start_ms) > 3000u) {
+        (void)im_window_close(window);
     }
 }
 
@@ -679,6 +682,8 @@ static void timed_walk_begin_stage3(timed_walk_state *tw, im_window *window, uin
         tw->saw_idle_cancel = true;
         tw->passed = tw->saw_repeat_clicks && tw->saw_blink_or_steady && tw->saw_idle_cancel;
         (void)im_window_close(window);
+    } else if (tw->g.sched.pending_request) {
+        (void)im_window_invalidate(window, 0, 0, 4096, 4096);
     }
 }
 

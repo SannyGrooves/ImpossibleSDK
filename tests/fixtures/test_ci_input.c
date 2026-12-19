@@ -275,6 +275,15 @@ static bool send_mouse_click(int sx, int sy) {
            send_mouse_abs(sx, sy, MOUSEEVENTF_LEFTUP, 0);
 }
 
+static bool send_mouse_wheel(int32_t delta) {
+    INPUT in;
+    for (size_t i = 0; i < sizeof(in); ++i) ((unsigned char *)&in)[i] = 0;
+    in.type = INPUT_MOUSE;
+    in.mi.mouseData = (DWORD)delta;
+    in.mi.dwFlags = MOUSEEVENTF_WHEEL;
+    return g_api.SendInput(1, &in, sizeof(in)) == 1u;
+}
+
 static bool send_key(WORD vk, bool up) {
     INPUT in;
     for (size_t i = 0; i < sizeof(in); ++i) ((unsigned char *)&in)[i] = 0;
@@ -322,6 +331,7 @@ static bool pred_outside_drag(void *p) {
     win_rec *r = (win_rec *)p;
     return r->outside_up_after_drag > 0;
 }
+static bool pred_wheel1(void *p) { return ((win_rec *)p)->wheel_count >= 1; }
 static bool pred_wheel(void *p) { return ((win_rec *)p)->wheel_count >= 2; }
 static bool pred_move(void *p) { return ((win_rec *)p)->move_count > 0; }
 static bool pred_leave(void *p) { return ((win_rec *)p)->leave_count > 0; }
@@ -637,14 +647,18 @@ int im_main(void) {
     g_api.SetForegroundWindow(wa.state->native);
     pump_bounded(g_api.GetTickCount64() + 100u);
 
-    /* 6. Signed mouse wheel (+120 then -120 in exact order). */
+    /* 6. Signed mouse wheel (+120 then -120 in exact order): settle cursor inside A first, then pump each wheel notch. */
     rec_reset(&ra);
-    if (!send_mouse_abs(drag_in.x, drag_in.y, MOUSEEVENTF_WHEEL, (DWORD)120) ||
-        !send_mouse_abs(drag_in.x, drag_in.y, MOUSEEVENTF_WHEEL, (DWORD)(int32_t)-120)) {
-        print_str("FAIL: wheel SendInput failed\n");
+    if (!send_mouse_abs(drag_in.x, drag_in.y, 0, 0) || !wait_until(pred_move, &ra, 3000)) {
+        print_str("FAIL: wheel cursor move inside A not received\n");
         goto cleanup;
     }
-    if (!wait_until(pred_wheel, &ra, 3000) || ra.wheel_dys[0] <= 0 || ra.wheel_dys[1] >= 0) {
+    rec_reset(&ra);
+    if (!send_mouse_wheel(120) || !wait_until(pred_wheel1, &ra, 3000)) {
+        print_str("FAIL: signed wheel +120 not received\n");
+        goto cleanup;
+    }
+    if (!send_mouse_wheel(-120) || !wait_until(pred_wheel, &ra, 3000) || ra.wheel_dys[0] <= 0 || ra.wheel_dys[1] >= 0) {
         print_str("FAIL: signed wheel +120 then -120 not received in order\n");
         goto cleanup;
     }
