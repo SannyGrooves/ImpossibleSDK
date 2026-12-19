@@ -1,0 +1,112 @@
+{
+  "ref": "D05 T01 \u00a71",
+  "title": "Inventory, coverage and authoring contract",
+  "implementation_sha": "ab1f00b6d63e0479497f8a3e7563fadcb5b90260",
+  "date": "2026-12-19",
+  "reviews": [
+    {
+      "round": 1,
+      "report": "docs/reviews/05-controls/D05-T01-s1.md",
+      "verdict": "fixed",
+      "writer_model": "gemini-4-neon-medium"
+    }
+  ],
+  "checks": [
+    "Build 50451259971 (7/7 green on descendant d81312a: live, ubuntu 1/2-2/2, windows 1/4-4/4), Site 50451259957, pre-commit 50451260023"
+  ],
+  "completion": {
+    "report": "docs/reviews/05-controls/D05-T01-s1.md",
+    "verdict": "capped",
+    "candidate": "6789cfc0bfd9d06862ec30135bb76ae11c13fa21",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "filed": [],
+    "writer_model": "gemini-4-neon-medium"
+  },
+  "rounds_spent": 1,
+  "round_cap": 33,
+  "plan": {
+    "report": "docs/reviews/05-controls/D05-T01-s1.md",
+    "candidate": "387ccc74ecd610b6e5418b93798205b5bddffeb7",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "effort": "medium",
+    "lenses": [
+      "plan"
+    ],
+    "writer_model": "gemini-4-neon-medium"
+  },
+  "schedule_sha": "387ccc74ecd610b6e5418b93798205b5bddffeb7",
+  "schedule": {
+    "policy": "three-pass",
+    "pass_cap": 33,
+    "blocking": [
+      "P1",
+      "P2"
+    ],
+    "finding_classes": true,
+    "recurrence_cap": 3,
+    "replan_cap": 2,
+    "threat_model": true,
+    "plan": {
+      "effort": "medium",
+      "lenses": [
+        "plan"
+      ]
+    },
+    "rounds": [
+      {
+        "effort": "medium",
+        "lenses": [
+          "adversarial",
+          "integration",
+          "source-defect",
+          "consistency",
+          "quality",
+          "optimization",
+          "design"
+        ]
+      }
+    ],
+    "completion": {
+      "effort": "low",
+      "lenses": [
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "reconciliation": {
+      "effort": "low",
+      "lenses": [
+        "adversarial",
+        "integration",
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "lenses": {
+      "thread-safety": "Which state is reached from two threads (UI, worker, callback, timer) without one lock or atomic owning it, and which lock order, wait, cancellation or teardown can deadlock or run after its owner is gone?",
+      "memory-safety": "Which pointer, reference, view, handle or iterator can outlive what it refers to, and which size, index or cast is trusted unchecked?"
+    }
+  },
+  "passes_spent": 6,
+  "pass_cap": 33,
+  "writer_model": "gemini-4-neon-medium",
+  "reconciliations": [
+    {
+      "run": "2026-12-18T23:57:29Z",
+      "candidate": "2d5f92af3f874f15489123c8249d3932259f482e",
+      "writer_model": "gemini-4-neon-medium"
+    },
+    {
+      "run": "2026-12-19T02:51:44Z",
+      "candidate": "01d3eb6d92e8680fb55fbfa8cf10c9ea057d5743",
+      "writer_model": "gemini-4-neon-medium"
+    },
+    {
+      "run": "2026-12-19T04:04:13Z",
+      "candidate": "6789cfc0bfd9d06862ec30135bb76ae11c13fa21",
+      "writer_model": "gemini-4-neon-medium"
+    }
+  ]
+}

@@ -76,7 +76,7 @@ Sections: 113 | Checklist items: 1115
 | [ ]    | D01 T02 §15 | Impossible Symbols Phase B (full Segoe coverage)    | windows-host, claude-opus     | 4     |
 | [ ]    | D01 T02 §16 | Impossible Symbols Phase C (Fluent breadth)         | windows-host, claude-opus     | 2     |
 | [x]    | D01 T02 §17 | Authored optical grid selection for im_icon_draw    | windows-host                  | 3     |
-| [ ]    | D05 T01 §1  | Inventory, coverage and authoring contract          | none                          | 10    |
+| [x]    | D05 T01 §1  | Inventory, coverage and authoring contract          | none                          | 10    |
 | [ ]    | D05 T01 §4  | Commands and data lists                             | none                          | 9     |
 | [ ]    | D05 T01 §5  | Automation peers and inventory ids                  | none                          | 8     |
 | [ ]    | D05 T01 §2  | Scroll view                                         | windows-host, display-session | 14    |
@@ -172,8 +172,8 @@ Sections: 113 | Checklist items: 1115
 | [ ]    | D05 T02 §22 | All controls accepted                               | windows-host, display-session | 6     |
 | [x]    | D07 T01 §20 | Streaming file reader with sharing-violation status | windows-host                  | 5     |
 | [x]    | D07 T01 §29 | Native capture cancellation for open windows        | windows-host, display-session | 3     |
-| [ ]    | D07 T01 §30 | Atomic multi-file and directory publication         | windows-host                  | 3     |
-| [ ]    | D07 T01 §31 | Dark-mode native title bar                          | windows-host, display-session | 3     |
+| [x]    | D07 T01 §30 | Atomic multi-file and directory publication         | windows-host                  | 3     |
+| [x]    | D07 T01 §31 | Dark-mode native title bar                          | windows-host, display-session | 3     |
 | [x]    | D07 T01 §32 | Private desktop test launcher                       | windows-host                  | 3     |
 | [ ]    | D07 T01 §33 | Local private visual test page                      | windows-host                  | 2     |
 | [x]    | D07 T01 §34 | Mouse buttons, held mask and double-click           | windows-host, display-session | 3     |
@@ -329,6 +329,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 81/267 verified sections, 37 ready to run now.
+Progress: 84/267 verified sections, 36 ready to run now.
 
 Checklist: 443/1932 items completed (includes Commit items).

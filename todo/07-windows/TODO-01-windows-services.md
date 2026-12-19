@@ -61,8 +61,8 @@ title: "TODO-01 -- Windows Services"
 | 27 | §27 | File test observers, disk-full and im_move OOM | §23 | [x] |
 | 28 | §28 | Cancellable user window close callback | §1 | [x] |
 | 29 | §29 | Native capture cancellation for open windows | §1, §26 | [x] |
-| 30 | §30 | Atomic multi-file and directory publication | §23, §27 | [ ] |
-| 31 | §31 | Dark-mode native title bar | §1 | [ ] |
+| 30 | §30 | Atomic multi-file and directory publication | §23, §27 | [x] |
+| 31 | §31 | Dark-mode native title bar | §1 | [x] |
 | 32 | §32 | Private desktop test launcher | §1, §24 | [x] |
 | 33 | §33 | Local private visual test page | §32, §31, D05 T01 §14 | [ ] |
 | 34 | §34 | Mouse buttons, held mask and double-click | §1, §29 | [x] |
@@ -870,6 +870,9 @@ Add `im_publish_entry` and `im_publish_dir` in `include/impossible/file.h`, `src
 
 **Test checkpoint:** Targeted file storage tests pass, planted faults fail, and four-shard `build.yml` CI passes.
 
+> **Verified:** 2026-12-19 | §30 | d81312aed73e759a7c25b0aea675f73adde7949e
+> **Review:** `docs/reviews/d07-t01-s30.json`
+
 ## 31. Dark-mode native title bar
 
 > **Started:** 2026-12-18T23:34Z
@@ -894,6 +897,9 @@ Apply `DWMWA_USE_IMMERSIVE_DARK_MODE` (attribute 20) in `src/window.c` so every 
 - [x] Commit: `win: sync DWMWA_USE_IMMERSIVE_DARK_MODE with appearance and app theme override`
 
 **Test checkpoint:** Targeted Windows window/boundary tests pass, planted faults fail, and four-shard `build.yml` CI passes.
+
+> **Verified:** 2026-12-19 | §31 | ab1f00b6d63e0479497f8a3e7563fadcb5b90260
+> **Review:** `docs/reviews/d07-t01-s31.json`
 
 ## 32. Private desktop test launcher
 

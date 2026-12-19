@@ -32,7 +32,7 @@ title: "TODO-01 -- Controls"
 
 | Order | Section | Deliverable | Depends On | Status |
 | ----- | ------- | ----------- | ---------- | ------ |
-| 1 | §1 | Inventory, coverage and authoring contract | D01 T01 §7, D01 T01 §17, D06 T01 §1 | [ ] |
+| 1 | §1 | Inventory, coverage and authoring contract | D01 T01 §7, D01 T01 §17, D06 T01 §1 | [x] |
 | 2 | §2 | Scroll view | §1, §5, D01 T01 §9, D07 T01 §4 | [ ] |
 | 3 | §3 | Pop-ups, flyouts and light dismissal | §1, §5, D01 T01 §12, D01 T01 §15, D07 T01 §1 | [ ] |
 | 4 | §4 | Commands and data lists | §1 | [ ] |
@@ -122,6 +122,9 @@ One contract for every control, one list that names where each WinUI control is 
 - [x] Commit: `controls: inventory, coverage and contract`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+
+> **Verified:** 2026-12-19 | §1 | ab1f00b6d63e0479497f8a3e7563fadcb5b90260
+> **Review:** `docs/reviews/d05-t01-s1.json`
 
 ## 2. Scroll view
 
