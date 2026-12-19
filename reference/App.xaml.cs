@@ -3331,8 +3331,10 @@ public partial class App : Application
                                 var rStart = cpStart.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
                                 var rEnd = cpEnd.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Backward);
                                 if (Math.Abs(rEnd.Top - rStart.Top) > 1.0) continue;
-                                double left = Math.Min(rStart.Left, rEnd.Left);
-                                double width = Math.Abs(rEnd.Left - rStart.Left);
+                                double localLeft = Math.Min(rStart.Left, rEnd.Left);
+                                double localRight = Math.Max(rStart.Left, rEnd.Left);
+                                double left = flow == 1 ? (arrangeW - localRight) : localLeft;
+                                double width = localRight - localLeft;
                                 int u8 = System.Text.Encoding.UTF8.GetByteCount(text.AsSpan(0, ci));
                                 chars.Add(new Dictionary<string, object?>
                                 {
@@ -3393,8 +3395,10 @@ public partial class App : Application
                                     var rStart = cpStart.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
                                     var rEnd = cpEnd.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Backward);
                                     if (Math.Abs(rEnd.Top - rStart.Top) > 1.0) continue;
-                                    double x0 = Math.Min(rStart.Left, rEnd.Left);
-                                    double x1 = Math.Max(rStart.Left, rEnd.Left);
+                                    double localLeft = Math.Min(rStart.Left, rEnd.Left);
+                                    double localRight = Math.Max(rStart.Left, rEnd.Left);
+                                    double x0 = flow == 1 ? (arrangeW - localRight) : localLeft;
+                                    double x1 = flow == 1 ? (arrangeW - localLeft) : localRight;
                                     if (x1 > x0) spans.Add((x0, x1));
                                 }
                             }
@@ -3452,12 +3456,12 @@ public partial class App : Application
                         if (p0 != null)
                         {
                             var r0 = p0.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
-                            homeX = r0.Left;
+                            homeX = flow == 1 ? (arrangeW - r0.Left) : r0.Left;
                         }
                         if (pe != null)
                         {
                             var re = pe.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Backward);
-                            endX = re.Left;
+                            endX = flow == 1 ? (arrangeW - re.Left) : re.Left;
                         }
                     }
                     int bcIdx = bidiCaret.Count;

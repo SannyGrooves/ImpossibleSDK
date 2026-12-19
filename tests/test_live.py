@@ -4973,7 +4973,7 @@ int main(void) {{
                     w_seq = [u for u in w_order if u in common]
                     s_seq = [u for u in s_order if u in common]
                     if w_seq != s_seq:
-                        mismatches.append((idx, li, flow, mw, txt, w_seq[:12], s_seq[:12]))
+                        mismatches.append((idx, li, flow, mw, ascii(txt), w_seq[:12], s_seq[:12]))
                 if mw > 0 and case_exact:
                     wrapped_exact_breaks += 1
             self.assertGreaterEqual(wrapped_checked, 40)
