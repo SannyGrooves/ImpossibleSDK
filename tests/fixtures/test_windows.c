@@ -6333,6 +6333,37 @@ static int test_window_placement_and_moved(void) {
     }
     im_window_close(&w2);
 
+    /* Unconstrained reverse public-API DPI scaling (150% -> 100%): 450x300 @ 144 DPI -> exact 300x200 @ 96 DPI. */
+    pl_fake_monitors fm_down = {
+        .works = {{ (LONG)mi.rcWork.left + 10, (LONG)mi.rcWork.top + 10, (LONG)mi.rcWork.left + 650, (LONG)mi.rcWork.top + 490 }},
+        .count = 1,
+        .fail_enum = false
+    };
+    im_win_popup_monitor_ops mops_down = {.enum_monitors = pl_fake_enum, .get_monitor_info = pl_fake_info, .user = &fm_down};
+    im_win_test_set_placement_monitor_ops(&mops_down);
+    im_win_test_set_placement_dpi_override(96);
+    im_window w3_down = {.title = L"PlaceDownExact", .width = 200, .height = 150, .paint = tm_paint};
+    im_window_placement req_down_exact = {
+        .left = (int)fm_down.works[0].left + 20, .top = (int)fm_down.works[0].top + 20,
+        .width = 450, .height = 300, .dpi = 144, .state = IM_WINDOW_NORMAL
+    };
+    if (!im_window_set_placement(&w3_down, &req_down_exact) || !im_window_open(&w3_down, false)) {
+        im_win_test_set_placement_monitor_ops(NULL);
+        im_win_test_set_placement_dpi_override(0);
+        write_str("placement: unconstrained 150->100 open failed\n");
+        return 1;
+    }
+    im_win_test_set_placement_monitor_ops(NULL);
+    im_win_test_set_placement_dpi_override(0);
+    im_window_placement down_read = {0};
+    if (!im_window_get_placement(&w3_down, &down_read) ||
+        down_read.dpi != 96 || down_read.width != 300 || down_read.height != 200) {
+        write_str("placement: unconstrained 150->100 exact 300x200 dimension mismatch\n");
+        im_window_close(&w3_down);
+        return 1;
+    }
+    im_window_close(&w3_down);
+
     /* Reverse public-API DPI scaling (150% -> 100%) + tiny monitor overriding larger min_width/min_height in WM_GETMINMAXINFO. */
     pl_fake_monitors fm_tiny = {
         .works = {{ (LONG)mi.rcWork.left + 10, (LONG)mi.rcWork.top + 10, (LONG)mi.rcWork.left + 330, (LONG)mi.rcWork.top + 250 }},

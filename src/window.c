@@ -476,16 +476,19 @@ static bool apply_clamped_placement_to_hwnd(im_window *window, HWND handle, cons
         }
         return false;
     }
-    int target_dpi = g_placement_dpi_override > 0 ? g_placement_dpi_override : (int)GetDpiForWindow(handle);
-    if (g_placement_dpi_override <= 0 && g_placement_monitor_ops == NULL && target_mon != NULL) {
+    int target_dpi = 0;
+    if (g_placement_dpi_override > 0) {
+        target_dpi = g_placement_dpi_override;
+    } else if (g_placement_monitor_ops == NULL && target_mon != NULL) {
         HMONITOR actual_mon = MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST);
-        if (actual_mon != target_mon) {
-            MONITORINFO ami = {.cbSize = sizeof(ami)};
-            if (actual_mon && GetMonitorInfoW(actual_mon, &ami)) {
-                work = ami.rcWork;
-                st->placement_active_work = work;
-            }
+        if (actual_mon == target_mon) {
+            target_dpi = (int)GetDpiForWindow(handle);
+        } else {
+            /* Probe landed on a different monitor; keep target_mon's work area and avoid mixing wrong-monitor DPI. */
+            target_dpi = req->dpi > 0 ? req->dpi : 96;
         }
+    } else {
+        target_dpi = (int)GetDpiForWindow(handle);
     }
     if (target_dpi <= 0) target_dpi = 96;
     int min_ow = window_min_outer_px(window, handle, target_dpi, true);
