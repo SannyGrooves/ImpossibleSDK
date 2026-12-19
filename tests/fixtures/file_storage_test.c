@@ -1174,6 +1174,24 @@ static void test_publish_dir_and_faults(const char *root) {
             check(im_publish_dir(fault_dest, valid_pair, 2u) == IM_FAILED, "output 0 fault fails");
             check(!im_exists(fault_dest) && count_dir_entries(dir) == base_cnt, "output 0 fault leaves clean parent");
         }
+        /* Output 0 WRITE_SHORT alone succeeds and writes exact bytes. */
+        char *short0_dest = join2(dir, "short0_ok");
+        im_file_test_reset();
+        im_file_test_fail_next_output(IM_FILE_FAULT_WRITE_SHORT, 0u, 0u);
+        check(im_publish_dir(short0_dest, valid_pair, 2u) == IM_OK, "output 0 WRITE_SHORT recovers to IM_OK");
+        check(im_file_test_get_stats().write_calls >= 3u, "output 0 WRITE_SHORT looped extra write call");
+        char *s0p = join2(short0_dest, "capture.png");
+        char *s0j = join2(short0_dest, "layout.json");
+        check(im_read(s0p, 4096u, &rd, &rl) == IM_OK && rl == valid_pair[0].length &&
+              memcmp(rd, valid_pair[0].data, valid_pair[0].length) == 0,
+              "output 0 WRITE_SHORT PNG bytes intact");
+        im_free(rd); rd = NULL;
+        check(im_read(s0j, 4096u, &rd, &rl) == IM_OK && rl == valid_pair[1].length &&
+              memcmp(rd, valid_pair[1].data, valid_pair[1].length) == 0,
+              "output 0 WRITE_SHORT JSON bytes intact");
+        im_free(rd); rd = NULL; im_free(s0p); im_free(s0j); im_free(short0_dest);
+        base_cnt = count_dir_entries(dir);
+
         /* Output 1 WRITE_SHORT alone succeeds and writes exact bytes. */
         char *short_dest = join2(dir, "short_ok");
         im_file_test_reset();

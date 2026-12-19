@@ -10208,6 +10208,42 @@ class ControlsContractTests(unittest.TestCase):
             _nc_mod.recover_scaffold(tr, "foreign_widget")
             self.assertFalse((tr / "ui" / "controls" / "foreign_widget.h").exists())
             self.assertEqual(foreign_g.read_text(encoding="utf-8"), "CONCURRENT FOREIGN BYTES\n")
+            # Reconciliation #3: unrelated test checking samples/gallery/<name>.c (absent from staged env)
+            # must fail baseline too and never earn false mutation proof.
+            gallery_only_test = (
+                "import pathlib, unittest\n"
+                "class TestGalleryOnly(unittest.TestCase):\n"
+                "    def test_gallery_exists(self):\n"
+                "        root = pathlib.Path(__file__).resolve().parent.parent\n"
+                "        self.assertTrue((root / 'samples' / 'gallery' / 'sample_widget.c').is_file())\n"
+            )
+            t_path.write_text(gallery_only_test, encoding="utf-8")
+            self.assertEqual(_cc_mod._check_control_test_file(gallery_only_test, "sample_widget", test_path=t_path, root=tr), (False, False))
+            t_path.write_text(orig_t, encoding="utf-8")
+            # Reconciliation #2/#3: 0-byte foreign file at the CURRENT journaled destination survives recover_scaffold().
+            empty_c = tr / "ui" / "controls" / "empty_foreign.c"
+            crash_empty = (
+                "import os, pathlib, sys\n"
+                f"sys.path.insert(0, {str(ROOT / 'tools')!r})\n"
+                "import new_control\n"
+                "orig = new_control._write_exclusive\n"
+                "n = [0]\n"
+                "def _boom(path, content, created):\n"
+                "    n[0] += 1\n"
+                "    if n[0] == 2:\n"
+                "        path.write_bytes(b'')\n"
+                "        os._exit(99)\n"
+                "    return orig(path, content, created)\n"
+                "new_control._write_exclusive = _boom\n"
+                f"new_control.scaffold_control(pathlib.Path({str(tr)!r}), 'empty_foreign', 'controls:Button', 'winui_package', 'Button')\n"
+            )
+            r_ce = subprocess.run([sys.executable, "-B", "-c", crash_empty], capture_output=True, text=True, timeout=30)
+            self.assertEqual(r_ce.returncode, 99)
+            self.assertTrue(empty_c.is_file() and empty_c.stat().st_size == 0)
+            _nc_mod.recover_scaffold(tr, "empty_foreign")
+            self.assertFalse((tr / "ui" / "controls" / "empty_foreign.h").exists())
+            self.assertTrue(empty_c.is_file() and empty_c.stat().st_size == 0)
+            empty_c.unlink()
             foreign_g.unlink()
             t_path.write_text(orig_t.replace("def test_sample_widget_activation_implemented", "def helper_sample_widget_activation_implemented"), encoding="utf-8")
             r_bh = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=30)

@@ -4770,6 +4770,12 @@ static int test_native_frame_theme_mode(void) {
         write_str("theme_mode: live Windows appearance read failed\n");
         return 1;
     }
+    bool in_ci = GetEnvironmentVariableW(L"CI", NULL, 0) > 0 ||
+                 GetEnvironmentVariableW(L"GITHUB_ACTIONS", NULL, 0) > 0;
+    if (in_ci && live_app.palette.theme != IM_LIGHT) {
+        write_str("theme_mode: live forced-dark visual proof in CI requires a confirmed IM_LIGHT Windows desktop\n");
+        return 1;
+    }
     if (live_app.palette.theme != IM_CONTRAST) {
         im_window w_light = {.title = L"LiveLight", .width = 240, .height = 140, .paint = tm_paint, .theme_mode = IM_WINDOW_THEME_LIGHT};
         im_window w_dark = {.title = L"LiveDark", .width = 240, .height = 140, .paint = tm_paint, .theme_mode = IM_WINDOW_THEME_DARK};
@@ -4888,6 +4894,29 @@ static int test_native_frame_theme_mode(void) {
         if (!visual_checked || !(dark_luma < light_luma)) {
             write_str("theme_mode: live forced dark title bar caption not darker than forced light\n");
             return 1;
+        }
+        {
+            char msg[96];
+            size_t pos = 0u;
+            const char *prefix = live_app.palette.theme == IM_LIGHT
+                ? "theme_mode: live system=LIGHT light_luma="
+                : "theme_mode: live system=DARK light_luma=";
+            while (prefix[pos] && pos < sizeof(msg) - 1u) { msg[pos] = prefix[pos]; pos++; }
+            uint64_t vals[2] = {light_luma, dark_luma};
+            const char *sep = " dark_luma=";
+            for (int v = 0; v < 2; v++) {
+                if (v == 1) {
+                    for (size_t s = 0u; sep[s] && pos < sizeof(msg) - 1u; s++) msg[pos++] = sep[s];
+                }
+                char dig[24];
+                int dn = 0;
+                uint64_t x = vals[v];
+                do { dig[dn++] = (char)('0' + (x % 10u)); x /= 10u; } while (x > 0u && dn < 23);
+                while (dn > 0 && pos < sizeof(msg) - 1u) msg[pos++] = dig[--dn];
+            }
+            if (pos < sizeof(msg) - 2u) msg[pos++] = '\n';
+            msg[pos] = '\0';
+            write_str(msg);
         }
     }
     return 0;

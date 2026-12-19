@@ -406,7 +406,9 @@ def _check_control_test_file(
         return False, False
     c_text = c_path.read_text(encoding="utf-8")
 
-    ok_base, base_passed, base_failed, skipped, errors = _run_control_unittest(test_path)
+    with _tf.TemporaryDirectory() as td_base:
+        base_test = _stage_mutation_root(eff_root, pathlib.Path(td_base), name, c_text)
+        ok_base, base_passed, base_failed, skipped, errors = _run_control_unittest(base_test)
     if not ok_base or skipped > 0 or errors > 0:
         return False, False
 

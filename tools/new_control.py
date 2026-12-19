@@ -20,30 +20,42 @@ def validate_name(name: str) -> str:
     return name
 
 
+def _write_json_atomic(path: pathlib.Path, data: object) -> None:
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def _write_exclusive(path: pathlib.Path, content: str, created: list[pathlib.Path]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    # O_CREAT | O_EXCL | O_WRONLY fails atomically on existing files AND dangling symlinks.
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    fd = os.open(str(path), flags, 0o644)
-    # Register ownership immediately after atomic creation so KeyboardInterrupt/BaseException cleans it up.
-    created.append(path)
+    # Write complete bytes to a sibling staging file, then publish via atomic hard link (os.link)
+    # which refuses existing files and dangling symlinks with FileExistsError and never exposes a 0-byte file.
+    tmp = path.parent / f".im_scaf_{os.getpid()}_{path.name}.tmp"
     fh = None
     try:
-        fh = os.fdopen(fd, "w", encoding="utf-8", newline="\n")
-        fh.write(content)
-    except BaseException:
-        if fh is None:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-        path.unlink(missing_ok=True)
-        raise
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(str(tmp), flags, 0o644)
+        try:
+            fh = os.fdopen(fd, "w", encoding="utf-8", newline="\n")
+            fh.write(content)
+            fh.flush()
+        except BaseException:
+            if fh is None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            raise
+        finally:
+            if fh is not None:
+                fh.close()
+                fh = None
+        os.link(str(tmp), str(path))
+        created.append(path)
     finally:
-        if fh is not None:
-            fh.close()
+        tmp.unlink(missing_ok=True)
 
 
 def _load_missing_reference_controls(root: pathlib.Path) -> dict[str, dict]:
@@ -66,13 +78,11 @@ def _journal_entry(root: pathlib.Path, path: pathlib.Path, content: str) -> dict
 
 
 def _file_owned_by_scaffold(path: pathlib.Path, expected_sha256: str) -> bool:
-    """Return True only when path is a regular file whose bytes are empty (interrupted write)
-    or exactly match the scaffold content digest. Never treat symlinks or foreign files as owned."""
+    """Return True only when path is a regular file whose bytes exactly match the scaffold content digest.
+    Never treat symlinks, 0-byte foreign files, or mismatched files as owned."""
     if path.is_symlink() or not path.is_file():
         return False
     raw = path.read_bytes()
-    if len(raw) == 0:
-        return True
     return hashlib.sha256(raw).hexdigest() == expected_sha256
 
 
@@ -103,7 +113,7 @@ def recover_scaffold(root: pathlib.Path, name: str) -> list[pathlib.Path]:
                 first_err = exc
             still_locked.append(entry)
     if still_locked:
-        journal.write_text(json.dumps(still_locked, indent=2) + "\n", encoding="utf-8")
+        _write_json_atomic(journal, still_locked)
         assert first_err is not None
         raise first_err
     journal.unlink(missing_ok=True)
@@ -424,7 +434,7 @@ def scaffold_control(
                 raise FileExistsError(f"destination already exists: {p}")
             entry = _journal_entry(root, p, text)
             journal_entries.append(entry)
-            journal.write_text(json.dumps(journal_entries, indent=2) + "\n", encoding="utf-8")
+            _write_json_atomic(journal, journal_entries)
             _write_exclusive(p, text, created)
     except BaseException:
         still_locked: list[dict[str, str]] = []
@@ -435,7 +445,7 @@ def scaffold_control(
                 sys.stderr.write(f"scaffold cleanup deferred for {p}: {rb_err}\n")
                 still_locked.append(_journal_entry(root, p, content_by_path[p]))
         if still_locked:
-            journal.write_text(json.dumps(still_locked, indent=2) + "\n", encoding="utf-8")
+            _write_json_atomic(journal, still_locked)
         else:
             journal.unlink(missing_ok=True)
         raise
