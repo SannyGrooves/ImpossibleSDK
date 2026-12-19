@@ -944,12 +944,15 @@ Keep all WinUI visual comparison frames strictly private on the operator's PC (z
 
 ## 34. Mouse buttons, held mask and double-click
 
+> **Started:** 2026-12-19T00:16Z
+
 Expose changed mouse button, held button mask, and system double-click on down in `im_event` (`include/impossible/window.h`, `src/window.c`), delivering primary, secondary, and middle down/up with client capture held until the last button releases, capture-loss cancel, and zero touch duplication (needed by Minesweeper for flag, middle, left+right in either order, and double-click chords in `D01 T01 §13`).
 
 **Requested-by:** impossible/minesweeper 1797637135132581-0a5013
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** no
+**Threat model:** Windows 10/11 x64 (`user32.dll` Tier 1, adding only `GetMessageExtraInfo` to `abi/tiers.json` to filter legacy `MI_WP_SIGNATURE` touch/pen-synthesized mouse messages alongside `WM_POINTER*` consumption) with C23/C++23 callers; `im_mouse_button` (`IM_MOUSE_BUTTON_NONE = 0`, `IM_MOUSE_BUTTON_PRIMARY = 1`, `IM_MOUSE_BUTTON_SECONDARY = 2`, `IM_MOUSE_BUTTON_MIDDLE = 3`), `IM_MOUSE_BUTTON_MASK_PRIMARY` (`0x01u`), `IM_MOUSE_BUTTON_MASK_SECONDARY` (`0x02u`), `IM_MOUSE_BUTTON_MASK_MIDDLE` (`0x04u`), and appended `im_event` fields (`mouse_button`, `mouse_buttons`, `is_double_click`) preserving all existing x64 offsets `0..73` and zero-default initialization (callers rebuild for the new `sizeof(im_event)`); `WNDCLASSEXW.style` includes `CS_DBLCLKS` so system double-click delivers `IM_POINTER_DOWN` with `is_double_click == true` on primary, secondary, and middle buttons; simultaneous multi-button chords (left+right in either order, plus middle) retain `SetCapture` until `held_mouse_buttons == 0u` (the final held button releases), then release capture and reconcile hover/leave; `WM_CAPTURECHANGED` and `im_window_cancel_capture` clear `held_mouse_buttons`, release capture, drain leading stale mouse button-up messages (`WM_LBUTTONUP`/`WM_RBUTTONUP`/`WM_MBUTTONUP`) ahead of subsequent button-down messages while preserving `WM_QUIT`, and emit `IM_POINTER_CANCEL` on unexpected capture loss; touch/pen-synthesized mouse messages (`(GetMessageExtraInfo() & 0xFFFFFF00u) == 0xFF515700u`) are ignored cleanly with zero duplicate `IM_POINTER_*` delivery and zero capture theft.
 
 **Build order:**
 
