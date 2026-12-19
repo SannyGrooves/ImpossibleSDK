@@ -11453,22 +11453,62 @@ int main() {
     CHECK(im_peer_create(&pt_kill, kroot, &rdesc, &kchild) == IM_PEER_ERR_REMOVED && kchild == IM_PEER_NONE, "listener-killed create returns REMOVED");
     im_peer_tree_destroy(&pt_kill);
 
-    /* Emit actual SDK Button peer metadata for field-by-field comparison against tests/reference/cases.json */
+    /* Emit actual SDK Button (enabled, focused, disabled) & Border peer metadata for full field-by-field comparison against tests/reference/cases.json */
     im_button b_en{}; im_button_init(&b_en, IM_BUTTON, &pal);
+    im_button b_foc{}; im_button_init(&b_foc, IM_BUTTON, &pal);
     im_button b_dis{}; im_button_init(&b_dis, IM_BUTTON, &pal);
     im_button_set_enabled(&b_dis, false, 0);
-    im_peer_id ben_id = IM_PEER_NONE, bdis_id = IM_PEER_NONE;
+    im_peer_id ben_id = IM_PEER_NONE, bfoc_id = IM_PEER_NONE, bdis_id = IM_PEER_NONE, bord_id = IM_PEER_NONE;
     CHECK(im_button_create_peer(&b_en, &pt, root, &ben_id) == IM_PEER_OK, "b_en peer");
+    CHECK(im_button_create_peer(&b_foc, &pt, root, &bfoc_id) == IM_PEER_OK, "b_foc peer");
     CHECK(im_button_create_peer(&b_dis, &pt, root, &bdis_id) == IM_PEER_OK, "b_dis peer");
-    im_peer_info bei{}, bdi{};
-    CHECK(im_peer_get_info(&pt, ben_id, &bei) == IM_PEER_OK && im_peer_get_info(&pt, bdis_id, &bdi) == IM_PEER_OK, "sdk btn infos");
-    std::printf("SDK_BTN_EN=%s|%d|%d\n", bei.role == IM_ROLE_BUTTON ? "Button" : "Other",
+    CHECK(im_peer_set_focus(&pt, bfoc_id) == IM_PEER_OK, "b_foc focus");
+    CHECK(im_peer_set_automation_id(&pt, bfoc_id, "ScriptedButton", 14) == IM_PEER_OK, "b_foc aid");
+    CHECK(im_peer_set_automation_id(&pt, bdis_id, "DisabledButton", 14) == IM_PEER_OK, "b_dis aid");
+    im_peer_desc bord_desc{};
+    bord_desc.role = IM_ROLE_PANE;
+    bord_desc.state_flags = IM_PEER_STATE_ENABLED;
+    CHECK(im_peer_create(&pt, root, &bord_desc, &bord_id) == IM_PEER_OK, "bord peer");
+    im_peer_info bei{}, bfi{}, bdi{}, boi{};
+    CHECK(im_peer_get_info(&pt, ben_id, &bei) == IM_PEER_OK && im_peer_get_info(&pt, bfoc_id, &bfi) == IM_PEER_OK &&
+          im_peer_get_info(&pt, bdis_id, &bdi) == IM_PEER_OK && im_peer_get_info(&pt, bord_id, &boi) == IM_PEER_OK,
+          "sdk btn+border infos");
+    char ben_name[64] = "", bfoc_name[64] = "", bdis_name[64] = "", bord_name[64] = "";
+    size_t nlen2 = 0;
+    (void)im_peer_compute_name(&pt, ben_id, ben_name, sizeof(ben_name), &nlen2);
+    (void)im_peer_compute_name(&pt, bfoc_id, bfoc_name, sizeof(bfoc_name), &nlen2);
+    (void)im_peer_compute_name(&pt, bdis_id, bdis_name, sizeof(bdis_name), &nlen2);
+    (void)im_peer_compute_name(&pt, bord_id, bord_name, sizeof(bord_name), &nlen2);
+    std::printf("SDK_BTN_EN=%s|%s|%s|%d|%d|%s|%u\n",
+                bei.role == IM_ROLE_BUTTON ? "Button" : "Other",
+                ben_name, bei.automation_id ? bei.automation_id : "",
                 (bei.effective_state_flags & IM_PEER_STATE_ENABLED) ? 1 : 0,
-                im_peer_supports_pattern(&pt, ben_id, IM_PAT_INVOKE) ? 1 : 0);
-    std::printf("SDK_BTN_DIS=%s|%d|%d\n", bdi.role == IM_ROLE_BUTTON ? "Button" : "Other",
+                (bei.effective_state_flags & IM_PEER_STATE_FOCUSED) ? 1 : 0,
+                im_peer_supports_pattern(&pt, ben_id, IM_PAT_INVOKE) ? "Invoke" : "",
+                (unsigned)bei.child_count);
+    std::printf("SDK_BTN_FOC=%s|%s|%s|%d|%d|%s|%u\n",
+                bfi.role == IM_ROLE_BUTTON ? "Button" : "Other",
+                bfoc_name, bfi.automation_id ? bfi.automation_id : "",
+                (bfi.effective_state_flags & IM_PEER_STATE_ENABLED) ? 1 : 0,
+                (bfi.effective_state_flags & IM_PEER_STATE_FOCUSED) ? 1 : 0,
+                im_peer_supports_pattern(&pt, bfoc_id, IM_PAT_INVOKE) ? "Invoke" : "",
+                (unsigned)bfi.child_count);
+    std::printf("SDK_BTN_DIS=%s|%s|%s|%d|%d|%s|%u\n",
+                bdi.role == IM_ROLE_BUTTON ? "Button" : "Other",
+                bdis_name, bdi.automation_id ? bdi.automation_id : "",
                 (bdi.effective_state_flags & IM_PEER_STATE_ENABLED) ? 1 : 0,
-                im_peer_supports_pattern(&pt, bdis_id, IM_PAT_INVOKE) ? 1 : 0);
+                (bdi.effective_state_flags & IM_PEER_STATE_FOCUSED) ? 1 : 0,
+                im_peer_supports_pattern(&pt, bdis_id, IM_PAT_INVOKE) ? "Invoke" : "",
+                (unsigned)bdi.child_count);
+    std::printf("SDK_BORDER=%s|%s|%s|%d|%d|%s|%u\n",
+                boi.role == IM_ROLE_PANE ? "Border" : "Other",
+                bord_name, boi.automation_id ? boi.automation_id : "",
+                (boi.effective_state_flags & IM_PEER_STATE_ENABLED) ? 1 : 0,
+                (boi.effective_state_flags & IM_PEER_STATE_FOCUSED) ? 1 : 0,
+                boi.pattern_mask == 0u ? "" : "Other",
+                (unsigned)boi.child_count);
     im_button_destroy(&b_en);
+    im_button_destroy(&b_foc);
     im_button_destroy(&b_dis);
 
     /* Peer-tree destroyed BEFORE controls must detach cleanly (zero UAF when controls are later updated/destroyed). */
@@ -11488,15 +11528,18 @@ int main() {
         self.assertIn("PHASE1_CONTROLS_CXX23_OK", res.stdout)
 
         # Verify stored WinUI automation dump parity in tests/reference/cases.json (must exist, never skip).
-        # Parse ACTUAL compiled SDK Button peer output dynamically from res.stdout and compare against all 26 Buttons + 10 Borders.
+        # Parse ACTUAL compiled SDK Button & Border peer output dynamically from res.stdout and compare all 26 Buttons + 10 Borders.
         sdk_map = {}
         for line in res.stdout.splitlines():
-            if line.startswith("SDK_BTN_"):
+            if line.startswith(("SDK_BTN_", "SDK_BORDER")):
                 k, v = line.split("=", 1)
-                role, en_s, inv_s = v.split("|")
-                sdk_map[k] = (role, en_s == "1", inv_s == "1")
+                role, name_s, aid_s, en_s, foc_s, pats_s, ch_s = v.split("|")
+                pats = [p for p in pats_s.split(",") if p]
+                sdk_map[k] = (role, name_s, aid_s, en_s == "1", foc_s == "1", pats, int(ch_s))
         self.assertIn("SDK_BTN_EN", sdk_map)
+        self.assertIn("SDK_BTN_FOC", sdk_map)
         self.assertIn("SDK_BTN_DIS", sdk_map)
+        self.assertIn("SDK_BORDER", sdk_map)
         cases_path = ROOT / "tests" / "reference" / "cases.json"
         self.assertTrue(cases_path.is_file(), f"missing stored WinUI reference cases: {cases_path}")
         cases = json.loads(cases_path.read_text(encoding="utf-8")).get("cases", [])
@@ -11506,9 +11549,37 @@ int main() {
         self.assertEqual(len(border_cases), 10, "expected all 10 stored Border automation dumps in tests/reference/cases.json")
         for bc in btn_cases:
             auto = bc["automation"]
-            ref_tuple = (auto.get("ControlType"), bool(auto.get("IsEnabled", True)), "Invoke" in auto.get("Patterns", []))
-            want_sdk = sdk_map["SDK_BTN_DIS"] if bc.get("id") == "button-ReallyDisabled-Dark" else sdk_map["SDK_BTN_EN"]
-            self.assertEqual(want_sdk, ref_tuple, f"SDK Button peer mismatch against stored WinUI case {bc.get('id')}")
+            cid = bc.get("id")
+            ref_tuple = (
+                auto.get("ControlType"),
+                auto.get("Name", ""),
+                bool(auto.get("IsEnabled", True)),
+                bool(auto.get("HasKeyboardFocus", False)),
+                list(auto.get("Patterns", [])),
+                len(auto.get("Children", [])),
+            )
+            if cid == "button-ReallyDisabled-Dark":
+                want_full = sdk_map["SDK_BTN_DIS"]
+                self.assertEqual(want_full[2], auto.get("AutomationId", ""))
+            elif cid == "button-Script-Dark":
+                want_full = sdk_map["SDK_BTN_FOC"]
+                self.assertEqual(want_full[2], auto.get("AutomationId", ""))
+            else:
+                want_full = sdk_map["SDK_BTN_EN"]
+            want_tuple = (want_full[0], want_full[1], want_full[3], want_full[4], want_full[5], want_full[6])
+            self.assertEqual(want_tuple, ref_tuple, f"SDK Button peer mismatch against stored WinUI case {cid}")
+        for brc in border_cases:
+            auto = brc["automation"]
+            ref_tuple = (
+                auto.get("ControlType"),
+                auto.get("Name", ""),
+                auto.get("AutomationId", ""),
+                bool(auto.get("IsEnabled", True)),
+                bool(auto.get("HasKeyboardFocus", False)),
+                list(auto.get("Patterns", [])),
+                len(auto.get("Children", [])),
+            )
+            self.assertEqual(sdk_map["SDK_BORDER"], ref_tuple, f"SDK Border peer mismatch against stored WinUI case {brc.get('id')}")
 
         # Negative contract check: swapping toggle's inventory ID to controls:ToggleButton must fail check_control.py.
         with tempfile.TemporaryDirectory() as td:
