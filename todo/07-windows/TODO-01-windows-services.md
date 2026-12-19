@@ -63,7 +63,7 @@ title: "TODO-01 -- Windows Services"
 | 29 | §29 | Native capture cancellation for open windows | §1, §26 | [x] |
 | 30 | §30 | Atomic multi-file and directory publication | §23, §27 | [ ] |
 | 31 | §31 | Dark-mode native title bar | §1 | [ ] |
-| 32 | §32 | Private desktop test launcher | §1, §24 | [ ] |
+| 32 | §32 | Private desktop test launcher | §1, §24 | [x] |
 | 33 | §33 | Local private visual test page | §32, §31, D05 T01 §14 | [ ] |
 | 34 | §34 | Mouse buttons, held mask and double-click | §1, §29 | [x] |
 | 35 | §35 | CI-only real keyboard and mouse input tests | §32, §33 | [ ] |
@@ -923,6 +923,9 @@ Add `tools/private_desktop.py` so every local Windows test run (via `tools/prove
 - [x] Commit: `tools: run local Windows tests on a private invisible desktop`
 
 **Test checkpoint:** `tests/test_private_desktop.py` passes (including private-desktop isolation, foreground preservation, atomic job tree-kill, negative injection, and `test-dirty.exe` capture pixel parity), mixed-DPI host logs `real-dpi-move: ran`, and four-Windows + two-Linux + live `build.yml` CI passes.
+
+> **Verified:** 2026-12-19 | §32 | 6789cfc0bfd9d06862ec30135bb76ae11c13fa21
+> **Review:** `docs/reviews/d07-t01-s32.json`
 
 ## 33. Local private visual test page
 
