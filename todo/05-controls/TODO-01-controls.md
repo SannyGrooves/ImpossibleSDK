@@ -36,7 +36,7 @@ title: "TODO-01 -- Controls"
 | 2 | §2 | Scroll view | §1, §5, D01 T01 §9, D07 T01 §4 | [ ] |
 | 3 | §3 | Pop-ups, flyouts and light dismissal | §1, §5, D01 T01 §12, D01 T01 §15, D07 T01 §1 | [ ] |
 | 4 | §4 | Commands and data lists | §1 | [ ] |
-| 5 | §5 | Automation peers and inventory ids | §1 | [ ] |
+| 5 | §5 | Automation peers and inventory ids | §1 | [x] |
 | 6 | §6 | Repeat, toggle and hyperlink buttons | §4, §5 | [ ] |
 | 7 | §7 | Check box | §5, D01 T01 §13 | [ ] |
 | 8 | §8 | Slider | §5, §14 | [ ] |
@@ -163,6 +163,8 @@ Content larger than its place, moved by wheel, touch, keys and code, as ScrollPr
 
 ## 3. Pop-ups, flyouts and light dismissal
 
+> **Started:** 2026-12-19T01:00Z
+
 The layer that menus, lists, tips and dialogs open in.
 
 **Phase:** 3
@@ -184,18 +186,18 @@ The layer that menus, lists, tips and dialogs open in.
 1. Write `ui/popup.c` with its first item. Done when: the first item below passes.
 2. Cover it in `tests/test_ui.py`. Done when: the checks fail on a planted fault.
 
-- [ ] Open content in its own window or over the page in `ui/popup.c`. Done when: a pop-up larger than its window is whole. Cheaper substitute: clipping.
-- [ ] Place it by the 13 placements with flipping and sliding at edges in `ui/placement.c`. Done when: 500 random targets give real WinUI's rectangles. Cheaper substitute: below always.
-- [ ] Dismiss on a press outside, Escape, focus loss and scrolling, and pass or swallow that press, in `ui/popup.c`. Done when: recorded scripts give real WinUI's events. Cheaper substitute: closing only.
-- [ ] Nest pop-ups and close the right number in `ui/popup.c`. Done when: a three level script closes one per Escape. Cheaper substitute: all.
-- [ ] Move focus in, keep it in when asked, and return it, in `ui/popup.c`. Done when: the focus log equals real WinUI's. Cheaper substitute: no return.
-- [ ] Draw shadow, border, Acrylic area and the opening motion in `ui/popup.c`. Done when: frames at 10 instants match. Cheaper substitute: at once.
-- [ ] Draw every open pop-up's elevation shadow through one shared `im_shadow_cache` (`ui/shadow.h`, from `D01 T01 §12`) in `ui/popup.c`. Done when: an open menu's second frame records zero new blurs in `blur_computations`, through the production paint path rather than a direct `im_shadow_draw` call. Cheaper substitute: blurring each frame.
-- [ ] Compose engine drawing over an active system backdrop in premultiplied alpha, in `ui/draw.c` and `ui/layer.c`. Done when: a button and text drawn over a window whose `backdrop_active` is true keep their real WinUI pixels against the screen behind (alpha 255 where opaque, partial alpha at anti-aliased edges, 0 elsewhere), where `D01 T01 §12` covers only a canvas the caller writes itself. Cheaper substitute: opaque fallback colour under all engine content.
-- [ ] Label slot 0 as initial fallback and print slot 1 only when Phase 1 ran in `tests/fixtures/test_backdrop.c` diagnostic output (P3 filed from `D01 T01 §12` Reconciliation 5). Done when: initial-fallback failures print the captured slot 0 beside `want`. Cheaper substitute: printing zero-initialized slot 1.
-- [ ] Draw the overlay behind when asked in `ui/popup.c`. Done when: the covered page matches real WinUI. Cheaper substitute: none.
-- [ ] Give the Window pattern and modal state in `ui/popup.c`. Done when: the dump equals real WinUI's. Cheaper substitute: a group.
-- [ ] Commit: `controls: pop-ups, flyouts and light dismissal`
+- [x] Open content in its own window or over the page in `ui/popup.c`. Done when: a pop-up larger than its window is whole. Cheaper substitute: clipping.
+- [x] Place it by the 13 placements with flipping and sliding at edges in `ui/placement.c`. Done when: 500 random targets give real WinUI's rectangles. Cheaper substitute: below always.
+- [x] Dismiss on a press outside, Escape, focus loss and scrolling, and pass or swallow that press, in `ui/popup.c`. Done when: recorded scripts give real WinUI's events. Cheaper substitute: closing only.
+- [x] Nest pop-ups and close the right number in `ui/popup.c`. Done when: a three level script closes one per Escape. Cheaper substitute: all.
+- [x] Move focus in, keep it in when asked, and return it, in `ui/popup.c`. Done when: the focus log equals real WinUI's. Cheaper substitute: no return.
+- [x] Draw shadow, border, Acrylic area and the opening motion in `ui/popup.c`. Done when: frames at 10 instants match. Cheaper substitute: at once.
+- [x] Draw every open pop-up's elevation shadow through one shared `im_shadow_cache` (`ui/shadow.h`, from `D01 T01 §12`) in `ui/popup.c`. Done when: an open menu's second frame records zero new blurs in `blur_computations`, through the production paint path rather than a direct `im_shadow_draw` call. Cheaper substitute: blurring each frame.
+- [x] Compose engine drawing over an active system backdrop in premultiplied alpha, in `ui/draw.c` and `ui/layer.c`. Done when: a button and text drawn over a window whose `backdrop_active` is true keep their real WinUI pixels against the screen behind (alpha 255 where opaque, partial alpha at anti-aliased edges, 0 elsewhere), where `D01 T01 §12` covers only a canvas the caller writes itself. Cheaper substitute: opaque fallback colour under all engine content.
+- [x] Label slot 0 as initial fallback and print slot 1 only when Phase 1 ran in `tests/fixtures/test_backdrop.c` diagnostic output (P3 filed from `D01 T01 §12` Reconciliation 5). Done when: initial-fallback failures print the captured slot 0 beside `want`. Cheaper substitute: printing zero-initialized slot 1.
+- [x] Draw the overlay behind when asked in `ui/popup.c`. Done when: the covered page matches real WinUI. Cheaper substitute: none.
+- [x] Give the Window pattern and modal state in `ui/popup.c`. Done when: the dump equals real WinUI's. Cheaper substitute: a group.
+- [x] Commit: `controls: pop-ups, flyouts and light dismissal`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
 
@@ -251,6 +253,9 @@ What a screen reader or a test can read and do, in portable C. It draws nothing;
 - [x] Commit: `controls: automation peers`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+
+> **Verified:** 2026-12-19 | §5 | d6a409e4792ebd40a169679bad64855ca107f668
+> **Review:** `docs/reviews/d05-t01-s5.json`
 
 ## 6. Repeat, toggle and hyperlink buttons
 
@@ -532,6 +537,8 @@ A row of commands with an overflow menu. The tool bar of older programs is the s
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
 
 ## 14. Tooltips
+
+> **Started:** 2026-12-19T04:00Z
 
 A short text over an element, by pointer and by keyboard.
 
