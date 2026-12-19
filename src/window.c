@@ -71,6 +71,25 @@ static uint32_t win_mouse_mask_from_wparam(WPARAM wide) {
     return mask;
 }
 
+/* Drain only leading stale button-up messages across primary, secondary, and middle buttons
+   ahead of any subsequent click's button-down or double-click, preserving WM_QUIT and click ordering. */
+static void drain_leading_stale_mouse_ups(im_window *window, HWND handle, im_window_state *st, uint64_t sid) {
+    for (;;) {
+        MSG peek;
+        if (!PeekMessageW(&peek, handle, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK, PM_NOREMOVE)) break;
+        if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
+        if (peek.message == WM_QUIT) break;
+        if (peek.message != WM_LBUTTONUP && peek.message != WM_RBUTTONUP && peek.message != WM_MBUTTONUP) break;
+        MSG drop;
+        if (!PeekMessageW(&drop, handle, peek.message, peek.message, PM_REMOVE)) break;
+        if (drop.message == WM_QUIT) {
+            PostQuitMessage((int)drop.wParam);
+            break;
+        }
+        if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
+    }
+}
+
 static bool pointer_id_list_has(const uint32_t *ids, uint16_t count, uint32_t id) {
     for (uint16_t i = 0u; i < count; i++) {
         if (ids[i] == id) return true;
@@ -1305,13 +1324,16 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
             window->state->mouse_captured = false;
             window->state->held_mouse_buttons = 0u;
             window->state->mouse_leave_armed = false;
-            send(window, handle, (im_event){
-                .kind = IM_POINTER_CANCEL,
-                .mods = current_mods(),
-                .pointer_kind = IM_POINTER_KIND_MOUSE,
-                .mouse_button = IM_MOUSE_BUTTON_NONE,
-                .mouse_buttons = 0u
-            });
+            drain_leading_stale_mouse_ups(window, handle, st, sid);
+            if (window->state == st && st->instance_id == sid && !st->closing && !st->close_pending) {
+                send(window, handle, (im_event){
+                    .kind = IM_POINTER_CANCEL,
+                    .mods = current_mods(),
+                    .pointer_kind = IM_POINTER_KIND_MOUSE,
+                    .mouse_button = IM_MOUSE_BUTTON_NONE,
+                    .mouse_buttons = 0u
+                });
+            }
         }
         break;
     case WM_MOUSEWHEEL:
@@ -2285,22 +2307,7 @@ bool im_window_cancel_capture(im_window *window) {
         st->held_mouse_buttons = 0u;
         if (g_capture_owner == st) g_capture_owner = NULL;
         st->capture_gen++;
-        /* Drain only leading stale button-up messages across primary, secondary, and middle buttons
-           ahead of any subsequent click's button-down or double-click, preserving WM_QUIT and click ordering. */
-        for (;;) {
-            MSG peek;
-            if (!PeekMessageW(&peek, handle, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK, PM_NOREMOVE)) break;
-            if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
-            if (peek.message == WM_QUIT) break;
-            if (peek.message != WM_LBUTTONUP && peek.message != WM_RBUTTONUP && peek.message != WM_MBUTTONUP) break;
-            MSG drop;
-            if (!PeekMessageW(&drop, handle, peek.message, peek.message, PM_REMOVE)) break;
-            if (drop.message == WM_QUIT) {
-                PostQuitMessage((int)drop.wParam);
-                break;
-            }
-            if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
-        }
+        drain_leading_stale_mouse_ups(window, handle, st, sid);
     }
 
     /* Reconcile mouse hover/leave tracking after releasing mouse capture. */

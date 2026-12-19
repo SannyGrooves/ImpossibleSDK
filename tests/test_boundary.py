@@ -1422,6 +1422,18 @@ class OpaqueWindowBoundary(unittest.TestCase):
                  "        if (0 && message == WM_RBUTTONDOWN) {\n"
                  "            btn = IM_MOUSE_BUTTON_SECONDARY;\n"
                  "            btn_mask = IM_MOUSE_BUTTON_MASK_SECONDARY;"),
+                ("mouse_buttons_omit_middle_button",
+                 "        } else if (message == WM_MBUTTONDOWN || message == WM_MBUTTONDBLCLK) {\n"
+                 "            btn = IM_MOUSE_BUTTON_MIDDLE;\n"
+                 "            btn_mask = IM_MOUSE_BUTTON_MASK_MIDDLE;",
+                 "        } else if (0 && message == WM_MBUTTONDOWN) {\n"
+                 "            btn = IM_MOUSE_BUTTON_MIDDLE;\n"
+                 "            btn_mask = IM_MOUSE_BUTTON_MASK_MIDDLE;"),
+                ("mouse_buttons_leak_dblclk",
+                 "            event.is_double_click = false;\n"
+                 "            event.mods = current_mods();",
+                 "            event.is_double_click = true;\n"
+                 "            event.mods = current_mods();"),
                 ("mouse_buttons_omit_synth_filter",
                  "    return (((uintptr_t)extra) & 0xFFFFFF00u) == 0xFF515700u;",
                  "    return false;"),

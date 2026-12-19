@@ -3752,6 +3752,7 @@ class CxxLifecycle(unittest.TestCase):
             ("user32.dll", "GetDoubleClickTime"),
             ("user32.dll", "GetDpiForWindow"),
             ("user32.dll", "GetKeyState"),
+            ("user32.dll", "GetMessageExtraInfo"),
             ("user32.dll", "GetMessageW"),
             ("user32.dll", "GetMonitorInfoW"),
             ("user32.dll", "GetPointerInfo"),

@@ -4787,6 +4787,9 @@ typedef struct mb_rec {
     int move_count;
     int cancel_count;
     int wheel_count;
+    bool recapture_on_up;
+    bool close_on_up;
+    HWND self_hwnd;
     im_event last;
 } mb_rec;
 
@@ -4801,7 +4804,16 @@ static bool mb_event(im_window *w, const im_event *ev) {
     r->count++;
     r->last = *ev;
     if (ev->kind == IM_POINTER_DOWN) r->down_count++;
-    else if (ev->kind == IM_POINTER_UP) r->up_count++;
+    else if (ev->kind == IM_POINTER_UP) {
+        r->up_count++;
+        if (r->recapture_on_up && r->self_hwnd) {
+            r->recapture_on_up = false;
+            SendMessageW(r->self_hwnd, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(20, 20));
+        } else if (r->close_on_up) {
+            r->close_on_up = false;
+            im_window_close(w);
+        }
+    }
     else if (ev->kind == IM_POINTER_MOVE) r->move_count++;
     else if (ev->kind == IM_POINTER_CANCEL) r->cancel_count++;
     else if (ev->kind == IM_POINTER_WHEEL) r->wheel_count++;
@@ -4941,10 +4953,16 @@ static int test_mouse_buttons_and_double_click(void) {
         im_window_close(&w2); im_window_close(&w1); return 1;
     }
 
-    /* 4. Unexpected WM_CAPTURECHANGED during chord clears w1 without releasing w2's capture. */
+    /* 4. Unexpected WM_CAPTURECHANGED during chord clears w1, drains stale releases, and preserves w2's capture. */
     SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(30, 30));
     SendMessageW(h1, WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, MAKELPARAM(30, 30));
+    PostMessageW(h1, WM_RBUTTONUP, 0, MAKELPARAM(30, 30));
+    PostMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(30, 30));
+    PostMessageW(h1, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(35, 35));
+    PostMessageW(h1, WM_RBUTTONUP, 0, MAKELPARAM(35, 35));
     int cancels_before = r1.cancel_count;
+    int ups_pre_loss = r1.up_count;
+    int downs_pre_loss = r1.down_count;
     SetCapture(h2);
     if (r1.cancel_count != cancels_before + 1 || r1.last.kind != IM_POINTER_CANCEL ||
         r1.last.mouse_buttons != 0u || w1.state->held_mouse_buttons != 0u || GetCapture() != h2) {
@@ -4953,6 +4971,37 @@ static int test_mouse_buttons_and_double_click(void) {
         im_window_close(&w2); im_window_close(&w1); return 1;
     }
     ReleaseCapture();
+    {
+        MSG ml;
+        while (PeekMessageW(&ml, h1, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK, PM_REMOVE)) {
+            DispatchMessageW(&ml);
+        }
+    }
+    if (r1.down_count != downs_pre_loss + 1 || r1.up_count != ups_pre_loss + 1 ||
+        r1.last.mouse_button != IM_MOUSE_BUTTON_SECONDARY) {
+        write_str("mouse_buttons: unexpected capture loss did not drain stale releases or lost fresh click\n");
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+
+    /* Mixed-button unmatched release + callback recapture on release + callback close on release. */
+    SendMessageW(h1, WM_RBUTTONUP, 0, MAKELPARAM(20, 20));
+    if (r1.last.kind != IM_POINTER_UP || r1.last.mouse_buttons != 0u || GetCapture() != NULL) {
+        write_str("mouse_buttons: unmatched secondary release failed\n");
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+    r1.self_hwnd = h1;
+    r1.recapture_on_up = true;
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
+    SendMessageW(h1, WM_LBUTTONUP, 0, MAKELPARAM(20, 20));
+    if (GetCapture() != h1 || w1.state->held_mouse_buttons != IM_MOUSE_BUTTON_MASK_SECONDARY) {
+        write_str("mouse_buttons: callback recapture during L-up was prematurely released\n");
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+    SendMessageW(h1, WM_RBUTTONUP, 0, MAKELPARAM(20, 20));
+    if (GetCapture() != NULL || w1.state->held_mouse_buttons != 0u) {
+        write_str("mouse_buttons: release after callback recapture failed\n");
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
 
     /* 5. Explicit im_window_cancel_capture on chord: rollback on failure + multi-button stale-up drain. */
     SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(30, 30));
@@ -5015,6 +5064,31 @@ static int test_mouse_buttons_and_double_click(void) {
         im_window_close(&w2); im_window_close(&w1); return 1;
     }
 
+    /* Round 1 #4: cross-window synthesized press on h1 while h2 owns capture must not steal capture. */
+    SendMessageW(h2, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(12, 12));
+    int c1_before = r1.count, c2_before = r2.count;
+    im_win_test_set_message_extra_info(true, (LPARAM)0xFF515780u);
+    SendMessageW(h1, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(10, 10));
+    SendMessageW(h1, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(10, 10));
+    SendMessageW(h1, WM_MBUTTONDOWN, MK_MBUTTON, MAKELPARAM(10, 10));
+    im_win_test_set_message_extra_info(false, 0);
+    if (GetCapture() != h2 || w2.state->held_mouse_buttons != IM_MOUSE_BUTTON_MASK_PRIMARY ||
+        w1.state->held_mouse_buttons != 0u || r1.count != c1_before || r2.count != c2_before) {
+        write_str("mouse_buttons: synthesized press on sibling stole capture or mutated state\n");
+        SendMessageW(h2, WM_LBUTTONUP, 0, MAKELPARAM(12, 12));
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+    SendMessageW(h2, WM_LBUTTONUP, 0, MAKELPARAM(12, 12));
+
+    /* Callback close during secondary release must close cleanly without crashing or touching capture. */
+    r2.close_on_up = true;
+    SendMessageW(h2, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(10, 10));
+    SendMessageW(h2, WM_RBUTTONUP, 0, MAKELPARAM(10, 10));
+    if (w2.state != NULL) {
+        write_str("mouse_buttons: callback close on secondary release did not finish teardown\n");
+        im_window_close(&w2); im_window_close(&w1); return 1;
+    }
+
     /* 7. im_win_event_to_input adapter compatibility: secondary and middle do NOT activate controls. */
     im_input_event inp;
     im_event ev_sec_dn = {.kind = IM_POINTER_DOWN, .pointer_kind = IM_POINTER_KIND_MOUSE, .mouse_button = IM_MOUSE_BUTTON_SECONDARY};
@@ -5031,7 +5105,7 @@ static int test_mouse_buttons_and_double_click(void) {
         im_window_close(&w2); im_window_close(&w1); return 1;
     }
 
-    im_window_close(&w2);
+    if (w2.state) im_window_close(&w2);
     im_window_close(&w1);
     return 0;
 }
