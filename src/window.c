@@ -1,4 +1,5 @@
 #include <impossible/pointer.h>
+#include <impossible/settings.h>
 #include <impossible/window.h>
 #include "window_state.h"
 #include <windows.h>
@@ -999,6 +1000,38 @@ static bool blit_rect(HDC screen, const im_canvas *canvas, im_dirty_rect r) {
 static bool send(im_window *window, HWND handle, im_event event);
 static void apply_native_frame_theme(const im_window *window, HWND handle, im_theme system_theme);
 
+static bool sync_window_number_format(im_window *window, HWND handle, bool notify_if_changed) {
+    if (!window || !window->state) return false;
+    im_window_state *st = window->state;
+    im_number_format fresh;
+    if (!im_number_format_read(&fresh)) {
+        st->number_format_retry_pending = true;
+        return false;
+    }
+    st->number_format_retry_pending = false;
+    bool had = st->has_number_format;
+    bool changed = !had || !im_win_number_format_equal(&st->last_number_format, &fresh);
+    st->last_number_format = fresh;
+    st->has_number_format = true;
+    if (notify_if_changed && had && changed && !st->opening && !st->closing && !st->close_pending) {
+        im_event nev = {.kind = IM_NUMBER_FORMAT_CHANGED, .active = window->active};
+        send(window, handle, nev);
+    }
+    return true;
+}
+
+static bool settingchange_is_intl(LPARAM lparam) {
+    if (lparam == 0) return true;
+    const wchar_t *s = (const wchar_t *)lparam;
+    const wchar_t target[5] = { L'i', L'n', L't', L'l', L'\0' };
+    for (int i = 0; i < 5; i++) {
+        wchar_t c = s[i];
+        if (c >= L'A' && c <= L'Z') c = (wchar_t)(c + (L'a' - L'A'));
+        if (c != target[i]) return false;
+    }
+    return true;
+}
+
 static bool sync_window_palette(im_window *window, HWND handle, bool notify_if_changed) {
     if (!window || !window->state) return false;
     im_appearance fresh;
@@ -1291,6 +1324,12 @@ static bool send(im_window *window, HWND handle, im_event event) {
             return false;
         }
         if (event.kind == IM_SESSION_LOCK_CHANGED && st->session_lock_epoch != entry_sess_epoch) {
+            return false;
+        }
+    }
+    if (event.kind != IM_NUMBER_FORMAT_CHANGED && st->number_format_retry_pending) {
+        sync_window_number_format(window, handle, true);
+        if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) {
             return false;
         }
     }
@@ -2044,7 +2083,16 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         }
         break;
     }
-    case WM_SETTINGCHANGE:
+    case WM_SETTINGCHANGE: {
+        im_window_state *st = window->state;
+        uint64_t sid = st ? st->instance_id : 0u;
+        sync_window_palette(window, handle, true);
+        if (st && window->state == st && st->instance_id == sid && !st->closing && !st->close_pending &&
+            settingchange_is_intl(longer)) {
+            sync_window_number_format(window, handle, true);
+        }
+        break;
+    }
     case WM_SYSCOLORCHANGE:
     case 0x0320: /* WM_DWMCOLORIZATIONCOLORCHANGED */
         sync_window_palette(window, handle, true);
@@ -2304,6 +2352,7 @@ bool im_window_open(im_window *window, bool activate) {
             window, handle, &window->initial_placement, true, &initial_max_work, &initial_target_state);
     }
     sync_window_palette(window, handle, false);
+    sync_window_number_format(window, handle, false);
     st->current_dpi = effective_window_dpi(window, handle);
     if (!fit_client_for_dpi(window, handle, st->logical_width, st->logical_height, st->current_dpi, NULL, 0u)) {
         if (window->state == st && st->instance_id == saved_id) {

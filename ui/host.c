@@ -24,6 +24,7 @@ static uint32_t host_effective_size(const im_host *host) {
     else if (host->version == 3u && cap > IM_HOST_V3_SIZE) cap = IM_HOST_V3_SIZE;
     else if (host->version == 4u && cap > IM_HOST_V4_SIZE) cap = IM_HOST_V4_SIZE;
     else if (host->version == 5u && cap > IM_HOST_V5_SIZE) cap = IM_HOST_V5_SIZE;
+    else if (host->version == 6u && cap > IM_HOST_V6_SIZE) cap = IM_HOST_V6_SIZE;
     return cap;
 }
 
@@ -113,6 +114,8 @@ im_host_result im_host_require(const im_host *host, const char *callback_name, c
         ok = HOST_HAS(host, popup_close);
     } else if (str_eq(callback_name, "appearance")) {
         ok = HOST_HAS(host, appearance);
+    } else if (str_eq(callback_name, "number_format")) {
+        ok = HOST_HAS(host, number_format);
     } else {
         if (out_missing_name) *out_missing_name = callback_name;
         return IM_HOST_INVALID;
@@ -313,6 +316,95 @@ im_host_result im_host_appearance(const im_host *host, im_appearance *out) {
     if (res != IM_HOST_OK) return res;
     if (tmp.text_scale_percent < IM_APPEARANCE_TEXT_SCALE_MIN) tmp.text_scale_percent = IM_APPEARANCE_TEXT_SCALE_MIN;
     if (tmp.text_scale_percent > IM_APPEARANCE_TEXT_SCALE_MAX) tmp.text_scale_percent = IM_APPEARANCE_TEXT_SCALE_MAX;
+    *out = tmp;
+    return IM_HOST_OK;
+}
+
+void im_number_format_default(im_number_format *out) {
+    if (!out) return;
+    uint8_t *b = (uint8_t *)out;
+    for (size_t i = 0u; i < sizeof(*out); i++) b[i] = 0u;
+    out->decimal_sep[0] = '.';
+    out->decimal_sep[1] = '\0';
+    out->grouping_sep[0] = ',';
+    out->grouping_sep[1] = '\0';
+    out->negative_sign[0] = '-';
+    out->negative_sign[1] = '\0';
+    for (uint32_t d = 0u; d < 10u; d++) {
+        out->digits[d][0] = (char)('0' + d);
+        out->digits[d][1] = '\0';
+    }
+    out->primary_group = 3u;
+    out->secondary_group = 3u;
+    out->digit_sub = IM_DIGIT_SUB_NONE;
+}
+
+bool im_number_format_parse_grouping(const char *sgrouping, uint8_t *out_primary, uint8_t *out_secondary) {
+    if (!sgrouping || !out_primary || !out_secondary || sgrouping[0] == '\0') return false;
+    uint8_t parts[8];
+    uint32_t count = 0u;
+    const char *p = sgrouping;
+    while (*p != '\0') {
+        if (*p < '0' || *p > '9') return false;
+        uint32_t val = 0u;
+        while (*p >= '0' && *p <= '9') {
+            val = val * 10u + (uint32_t)(*p - '0');
+            if (val > 9u) return false;
+            p++;
+        }
+        if (count >= 8u) return false;
+        parts[count++] = (uint8_t)val;
+        if (*p == ';') {
+            p++;
+            if (*p == '\0') return false;
+        } else if (*p != '\0') {
+            return false;
+        }
+    }
+    if (count == 0u) return false;
+    if (parts[0] == 0u) {
+        if (count != 1u) return false;
+        *out_primary = 0u;
+        *out_secondary = 0u;
+        return true;
+    }
+    for (uint32_t i = 0u; i + 1u < count; i++) {
+        if (parts[i] == 0u) return false;
+    }
+    uint8_t primary = parts[0];
+    uint8_t secondary = 0u;
+    if (count == 1u) {
+        secondary = 0u;
+    } else if (parts[count - 1u] == 0u) {
+        secondary = (count == 2u) ? parts[0] : parts[1];
+    } else {
+        secondary = parts[1];
+    }
+    *out_primary = primary;
+    *out_secondary = secondary;
+    return true;
+}
+
+im_host_result im_host_number_format(const im_host *host, im_number_format *out) {
+    if (!out) return IM_HOST_INVALID;
+    im_number_format_default(out);
+    if (!host_header_ok(host)) return IM_HOST_INVALID;
+    if (!HOST_HAS(host, number_format)) return IM_HOST_UNSUPPORTED;
+    im_number_format tmp;
+    im_number_format_default(&tmp);
+    im_host_result res = host->number_format(host->ctx, &tmp);
+    if (res != IM_HOST_OK) return res;
+    if (tmp.decimal_sep[0] == '\0') {
+        tmp.decimal_sep[0] = '.';
+        tmp.decimal_sep[1] = '\0';
+    }
+    if (tmp.negative_sign[0] == '\0') {
+        tmp.negative_sign[0] = '-';
+        tmp.negative_sign[1] = '\0';
+    }
+    if (tmp.digit_sub < IM_DIGIT_SUB_CONTEXT || tmp.digit_sub > IM_DIGIT_SUB_NATIONAL) {
+        tmp.digit_sub = IM_DIGIT_SUB_NONE;
+    }
     *out = tmp;
     return IM_HOST_OK;
 }

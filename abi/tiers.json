@@ -138,6 +138,9 @@
         ]
       },
       "resolved": {
+        "kernel32.dll": [
+          "GetLocaleInfoEx"
+        ],
         "oleaut32.dll": [
           "SafeArrayCreateVector",
           "SafeArrayDestroy",

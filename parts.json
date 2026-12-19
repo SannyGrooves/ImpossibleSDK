@@ -7,6 +7,7 @@
     "src/fonts.c",
     "src/window.c",
     "src/appearance.c",
+    "src/settings.c",
     "src/pointer.c",
     "src/popup.c",
     "src/clipboard.c",

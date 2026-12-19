@@ -877,6 +877,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
             win_flags = ["-DWIN32_LEAN_AND_MEAN", "-D_WIN32_WINNT=0x0A00", "-DNTDDI_VERSION=0x0A000002"]
             win_obj = tmp / "window.o"
             app_obj = tmp / "appearance.o"
+            set_obj = tmp / "settings.o"
             ptr_obj = tmp / "pointer.o"
             popup_obj = tmp / "popup.o"
             host_obj = tmp / "host.o"
@@ -884,6 +885,8 @@ class OpaqueWindowBoundary(unittest.TestCase):
             self.assertEqual(r_w.returncode, 0, r_w.stderr + r_w.stdout)
             r_ap = _run_kill_tree([cc, "-std=c11", "-O2", *win_flags, f"-I{ROOT / 'include'}", f"-I{ROOT / 'ui'}", "-c", str(ROOT / "src/appearance.c"), "-o", str(app_obj)])
             self.assertEqual(r_ap.returncode, 0, r_ap.stderr + r_ap.stdout)
+            r_st = _run_kill_tree([cc, "-std=c11", "-O2", *win_flags, f"-I{ROOT / 'include'}", f"-I{ROOT / 'ui'}", "-c", str(ROOT / "src/settings.c"), "-o", str(set_obj)])
+            self.assertEqual(r_st.returncode, 0, r_st.stderr + r_st.stdout)
             r_pt = _run_kill_tree([cc, "-std=c11", "-O2", *win_flags, f"-I{ROOT / 'include'}", f"-I{ROOT / 'ui'}", "-c", str(ROOT / "src/pointer.c"), "-o", str(ptr_obj)])
             self.assertEqual(r_pt.returncode, 0, r_pt.stderr + r_pt.stdout)
             r_p = _run_kill_tree([cc, "-std=c11", "-O2", *win_flags, f"-I{ROOT / 'include'}", f"-I{ROOT / 'ui'}", "-c", str(ROOT / "src/popup.c"), "-o", str(popup_obj)])
@@ -988,7 +991,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 encoding="utf-8",
             )
             cpp_exe = tmp / "consumer_cpp.exe"
-            r_cpp = _run_kill_tree([cxx, "-std=c++23", "-O2", f"-I{ROOT / 'include'}", str(cpp_ok), str(win_obj), str(app_obj), str(ptr_obj), str(popup_obj), str(host_obj), str(ui_lib), str(ui_lib.with_name("libImpossibleParts.a")), "-lgdi32", "-luser32", "-o", str(cpp_exe)])
+            r_cpp = _run_kill_tree([cxx, "-std=c++23", "-O2", f"-I{ROOT / 'include'}", str(cpp_ok), str(win_obj), str(app_obj), str(set_obj), str(ptr_obj), str(popup_obj), str(host_obj), str(ui_lib), str(ui_lib.with_name("libImpossibleParts.a")), "-lgdi32", "-luser32", "-o", str(cpp_exe)])
             self.assertEqual(r_cpp.returncode, 0, r_cpp.stderr + r_cpp.stdout)
             if _windows_host_available():
                 r_run = _run_kill_tree([str(cpp_exe)], timeout=30)
@@ -1036,6 +1039,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
                       f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'ui'}"]
             base_srcs = [
                 ("appearance", ROOT / "src/appearance.c"),
+                ("settings", ROOT / "src/settings.c"),
                 ("popup", ROOT / "src/popup.c"),
                 ("host", ROOT / "src/host.c"),
                 ("start", ROOT / "src/start.c"),
@@ -1257,6 +1261,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
             base_srcs = [
                 ROOT / "src/pointer.c",
                 ROOT / "src/appearance.c",
+                ROOT / "src/settings.c",
                 ROOT / "src/popup.c",
                 ROOT / "src/host.c",
                 ROOT / "src/start.c",
@@ -1381,6 +1386,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
             shared_srcs = [
                 ROOT / "src/pointer.c",
                 ROOT / "src/appearance.c",
+                ROOT / "src/settings.c",
                 ROOT / "src/popup.c",
                 ROOT / "src/start.c",
                 ROOT / "src/mem.c",
@@ -1613,7 +1619,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
             r_build = _run_kill_tree([
                 cc, "-std=c11", "-O2", "-DWIN32_LEAN_AND_MEAN", "-D_WIN32_WINNT=0x0A00", "-DNTDDI_VERSION=0x0A000002",
                 f"-I{ROOT / 'include'}", f"-I{ROOT / 'ui'}",
-                str(harness), str(win_obj), str(ROOT / "src/appearance.c"), str(ROOT / "src/pointer.c"), str(ROOT / "src/popup.c"),
+                str(harness), str(win_obj), str(ROOT / "src/appearance.c"), str(ROOT / "src/settings.c"), str(ROOT / "src/pointer.c"), str(ROOT / "src/popup.c"),
                 str(ROOT / "src/host.c"), *_ui_static_libs(),
                 "-lgdi32", "-luser32", "-o", str(exe),
             ])
@@ -1795,6 +1801,7 @@ class UntypedPointerMarkers(unittest.TestCase):
                       f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'ui'}"]
             base_srcs = [
                 ("appearance", ROOT / "src/appearance.c"),
+                ("settings", ROOT / "src/settings.c"),
                 ("pointer", ROOT / "src/pointer.c"),
                 ("popup", ROOT / "src/popup.c"),
                 ("host", ROOT / "src/host.c"),
@@ -1892,6 +1899,7 @@ class UntypedPointerMarkers(unittest.TestCase):
                       f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'ui'}"]
             base_srcs = [
                 ("appearance", ROOT / "src/appearance.c"),
+                ("settings", ROOT / "src/settings.c"),
                 ("pointer", ROOT / "src/pointer.c"),
                 ("popup", ROOT / "src/popup.c"),
                 ("host", ROOT / "src/host.c"),

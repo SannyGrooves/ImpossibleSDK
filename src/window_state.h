@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <windows.h>
 #include <impossible/window.h>
+#include "../ui/host.h"
 #include "../ui/theme.h"
 
 #define IM_WIN_MAX_TRACKED_POINTERS 256u
@@ -91,6 +92,9 @@ typedef struct im_window_state {
     im_theme last_frame_system_theme;
     im_palette last_palette;
     im_appearance last_appearance;
+    bool has_number_format;
+    bool number_format_retry_pending;
+    im_number_format last_number_format;
 } im_window_state;
 
 /* Shared private Windows resolver from portable im_cursor kind (ui/host.h) to HCURSOR. */
@@ -117,6 +121,15 @@ typedef struct im_win_popup_monitor_ops {
     BOOL (*get_monitor_info)(void *user, HMONITOR mon, LPMONITORINFO info);
     void *user;
 } im_win_popup_monitor_ops;
+
+/* Internal locale-query seam for regional number formatting tests (defined in src/settings.c). */
+typedef struct im_win_locale_ops {
+    int (*get_locale_info_ex)(void *user, LPCWSTR locale, LCTYPE lctype, LPWSTR buf, int cch);
+    void *user;
+} im_win_locale_ops;
+
+void im_win_set_locale_ops(const im_win_locale_ops *ops);
+bool im_win_number_format_equal(const im_number_format *a, const im_number_format *b);
 
 /* Enumerate every monitor via ops (or real Win32 when ops is NULL) and select the target work area.
    Returns false if enumeration or any GetMonitorInfoW call fails or no monitors exist. */

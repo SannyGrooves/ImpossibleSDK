@@ -1,5 +1,6 @@
 /* Impossible SDK: Windows Tier 0/1 implementation of the portable im_host callback table. */
 #include <impossible/appearance.h>
+#include <impossible/settings.h>
 #include <impossible/win_host.h>
 #include "accent.h"
 #include "gesture.h"
@@ -271,6 +272,12 @@ static im_host_result win_popup_close(void *ctx, im_host_popup_handle handle) {
     return im_popup_close((im_popup_handle)handle) ? IM_HOST_OK : IM_HOST_FAILED;
 }
 
+static im_host_result win_number_format(void *ctx, im_number_format *out) {
+    if (!out) return IM_HOST_INVALID;
+    const im_window *window = (const im_window *)ctx;
+    return im_number_format_read_window(window, out) ? IM_HOST_OK : IM_HOST_FAILED;
+}
+
 void im_win_host_init(im_host *host, im_window *window) {
     if (!host) return;
     memset(host, 0, sizeof(*host));
@@ -290,6 +297,7 @@ void im_win_host_init(im_host *host, im_window *window) {
     host->popup_move = win_popup_move;
     host->popup_close = win_popup_close;
     host->appearance = win_appearance;
+    host->number_format = win_number_format;
 }
 
 typedef LANGID (WINAPI *get_thread_ui_lang_fn)(void);
@@ -434,6 +442,9 @@ bool im_win_event_to_input(const im_event *wev, im_input_event *out) {
         return true;
     case IM_THEME_CHANGED:
         out->kind = IM_INPUT_APPEARANCE_CHANGED;
+        return true;
+    case IM_NUMBER_FORMAT_CHANGED:
+        out->kind = IM_INPUT_NUMBER_FORMAT_CHANGED;
         return true;
     case IM_WINDOW_FOCUS_LOST:
         out->kind = IM_INPUT_FOCUS_LOST;

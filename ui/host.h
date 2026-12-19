@@ -14,8 +14,26 @@
 extern "C" {
 #endif
 
-/* Current host callback table ABI version (v1: memory + time; v2: 10-domain table; v3: backdrop materials; v4: pop-ups; v5: appearance). */
-#define IM_HOST_VERSION 5u
+/* Current host callback table ABI version (v1..v5 + v6: regional number format). */
+#define IM_HOST_VERSION 6u
+
+/* Digit substitution mode matching Windows LOCALE_IDIGITSUBSTITUTION. */
+typedef enum im_digit_substitution {
+    IM_DIGIT_SUB_CONTEXT = 0,
+    IM_DIGIT_SUB_NONE = 1,
+    IM_DIGIT_SUB_NATIONAL = 2
+} im_digit_substitution;
+
+/* Portable snapshot of the user's system regional number formatting settings (UTF-8). */
+typedef struct im_number_format {
+    char decimal_sep[16];
+    char grouping_sep[16];
+    char negative_sign[16];
+    char digits[10][8];
+    uint8_t primary_group;
+    uint8_t secondary_group;
+    im_digit_substitution digit_sub;
+} im_number_format;
 
 /* Standard pointer cursor shapes requested by portable controls. */
 typedef enum im_cursor {
@@ -98,6 +116,9 @@ struct im_host {
 
     /* v5 additions: complete system appearance and user settings snapshot. */
     im_host_result (*appearance)(IM_CONTEXT void *ctx, im_appearance *out);
+
+    /* v6 additions: live user regional number formatting settings. */
+    im_host_result (*number_format)(IM_CONTEXT void *ctx, im_number_format *out);
 };
 
 /* Minimum readable table prefix (header: version, size, ctx). */
@@ -117,6 +138,9 @@ struct im_host {
 
 /* Byte size of the v5 host prefix (through appearance). */
 #define IM_HOST_V5_SIZE ((uint32_t)(offsetof(im_host, appearance) + sizeof(((im_host *)0)->appearance)))
+
+/* Byte size of the v6 host prefix (through number_format). */
+#define IM_HOST_V6_SIZE ((uint32_t)(offsetof(im_host, number_format) + sizeof(((im_host *)0)->number_format)))
 
 /* Validate that host has a supported version (1..IM_HOST_VERSION) and readable header size. */
 im_host_result im_host_accept(const im_host *host, const char **out_reason);
@@ -195,6 +219,17 @@ im_host_result im_host_popup_close(const im_host *host, im_host_popup_handle han
 /* Read the complete system appearance and user settings snapshot via host;
    fills deterministic defaults and returns IM_HOST_UNSUPPORTED when absent or IM_HOST_FAILED on callback error. */
 im_host_result im_host_appearance(const im_host *host, im_appearance *out);
+
+/* Fill out with deterministic portable defaults ("." decimal, "," grouping, 3;0 grouping, ASCII 0..9, "-" negative). */
+void im_number_format_default(im_number_format *out);
+
+/* Parse a Windows LOCALE_SGROUPING string (e.g. "3;0" -> 3,3; "3;2;0" -> 3,2; "3" -> 3,0; "0" -> 0,0).
+   Returns false on NULL or malformed strings without modifying out_primary/out_secondary. */
+bool im_number_format_parse_grouping(const char *sgrouping, uint8_t *out_primary, uint8_t *out_secondary);
+
+/* Read the user's live regional number formatting settings via host;
+   fills deterministic defaults and returns IM_HOST_UNSUPPORTED on v1..v5 hosts or IM_HOST_FAILED on callback error. */
+im_host_result im_host_number_format(const im_host *host, im_number_format *out);
 
 #ifdef __cplusplus
 }
