@@ -41,7 +41,7 @@ title: "TODO-01 -- Windows Services"
 | 7 | §7 | Dragging out of a window | §2, §6 | [ ] |
 | 8 | §8 | Screen reader bridge | D05 T01 §5 | [ ] |
 | 9 | §9 | Screen reader text | §8, D05 T01 §9 | [ ] |
-| 10 | §10 | Worker threads | D01 T01 §6, §17 | [ ] |
+| 10 | §10 | Worker threads | D01 T01 §6, §17 | [x] |
 | 11 | §11 | Watching files | §10 | [ ] |
 | 12 | §12 | Sound playback | §10 | [ ] |
 | 13 | §13 | Sound recording | §12 | [ ] |
@@ -68,7 +68,7 @@ title: "TODO-01 -- Windows Services"
 | 34 | §34 | Mouse buttons, held mask and double-click | §1, §29 | [x] |
 | 35 | §35 | CI-only real keyboard and mouse input tests | §32, §33 | [x] |
 | 36 | §36 | Window minimize and session lock events | §1, §22 | [x] |
-| 37 | §37 | Top-level window placement save and restore | §1, §24, §25 | [ ] |
+| 37 | §37 | Top-level window placement save and restore | §1, §24, §25 | [x] |
 | 38 | §38 | Visual page cron publish polish | §33 | [ ] |
 
 ## 1. Several windows and pop-up windows
@@ -344,6 +344,9 @@ Work off the window thread, with results posted back and a clean stop.
 - [x] Commit: `windows: worker threads`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+
+> **Verified:** 2026-12-19 | §10 | ced4706ca95f59743760b4f4d2733ba66ac56aa3
+> **Review:** `docs/reviews/d07-t01-s10.json`
 
 ## 11. Watching files
 
@@ -1080,10 +1083,13 @@ Save a top-level window's normal placement, notify applications when interactive
 2. Add native placement/move tests (`--only-placement` + default run) in `tests/fixtures/test_windows.c` and C11/C23/C++23 ABI + planted-fault mutation tests in `tests/test_boundary.py`. Done when: targeted tests pass, every planted fault fails, and four-shard `build.yml` CI passes.
 
 - [x] Add `im_window_placement`, `IM_WINDOW_MOVED`, `im_window_get_placement`, and `im_window_set_placement` in `include/impossible/window.h` and `src/window.c` with 4-edge work-area clamping, two-step DPI discovery, normal-rect tracking, and non-spammy move notifications. Done when: native tests prove save/close/reopen, maximize/minimize normal-rect preservation, move completion without drag spam, missing-monitor fallback, and cross-DPI clamping with zero new static imports. Cheaper substitute: raw `SetWindowPos` without work-area clamping or DPI discovery.
-- [ ] Add native tests in `tests/fixtures/test_windows.c` (`--only-placement` + default run), C11/C23/C++23 ABI and planted-fault mutation tests in `tests/test_boundary.py`, and docs in `docs/guide/first-window.md` (with `D07 T01 §37` readiness handoff for `impossible/minesweeper`). Done when: targeted tests pass, all planted faults fail, and four-shard `build.yml` CI passes. Cheaper substitute: pure-math clamp unit test without live open/restore or mutation coverage.
+- [x] Add native tests in `tests/fixtures/test_windows.c` (`--only-placement` + default run), C11/C23/C++23 ABI and planted-fault mutation tests in `tests/test_boundary.py`, and docs in `docs/guide/first-window.md` (with `D07 T01 §37` readiness handoff for `impossible/minesweeper`). Done when: targeted tests pass, all planted faults fail, and four-shard `build.yml` CI passes. Cheaper substitute: pure-math clamp unit test without live open/restore or mutation coverage.
 - [x] Commit: `windows: add top-level window placement save and restore`
 
 **Test checkpoint:** Targeted window tests and `build.yml` exit 0.
+
+> **Verified:** 2026-12-19 | §37 | ced4706ca95f59743760b4f4d2733ba66ac56aa3
+> **Review:** `docs/reviews/d07-t01-s37.json`
 
 ## 38. Visual page cron publish polish
 

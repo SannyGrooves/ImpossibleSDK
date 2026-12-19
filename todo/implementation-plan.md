@@ -164,7 +164,7 @@ Sections: 117 | Checklist items: 1126
 | [ ]    | D07 T01 §8  | Screen reader bridge                                | windows-host, display-session | 8     |
 | [ ]    | D07 T01 §9  | Screen reader text                                  | windows-host, display-session | 6     |
 | [x]    | D07 T01 §17 | Threads and locks for C programs                    | windows-host                  | 15    |
-| [ ]    | D07 T01 §10 | Worker threads                                      | windows-host                  | 8     |
+| [x]    | D07 T01 §10 | Worker threads                                      | windows-host                  | 8     |
 | [ ]    | D07 T01 §11 | Watching files                                      | windows-host                  | 6     |
 | [ ]    | D05 T03 §3  | Files and places model                              | windows-host, display-session | 11    |
 | [ ]    | D05 T03 §4  | Open file dialog                                    | windows-host, display-session | 11    |
@@ -180,7 +180,7 @@ Sections: 117 | Checklist items: 1126
 | [x]    | D07 T01 §34 | Mouse buttons, held mask and double-click           | windows-host, display-session | 3     |
 | [x]    | D07 T01 §35 | CI-only real keyboard and mouse input tests         | windows-host, display-session | 3     |
 | [x]    | D07 T01 §36 | Window minimize and session lock events             | windows-host, display-session | 3     |
-| [ ]    | D07 T01 §37 | Top-level window placement save and restore         | windows-host, display-session | 3     |
+| [x]    | D07 T01 §37 | Top-level window placement save and restore         | windows-host, display-session | 3     |
 | [ ]    | D07 T01 §38 | Visual page cron publish polish                     | windows-host, display-session | 2     |
 
 ### Phase 4: Formats and services
@@ -334,6 +334,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 93/272 verified sections, 53 ready to run now.
+Progress: 95/272 verified sections, 53 ready to run now.
 
-Checklist: 515/1945 items completed (includes Commit items).
+Checklist: 516/1945 items completed (includes Commit items).
