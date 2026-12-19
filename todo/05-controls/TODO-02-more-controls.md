@@ -51,6 +51,7 @@ title: "TODO-02 -- More Controls"
 | 20 | §20 | Resize gripper and backdrop element | T01 §5, D01 T01 §12 | [ ] |
 | 21 | §21 | Layout panel and monochrome overlay | T01 §20, D01 T01 §10 | [ ] |
 | 22 | §22 | All controls accepted | §1, §2, §4, §5, §6, §7, §8, §9, §10, §11, §12, §13, §16, §17, §19, §20, §21, T03 §2, T03 §5, T03 §6, T03 §7, T03 §8, T03 §9, T01 §7, T01 §10, T01 §14, T01 §16, T01 §18, T01 §19, T01 §21, T01 §22, T01 §24, T01 §25, T01 §26, T01 §27, T01 §28, T01 §29, T01 §30, T01 §31, T01 §32, T01 §33, T01 §34, T01 §35, T01 §36, T01 §38, T01 §39, T01 §40, T01 §41, T01 §42, T01 §43, T01 §45, T01 §46, T01 §48, T01 §50, T01 §51, T01 §52, T01 §53, T01 §54, D07 T01 §3, D07 T01 §8, D07 T01 §9, D01 T01 §16, D01 T01 §18, D01 T02 §7, D01 T02 §12, D01 T02 §13 | [ ] |
+| 23 | §23 | Pop-up and tooltip store polish | T01 §3, T01 §14 | [ ] |
 
 ## 1. Text block, rich text block and links
 
@@ -749,6 +750,23 @@ The gallery, the matrix, the screen reader and the speed budgets over everything
 - [ ] Commit: `controls: all accepted`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+
+## 23. Pop-up and tooltip store polish
+
+Follow-up polish for `D05 T01 §3` and `D05 T01 §14` operator-desktop WinUI reference store captures (multi-anchor 500-target WinUI rectangle parity, 10-frame rendered opening parity, production `backdrop_active` surface propagation, and high-contrast tooltip frame equality).
+
+**Phase:** 99
+**Needs:** windows-host, display-session
+**Surface:** no
+
+**Build order:**
+
+1. Capture operator-desktop WinUI reference frames (including HighContrast tooltip frames and multi-anchor flyout frames) via `reference/run.py --update-store` and wire pixel/rectangle assertions in `tests/test_live.py` and `tests/test_ui.py`. Done when: `tests/test_live.py` and `tests/test_ui.py` verify every captured frame and production backdrop surface propagation.
+
+- [ ] Capture and verify operator-desktop WinUI reference frames for flyout placement/opening/backdrop (`D05 T01 §3`) and high-contrast tooltip states (`D05 T01 §14`). Done when: `tests/test_live.py` and `tests/test_ui.py` pass against the updated store. Cheaper substitute: synthetic oracle only.
+- [ ] Commit: `controls: pop-up and tooltip WinUI store parity polish`
+
+**Test checkpoint:** `tests/test_ui.py` and `build.yml` exit 0.
 
 ## Verification
 

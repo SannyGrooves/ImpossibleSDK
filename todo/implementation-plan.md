@@ -322,15 +322,17 @@ Sections: 50 | Checklist items: 261
 
 ### Phase 99: Manual, operator only
 
-Sections: 4 | Checklist items: 12
+Sections: 6 | Checklist items: 16
 
 | Status | Reference   | Deliverable                       | Needs                                   | Items |
 | ------ | ----------- | --------------------------------- | --------------------------------------- | ----- |
 | [ ]    | D01 T01 §20 | Native 150% DPI fractional layout | windows-host, display-session, operator | 3     |
 | [x]    | D01 T01 §21 | Transition and bench P3 polish    | none                                    | 2     |
+| [ ]    | D05 T02 §23 | Pop-up and tooltip store polish   | windows-host, display-session           | 2     |
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
+| [ ]    | D07 T01 §38 | Visual page cron publish polish   | windows-host, display-session           | 2     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 85/269 verified sections, 37 ready to run now.
+Progress: 85/271 verified sections, 37 ready to run now.
 
-Checklist: 471/1939 items completed (includes Commit items).
+Checklist: 474/1943 items completed (includes Commit items).

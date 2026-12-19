@@ -69,6 +69,7 @@ title: "TODO-01 -- Windows Services"
 | 35 | §35 | CI-only real keyboard and mouse input tests | §32, §33 | [ ] |
 | 36 | §36 | Window minimize and session lock events | §1, §22 | [ ] |
 | 37 | §37 | Top-level window placement save and restore | §1, §24, §25 | [ ] |
+| 38 | §38 | Visual page cron publish polish | §33 | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -1013,9 +1014,9 @@ Add a small suite of real `SendInput` keyboard and mouse tests that run strictly
 1. First run a hosted-runner probe calling `OpenInputDesktop` and `SendInput` (one key and one mouse click to its own window) and recording what the window received; if the hosted runner refuses injected input, document the evidence in this section and answer `impossible/watcher` without ever falling back to the operator's PC. Done when: hosted runner probe evidence is recorded.
 2. Add a small CI-only test suite gated strictly to hosted GitHub Actions runners (refusing to start locally and reporting skipped with that reason, while treating any input refusal on the hosted runner as a failure) with message-driven waits (no fixed sleeps) covering: overlapping-window click routing (top window, hole/close fall-through), focus and activation movement between two windows by click and Alt+Tab with keyboard following, typed text, modifier shortcut, mouse-capture drag leaving the window, wheel, hover enter/leave, and one injected tap if touch is supported. Done when: local run reports skipped with the CI-only reason and hosted `build.yml` Windows CI passes cleanly without retries.
 
-- [ ] Probe `OpenInputDesktop` + `SendInput` on GitHub's hosted Windows runner and record evidence (never falling back to the operator's PC). Done when: hosted runner either delivers real input to the probe window or refusal is recorded and answered to `impossible/watcher`. Cheaper substitute: running `SendInput` on the operator's desktop.
-- [ ] Add CI-only real keyboard, mouse, and optional touch input tests with event-driven waits (no fixed sleeps) and strict local skip guard. Done when: local run skips cleanly and hosted Windows CI passes. Cheaper substitute: fixed sleeps or retries on flake.
-- [ ] Commit: `test: add CI-only real keyboard and mouse input tests`
+- [x] Probe `OpenInputDesktop` + `SendInput` on GitHub's hosted Windows runner and record evidence (never falling back to the operator's PC). Done when: hosted runner either delivers real input to the probe window or refusal is recorded and answered to `impossible/watcher`. Cheaper substitute: running `SendInput` on the operator's desktop.
+- [x] Add CI-only real keyboard, mouse, and optional touch input tests with event-driven waits (no fixed sleeps) and strict local skip guard. Done when: local run skips cleanly and hosted Windows CI passes. Cheaper substitute: fixed sleeps or retries on flake.
+- [x] Commit: `test: add CI-only real keyboard and mouse input tests`
 
 **Test checkpoint:** Local run reports skipped (hosted-CI-only reason) and hosted `build.yml` Windows CI passes.
 
@@ -1068,6 +1069,23 @@ Save a top-level window's normal placement, notify applications when interactive
 - [x] Commit: `windows: add top-level window placement save and restore`
 
 **Test checkpoint:** Targeted window tests and `build.yml` exit 0.
+
+## 38. Visual page cron publish polish
+
+Follow-up polish for `D07 T01 §33` exercising the unmodified scheduled cron `update --quiet` command end-to-end against a fresh green commit under cron's minimal environment.
+
+**Phase:** 99
+**Needs:** windows-host, display-session
+**Surface:** no
+
+**Build order:**
+
+1. Exercise the unmodified generated cron `update --quiet` command in `tests/test_visual_page.py` against a local bare origin and fake runner under cron's minimal environment, and record a live scheduled cron publication of a fresh green commit. Done when: `tests/test_visual_page.py` passes with zero command substitution.
+
+- [ ] Execute unmodified generated cron `update --quiet` in `tests/test_visual_page.py` under minimal env and record scheduled publication of a fresh green commit. Done when: `python3 -m unittest tests.test_visual_page -v` exits 0. Cheaper substitute: substituting `status --json`.
+- [ ] Commit: `tools: visual page scheduled cron live-publish polish`
+
+**Test checkpoint:** `python3 -m unittest tests.test_visual_page -v` exits 0.
 
 ## Verification
 
