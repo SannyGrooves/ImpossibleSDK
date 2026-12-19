@@ -101,7 +101,6 @@
       "theme": "Dark",
       "scale": 1.0,
       "flow_direction": "LeftToRight",
-      "state": "Normal",
       "frame": { "width": 240, "height": 160 },
       "items": ["Item 0", "Item 1", "Item 2"],
       "properties": {

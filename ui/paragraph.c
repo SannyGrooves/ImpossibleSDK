@@ -990,8 +990,9 @@ static void scan_hard_para_bounds(const char *text, uint32_t slice_end, uint32_t
             *out_next_off = nxt;
             return;
         }
-        if (cp == 0x000Au || cp == 0x000Bu || cp == 0x000Cu ||
-            cp == 0x0085u || cp == 0x2028u || cp == 0x2029u) {
+        uint32_t lb_pair[2] = { cp, (uint32_t)'a' };
+        uint8_t lb_out[3] = { 0u, 0u, 0u };
+        if (im_unicode_line_breaks(lb_pair, 2u, lb_out, 3u) == IM_UNICODE_OK && lb_out[1] == IM_BREAK_MUST) {
             *out_para_end = cur;
             *out_next_off = cur + (uint32_t)n;
             return;

@@ -1012,7 +1012,7 @@ class VisualPageTests(unittest.TestCase):
             sdir.mkdir()
             old_manifest_bytes = b'{"version": 1, "gen": "old", "cases": []}\n'
             new_manifest_bytes = b'{"version": 1, "gen": "new", "cases": []}\n'
-            (sdir / "cases.json").write_text(old_manifest_bytes.decode("utf-8"), encoding="utf-8")
+            (sdir / "cases.json").write_bytes(old_manifest_bytes)
             (sdir / ref_run.STORE_MARKER).write_text("impossible-sdk-reference-store\n", encoding="utf-8")
             new_msha = hashlib.sha256(new_manifest_bytes).hexdigest()
 

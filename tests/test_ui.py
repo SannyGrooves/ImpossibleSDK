@@ -11811,7 +11811,7 @@ int main() {
         btn_cases = [c for c in cases if isinstance(c.get("automation"), dict) and c["automation"].get("ControlType") == "Button"]
         border_cases = [
             c for c in cases
-            if c.get("case_group") == "probe" and isinstance(c.get("automation"), dict) and c["automation"].get("ControlType") == "Border"
+            if c.get("control") == "probe" and isinstance(c.get("automation"), dict) and c["automation"].get("ControlType") == "Border"
         ]
         self.assertEqual(len(btn_cases), 26, "expected all 26 stored Button automation dumps in tests/reference/cases.json")
         self.assertEqual(len(border_cases), 10, "expected all 10 stored probe Border automation dumps in tests/reference/cases.json")

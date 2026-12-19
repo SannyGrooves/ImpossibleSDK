@@ -1549,7 +1549,7 @@ def run_reference(program, out_dir, cases_path=None, work_dir=None, snapshotted_
         if store_dir is not None:
             publish_counts = publish_store(
                 rt_out, store_dir, snapshotted_specs,
-                cases_dir=(CASES_DIR if cases_path is None else None),
+                cases_dir=(CASES_DIR if (cases_path is None and Path(store_dir).resolve() == STORE.resolve()) else None),
             )
         _publish_capture_output(rt_out, out)
     if store_dir is not None:
