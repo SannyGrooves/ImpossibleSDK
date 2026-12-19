@@ -343,7 +343,9 @@ Publishing is the owner's step.
 
 ## 14. Shared Windows capture helper for WSL test runners
 
-> **Started:** 2026-12-19T12:22Z
+> **Started:** 2026-12-19T13:32Z
+
+**Corrected 2026-12-19:** re-planned with `todo-graph.py replan`; the build first began at 2026-12-19T12:22Z; its review chain is kept as `docs/reviews/08-release/D08-T01-s14-chain1.md`.
 
 Provide a shared Python helper in `tools/windows_capture.py` for launching trusted Windows test executables from WSL (or directly on Windows) with Windows output path conversion, bounded timeouts, private-desktop isolation via `tools/private_desktop.py`, and full descendant process-tree teardown on normal exit, timeout, and cancellation, replacing duplicated helpers in `Calculator/tools/windows_capture.py` and `Minesweeper/tools/check_native.py`.
 
