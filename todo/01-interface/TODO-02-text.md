@@ -231,16 +231,19 @@ WinUI templates name Segoe Fluent Icons glyphs. Segoe cannot be redistributed, s
 
 ## 7. Variable fonts
 
+> **Started:** 2026-12-19T08:20Z
+
 Segoe UI Variable on Windows chooses weight and optical size by axis.
 
 **Phase:** 3
 **Needs:** windows-host
 **Surface:** no
+**Threat model:** Freestanding C23/C++23 portable `ui/` (`ui/font_variable.h`, `ui/font_variable.c`, `ui/font.h`, `ui/font.c`, `ui/sources.json`, zero OS calls, zero floating point, zero libc, x86_64 Windows PE via `llvm-mingw` and Linux host tests) plus Python 3.13 + DirectWrite Windows parity tests and native clang `-fsanitize=fuzzer,address,undefined` fuzz harness (`tests/fuzz/fuzz_font_variable.c`); untrusted inputs are arbitrary or malicious SFNT/TTC/OTF buffers containing crafted `fvar`, `avar`, `gvar`, and `HVAR` tables (truncated headers, out-of-bounds offsets, integer overflows in `axisCount`/`tupleCount`/`glyphCount`/`regionCount`/`deltaSetCount`, non-monotonic `avar` segment maps, malformed packed point numbers or packed deltas, cyclic or deep composite glyphs, negative or overflowing advance widths, zero-length regions, >16 axes) and arbitrary caller axis tags/values (out-of-range, `INT32_MIN`/`INT32_MAX`, duplicate tags, NaN-free 16.16 fixed-point); every table read is bounds-checked via `range_ok` and fails closed without undefined behavior or heap leaks; `im_font` tracks `fvar`/`avar`/`gvar`/`HVAR` offsets plus active normalized F2Dot14 `var_coords[IM_FONT_MAX_AXES]` and mixes active variation coordinates into `face_id` so `im_glyph_cache` never collides across instances; `im_font_set_variations` normalizes design-space 16.16 values through `fvar` + `avar`, `im_font_set_optical_size` sets `'opsz'` from text size (12, 14, 20, 40 units matching DirectWrite `SegUIVar.ttf`) preserving other active axes, `im_font_glyph_metrics` applies `HVAR` `ItemVariationStore` advance-width deltas (Format 0/1 `DeltaSetIndexMap` + direct index fallback, clamped >= 0), and `im_font_glyph_outline` applies `gvar` tuple deltas with exact OpenType contour IUP (Interpolate Untouched Points) for simple glyphs and component translation deltas for composite glyphs; DirectWrite parity tests compare outlines within 1 font unit and advance widths across 1,000 glyphs on Windows host variable fonts (`SegUIVar.ttf` / `bahnschrift.ttf`, never bundled in the repo) plus synthetic variable fonts on Linux, and a 120-second native libFuzzer+ASan+UBSan run finds zero crashes or UB.
 
 **Build order:**
 
-1. Write `ui/font_variable.c` with its first item. Done when: the first item below passes.
-2. Cover it in `tests/test_ui.py`. Done when: the checks fail on a planted fault.
+1. Add `ui/font_variable.h` and `ui/font_variable.c` (registered in `ui/sources.json`, `parts.json`, `tests/fixtures/header_cxx.cpp`), extend `im_font` in `ui/font.h` / `ui/font.c` to record `fvar`/`avar`/`gvar`/`HVAR` table offsets and active variation state (`var_coords`, `var_active`, `face_id` mixing), implement `fvar`+`avar` normalization (`im_font_axis_count`, `im_font_get_axis`, `im_font_set_variations`, `im_font_set_optical_size`), `HVAR` advance-width deltas in `im_font_glyph_metrics`, and `gvar` tuple delta + contour IUP + composite offset interpolation in `im_font_glyph_outline`. Done when: freestanding C23/C++23 compilation passes with zero OS/float/libc calls.
+2. Add comprehensive variable-font tests (`tests/fixtures/test_font_variable.c` + `tests/test_ui.py` covering DirectWrite outline parity within 1 font unit, optical size at 12/14/20/40 units, 1,000-glyph `HVAR` advance-width parity, glyph-cache `face_id` separation, malformed table refusals, and planted-fault mutations) and run a 120-second native libFuzzer+ASan+UBSan pass (`tests/fuzz/fuzz_font_variable.c`). Done when: all tests pass, planted faults fail, and 120s libFuzzer finds zero issues.
 
 - [ ] Read `fvar`, `avar` and `gvar` with bounds checks in `ui/font_variable.c`. Done when: instances equal DirectWrite's outlines within 1 font unit. Cheaper substitute: the default instance.
 - [ ] Choose optical size from the text size in `ui/font_variable.c`. Done when: text at 12, 14, 20 and 40 units has DirectWrite's widths. Cheaper substitute: one size.
