@@ -24,7 +24,7 @@ bool im_peer_supports_pattern(const im_peer_tree *tree, im_peer_id id, uint32_t 
 }
 
 /* 1. InvokePattern */
-im_peer_result im_peer_invoke(im_peer_tree *tree, im_peer_id id) {
+static im_peer_result im_peer_invoke_impl(im_peer_tree *tree, im_peer_id id) {
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_INVOKE, true, &slot);
     if (r != IM_PEER_OK) return r;
@@ -44,8 +44,16 @@ im_peer_result im_peer_invoke(im_peer_tree *tree, im_peer_id id) {
     return r;
 }
 
+im_peer_result im_peer_invoke(im_peer_tree *tree, im_peer_id id) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_invoke_impl(tree, id);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
 /* 2. TogglePattern */
-im_peer_result im_peer_get_toggle_state(im_peer_tree *tree, im_peer_id id, im_peer_toggle_state *out_state) {
+static im_peer_result im_peer_get_toggle_state_impl(im_peer_tree *tree, im_peer_id id, im_peer_toggle_state *out_state) {
     if (!out_state) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_TOGGLE, false, &slot);
@@ -54,7 +62,15 @@ im_peer_result im_peer_get_toggle_state(im_peer_tree *tree, im_peer_id id, im_pe
     return slot->pattern_ops->get_toggle_state(tree, id, slot->pattern_ctx, out_state);
 }
 
-im_peer_result im_peer_toggle(im_peer_tree *tree, im_peer_id id) {
+im_peer_result im_peer_get_toggle_state(im_peer_tree *tree, im_peer_id id, im_peer_toggle_state *out_state) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_get_toggle_state_impl(tree, id, out_state);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_toggle_impl(im_peer_tree *tree, im_peer_id id) {
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_TOGGLE, true, &slot);
     if (r != IM_PEER_OK) return r;
@@ -79,8 +95,16 @@ im_peer_result im_peer_toggle(im_peer_tree *tree, im_peer_id id) {
     return r;
 }
 
+im_peer_result im_peer_toggle(im_peer_tree *tree, im_peer_id id) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_toggle_impl(tree, id);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
 /* 3. ValuePattern */
-im_peer_result im_peer_value_is_readonly(im_peer_tree *tree, im_peer_id id, bool *out_readonly) {
+static im_peer_result im_peer_value_is_readonly_impl(im_peer_tree *tree, im_peer_id id, bool *out_readonly) {
     if (!out_readonly) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_VALUE, false, &slot);
@@ -92,7 +116,15 @@ im_peer_result im_peer_value_is_readonly(im_peer_tree *tree, im_peer_id id, bool
     return IM_PEER_OK;
 }
 
-im_peer_result im_peer_get_value(im_peer_tree *tree, im_peer_id id, char *buf, size_t cap, size_t *out_len) {
+im_peer_result im_peer_value_is_readonly(im_peer_tree *tree, im_peer_id id, bool *out_readonly) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_value_is_readonly_impl(tree, id, out_readonly);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_get_value_impl(im_peer_tree *tree, im_peer_id id, char *buf, size_t cap, size_t *out_len) {
     if (!buf && cap > 0u) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_VALUE, false, &slot);
@@ -101,7 +133,15 @@ im_peer_result im_peer_get_value(im_peer_tree *tree, im_peer_id id, char *buf, s
     return slot->pattern_ops->get_value(tree, id, slot->pattern_ctx, buf, cap, out_len);
 }
 
-im_peer_result im_peer_set_value(im_peer_tree *tree, im_peer_id id, const char *utf8, size_t len) {
+im_peer_result im_peer_get_value(im_peer_tree *tree, im_peer_id id, char *buf, size_t cap, size_t *out_len) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_get_value_impl(tree, id, buf, cap, out_len);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_set_value_impl(im_peer_tree *tree, im_peer_id id, const char *utf8, size_t len) {
     if (!utf8 && len > 0u) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_VALUE, true, &slot);
@@ -209,8 +249,16 @@ im_peer_result im_peer_set_value(im_peer_tree *tree, im_peer_id id, const char *
     return r;
 }
 
+im_peer_result im_peer_set_value(im_peer_tree *tree, im_peer_id id, const char *utf8, size_t len) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_set_value_impl(tree, id, utf8, len);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
 /* 4. RangeValuePattern */
-im_peer_result im_peer_range_get(im_peer_tree *tree, im_peer_id id, im_peer_range_info *out_info) {
+static im_peer_result im_peer_range_get_impl(im_peer_tree *tree, im_peer_id id, im_peer_range_info *out_info) {
     if (!out_info) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_RANGE_VALUE, false, &slot);
@@ -219,7 +267,15 @@ im_peer_result im_peer_range_get(im_peer_tree *tree, im_peer_id id, im_peer_rang
     return slot->pattern_ops->range_get(tree, id, slot->pattern_ctx, out_info);
 }
 
-im_peer_result im_peer_range_set_value(im_peer_tree *tree, im_peer_id id, im_fixed value) {
+im_peer_result im_peer_range_get(im_peer_tree *tree, im_peer_id id, im_peer_range_info *out_info) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_range_get_impl(tree, id, out_info);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_range_set_value_impl(im_peer_tree *tree, im_peer_id id, im_fixed value) {
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_RANGE_VALUE, true, &slot);
     if (r != IM_PEER_OK) return r;
@@ -248,8 +304,16 @@ im_peer_result im_peer_range_set_value(im_peer_tree *tree, im_peer_id id, im_fix
     return r;
 }
 
+im_peer_result im_peer_range_set_value(im_peer_tree *tree, im_peer_id id, im_fixed value) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_range_set_value_impl(tree, id, value);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
 /* 5. ExpandCollapsePattern */
-im_peer_result im_peer_get_expand_state(im_peer_tree *tree, im_peer_id id, im_peer_expand_state *out_state) {
+static im_peer_result im_peer_get_expand_state_impl(im_peer_tree *tree, im_peer_id id, im_peer_expand_state *out_state) {
     if (!out_state) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_EXPAND_COLLAPSE, false, &slot);
@@ -258,7 +322,15 @@ im_peer_result im_peer_get_expand_state(im_peer_tree *tree, im_peer_id id, im_pe
     return slot->pattern_ops->get_expand_state(tree, id, slot->pattern_ctx, out_state);
 }
 
-im_peer_result im_peer_expand(im_peer_tree *tree, im_peer_id id) {
+im_peer_result im_peer_get_expand_state(im_peer_tree *tree, im_peer_id id, im_peer_expand_state *out_state) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_get_expand_state_impl(tree, id, out_state);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_expand_impl(im_peer_tree *tree, im_peer_id id) {
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_EXPAND_COLLAPSE, true, &slot);
     if (r != IM_PEER_OK) return r;
@@ -280,7 +352,15 @@ im_peer_result im_peer_expand(im_peer_tree *tree, im_peer_id id) {
     return r;
 }
 
-im_peer_result im_peer_collapse(im_peer_tree *tree, im_peer_id id) {
+im_peer_result im_peer_expand(im_peer_tree *tree, im_peer_id id) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_expand_impl(tree, id);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_collapse_impl(im_peer_tree *tree, im_peer_id id) {
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_EXPAND_COLLAPSE, true, &slot);
     if (r != IM_PEER_OK) return r;
@@ -302,8 +382,16 @@ im_peer_result im_peer_collapse(im_peer_tree *tree, im_peer_id id) {
     return r;
 }
 
+im_peer_result im_peer_collapse(im_peer_tree *tree, im_peer_id id) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_collapse_impl(tree, id);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
 /* 6 & 7. SelectionPattern & SelectionItemPattern */
-im_peer_result im_peer_selection_get(im_peer_tree *tree, im_peer_id id, im_peer_selection_info *out_info) {
+static im_peer_result im_peer_selection_get_impl(im_peer_tree *tree, im_peer_id id, im_peer_selection_info *out_info) {
     if (!out_info) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_SELECTION, false, &slot);
@@ -312,7 +400,15 @@ im_peer_result im_peer_selection_get(im_peer_tree *tree, im_peer_id id, im_peer_
     return slot->pattern_ops->selection_get(tree, id, slot->pattern_ctx, out_info);
 }
 
-im_peer_result im_peer_selection_get_items(im_peer_tree *tree, im_peer_id id,
+im_peer_result im_peer_selection_get(im_peer_tree *tree, im_peer_id id, im_peer_selection_info *out_info) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_selection_get_impl(tree, id, out_info);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_selection_get_items_impl(im_peer_tree *tree, im_peer_id id,
                                            im_peer_id *out_ids, uint32_t cap, uint32_t *out_count) {
     if (!out_count || (!out_ids && cap > 0u)) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
@@ -322,7 +418,16 @@ im_peer_result im_peer_selection_get_items(im_peer_tree *tree, im_peer_id id,
     return slot->pattern_ops->selection_get_items(tree, id, slot->pattern_ctx, out_ids, cap, out_count);
 }
 
-im_peer_result im_peer_selection_item_is_selected(im_peer_tree *tree, im_peer_id id,
+im_peer_result im_peer_selection_get_items(im_peer_tree *tree, im_peer_id id,
+                                           im_peer_id *out_ids, uint32_t cap, uint32_t *out_count) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_selection_get_items_impl(tree, id, out_ids, cap, out_count);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_selection_item_is_selected_impl(im_peer_tree *tree, im_peer_id id,
                                                   bool *out_selected, im_peer_id *out_container) {
     if (!out_selected) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
@@ -330,6 +435,15 @@ im_peer_result im_peer_selection_item_is_selected(im_peer_tree *tree, im_peer_id
     if (r != IM_PEER_OK) return r;
     if (!slot->pattern_ops->selection_item_is_selected) return IM_PEER_ERR_UNSUPPORTED;
     return slot->pattern_ops->selection_item_is_selected(tree, id, slot->pattern_ctx, out_selected, out_container);
+}
+
+im_peer_result im_peer_selection_item_is_selected(im_peer_tree *tree, im_peer_id id,
+                                                  bool *out_selected, im_peer_id *out_container) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_selection_item_is_selected_impl(tree, id, out_selected, out_container);
+    im_peer_dispatch_leave(tree);
+    return r;
 }
 
 static im_peer_result run_selection_item_op(im_peer_tree *tree, im_peer_id id, int op_kind) {
@@ -378,20 +492,44 @@ static im_peer_result run_selection_item_op(im_peer_tree *tree, im_peer_id id, i
     return r;
 }
 
-im_peer_result im_peer_selection_item_select(im_peer_tree *tree, im_peer_id id) {
+static im_peer_result im_peer_selection_item_select_impl(im_peer_tree *tree, im_peer_id id) {
     return run_selection_item_op(tree, id, 0);
 }
 
-im_peer_result im_peer_selection_item_add(im_peer_tree *tree, im_peer_id id) {
+im_peer_result im_peer_selection_item_select(im_peer_tree *tree, im_peer_id id) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_selection_item_select_impl(tree, id);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_selection_item_add_impl(im_peer_tree *tree, im_peer_id id) {
     return run_selection_item_op(tree, id, 1);
 }
 
-im_peer_result im_peer_selection_item_remove(im_peer_tree *tree, im_peer_id id) {
+im_peer_result im_peer_selection_item_add(im_peer_tree *tree, im_peer_id id) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_selection_item_add_impl(tree, id);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_selection_item_remove_impl(im_peer_tree *tree, im_peer_id id) {
     return run_selection_item_op(tree, id, 2);
 }
 
+im_peer_result im_peer_selection_item_remove(im_peer_tree *tree, im_peer_id id) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_selection_item_remove_impl(tree, id);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
 /* 8 & 9. ScrollPattern & ScrollItemPattern */
-im_peer_result im_peer_scroll(im_peer_tree *tree, im_peer_id id,
+static im_peer_result im_peer_scroll_impl(im_peer_tree *tree, im_peer_id id,
                               im_peer_scroll_amount h_amt, im_peer_scroll_amount v_amt) {
     if (h_amt < IM_SCROLL_LARGE_DECREMENT || h_amt > IM_SCROLL_SMALL_INCREMENT ||
         v_amt < IM_SCROLL_LARGE_DECREMENT || v_amt > IM_SCROLL_SMALL_INCREMENT) {
@@ -404,7 +542,16 @@ im_peer_result im_peer_scroll(im_peer_tree *tree, im_peer_id id,
     return slot->pattern_ops->scroll(tree, id, slot->pattern_ctx, h_amt, v_amt);
 }
 
-im_peer_result im_peer_scroll_set_percent(im_peer_tree *tree, im_peer_id id, im_fixed h_pct, im_fixed v_pct) {
+im_peer_result im_peer_scroll(im_peer_tree *tree, im_peer_id id,
+                              im_peer_scroll_amount h_amt, im_peer_scroll_amount v_amt) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_scroll_impl(tree, id, h_amt, v_amt);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_scroll_set_percent_impl(im_peer_tree *tree, im_peer_id id, im_fixed h_pct, im_fixed v_pct) {
     const im_fixed hundred = (im_fixed)(100 * IM_ONE);
     if ((h_pct != IM_FIXED_AUTO && (h_pct < 0 || h_pct > hundred)) ||
         (v_pct != IM_FIXED_AUTO && (v_pct < 0 || v_pct > hundred))) {
@@ -417,7 +564,15 @@ im_peer_result im_peer_scroll_set_percent(im_peer_tree *tree, im_peer_id id, im_
     return slot->pattern_ops->scroll_set_percent(tree, id, slot->pattern_ctx, h_pct, v_pct);
 }
 
-im_peer_result im_peer_scroll_get(im_peer_tree *tree, im_peer_id id, im_peer_scroll_info *out_info) {
+im_peer_result im_peer_scroll_set_percent(im_peer_tree *tree, im_peer_id id, im_fixed h_pct, im_fixed v_pct) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_scroll_set_percent_impl(tree, id, h_pct, v_pct);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_scroll_get_impl(im_peer_tree *tree, im_peer_id id, im_peer_scroll_info *out_info) {
     if (!out_info) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_SCROLL, false, &slot);
@@ -426,7 +581,15 @@ im_peer_result im_peer_scroll_get(im_peer_tree *tree, im_peer_id id, im_peer_scr
     return slot->pattern_ops->scroll_get(tree, id, slot->pattern_ctx, out_info);
 }
 
-im_peer_result im_peer_scroll_into_view(im_peer_tree *tree, im_peer_id id) {
+im_peer_result im_peer_scroll_get(im_peer_tree *tree, im_peer_id id, im_peer_scroll_info *out_info) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_scroll_get_impl(tree, id, out_info);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_scroll_into_view_impl(im_peer_tree *tree, im_peer_id id) {
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_SCROLL_ITEM, true, &slot);
     if (r != IM_PEER_OK) return r;
@@ -434,8 +597,16 @@ im_peer_result im_peer_scroll_into_view(im_peer_tree *tree, im_peer_id id) {
     return slot->pattern_ops->scroll_into_view(tree, id, slot->pattern_ctx);
 }
 
+im_peer_result im_peer_scroll_into_view(im_peer_tree *tree, im_peer_id id) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_scroll_into_view_impl(tree, id);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
 /* 10 & 11. GridPattern & GridItemPattern */
-im_peer_result im_peer_grid_get(im_peer_tree *tree, im_peer_id id, int32_t *out_rows, int32_t *out_cols) {
+static im_peer_result im_peer_grid_get_impl(im_peer_tree *tree, im_peer_id id, int32_t *out_rows, int32_t *out_cols) {
     if (!out_rows || !out_cols) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_GRID, false, &slot);
@@ -444,7 +615,15 @@ im_peer_result im_peer_grid_get(im_peer_tree *tree, im_peer_id id, int32_t *out_
     return slot->pattern_ops->grid_get(tree, id, slot->pattern_ctx, out_rows, out_cols);
 }
 
-im_peer_result im_peer_grid_get_item(im_peer_tree *tree, im_peer_id id, int32_t row, int32_t col, im_peer_id *out_item) {
+im_peer_result im_peer_grid_get(im_peer_tree *tree, im_peer_id id, int32_t *out_rows, int32_t *out_cols) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_grid_get_impl(tree, id, out_rows, out_cols);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_grid_get_item_impl(im_peer_tree *tree, im_peer_id id, int32_t row, int32_t col, im_peer_id *out_item) {
     if (!out_item) return IM_PEER_ERR_INVALID;
     if (row < 0 || col < 0) return IM_PEER_ERR_OUT_OF_RANGE;
     im_peer_slot *slot = NULL;
@@ -454,7 +633,15 @@ im_peer_result im_peer_grid_get_item(im_peer_tree *tree, im_peer_id id, int32_t 
     return slot->pattern_ops->grid_get_item(tree, id, slot->pattern_ctx, row, col, out_item);
 }
 
-im_peer_result im_peer_grid_item_get(im_peer_tree *tree, im_peer_id id, im_peer_grid_item_info *out_info) {
+im_peer_result im_peer_grid_get_item(im_peer_tree *tree, im_peer_id id, int32_t row, int32_t col, im_peer_id *out_item) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_grid_get_item_impl(tree, id, row, col, out_item);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_grid_item_get_impl(im_peer_tree *tree, im_peer_id id, im_peer_grid_item_info *out_info) {
     if (!out_info) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_GRID_ITEM, false, &slot);
@@ -463,8 +650,16 @@ im_peer_result im_peer_grid_item_get(im_peer_tree *tree, im_peer_id id, im_peer_
     return slot->pattern_ops->grid_item_get(tree, id, slot->pattern_ctx, out_info);
 }
 
+im_peer_result im_peer_grid_item_get(im_peer_tree *tree, im_peer_id id, im_peer_grid_item_info *out_info) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_grid_item_get_impl(tree, id, out_info);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
 /* 12 & 13. TablePattern & TableItemPattern */
-im_peer_result im_peer_table_get_major(im_peer_tree *tree, im_peer_id id, im_peer_row_or_column_major *out_major) {
+static im_peer_result im_peer_table_get_major_impl(im_peer_tree *tree, im_peer_id id, im_peer_row_or_column_major *out_major) {
     if (!out_major) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_TABLE, false, &slot);
@@ -473,7 +668,15 @@ im_peer_result im_peer_table_get_major(im_peer_tree *tree, im_peer_id id, im_pee
     return slot->pattern_ops->table_get_major(tree, id, slot->pattern_ctx, out_major);
 }
 
-im_peer_result im_peer_table_get_headers(im_peer_tree *tree, im_peer_id id, bool column_headers,
+im_peer_result im_peer_table_get_major(im_peer_tree *tree, im_peer_id id, im_peer_row_or_column_major *out_major) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_table_get_major_impl(tree, id, out_major);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_table_get_headers_impl(im_peer_tree *tree, im_peer_id id, bool column_headers,
                                          im_peer_id *out_ids, uint32_t cap, uint32_t *out_count) {
     if (!out_count || (!out_ids && cap > 0u)) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
@@ -483,7 +686,16 @@ im_peer_result im_peer_table_get_headers(im_peer_tree *tree, im_peer_id id, bool
     return slot->pattern_ops->table_get_headers(tree, id, slot->pattern_ctx, column_headers, out_ids, cap, out_count);
 }
 
-im_peer_result im_peer_table_item_get_headers(im_peer_tree *tree, im_peer_id id, bool column_headers,
+im_peer_result im_peer_table_get_headers(im_peer_tree *tree, im_peer_id id, bool column_headers,
+                                         im_peer_id *out_ids, uint32_t cap, uint32_t *out_count) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_table_get_headers_impl(tree, id, column_headers, out_ids, cap, out_count);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_table_item_get_headers_impl(im_peer_tree *tree, im_peer_id id, bool column_headers,
                                               im_peer_id *out_ids, uint32_t cap, uint32_t *out_count) {
     if (!out_count || (!out_ids && cap > 0u)) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
@@ -493,8 +705,17 @@ im_peer_result im_peer_table_item_get_headers(im_peer_tree *tree, im_peer_id id,
     return slot->pattern_ops->table_item_get_headers(tree, id, slot->pattern_ctx, column_headers, out_ids, cap, out_count);
 }
 
+im_peer_result im_peer_table_item_get_headers(im_peer_tree *tree, im_peer_id id, bool column_headers,
+                                              im_peer_id *out_ids, uint32_t cap, uint32_t *out_count) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_table_item_get_headers_impl(tree, id, column_headers, out_ids, cap, out_count);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
 /* 14 & 15. ItemContainerPattern & VirtualizedItemPattern */
-im_peer_result im_peer_find_item_by_property(im_peer_tree *tree, im_peer_id id, im_peer_id start_after,
+static im_peer_result im_peer_find_item_by_property_impl(im_peer_tree *tree, im_peer_id id, im_peer_id start_after,
                                              im_peer_property prop, const char *value_utf8, size_t value_len,
                                              im_peer_id *out_item) {
     if (!out_item || (!value_utf8 && value_len > 0u)) return IM_PEER_ERR_INVALID;
@@ -512,7 +733,17 @@ im_peer_result im_peer_find_item_by_property(im_peer_tree *tree, im_peer_id id, 
                                                     value_utf8 ? value_utf8 : "", len, out_item);
 }
 
-im_peer_result im_peer_realize(im_peer_tree *tree, im_peer_id id) {
+im_peer_result im_peer_find_item_by_property(im_peer_tree *tree, im_peer_id id, im_peer_id start_after,
+                                             im_peer_property prop, const char *value_utf8, size_t value_len,
+                                             im_peer_id *out_item) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_find_item_by_property_impl(tree, id, start_after, prop, value_utf8, value_len, out_item);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_realize_impl(im_peer_tree *tree, im_peer_id id) {
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_VIRTUALIZED_ITEM, true, &slot);
     if (r != IM_PEER_OK) return r;
@@ -520,8 +751,16 @@ im_peer_result im_peer_realize(im_peer_tree *tree, im_peer_id id) {
     return slot->pattern_ops->realize(tree, id, slot->pattern_ctx);
 }
 
+im_peer_result im_peer_realize(im_peer_tree *tree, im_peer_id id) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_realize_impl(tree, id);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
 /* 16 & 17. DragPattern & DropTargetPattern */
-im_peer_result im_peer_drag_get(im_peer_tree *tree, im_peer_id id, im_peer_drag_info *out_info) {
+static im_peer_result im_peer_drag_get_impl(im_peer_tree *tree, im_peer_id id, im_peer_drag_info *out_info) {
     if (!out_info) return IM_PEER_ERR_INVALID;
     im_peer_memzero(out_info, sizeof(*out_info));
     im_peer_slot *slot = NULL;
@@ -531,7 +770,15 @@ im_peer_result im_peer_drag_get(im_peer_tree *tree, im_peer_id id, im_peer_drag_
     return slot->pattern_ops->drag_get(tree, id, slot->pattern_ctx, out_info);
 }
 
-im_peer_result im_peer_drag_get_grabbed_items(im_peer_tree *tree, im_peer_id id,
+im_peer_result im_peer_drag_get(im_peer_tree *tree, im_peer_id id, im_peer_drag_info *out_info) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_drag_get_impl(tree, id, out_info);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_drag_get_grabbed_items_impl(im_peer_tree *tree, im_peer_id id,
                                               im_peer_id *out_ids, uint32_t cap, uint32_t *out_count) {
     if (!out_count || (cap > 0u && !out_ids)) return IM_PEER_ERR_INVALID;
     *out_count = 0u;
@@ -542,7 +789,16 @@ im_peer_result im_peer_drag_get_grabbed_items(im_peer_tree *tree, im_peer_id id,
     return slot->pattern_ops->drag_get_grabbed_items(tree, id, slot->pattern_ctx, out_ids, cap, out_count);
 }
 
-im_peer_result im_peer_drop_target_get(im_peer_tree *tree, im_peer_id id, im_peer_drop_target_info *out_info) {
+im_peer_result im_peer_drag_get_grabbed_items(im_peer_tree *tree, im_peer_id id,
+                                              im_peer_id *out_ids, uint32_t cap, uint32_t *out_count) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_drag_get_grabbed_items_impl(tree, id, out_ids, cap, out_count);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_drop_target_get_impl(im_peer_tree *tree, im_peer_id id, im_peer_drop_target_info *out_info) {
     if (!out_info) return IM_PEER_ERR_INVALID;
     im_peer_memzero(out_info, sizeof(*out_info));
     im_peer_slot *slot = NULL;
@@ -552,8 +808,16 @@ im_peer_result im_peer_drop_target_get(im_peer_tree *tree, im_peer_id id, im_pee
     return slot->pattern_ops->drop_target_get(tree, id, slot->pattern_ctx, out_info);
 }
 
+im_peer_result im_peer_drop_target_get(im_peer_tree *tree, im_peer_id id, im_peer_drop_target_info *out_info) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_drop_target_get_impl(tree, id, out_info);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
 /* 18. WindowPattern */
-im_peer_result im_peer_window_get(im_peer_tree *tree, im_peer_id id, im_peer_window_info *out_info) {
+static im_peer_result im_peer_window_get_impl(im_peer_tree *tree, im_peer_id id, im_peer_window_info *out_info) {
     if (!out_info) return IM_PEER_ERR_INVALID;
     im_peer_memzero(out_info, sizeof(*out_info));
     im_peer_slot *slot = NULL;
@@ -563,7 +827,15 @@ im_peer_result im_peer_window_get(im_peer_tree *tree, im_peer_id id, im_peer_win
     return slot->pattern_ops->window_get(tree, id, slot->pattern_ctx, out_info);
 }
 
-im_peer_result im_peer_window_wait_for_input_idle(im_peer_tree *tree, im_peer_id id,
+im_peer_result im_peer_window_get(im_peer_tree *tree, im_peer_id id, im_peer_window_info *out_info) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_window_get_impl(tree, id, out_info);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_window_wait_for_input_idle_impl(im_peer_tree *tree, im_peer_id id,
                                                   int32_t milliseconds, bool *out_idle) {
     if (!out_idle || milliseconds < 0) return IM_PEER_ERR_INVALID;
     *out_idle = false;
@@ -585,7 +857,16 @@ im_peer_result im_peer_window_wait_for_input_idle(im_peer_tree *tree, im_peer_id
     return slot->pattern_ops->window_wait_for_input_idle(tree, id, slot->pattern_ctx, milliseconds, out_idle);
 }
 
-im_peer_result im_peer_window_close(im_peer_tree *tree, im_peer_id id) {
+im_peer_result im_peer_window_wait_for_input_idle(im_peer_tree *tree, im_peer_id id,
+                                                  int32_t milliseconds, bool *out_idle) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_window_wait_for_input_idle_impl(tree, id, milliseconds, out_idle);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_window_close_impl(im_peer_tree *tree, im_peer_id id) {
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_WINDOW, true, &slot);
     if (r != IM_PEER_OK) return r;
@@ -605,7 +886,15 @@ im_peer_result im_peer_window_close(im_peer_tree *tree, im_peer_id id) {
     return r;
 }
 
-im_peer_result im_peer_window_set_visual_state(im_peer_tree *tree, im_peer_id id, im_peer_window_visual_state state) {
+im_peer_result im_peer_window_close(im_peer_tree *tree, im_peer_id id) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_window_close_impl(tree, id);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_window_set_visual_state_impl(im_peer_tree *tree, im_peer_id id, im_peer_window_visual_state state) {
     if (state < IM_WINDOW_VISUAL_NORMAL || state > IM_WINDOW_VISUAL_MINIMIZED) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_WINDOW, true, &slot);
@@ -634,8 +923,16 @@ im_peer_result im_peer_window_set_visual_state(im_peer_tree *tree, im_peer_id id
     return r;
 }
 
+im_peer_result im_peer_window_set_visual_state(im_peer_tree *tree, im_peer_id id, im_peer_window_visual_state state) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_window_set_visual_state_impl(tree, id, state);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
 /* 19. TransformPattern */
-im_peer_result im_peer_transform_get(im_peer_tree *tree, im_peer_id id, im_peer_transform_info *out_info) {
+static im_peer_result im_peer_transform_get_impl(im_peer_tree *tree, im_peer_id id, im_peer_transform_info *out_info) {
     if (!out_info) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_TRANSFORM, false, &slot);
@@ -644,7 +941,15 @@ im_peer_result im_peer_transform_get(im_peer_tree *tree, im_peer_id id, im_peer_
     return slot->pattern_ops->transform_get(tree, id, slot->pattern_ctx, out_info);
 }
 
-im_peer_result im_peer_transform_move(im_peer_tree *tree, im_peer_id id, im_fixed x, im_fixed y) {
+im_peer_result im_peer_transform_get(im_peer_tree *tree, im_peer_id id, im_peer_transform_info *out_info) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_transform_get_impl(tree, id, out_info);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_transform_move_impl(im_peer_tree *tree, im_peer_id id, im_fixed x, im_fixed y) {
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_TRANSFORM, true, &slot);
     if (r != IM_PEER_OK) return r;
@@ -660,7 +965,15 @@ im_peer_result im_peer_transform_move(im_peer_tree *tree, im_peer_id id, im_fixe
     return slot->pattern_ops->transform_move(tree, id, slot->pattern_ctx, x, y);
 }
 
-im_peer_result im_peer_transform_resize(im_peer_tree *tree, im_peer_id id, im_fixed width, im_fixed height) {
+im_peer_result im_peer_transform_move(im_peer_tree *tree, im_peer_id id, im_fixed x, im_fixed y) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_transform_move_impl(tree, id, x, y);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_transform_resize_impl(im_peer_tree *tree, im_peer_id id, im_fixed width, im_fixed height) {
     if (width < 0 || height < 0) return IM_PEER_ERR_OUT_OF_RANGE;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_TRANSFORM, true, &slot);
@@ -677,7 +990,15 @@ im_peer_result im_peer_transform_resize(im_peer_tree *tree, im_peer_id id, im_fi
     return slot->pattern_ops->transform_resize(tree, id, slot->pattern_ctx, width, height);
 }
 
-im_peer_result im_peer_transform_rotate(im_peer_tree *tree, im_peer_id id, im_fixed degrees) {
+im_peer_result im_peer_transform_resize(im_peer_tree *tree, im_peer_id id, im_fixed width, im_fixed height) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_transform_resize_impl(tree, id, width, height);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_transform_rotate_impl(im_peer_tree *tree, im_peer_id id, im_fixed degrees) {
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_TRANSFORM, true, &slot);
     if (r != IM_PEER_OK) return r;
@@ -693,8 +1014,16 @@ im_peer_result im_peer_transform_rotate(im_peer_tree *tree, im_peer_id id, im_fi
     return slot->pattern_ops->transform_rotate(tree, id, slot->pattern_ctx, degrees);
 }
 
+im_peer_result im_peer_transform_rotate(im_peer_tree *tree, im_peer_id id, im_fixed degrees) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_transform_rotate_impl(tree, id, degrees);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
 /* 20. TextPattern */
-im_peer_result im_peer_text_get_document(im_peer_tree *tree, im_peer_id id, char *buf, size_t cap, size_t *out_len) {
+static im_peer_result im_peer_text_get_document_impl(im_peer_tree *tree, im_peer_id id, char *buf, size_t cap, size_t *out_len) {
     if (!buf && cap > 0u) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_TEXT, false, &slot);
@@ -703,7 +1032,15 @@ im_peer_result im_peer_text_get_document(im_peer_tree *tree, im_peer_id id, char
     return slot->pattern_ops->text_get_document(tree, id, slot->pattern_ctx, buf, cap, out_len);
 }
 
-im_peer_result im_peer_text_get_selection(im_peer_tree *tree, im_peer_id id, uint32_t *out_start, uint32_t *out_end) {
+im_peer_result im_peer_text_get_document(im_peer_tree *tree, im_peer_id id, char *buf, size_t cap, size_t *out_len) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_text_get_document_impl(tree, id, buf, cap, out_len);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_text_get_selection_impl(im_peer_tree *tree, im_peer_id id, uint32_t *out_start, uint32_t *out_end) {
     if (!out_start || !out_end) return IM_PEER_ERR_INVALID;
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_TEXT, false, &slot);
@@ -712,7 +1049,15 @@ im_peer_result im_peer_text_get_selection(im_peer_tree *tree, im_peer_id id, uin
     return slot->pattern_ops->text_get_selection(tree, id, slot->pattern_ctx, out_start, out_end);
 }
 
-im_peer_result im_peer_text_set_selection(im_peer_tree *tree, im_peer_id id, uint32_t start, uint32_t end) {
+im_peer_result im_peer_text_get_selection(im_peer_tree *tree, im_peer_id id, uint32_t *out_start, uint32_t *out_end) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_text_get_selection_impl(tree, id, out_start, out_end);
+    im_peer_dispatch_leave(tree);
+    return r;
+}
+
+static im_peer_result im_peer_text_set_selection_impl(im_peer_tree *tree, im_peer_id id, uint32_t start, uint32_t end) {
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_TEXT, true, &slot);
     if (r != IM_PEER_OK) return r;
@@ -741,5 +1086,13 @@ im_peer_result im_peer_text_set_selection(im_peer_tree *tree, im_peer_id id, uin
             if (!im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
         }
     }
+    return r;
+}
+
+im_peer_result im_peer_text_set_selection(im_peer_tree *tree, im_peer_id id, uint32_t start, uint32_t end) {
+    if (!tree) return IM_PEER_ERR_INVALID;
+    im_peer_dispatch_enter(tree);
+    im_peer_result r = im_peer_text_set_selection_impl(tree, id, start, end);
+    im_peer_dispatch_leave(tree);
     return r;
 }

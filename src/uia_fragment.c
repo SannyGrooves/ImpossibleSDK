@@ -127,15 +127,16 @@ static HRESULT STDMETHODCALLTYPE frag_get_bounds(IRawElementProviderFragment *se
     return im_uia_run_on_ui_thread(frag_to_prov(self), ui_frag_bounds, out_rc);
 }
 
+static HRESULT ui_frag_embedded_roots(im_uia_bridge *b, im_uia_provider *prov, void *raw) {
+    (void)raw;
+    if (!b->tree || !im_peer_is_alive(b->tree, prov->peer_id)) return UIA_E_ELEMENTNOTAVAILABLE;
+    return S_OK;
+}
+
 static HRESULT STDMETHODCALLTYPE frag_get_embedded_roots(IRawElementProviderFragment *self, SAFEARRAY **out_sa) {
     if (!out_sa) return E_POINTER;
     *out_sa = NULL;
-    im_uia_provider *prov = frag_to_prov(self);
-    if (!prov || !prov->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
-    AcquireSRWLockExclusive(&prov->bridge->lock);
-    bool alive = prov->bridge->alive;
-    ReleaseSRWLockExclusive(&prov->bridge->lock);
-    return alive ? S_OK : UIA_E_ELEMENTNOTAVAILABLE;
+    return im_uia_run_on_ui_thread(frag_to_prov(self), ui_frag_embedded_roots, NULL);
 }
 
 static HRESULT ui_frag_set_focus(im_uia_bridge *b, im_uia_provider *prov, void *raw) {

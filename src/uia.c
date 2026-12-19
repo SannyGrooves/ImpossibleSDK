@@ -30,6 +30,7 @@ static int g_uia_api_once = 0; /* 0 = uninit, 1 = loading, 2 = done */
 static im_uia_test_hooks g_uia_hooks;
 static int32_t g_uia_bstr_calls = 0;
 static int32_t g_uia_sa_calls = 0;
+static LONG g_uia_notify_count = 0;
 
 void im_uia_set_test_hooks(const im_uia_test_hooks *hooks) {
     if (hooks) {
@@ -39,6 +40,7 @@ void im_uia_set_test_hooks(const im_uia_test_hooks *hooks) {
     }
     g_uia_bstr_calls = 0;
     g_uia_sa_calls = 0;
+    __atomic_store_n(&g_uia_notify_count, 0, __ATOMIC_RELEASE);
 }
 
 void im_uia_reset_api_for_test(void) {
@@ -48,6 +50,14 @@ void im_uia_reset_api_for_test(void) {
 
 void im_uia_test_check_post_invoke(BOOL *out_ok) {
     if (out_ok && g_uia_hooks.force_post_invoke_fail) *out_ok = FALSE;
+}
+
+void im_uia_test_record_notify(void) {
+    __atomic_add_fetch(&g_uia_notify_count, 1, __ATOMIC_RELAXED);
+}
+
+int32_t im_uia_test_get_notify_count(void) {
+    return (int32_t)__atomic_load_n(&g_uia_notify_count, __ATOMIC_ACQUIRE);
 }
 #endif
 
@@ -92,7 +102,7 @@ static void uia_load_dlls(im_uia_api *tmp) {
 #endif
         tmp->ok = (tmp->return_raw && tmp->host_from_hwnd && tmp->clients_listening &&
                    tmp->raise_event && tmp->raise_prop && tmp->raise_struct &&
-                   tmp->disconnect && tmp->sys_alloc_len && tmp->sys_free &&
+                   tmp->disconnect && tmp->disconnect_all && tmp->sys_alloc_len && tmp->sys_free &&
                    tmp->sa_create_vec && tmp->sa_put && tmp->sa_destroy);
     }
 }
@@ -139,10 +149,6 @@ void im_uia_bridge_addref(im_uia_bridge *b) {
 void im_uia_bridge_release(im_uia_bridge *b) {
     if (!b) return;
     if (__atomic_sub_fetch(&b->refcount, 1, __ATOMIC_ACQ_REL) == 0) {
-        if (b->idle_event) {
-            CloseHandle(b->idle_event);
-            b->idle_event = NULL;
-        }
         uia_heap_free(b);
     }
 }
@@ -455,24 +461,120 @@ HRESULT im_uia_run_on_ui_thread(im_uia_provider *prov, im_uia_ui_op_fn fn, void 
     return hr;
 }
 
+static void uia_pending_req_release(im_uia_pending_req *req) {
+    if (!req || !req->async_owned) return;
+    if (__atomic_sub_fetch(&req->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+        if (req->done_event) CloseHandle(req->done_event);
+        uia_heap_free(req);
+    }
+}
+
+HRESULT im_uia_run_on_ui_thread_timed(im_uia_provider *prov, im_uia_ui_op_fn fn, void *arg,
+                                      uint32_t timeout_ms, bool *out_timed_out) {
+    if (out_timed_out) *out_timed_out = false;
+    if (!prov || !prov->bridge || !fn) return UIA_E_ELEMENTNOTAVAILABLE;
+    im_uia_bridge *b = prov->bridge;
+    AcquireSRWLockExclusive(&b->lock);
+    if (!b->alive || !b->hwnd || !b->tree) {
+        ReleaseSRWLockExclusive(&b->lock);
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    DWORD ui_tid = b->ui_thread_id;
+    HWND hwnd = b->hwnd;
+    if (GetCurrentThreadId() == ui_tid) {
+        ReleaseSRWLockExclusive(&b->lock);
+        return fn(b, prov, arg);
+    }
+    im_uia_pending_req *req = (im_uia_pending_req *)uia_heap_alloc(sizeof(im_uia_pending_req));
+    if (!req) {
+        ReleaseSRWLockExclusive(&b->lock);
+        return E_OUTOFMEMORY;
+    }
+    req->done_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!req->done_event) {
+        ReleaseSRWLockExclusive(&b->lock);
+        uia_heap_free(req);
+        return E_OUTOFMEMORY;
+    }
+    req->token = ++b->next_req_token;
+    if (req->token == 0u) req->token = ++b->next_req_token;
+    req->prov = prov;
+    req->fn = fn;
+    req->arg = arg;
+    req->result = UIA_E_ELEMENTNOTAVAILABLE;
+    req->async_owned = true;
+    req->refs = 2; /* caller + pending_head */
+    req->next = b->pending_head;
+    b->pending_head = req;
+    im_uia_bridge_addref(b);
+    ReleaseSRWLockExclusive(&b->lock);
+
+    if (!PostMessageW(hwnd, IM_MSG_UIA_CALL, (WPARAM)(uintptr_t)req->token, (LPARAM)(uintptr_t)(req->token >> 32))) {
+        AcquireSRWLockExclusive(&b->lock);
+        im_uia_pending_req **pp = &b->pending_head;
+        bool unlinked = false;
+        while (*pp) {
+            if (*pp == req) {
+                *pp = req->next;
+                unlinked = true;
+                break;
+            }
+            pp = &(*pp)->next;
+        }
+        ReleaseSRWLockExclusive(&b->lock);
+        if (unlinked) uia_pending_req_release(req);
+        uia_pending_req_release(req);
+        im_uia_bridge_release(b);
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    }
+
+    DWORD wr = WaitForSingleObject(req->done_event, (DWORD)timeout_ms);
+    AcquireSRWLockExclusive(&b->lock);
+    im_uia_pending_req **pp = &b->pending_head;
+    bool unlinked = false;
+    while (*pp) {
+        if (*pp == req) {
+            *pp = req->next;
+            unlinked = true;
+            break;
+        }
+        pp = &(*pp)->next;
+    }
+    bool done = req->completed;
+    HRESULT hr = done ? req->result : UIA_E_ELEMENTNOTAVAILABLE;
+    ReleaseSRWLockExclusive(&b->lock);
+    if (unlinked) uia_pending_req_release(req);
+    if (!done && wr == WAIT_TIMEOUT && out_timed_out) {
+        *out_timed_out = true;
+        hr = S_OK;
+    }
+    uia_pending_req_release(req);
+    im_uia_bridge_release(b);
+    return hr;
+}
+
 static bool uia_execute_pending_req(im_uia_bridge *b, uint64_t token) {
     if (!b || token == 0u) return false;
     AcquireSRWLockExclusive(&b->lock);
     im_uia_pending_req *found = NULL;
     for (im_uia_pending_req *cur = b->pending_head; cur; cur = cur->next) {
-        if (cur->token == token && !cur->completed) {
+        if (cur->token == token && !cur->claimed && !cur->completed) {
             found = cur;
+            found->claimed = true; /* Atomically claim before releasing lock so nested messages cannot re-run it. */
+            if (found->async_owned) __atomic_add_fetch(&found->refs, 1, __ATOMIC_RELAXED);
             break;
         }
     }
     if (!found) {
         ReleaseSRWLockExclusive(&b->lock);
-        return false; /* Reject unsolicited, unknown, expired, or mismatched IM_MSG_UIA_CALL. */
+        return false; /* Reject unsolicited, unknown, expired, or already-claimed IM_MSG_UIA_CALL. */
     }
     bool alive = b->alive && b->tree != NULL;
     im_uia_ui_op_fn fn = found->fn;
     im_uia_provider *prov = found->prov;
     void *arg = found->arg;
+    HANDLE ev = found->done_event;
+    bool is_async = found->async_owned;
     ReleaseSRWLockExclusive(&b->lock);
 
     HRESULT hr = alive ? fn(b, prov, arg) : UIA_E_ELEMENTNOTAVAILABLE;
@@ -481,24 +583,90 @@ static bool uia_execute_pending_req(im_uia_bridge *b, uint64_t token) {
     found->result = hr;
     found->completed = true;
     ReleaseSRWLockExclusive(&b->lock);
+    if (ev) SetEvent(ev);
+    if (is_async) uia_pending_req_release(found);
     return true;
 }
 
-static void uia_drain_deferred_disconnects(im_uia_bridge *b) {
-    if (!b) return;
+/* Module-global deferred disconnect queue that survives window teardown and last-window shutdown. */
+static SRWLOCK g_deferred_disc_lock = SRWLOCK_INIT;
+static im_uia_deferred_disc *g_deferred_disc_head = NULL;
+static LONG g_deferred_disc_worker_active = 0;
+static uint32_t g_deferred_disc_pending_count = 0u;
+
+#ifdef IM_UIA_TEST_HOOKS
+uint32_t im_uia_test_deferred_disc_pending(void) {
+    AcquireSRWLockExclusive(&g_deferred_disc_lock);
+    uint32_t c = g_deferred_disc_pending_count;
+    ReleaseSRWLockExclusive(&g_deferred_disc_lock);
+    return c;
+}
+#endif
+
+static DWORD WINAPI uia_deferred_disconnect_worker(LPVOID unused) {
+    (void)unused;
     const im_uia_api *api = im_uia_get_api();
     for (;;) {
-        AcquireSRWLockExclusive(&b->lock);
-        im_uia_deferred_disc *node = b->deferred_disc_head;
-        if (node) b->deferred_disc_head = node->next;
-        ReleaseSRWLockExclusive(&b->lock);
+        AcquireSRWLockExclusive(&g_deferred_disc_lock);
+        im_uia_deferred_disc *node = g_deferred_disc_head;
+        if (node) {
+            g_deferred_disc_head = node->next;
+        } else {
+            __atomic_store_n(&g_deferred_disc_worker_active, 0, __ATOMIC_RELEASE);
+        }
+        ReleaseSRWLockExclusive(&g_deferred_disc_lock);
         if (!node) break;
         if (api && api->ok && node->prov) {
             (void)api->disconnect(&node->prov->simple);
         }
         if (node->prov) im_uia_prov_release(node->prov);
         uia_heap_free(node);
+        AcquireSRWLockExclusive(&g_deferred_disc_lock);
+        if (g_deferred_disc_pending_count > 0u) g_deferred_disc_pending_count--;
+        ReleaseSRWLockExclusive(&g_deferred_disc_lock);
     }
+    return 0;
+}
+
+static void uia_enqueue_deferred_disconnect(im_uia_provider *prov) {
+    if (!prov) return;
+    im_uia_deferred_disc *dn = (im_uia_deferred_disc *)uia_heap_alloc(sizeof(im_uia_deferred_disc));
+    if (!dn) {
+        im_uia_prov_release(prov);
+        return;
+    }
+    dn->prov = prov; /* takes caller's ref */
+    AcquireSRWLockExclusive(&g_deferred_disc_lock);
+    dn->next = g_deferred_disc_head;
+    g_deferred_disc_head = dn;
+    g_deferred_disc_pending_count++;
+    bool launch = (__atomic_exchange_n(&g_deferred_disc_worker_active, 1, __ATOMIC_ACQ_REL) == 0);
+    ReleaseSRWLockExclusive(&g_deferred_disc_lock);
+
+    if (launch) {
+        HANDLE th = CreateThread(NULL, 0, uia_deferred_disconnect_worker, NULL, 0, NULL);
+        if (th) {
+            CloseHandle(th);
+        } else {
+            /* Thread launch failed: drain synchronously as last resort so refs never leak. */
+            uia_deferred_disconnect_worker(NULL);
+        }
+    }
+}
+
+long im_uia_heading_to_uia(im_peer_heading_level level) {
+    if (level >= IM_HEADING_LEVEL1 && level <= IM_HEADING_LEVEL9) {
+        return 80050L + (long)level; /* HeadingLevel_None=80050, Level1=80051..Level9=80059 */
+    }
+    return 80050L;
+}
+
+long im_uia_landmark_to_uia(im_peer_landmark landmark) {
+    static const long lm_map[] = { 0L, 80000L, 80001L, 80002L, 80003L, 80004L };
+    if ((size_t)landmark < sizeof(lm_map) / sizeof(lm_map[0])) {
+        return lm_map[landmark];
+    }
+    return 0L;
 }
 
 static long role_to_uia_control_type(im_peer_role role) {
@@ -549,6 +717,18 @@ static long role_to_uia_control_type(im_peer_role role) {
 }
 
 /* --- IRawElementProviderSimple implementation --- */
+
+static bool im_uia_prov_try_addref(im_uia_provider *prov) {
+    if (!prov) return false;
+    LONG cur = __atomic_load_n(&prov->refcount, __ATOMIC_ACQUIRE);
+    while (cur > 0) {
+        if (__atomic_compare_exchange_n(&prov->refcount, &cur, cur + 1, false,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 ULONG STDMETHODCALLTYPE im_uia_prov_addref(im_uia_provider *prov) {
     if (!prov) return 0u;
@@ -635,9 +815,21 @@ static ULONG STDMETHODCALLTYPE simple_release(IRawElementProviderSimple *self) {
     return im_uia_prov_release((im_uia_provider *)self);
 }
 
+static HRESULT ui_simple_check_alive(im_uia_bridge *b, im_uia_provider *prov, void *raw) {
+    (void)raw;
+    if (!b->tree || !im_peer_is_alive(b->tree, prov->peer_id)) return UIA_E_ELEMENTNOTAVAILABLE;
+    return S_OK;
+}
+
 static HRESULT STDMETHODCALLTYPE simple_get_options(IRawElementProviderSimple *self, enum ProviderOptions *out_opts) {
     if (!out_opts) return E_POINTER;
-    (void)self;
+    *out_opts = (enum ProviderOptions)0;
+    im_uia_provider *prov = (im_uia_provider *)self;
+    if (!prov || !prov->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
+    AcquireSRWLockExclusive(&prov->bridge->lock);
+    bool alive = prov->bridge->alive;
+    ReleaseSRWLockExclusive(&prov->bridge->lock);
+    if (!alive) return UIA_E_ELEMENTNOTAVAILABLE;
     *out_opts = ProviderOptions_ServerSideProvider;
     return S_OK;
 }
@@ -803,20 +995,15 @@ static HRESULT ui_get_property(im_uia_bridge *b, im_uia_provider *prov, void *ra
         v->lVal = (LONG)info.live_setting;
         return S_OK;
     case UIA_HeadingLevelPropertyId:
-        if (info.heading_level >= IM_HEADING_LEVEL1 && info.heading_level <= IM_HEADING_LEVEL9) {
-            v->vt = VT_I4;
-            v->lVal = 80050 + (LONG)info.heading_level; /* HeadingLevel_None=80050, Level1=80051..Level9=80059 */
-        } else {
-            v->vt = VT_I4;
-            v->lVal = 80050;
-        }
+        v->vt = VT_I4;
+        v->lVal = (LONG)im_uia_heading_to_uia(info.heading_level);
         return S_OK;
     case UIA_LandmarkTypePropertyId:
         if (info.landmark != IM_LANDMARK_NONE) {
-            static const long lm_map[] = { 0, 80000, 80001, 80002, 80003, 80004 };
-            if ((size_t)info.landmark < sizeof(lm_map) / sizeof(lm_map[0])) {
+            long lm = im_uia_landmark_to_uia(info.landmark);
+            if (lm != 0L) {
                 v->vt = VT_I4;
-                v->lVal = lm_map[info.landmark];
+                v->lVal = (LONG)lm;
             }
         }
         return S_OK;
@@ -850,6 +1037,8 @@ static HRESULT STDMETHODCALLTYPE simple_get_host(IRawElementProviderSimple *self
     *out_host = NULL;
     im_uia_provider *prov = (im_uia_provider *)self;
     if (!prov || !prov->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
+    HRESULT ahr = im_uia_run_on_ui_thread(prov, ui_simple_check_alive, NULL);
+    if (FAILED(ahr)) return ahr;
     if (!prov->is_root) return S_OK;
     AcquireSRWLockExclusive(&prov->bridge->lock);
     bool alive = prov->bridge->alive;
@@ -937,7 +1126,6 @@ static LRESULT uia_hook_dispatch(void *ctx, HWND hwnd, UINT msg, WPARAM wparam, 
         return 1;
     }
     if (msg == IM_MSG_UIA_DEFERRED_DISCONNECT) {
-        uia_drain_deferred_disconnects(b);
         return 1;
     }
     return 0;
@@ -957,7 +1145,8 @@ static void uia_disconnect_bridge(im_uia_bridge *b) {
     b->window = NULL;
     b->hwnd = NULL;
 
-    /* Snapshot live providers with extra ref so we can disconnect outside b->lock. */
+    /* Snapshot live providers using non-resurrecting try_addref so a concurrent final release
+       that already hit refcount==0 can never be resurrected into the disconnect snapshot. */
     uint32_t count = b->live_providers;
     im_uia_provider **snap = NULL;
     uint32_t snap_n = 0u;
@@ -965,15 +1154,13 @@ static void uia_disconnect_bridge(im_uia_bridge *b) {
         snap = (im_uia_provider **)uia_heap_alloc((size_t)count * sizeof(im_uia_provider *));
         if (snap) {
             for (im_uia_provider *p = b->providers_head; p && snap_n < count; p = p->next) {
-                if (!p->disconnected) {
+                if (!p->disconnected && im_uia_prov_try_addref(p)) {
                     p->disconnected = true;
-                    im_uia_prov_addref(p);
                     snap[snap_n++] = p;
                 }
             }
         }
     }
-    if (b->idle_event) SetEvent(b->idle_event);
     ReleaseSRWLockExclusive(&b->lock);
 
     if (tree && listener_id != 0u) {
@@ -988,21 +1175,19 @@ static void uia_disconnect_bridge(im_uia_bridge *b) {
                 (void)api->return_raw(hwnd, 0, 0, NULL);
             }
             for (uint32_t i = 0u; i < snap_n; i++) {
-                HRESULT hr = api->disconnect(&snap[i]->simple);
+                HRESULT hr = S_OK;
+#ifdef IM_UIA_TEST_HOOKS
+                if (g_uia_hooks.force_disconnect_inputsync) {
+                    hr = RPC_E_CANTCALLOUT_ININPUTSYNCCALL;
+                } else
+#endif
+                {
+                    hr = api->disconnect(&snap[i]->simple);
+                }
                 if (hr == RPC_E_CANTCALLOUT_ININPUTSYNCCALL) {
-                    /* Defer disconnect safely when destroyed inside synchronous cross-thread WM_CLOSE. */
-                    im_uia_deferred_disc *dn = (im_uia_deferred_disc *)uia_heap_alloc(sizeof(im_uia_deferred_disc));
-                    if (dn) {
-                        dn->prov = snap[i]; /* transfer snap ref */
-                        snap[i] = NULL;
-                        AcquireSRWLockExclusive(&b->lock);
-                        dn->next = b->deferred_disc_head;
-                        b->deferred_disc_head = dn;
-                        ReleaseSRWLockExclusive(&b->lock);
-                        if (hwnd) {
-                            (void)PostMessageW(hwnd, IM_MSG_UIA_DEFERRED_DISCONNECT, 0, 0);
-                        }
-                    }
+                    /* Transfer snap ref to module-global deferred worker that survives window teardown. */
+                    uia_enqueue_deferred_disconnect(snap[i]);
+                    snap[i] = NULL;
                 }
             }
         }
@@ -1012,10 +1197,6 @@ static void uia_disconnect_bridge(im_uia_bridge *b) {
             if (snap[i]) im_uia_prov_release(snap[i]);
         }
         uia_heap_free(snap);
-    }
-    /* If hwnd is already gone (last-window shutdown), drain any deferred disconnects now. */
-    if (!hwnd) {
-        uia_drain_deferred_disconnects(b);
     }
 }
 
@@ -1048,7 +1229,6 @@ bool im_uia_attach(struct im_window *window, struct im_peer_tree *tree) {
     b->hwnd = window->state->native;
     b->window = window;
     b->tree = tree;
-    b->idle_event = CreateEventW(NULL, TRUE, TRUE, NULL);
 
     uint64_t lid = 0u;
     if (im_peer_add_listener(tree, im_uia_peer_listener, b, &lid) != IM_PEER_OK) {

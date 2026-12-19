@@ -90,6 +90,16 @@ im_peer_result im_peer_raise_event(im_peer_tree *tree, const im_peer_event *ev) 
        cannot free or invalidate strings still being read by subsequent listeners. Fail closed
        on OOM rather than dispatching borrowed pointers with unguaranteed lifetime. */
     im_peer_event stable = *ev;
+    if (!stable.is_password) {
+        im_peer_slot *ps = NULL;
+        if (im_peer_resolve_slot(tree, ev->peer, &ps) == IM_PEER_OK && ps) {
+            if (((ps->state_flags | im_peer_effective_flags(tree, ps)) & IM_PEER_STATE_PASSWORD) != 0u) {
+                stable.is_password = true;
+            }
+        } else if (ev->kind == IM_PEER_EVENT_PROPERTY_CHANGED && ev->property == IM_PEER_PROP_VALUE) {
+            stable.is_password = true; /* Fail closed if peer is already removed before dispatch. */
+        }
+    }
     size_t old_cap = 0u, new_cap = 0u, act_cap = 0u;
     char *old_copy = NULL, *new_copy = NULL, *act_copy = NULL;
     bool snap_ok = true;

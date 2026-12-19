@@ -94,7 +94,11 @@ typedef struct im_uia_pending_req {
     im_uia_ui_op_fn fn;
     void *arg;
     HRESULT result;
+    bool claimed;
     bool completed;
+    bool async_owned; /* true when heap-allocated for bounded-timeout WaitForInputIdle */
+    HANDLE done_event;
+    LONG refs;
     struct im_uia_pending_req *next;
 } im_uia_pending_req;
 
@@ -133,8 +137,6 @@ struct im_uia_bridge {
     uint64_t next_req_token;
     im_uia_pending_req *pending_head;
     im_uia_invoke_node *invoke_head;
-    im_uia_deferred_disc *deferred_disc_head;
-    HANDLE idle_event; /* signaled while window is ready for input; used off-UI-thread by WaitForInputIdle */
 };
 
 /* One COM UIA provider representing a single generation-counted im_peer_id.
@@ -182,6 +184,10 @@ ULONG STDMETHODCALLTYPE im_uia_prov_addref(im_uia_provider *prov);
 ULONG STDMETHODCALLTYPE im_uia_prov_release(im_uia_provider *prov);
 HRESULT STDMETHODCALLTYPE im_uia_prov_qi(im_uia_provider *prov, REFIID riid, void **ppv);
 HRESULT im_uia_run_on_ui_thread(im_uia_provider *prov, im_uia_ui_op_fn fn, void *arg);
+HRESULT im_uia_run_on_ui_thread_timed(im_uia_provider *prov, im_uia_ui_op_fn fn, void *arg,
+                                      uint32_t timeout_ms, bool *out_timed_out);
+long im_uia_heading_to_uia(im_peer_heading_level level);
+long im_uia_landmark_to_uia(im_peer_landmark landmark);
 HRESULT im_uia_peer_result_to_hr(im_peer_result r);
 BSTR im_uia_utf8_to_bstr(const char *utf8, size_t len);
 char *im_uia_bstr_to_utf8(const OLECHAR *ws, size_t *out_len);
@@ -211,9 +217,13 @@ typedef struct im_uia_test_hooks {
     bool force_dll_load_fail;
     bool hide_notify_export;
     bool force_post_invoke_fail;
+    bool force_disconnect_inputsync;
     int32_t fail_bstr_after;   /* >0: fail Nth im_uia_utf8_to_bstr call */
     int32_t fail_sa_after;     /* >0: fail Nth SafeArray creation/put */
 } im_uia_test_hooks;
 void im_uia_set_test_hooks(const im_uia_test_hooks *hooks);
 void im_uia_reset_api_for_test(void);
+void im_uia_test_record_notify(void);
+int32_t im_uia_test_get_notify_count(void);
+uint32_t im_uia_test_deferred_disc_pending(void);
 #endif

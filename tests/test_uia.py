@@ -150,12 +150,12 @@ class UIAutomationBridgeTests(unittest.TestCase):
                 self.assertIn(marker, r.stdout, f"mode={mode} missing marker {marker}: {r.stdout}{r.stderr}")
 
             gallery_exe = _build_dir() / "gallery.exe"
-            if gallery_exe.is_file():
-                gal_arg = private_desktop._wsl_to_win(gallery_exe) if private_desktop._is_wsl() else str(gallery_exe)
-                rg = private_desktop.run([str(exe), "--mode", "gallery-spawn", gal_arg],
-                                         capture_output=True, text=True, timeout=60, check=False)
-                self.assertEqual(rg.returncode, 0, f"gallery-spawn failed rc={rg.returncode}: {rg.stdout}{rg.stderr}")
-                self.assertIn("GALLERY_UIA_OK", rg.stdout, rg.stdout + rg.stderr)
+            self.assertTrue(gallery_exe.is_file(), f"gallery.exe missing at {gallery_exe}")
+            gal_arg = private_desktop._wsl_to_win(gallery_exe) if private_desktop._is_wsl() else str(gallery_exe)
+            rg = private_desktop.run([str(exe), "--mode", "gallery-spawn", gal_arg],
+                                     capture_output=True, text=True, timeout=60, check=False)
+            self.assertEqual(rg.returncode, 0, f"gallery-spawn failed rc={rg.returncode}: {rg.stdout}{rg.stderr}")
+            self.assertIn("GALLERY_UIA_OK", rg.stdout, rg.stdout + rg.stderr)
 
     def test_planted_mutations_are_caught(self):
         if not _windows_host_available():
@@ -186,6 +186,14 @@ class UIAutomationBridgeTests(unittest.TestCase):
                 src_ev,
                 "if (!b || !ev || !tree) return;",
                 "return;",
+                "client-full",
+            ),
+            (
+                "break_runtime_loading",
+                "uia.c",
+                src_uia,
+                "    return LoadLibraryW(path);",
+                "    return NULL;",
                 "client-full",
             ),
         ]

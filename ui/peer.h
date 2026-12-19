@@ -370,6 +370,7 @@ typedef struct im_peer_event {
     const char *activity_id;
     im_rect old_bounds;
     im_rect new_bounds;
+    bool is_password;
 } im_peer_event;
 
 /* Automation peer tree owning generation-counted slots, listeners, and optional im_tree observer hook. */

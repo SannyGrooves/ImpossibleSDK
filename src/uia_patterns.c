@@ -1044,23 +1044,44 @@ static HRESULT STDMETHODCALLTYPE winp_wait_idle(IWindowProvider *self, int ms, B
     if (ms < 0) return E_INVALIDARG;
     im_uia_provider *prov = winp_to_prov(self);
     if (!prov || !prov->bridge) return UIA_E_ELEMENTNOTAVAILABLE;
-    /* Poll/wait off-UI-thread with bounded deadline so the UI thread stays responsive. */
-    uint64_t start = uia_now_ms();
-    for (;;) {
+
+    AcquireSRWLockExclusive(&prov->bridge->lock);
+    bool same_thread = (GetCurrentThreadId() == prov->bridge->ui_thread_id);
+    ReleaseSRWLockExclusive(&prov->bridge->lock);
+
+    /* Never sleep on the UI thread: query readiness once immediately. */
+    if (same_thread) {
         idle_arg arg = { 0, false };
         HRESULT hr = im_uia_run_on_ui_thread(prov, ui_winp_idle, &arg);
+        if (SUCCEEDED(hr)) *out = arg.idle ? TRUE : FALSE;
+        return hr;
+    }
+
+    /* Bounded off-UI-thread wait: each query uses PostMessageW + WaitForSingleObject(rem_ms)
+       so a blocked UI thread can never exceed the caller's deadline. */
+    uint64_t start = uia_now_ms();
+    for (;;) {
+        uint64_t elapsed = uia_now_ms() - start;
+        uint32_t rem = (elapsed >= (uint64_t)ms) ? 0u : (uint32_t)((uint64_t)ms - elapsed);
+        idle_arg arg = { 0, false };
+        bool timed_out = false;
+        HRESULT hr = im_uia_run_on_ui_thread_timed(prov, ui_winp_idle, &arg, rem, &timed_out);
         if (FAILED(hr)) return hr;
+        if (timed_out) {
+            *out = FALSE;
+            return S_OK;
+        }
         if (arg.idle) {
             *out = TRUE;
             return S_OK;
         }
-        uint64_t elapsed = uia_now_ms() - start;
+        elapsed = uia_now_ms() - start;
         if (elapsed >= (uint64_t)ms) {
             *out = FALSE;
             return S_OK;
         }
-        DWORD rem = (DWORD)((uint64_t)ms - elapsed);
-        Sleep(rem < 10u ? rem : 10u);
+        DWORD slice = (DWORD)((uint64_t)ms - elapsed);
+        Sleep(slice < 10u ? slice : 10u);
     }
 }
 static HRESULT STDMETHODCALLTYPE winp_can_max(IWindowProvider *self, BOOL *out) {

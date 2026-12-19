@@ -106,10 +106,10 @@ void im_uia_peer_listener(im_peer_tree *tree, const im_peer_event *ev, IM_CONTEX
         (void)api->raise_event(&prov->simple, UIA_Window_WindowClosedEventId);
         break;
     case IM_PEER_EVENT_STRUCTURE_CHILD_ADDED:
+        /* Per MSDN UiaRaiseStructureChangedEvent, runtime ID is NULL for all types except ChildRemoved. */
+        (void)api->raise_struct(&prov->simple, StructureChangeType_ChildAdded, NULL, 0);
+        break;
     case IM_PEER_EVENT_STRUCTURE_CHILD_REMOVED: {
-        enum StructureChangeType st = (ev->kind == IM_PEER_EVENT_STRUCTURE_CHILD_ADDED)
-            ? StructureChangeType_ChildAdded
-            : StructureChangeType_ChildRemoved;
         /* Derive runtime ID directly from related_peer handle so removed peers still carry exact identity. */
         im_peer_id rel = (ev->related_peer != IM_PEER_NONE) ? ev->related_peer : target;
         int rtid[5];
@@ -118,7 +118,7 @@ void im_uia_peer_listener(im_peer_tree *tree, const im_peer_event *ev, IM_CONTEX
         rtid[2] = (int)(uint32_t)(win_id >> 32);
         rtid[3] = (int)(uint32_t)(rel & 0xFFFFFFFFu);
         rtid[4] = (int)(uint32_t)(rel >> 32);
-        (void)api->raise_struct(&prov->simple, st, rtid, 5);
+        (void)api->raise_struct(&prov->simple, StructureChangeType_ChildRemoved, rtid, 5);
         break;
     }
     case IM_PEER_EVENT_NOTIFICATION:
@@ -130,6 +130,9 @@ void im_uia_peer_listener(im_peer_tree *tree, const im_peer_event *ev, IM_CONTEX
                                         (enum NotificationKind)ev->notification_kind,
                                         (enum NotificationProcessing)ev->notification_processing,
                                         disp, act);
+#ifdef IM_UIA_TEST_HOOKS
+                im_uia_test_record_notify();
+#endif
             }
             if (disp) api->sys_free(disp);
             if (act) api->sys_free(act);
@@ -139,11 +142,12 @@ void im_uia_peer_listener(im_peer_tree *tree, const im_peer_event *ev, IM_CONTEX
         PROPERTYID pid = peer_prop_to_uia(ev->property);
         if (pid == 0) break;
 
-        /* Suppress sensitive Value payloads on password peers. */
+        /* Suppress sensitive Value payloads on password peers (fail closed if removed or flagged at production time). */
         if (ev->property == IM_PEER_PROP_VALUE) {
+            if (ev->is_password) break;
             im_peer_info pi;
-            if (im_peer_get_info(tree, target, &pi) == IM_PEER_OK &&
-                (pi.effective_state_flags & IM_PEER_STATE_PASSWORD) != 0u) {
+            if (im_peer_get_info(tree, target, &pi) != IM_PEER_OK ||
+                ((pi.state_flags | pi.effective_state_flags) & IM_PEER_STATE_PASSWORD) != 0u) {
                 break;
             }
         }
@@ -159,9 +163,13 @@ void im_uia_peer_listener(im_peer_tree *tree, const im_peer_event *ev, IM_CONTEX
         case IM_PEER_PROP_ITEM_STATUS:
         case IM_PEER_PROP_VALUE:
             old_v.bstrVal = im_uia_utf8_to_bstr(ev->old_text, ev->old_text_len);
-            new_v.bstrVal = im_uia_utf8_to_bstr(ev->new_text, ev->new_text_len);
-            if (!old_v.bstrVal || !new_v.bstrVal) ok = false;
-            else { old_v.vt = VT_BSTR; new_v.vt = VT_BSTR; }
+            if (old_v.bstrVal) old_v.vt = VT_BSTR;
+            else ok = false;
+            if (ok) {
+                new_v.bstrVal = im_uia_utf8_to_bstr(ev->new_text, ev->new_text_len);
+                if (new_v.bstrVal) new_v.vt = VT_BSTR;
+                else ok = false;
+            }
             break;
         case IM_PEER_PROP_IS_ENABLED:
         case IM_PEER_PROP_IS_FOCUSED:
@@ -176,9 +184,21 @@ void im_uia_peer_listener(im_peer_tree *tree, const im_peer_event *ev, IM_CONTEX
             break;
         case IM_PEER_PROP_BOUNDING_RECT:
             old_v.parray = make_bounds_safearray(b, ev->old_bounds);
-            new_v.parray = make_bounds_safearray(b, ev->new_bounds);
-            if (!old_v.parray || !new_v.parray) ok = false;
-            else { old_v.vt = VT_R8 | VT_ARRAY; new_v.vt = VT_R8 | VT_ARRAY; }
+            if (old_v.parray) old_v.vt = VT_R8 | VT_ARRAY;
+            else ok = false;
+            if (ok) {
+                new_v.parray = make_bounds_safearray(b, ev->new_bounds);
+                if (new_v.parray) new_v.vt = VT_R8 | VT_ARRAY;
+                else ok = false;
+            }
+            break;
+        case IM_PEER_PROP_HEADING_LEVEL:
+            old_v.vt = VT_I4; old_v.lVal = (LONG)im_uia_heading_to_uia((im_peer_heading_level)ev->old_int);
+            new_v.vt = VT_I4; new_v.lVal = (LONG)im_uia_heading_to_uia((im_peer_heading_level)ev->new_int);
+            break;
+        case IM_PEER_PROP_LANDMARK_TYPE:
+            old_v.vt = VT_I4; old_v.lVal = (LONG)im_uia_landmark_to_uia((im_peer_landmark)ev->old_int);
+            new_v.vt = VT_I4; new_v.lVal = (LONG)im_uia_landmark_to_uia((im_peer_landmark)ev->new_int);
             break;
         default:
             old_v.vt = VT_I4; old_v.lVal = (LONG)ev->old_int;

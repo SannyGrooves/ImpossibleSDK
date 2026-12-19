@@ -453,12 +453,9 @@ im_peer_result im_peer_reparent(im_peer_tree *tree, im_peer_id id, im_peer_id ne
     if (tree->live_count > 64u) {
         heap_bytes = (size_t)tree->live_count * sizeof(eff_snap_entry);
         eff_snap_entry *hp = (eff_snap_entry *)tree->alloc.alloc(tree->alloc.ctx, heap_bytes);
-        if (hp) {
-            snaps = hp;
-            snap_cap = tree->live_count;
-        } else {
-            heap_bytes = 0u;
-        }
+        if (!hp) return IM_PEER_ERR_NO_MEMORY;
+        snaps = hp;
+        snap_cap = tree->live_count;
     }
     uint32_t snap_count = 0u;
     collect_subtree_eff(tree, id, snaps, snap_cap, &snap_count, 0u);
@@ -879,12 +876,9 @@ im_peer_result im_peer_set_state_flags(im_peer_tree *tree, im_peer_id id, uint32
         if (tree->live_count > 64u) {
             heap_bytes = (size_t)tree->live_count * sizeof(eff_snap_entry);
             eff_snap_entry *hp = (eff_snap_entry *)tree->alloc.alloc(tree->alloc.ctx, heap_bytes);
-            if (hp) {
-                snaps = hp;
-                snap_cap = tree->live_count;
-            } else {
-                heap_bytes = 0u;
-            }
+            if (!hp) return IM_PEER_ERR_NO_MEMORY;
+            snaps = hp;
+            snap_cap = tree->live_count;
         }
         collect_subtree_eff(tree, id, snaps, snap_cap, &snap_count, 0u);
     }
