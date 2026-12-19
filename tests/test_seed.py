@@ -689,8 +689,8 @@ class TiersReader(unittest.TestCase):
                 dll = dll_lit.lower()
                 if val in RAW_LOAD_FNS and (filename.startswith("src/gpu/") or (filename.startswith("src/") and dll in ("d3d11.dll", "dxgi.dll"))):
                     raise ValueError(f"{filename}: GPU DLL {dll!r} must be loaded through im_gpu_load_system_dll, not raw {val}")
-                if val in RAW_LOAD_FNS and filename.startswith("src/") and dll == "wtsapi32.dll":
-                    raise ValueError(f"{filename}: WTS DLL {dll!r} must be loaded through im_win_load_system_dll, not raw {val}")
+                if val in RAW_LOAD_FNS and filename.startswith("src/") and dll in ("wtsapi32.dll", "uiautomationcore.dll", "oleaut32.dll"):
+                    raise ValueError(f"{filename}: system DLL {dll!r} must be loaded through im_win_load_system_dll, not raw {val}")
                 loaded_dlls.append(dll)
                 # Bind only when this call is the entire initializer of a fresh block-level HMODULE declaration (`;`-terminated).
                 decl_var = find_fresh_hmodule_decl(i)

@@ -998,7 +998,7 @@ static im_peer_result lv_peer_find_item(im_peer_tree *tree, im_peer_id peer, IM_
     im_listview *lv = (im_listview *)ctx;
     if (!lv || !out_item) return IM_PEER_ERR_INVALID;
     *out_item = IM_PEER_NONE;
-    if (prop != IM_PEER_PROP_NAME || !lv->get_item) return IM_PEER_ERR_UNSUPPORTED;
+    if ((prop != IM_PEER_PROP_NONE && prop != IM_PEER_PROP_NAME) || !lv->get_item) return IM_PEER_ERR_UNSUPPORTED;
     uint32_t start_idx = 0u;
     if (start_after != IM_PEER_NONE) {
         im_peer_slot *sa = NULL;
@@ -1011,7 +1011,8 @@ static im_peer_result lv_peer_find_item(im_peer_tree *tree, im_peer_id peer, IM_
         im_list_item item;
         im_peer_memzero(&item, sizeof(item));
         if (!lv->get_item(lv->get_item_ctx, i, &item)) continue;
-        if (item.text && im_peer_bytes_eq(item.text, item.text_len, value_utf8, value_len)) {
+        if (prop == IM_PEER_PROP_NONE ||
+            (item.text && im_peer_bytes_eq(item.text, item.text_len, value_utf8, value_len))) {
             /* Return existing live row peer for this generation + index before allocating a new one. */
             im_peer_info lpi;
             if (im_peer_get_info(tree, peer, &lpi) == IM_PEER_OK) {

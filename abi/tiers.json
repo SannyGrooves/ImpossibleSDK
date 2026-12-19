@@ -136,6 +136,26 @@
           "DeleteObject",
           "SetDIBitsToDevice"
         ]
+      },
+      "resolved": {
+        "oleaut32.dll": [
+          "SafeArrayCreateVector",
+          "SafeArrayDestroy",
+          "SafeArrayPutElement",
+          "SysAllocStringLen",
+          "SysFreeString"
+        ],
+        "uiautomationcore.dll": [
+          "UiaClientsAreListening",
+          "UiaDisconnectAllProviders",
+          "UiaDisconnectProvider",
+          "UiaHostProviderFromHwnd",
+          "UiaRaiseAutomationEvent",
+          "UiaRaiseAutomationPropertyChangedEvent",
+          "UiaRaiseNotificationEvent",
+          "UiaRaiseStructureChangedEvent",
+          "UiaReturnRawElementProvider"
+        ]
       }
     },
     {

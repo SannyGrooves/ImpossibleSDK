@@ -4,6 +4,7 @@
 #include <impossible/base.h>
 #include <impossible/clipboard.h>
 #include <impossible/fonts.h>
+#include <impossible/uia.h>
 #include <impossible/win_host.h>
 #include <impossible/window.h>
 #include "controls/button.h"
@@ -17,6 +18,7 @@
 #include "host.h"
 #include "input.h"
 #include "layout.h"
+#include "peer.h"
 #include "resources.h"
 #include "tree.h"
 
@@ -58,6 +60,13 @@ typedef struct gallery_state {
     bool has_font;
 
     im_tree tree;
+    im_peer_tree peers;
+    im_peer_id p_root;
+    im_peer_id p_button;
+    im_peer_id p_toggle;
+    im_peer_id p_textbox;
+    im_peer_id p_listview;
+    bool has_peers;
     im_focus_manager focus;
     im_input_router router;
     im_frame_scheduler sched;
@@ -157,7 +166,30 @@ static void on_gallery_focus_changed(im_node *old_n, im_node *new_n, im_focus_st
     if (old_n == st->n_toggle) im_toggle_on_focus_lost(&st->toggle, now_ms);
     im_textbox_set_focus(&st->textbox, new_n == st->n_textbox, now_ms);
     im_listview_set_focus(&st->listview, new_n == st->n_listview);
+    if (st->has_peers) {
+        im_peer_id fp = IM_PEER_NONE;
+        if (new_n == st->n_button) fp = st->p_button;
+        else if (new_n == st->n_toggle) fp = st->p_toggle;
+        else if (new_n == st->n_textbox) fp = st->p_textbox;
+        else if (new_n == st->n_listview) fp = st->p_listview;
+        (void)im_peer_set_focus(&st->peers, fp);
+    }
     gallery_schedule_timers(st, now_ms);
+}
+
+static bool on_gallery_uia_focus_request(struct im_window *window, struct im_peer_tree *tree,
+                                         uint64_t peer_id, IM_CONTEXT void *ctx) {
+    (void)window;
+    (void)tree;
+    gallery_state *st = (gallery_state *)ctx;
+    if (!st || !st->has_focus) return false;
+    im_node *target = NULL;
+    if (peer_id == st->p_button) target = st->n_button;
+    else if (peer_id == st->p_toggle) target = st->n_toggle;
+    else if (peer_id == st->p_textbox) target = st->n_textbox;
+    else if (peer_id == st->p_listview) target = st->n_listview;
+    if (!target) return false;
+    return im_focus_set(&st->focus, target, IM_FOCUS_PROGRAMMATIC);
 }
 
 static bool gallery_frame_req(IM_CONTEXT void *ctx, uint32_t delay_ms) {
@@ -346,6 +378,44 @@ static bool gallery_init_ui(gallery_state *st, im_window *window) {
     st->listview.on_selection_changed = on_gallery_list_sel;
     st->listview.on_selection_changed_ctx = st;
 
+    if (im_peer_tree_init(&st->peers, alloc) == IM_PEER_OK) {
+        st->has_peers = true;
+        (void)im_peer_tree_attach_ui_tree(&st->peers, &st->tree);
+        im_peer_desc rdesc = {0};
+        rdesc.role = IM_ROLE_WINDOW;
+        rdesc.state_flags = IM_PEER_STATE_ENABLED | IM_PEER_STATE_CONTROL_ELEMENT | IM_PEER_STATE_CONTENT_ELEMENT;
+        rdesc.bounds = st->root->absolute_rect;
+        rdesc.ui_node = st->root;
+        rdesc.explicit_name = "Impossible UI Gallery";
+        rdesc.automation_id = "GalleryRoot";
+        rdesc.class_name = "ImpossibleGalleryWindow";
+        if (im_peer_create(&st->peers, IM_PEER_NONE, &rdesc, &st->p_root) == IM_PEER_OK) {
+            if (im_button_create_peer(&st->button, &st->peers, st->p_root, &st->p_button) == IM_PEER_OK) {
+                (void)im_peer_set_bounds(&st->peers, st->p_button, st->n_button->absolute_rect);
+                (void)im_peer_set_name(&st->peers, st->p_button, "Press me", 8u);
+                (void)im_peer_set_automation_id(&st->peers, st->p_button, "GalleryButton", 13u);
+            }
+            if (im_toggle_create_peer(&st->toggle, &st->peers, st->p_root, &st->p_toggle) == IM_PEER_OK) {
+                (void)im_peer_set_bounds(&st->peers, st->p_toggle, st->n_toggle->absolute_rect);
+                (void)im_peer_set_name(&st->peers, st->p_toggle, "Toggle", 6u);
+                (void)im_peer_set_automation_id(&st->peers, st->p_toggle, "GalleryToggle", 13u);
+            }
+            if (im_textbox_create_peer(&st->textbox, &st->peers, st->p_root, &st->p_textbox) == IM_PEER_OK) {
+                (void)im_peer_set_bounds(&st->peers, st->p_textbox, st->n_textbox->absolute_rect);
+                (void)im_peer_set_name(&st->peers, st->p_textbox, "Type here", 9u);
+                (void)im_peer_set_automation_id(&st->peers, st->p_textbox, "GalleryTextBox", 14u);
+            }
+            if (im_listview_create_peer(&st->listview, &st->peers, st->p_root, &st->p_listview) == IM_PEER_OK) {
+                (void)im_peer_set_bounds(&st->peers, st->p_listview, st->n_listview->absolute_rect);
+                (void)im_peer_set_name(&st->peers, st->p_listview, "Items", 5u);
+                (void)im_peer_set_automation_id(&st->peers, st->p_listview, "GalleryListView", 15u);
+            }
+            if (window && im_uia_attach(window, &st->peers)) {
+                im_uia_set_focus_callback(window, on_gallery_uia_focus_request, st);
+            }
+        }
+    }
+
     st->initialized = true;
     return true;
 
@@ -356,6 +426,13 @@ fail:
 }
 
 static void gallery_destroy_ui(gallery_state *st) {
+    if (st->window) {
+        im_uia_detach(st->window);
+    }
+    if (st->has_peers) {
+        im_peer_tree_destroy(&st->peers);
+        st->has_peers = false;
+    }
     im_button_destroy(&st->button);
     im_toggle_destroy(&st->toggle);
     if (st->has_textbox) {

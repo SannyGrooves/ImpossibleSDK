@@ -910,6 +910,17 @@ static void detach_window_worker(im_window_state *st) {
     fn(ctx);
 }
 
+static void detach_window_uia(im_window_state *st) {
+    if (!st || !st->uia_detach_fn) return;
+    void (*fn)(void *) = st->uia_detach_fn;
+    void *ctx = st->uia_ctx;
+    st->uia_getobject_fn = NULL;
+    st->uia_dispatch_fn = NULL;
+    st->uia_detach_fn = NULL;
+    st->uia_ctx = NULL;
+    fn(ctx);
+}
+
 bool im_win_is_ui_thread(void) {
     return g_ui_thread_id == 0u || GetCurrentThreadId() == g_ui_thread_id;
 }
@@ -927,6 +938,7 @@ static void finish_window_teardown(im_window *window) {
         st->closing = true;
         window->active = false;
         detach_window_worker(st);
+        detach_window_uia(st);
         st->dispatch_depth++;
         im_win_popup_dismiss_for_owner(window);
         st->dispatch_depth--;
@@ -1674,6 +1686,29 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
             drain(ctx);
         }
         break;
+    case WM_GETOBJECT:
+        if (window_is_live(window) && st->uia_getobject_fn && st->uia_ctx) {
+            LRESULT (*fn)(void *, HWND, WPARAM, LPARAM, bool *) = st->uia_getobject_fn;
+            void *ctx = st->uia_ctx;
+            bool handled = false;
+            LRESULT lr = fn(ctx, handle, wide, longer, &handled);
+            if (handled) {
+                st->dispatch_depth--;
+                return lr;
+            }
+        }
+        break;
+    case (WM_APP + 5): /* IM_MSG_UIA_CALL */
+    case (WM_APP + 6): /* IM_MSG_UIA_INVOKE */
+    case (WM_APP + 7): /* IM_MSG_UIA_DEFERRED_DISCONNECT */
+        if (st && st->uia_dispatch_fn && st->uia_ctx) {
+            LRESULT (*fn)(void *, HWND, UINT, WPARAM, LPARAM) = st->uia_dispatch_fn;
+            void *ctx = st->uia_ctx;
+            LRESULT lr = fn(ctx, handle, message, wide, longer);
+            st->dispatch_depth--;
+            return lr;
+        }
+        break;
     case WM_SETCURSOR:
         if (LOWORD(longer) == HTCLIENT) {
             HCURSOR active = (window->state && window->state->cursor)
@@ -2017,6 +2052,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
     case WM_DESTROY:
         if (window->state) {
             detach_window_worker(window->state);
+            detach_window_uia(window->state);
             wts_unregister_window(window, handle);
             if (g_capture_owner == window->state) g_capture_owner = NULL;
             window->state->closing = true;
@@ -2364,6 +2400,7 @@ bool im_window_close(im_window *window) {
     window->state->closing = true;
     window->active = false;
     detach_window_worker(window->state);
+    detach_window_uia(window->state);
     window->state->dispatch_depth++;
     im_win_popup_dismiss_for_owner(window);
     window->state->dispatch_depth--;

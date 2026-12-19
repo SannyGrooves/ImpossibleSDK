@@ -115,6 +115,11 @@ im_peer_result im_peer_tree_init(im_peer_tree *tree, im_allocator alloc) {
 
 void im_peer_tree_destroy(im_peer_tree *tree) {
     if (!tree) return;
+    if (tree->dispatch_depth > 0u) {
+        tree->destroy_pending = true;
+        return;
+    }
+    tree->destroy_pending = false;
     if (tree->ui_detach_fn) {
         tree->ui_detach_fn(tree);
     }
@@ -372,6 +377,53 @@ im_peer_result im_peer_remove(im_peer_tree *tree, im_peer_id id) {
     return IM_PEER_OK;
 }
 
+typedef struct eff_snap_entry {
+    im_peer_id id;
+    uint32_t eff;
+} eff_snap_entry;
+
+static void collect_subtree_eff(const im_peer_tree *tree, im_peer_id root,
+                                eff_snap_entry *out, uint32_t cap, uint32_t *count, uint32_t depth) {
+    if (!tree || root == IM_PEER_NONE || depth >= IM_PEER_MAX_TREE_DEPTH) return;
+    im_peer_slot *s = NULL;
+    if (im_peer_resolve_slot(tree, root, &s) != IM_PEER_OK || !s) return;
+    if (*count < cap) {
+        out[*count].id = root;
+        out[*count].eff = im_peer_effective_flags(tree, s);
+        (*count)++;
+    }
+    im_peer_id ch = s->first_child;
+    uint32_t guard = 0u;
+    while (ch != IM_PEER_NONE && guard < IM_PEER_MAX_SLOTS) {
+        im_peer_slot *cs = NULL;
+        if (im_peer_resolve_slot(tree, ch, &cs) != IM_PEER_OK || !cs) break;
+        im_peer_id nxt = cs->next_sibling;
+        collect_subtree_eff(tree, ch, out, cap, count, depth + 1u);
+        ch = nxt;
+        guard++;
+    }
+}
+
+static void emit_subtree_eff_diffs(im_peer_tree *tree, const eff_snap_entry *before, uint32_t count) {
+    for (uint32_t i = 0u; i < count; i++) {
+        im_peer_slot *s = NULL;
+        if (im_peer_resolve_slot(tree, before[i].id, &s) != IM_PEER_OK || !s) continue;
+        uint32_t old_eff = before[i].eff;
+        uint32_t new_eff = im_peer_effective_flags(tree, s);
+        if (((old_eff ^ new_eff) & IM_PEER_STATE_ENABLED) != 0u) {
+            im_peer_emit_prop_int(tree, before[i].id, IM_PEER_PROP_IS_ENABLED,
+                                  (old_eff & IM_PEER_STATE_ENABLED) ? 1 : 0,
+                                  (new_eff & IM_PEER_STATE_ENABLED) ? 1 : 0);
+            if (!im_peer_is_alive(tree, before[i].id)) continue;
+        }
+        if (((old_eff ^ new_eff) & IM_PEER_STATE_OFFSCREEN) != 0u) {
+            im_peer_emit_prop_int(tree, before[i].id, IM_PEER_PROP_IS_OFFSCREEN,
+                                  (old_eff & IM_PEER_STATE_OFFSCREEN) ? 1 : 0,
+                                  (new_eff & IM_PEER_STATE_OFFSCREEN) ? 1 : 0);
+        }
+    }
+}
+
 im_peer_result im_peer_reparent(im_peer_tree *tree, im_peer_id id, im_peer_id new_parent) {
     im_peer_slot *slot = NULL;
     im_peer_result r = im_peer_resolve_slot(tree, id, &slot);
@@ -394,9 +446,26 @@ im_peer_result im_peer_reparent(im_peer_tree *tree, im_peer_id id, im_peer_id ne
         }
     }
     if (slot->parent == new_parent) return IM_PEER_OK;
+    eff_snap_entry stack_snaps[64];
+    eff_snap_entry *snaps = stack_snaps;
+    uint32_t snap_cap = 64u;
+    size_t heap_bytes = 0u;
+    if (tree->live_count > 64u) {
+        heap_bytes = (size_t)tree->live_count * sizeof(eff_snap_entry);
+        eff_snap_entry *hp = (eff_snap_entry *)tree->alloc.alloc(tree->alloc.ctx, heap_bytes);
+        if (hp) {
+            snaps = hp;
+            snap_cap = tree->live_count;
+        } else {
+            heap_bytes = 0u;
+        }
+    }
+    uint32_t snap_count = 0u;
+    collect_subtree_eff(tree, id, snaps, snap_cap, &snap_count, 0u);
     im_peer_id old_parent = slot->parent;
     unlink_from_parent(tree, id, slot);
     link_under_parent(tree, id, slot, new_parent);
+    im_peer_dispatch_enter(tree);
     if (old_parent != IM_PEER_NONE && im_peer_is_alive(tree, old_parent)) {
         im_peer_event ev;
         im_peer_memzero(&ev, sizeof(ev));
@@ -413,6 +482,11 @@ im_peer_result im_peer_reparent(im_peer_tree *tree, im_peer_id id, im_peer_id ne
         ev.related_peer = id;
         (void)im_peer_raise_event(tree, &ev);
     }
+    emit_subtree_eff_diffs(tree, snaps, snap_count);
+    if (heap_bytes > 0u) {
+        tree->alloc.free(tree->alloc.ctx, snaps, heap_bytes);
+    }
+    im_peer_dispatch_leave(tree);
     return IM_PEER_OK;
 }
 
@@ -783,8 +857,9 @@ im_peer_result im_peer_set_bounds(im_peer_tree *tree, im_peer_id id, im_rect bou
         slot->bounds.right == bounds.right && slot->bounds.bottom == bounds.bottom) {
         return IM_PEER_OK;
     }
+    im_rect old_b = slot->bounds;
     slot->bounds = bounds;
-    im_peer_emit_prop_int(tree, id, IM_PEER_PROP_BOUNDING_RECT, 0, 1);
+    im_peer_emit_prop_bounds(tree, id, old_b, bounds);
     return IM_PEER_OK;
 }
 
@@ -794,25 +869,39 @@ im_peer_result im_peer_set_state_flags(im_peer_tree *tree, im_peer_id id, uint32
     if (r != IM_PEER_OK) return r;
     uint32_t old_flags = slot->state_flags;
     if (old_flags == state_flags) return IM_PEER_OK;
+    eff_snap_entry stack_snaps[64];
+    eff_snap_entry *snaps = stack_snaps;
+    uint32_t snap_cap = 64u;
+    size_t heap_bytes = 0u;
+    bool check_eff = (((old_flags ^ state_flags) & (IM_PEER_STATE_ENABLED | IM_PEER_STATE_OFFSCREEN)) != 0u);
+    uint32_t snap_count = 0u;
+    if (check_eff) {
+        if (tree->live_count > 64u) {
+            heap_bytes = (size_t)tree->live_count * sizeof(eff_snap_entry);
+            eff_snap_entry *hp = (eff_snap_entry *)tree->alloc.alloc(tree->alloc.ctx, heap_bytes);
+            if (hp) {
+                snaps = hp;
+                snap_cap = tree->live_count;
+            } else {
+                heap_bytes = 0u;
+            }
+        }
+        collect_subtree_eff(tree, id, snaps, snap_cap, &snap_count, 0u);
+    }
     slot->state_flags = state_flags;
-
-    if (((old_flags ^ state_flags) & IM_PEER_STATE_ENABLED) != 0u) {
-        im_peer_emit_prop_int(tree, id, IM_PEER_PROP_IS_ENABLED,
-                              (old_flags & IM_PEER_STATE_ENABLED) ? 1 : 0,
-                              (state_flags & IM_PEER_STATE_ENABLED) ? 1 : 0);
-        if (!im_peer_is_alive(tree, id)) return IM_PEER_OK;
+    im_peer_dispatch_enter(tree);
+    if (check_eff) {
+        emit_subtree_eff_diffs(tree, snaps, snap_count);
     }
-    if (((old_flags ^ state_flags) & IM_PEER_STATE_OFFSCREEN) != 0u) {
-        im_peer_emit_prop_int(tree, id, IM_PEER_PROP_IS_OFFSCREEN,
-                              (old_flags & IM_PEER_STATE_OFFSCREEN) ? 1 : 0,
-                              (state_flags & IM_PEER_STATE_OFFSCREEN) ? 1 : 0);
-        if (!im_peer_is_alive(tree, id)) return IM_PEER_OK;
-    }
-    if (((old_flags ^ state_flags) & IM_PEER_STATE_SELECTED) != 0u) {
+    if (im_peer_is_alive(tree, id) && ((old_flags ^ state_flags) & IM_PEER_STATE_SELECTED) != 0u) {
         im_peer_emit_prop_int(tree, id, IM_PEER_PROP_IS_SELECTED,
                               (old_flags & IM_PEER_STATE_SELECTED) ? 1 : 0,
                               (state_flags & IM_PEER_STATE_SELECTED) ? 1 : 0);
     }
+    if (heap_bytes > 0u) {
+        tree->alloc.free(tree->alloc.ctx, snaps, heap_bytes);
+    }
+    im_peer_dispatch_leave(tree);
     return IM_PEER_OK;
 }
 

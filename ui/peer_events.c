@@ -119,24 +119,22 @@ im_peer_result im_peer_raise_event(im_peer_tree *tree, const im_peer_event *ev) 
         return IM_PEER_ERR_NO_MEMORY;
     }
 
-    tree->dispatch_depth++;
+    im_peer_dispatch_enter(tree);
     /* Iterate only up to snapshot_count (listeners registered during dispatch see future events,
        never the in-flight one). Re-read tree->listeners[i] each step so reallocation or removal
        inside a listener callback never uses a stale pointer or invokes a removed listener. */
     for (uint32_t i = 0u; i < snapshot_count; i++) {
+        if (tree->destroy_pending) break;
         if (i >= tree->listener_count) break;
         if (!tree->listeners[i].active || !tree->listeners[i].fn) continue;
         im_peer_listener_fn fn = tree->listeners[i].fn;
         IM_CONTEXT void *ctx = tree->listeners[i].ctx;
         fn(tree, &stable, ctx);
     }
-    tree->dispatch_depth--;
     if (old_copy) tree->alloc.free(tree->alloc.ctx, old_copy, old_cap);
     if (new_copy) tree->alloc.free(tree->alloc.ctx, new_copy, new_cap);
     if (act_copy) tree->alloc.free(tree->alloc.ctx, act_copy, act_cap);
-    if (tree->dispatch_depth == 0u && tree->listener_compact_pending) {
-        im_peer_compact_listeners(tree);
-    }
+    im_peer_dispatch_leave(tree);
     return IM_PEER_OK;
 }
 
@@ -191,4 +189,36 @@ void im_peer_emit_prop_text(im_peer_tree *tree, im_peer_id peer, im_peer_propert
     ev.new_text = nb;
     ev.new_text_len = new_len;
     (void)im_peer_raise_event(tree, &ev);
+}
+
+void im_peer_emit_prop_bounds(im_peer_tree *tree, im_peer_id peer, im_rect old_b, im_rect new_b) {
+    if (!tree) return;
+    im_peer_event ev;
+    im_peer_memzero(&ev, sizeof(ev));
+    ev.kind = IM_PEER_EVENT_PROPERTY_CHANGED;
+    ev.peer = peer;
+    ev.property = IM_PEER_PROP_BOUNDING_RECT;
+    ev.old_int = 0;
+    ev.new_int = 1;
+    ev.old_bounds = old_b;
+    ev.new_bounds = new_b;
+    (void)im_peer_raise_event(tree, &ev);
+}
+
+void im_peer_dispatch_enter(im_peer_tree *tree) {
+    if (tree) tree->dispatch_depth++;
+}
+
+void im_peer_dispatch_leave(im_peer_tree *tree) {
+    if (!tree || tree->dispatch_depth == 0u) return;
+    tree->dispatch_depth--;
+    if (tree->dispatch_depth == 0u) {
+        if (tree->listener_compact_pending) {
+            im_peer_compact_listeners(tree);
+        }
+        if (tree->destroy_pending) {
+            tree->destroy_pending = false;
+            im_peer_tree_destroy(tree);
+        }
+    }
 }

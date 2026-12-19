@@ -67,6 +67,10 @@ typedef struct im_window_state {
     void (*worker_drain_fn)(void *ctx);
     void (*worker_detach_fn)(void *ctx);
     void *worker_ctx;
+    LRESULT (*uia_getobject_fn)(void *ctx, HWND hwnd, WPARAM wparam, LPARAM lparam, bool *out_handled);
+    LRESULT (*uia_dispatch_fn)(void *ctx, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+    void (*uia_detach_fn)(void *ctx);
+    void *uia_ctx;
     uint32_t painted_epoch;
     bool has_full_paint;
     bool painted_active;

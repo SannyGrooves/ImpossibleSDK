@@ -78,6 +78,15 @@ void im_peer_emit_prop_int(im_peer_tree *tree, im_peer_id peer, im_peer_property
 void im_peer_emit_prop_text(im_peer_tree *tree, im_peer_id peer, im_peer_property prop,
                             const char *old_s, size_t old_len, const char *new_s, size_t new_len);
 
+/* Emit a bounding-rect property-change event with exact old and new rectangles. */
+void im_peer_emit_prop_bounds(im_peer_tree *tree, im_peer_id peer, im_rect old_b, im_rect new_b);
+
+/* Enter a re-entrant dispatch scope so nested destroy calls defer until the outermost scope unwinds. */
+void im_peer_dispatch_enter(im_peer_tree *tree);
+
+/* Leave a re-entrant dispatch scope; leaving the outermost scope compacts listeners and runs deferred destroy. */
+void im_peer_dispatch_leave(im_peer_tree *tree);
+
 #ifdef __cplusplus
 }
 #endif

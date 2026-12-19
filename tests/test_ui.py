@@ -10946,7 +10946,7 @@ int main(void) {
     fake_ctrl fc;
     memset(&fc, 0, sizeof(fc));
     fc.range = (im_peer_range_info){50 * IM_ONE, 0, 100 * IM_ONE, 5 * IM_ONE, 10 * IM_ONE, false};
-    fc.win = (im_peer_window_info){true, false, true, false, IM_WINDOW_VISUAL_NORMAL};
+    fc.win = (im_peer_window_info){true, false, true, false, IM_WINDOW_VISUAL_NORMAL, IM_WINDOW_INTERACTION_READY_FOR_USER_INTERACTION};
     fc.xform = (im_peer_transform_info){true, true, false};
     strcpy(fc.value, "hello");
 

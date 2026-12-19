@@ -177,6 +177,15 @@ typedef enum im_peer_window_visual_state {
     IM_WINDOW_VISUAL_MINIMIZED = 2
 } im_peer_window_visual_state;
 
+/* WinUI WindowInteractionState. */
+typedef enum im_peer_window_interaction_state {
+    IM_WINDOW_INTERACTION_RUNNING = 0,
+    IM_WINDOW_INTERACTION_CLOSING = 1,
+    IM_WINDOW_INTERACTION_READY_FOR_USER_INTERACTION = 2,
+    IM_WINDOW_INTERACTION_BLOCKED_BY_MODAL_WINDOW = 3,
+    IM_WINDOW_INTERACTION_NOT_RESPONDING = 4
+} im_peer_window_interaction_state;
+
 /* WinUI RowOrColumnMajor for TablePattern. */
 typedef enum im_peer_row_or_column_major {
     IM_TABLE_ROW_MAJOR = 0,
@@ -319,6 +328,7 @@ typedef struct im_peer_window_info {
     bool is_modal;
     bool is_topmost;
     im_peer_window_visual_state visual_state;
+    im_peer_window_interaction_state interaction_state;
 } im_peer_window_info;
 
 /* Snapshot of TransformPattern capabilities. */
@@ -332,11 +342,15 @@ typedef struct im_peer_transform_info {
 typedef struct im_peer_drag_info {
     bool is_grabbed;
     const char *drop_effect;
+    const char *const *drop_effects;
+    uint32_t drop_effect_count;
 } im_peer_drag_info;
 
 /* Snapshot of DropTargetPattern state. */
 typedef struct im_peer_drop_target_info {
     const char *drop_target_effect;
+    const char *const *drop_target_effects;
+    uint32_t drop_target_effect_count;
 } im_peer_drop_target_info;
 
 /* Event payload delivered to registered automation listeners. */
@@ -354,6 +368,8 @@ typedef struct im_peer_event {
     im_peer_notification_kind notification_kind;
     im_peer_notification_processing notification_processing;
     const char *activity_id;
+    im_rect old_bounds;
+    im_rect new_bounds;
 } im_peer_event;
 
 /* Automation peer tree owning generation-counted slots, listeners, and optional im_tree observer hook. */
@@ -378,6 +394,7 @@ typedef struct im_peer_tree {
     uint32_t dispatch_depth;
     uint32_t dropped_events;
     bool listener_compact_pending;
+    bool destroy_pending;
 } im_peer_tree;
 
 /* Pattern vtable implemented by a control or test fixture. All callbacks are optional. */
@@ -469,6 +486,12 @@ typedef struct im_peer_pattern_ops {
                                          uint32_t *out_start, uint32_t *out_end);
     im_peer_result (*text_set_selection)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
                                          uint32_t start, uint32_t end);
+    /* Drag grabbed items (optional) */
+    im_peer_result (*drag_get_grabbed_items)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                             im_peer_id *out_ids, uint32_t cap, uint32_t *out_count);
+    /* Window WaitForInputIdle readiness query (optional) */
+    im_peer_result (*window_wait_for_input_idle)(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                                 int32_t milliseconds, bool *out_idle);
 } im_peer_pattern_ops;
 
 /* Owned UTF-8 string buffer stored inside a peer slot (allocated via tree->alloc). */
@@ -819,11 +842,19 @@ im_peer_result im_peer_realize(im_peer_tree *tree, im_peer_id id);
 /* DragPattern: query grab state and drop effect. */
 im_peer_result im_peer_drag_get(im_peer_tree *tree, im_peer_id id, im_peer_drag_info *out_info);
 
+/* DragPattern.GetGrabbedItems: copy grabbed peer handles into out_ids. */
+im_peer_result im_peer_drag_get_grabbed_items(im_peer_tree *tree, im_peer_id id,
+                                              im_peer_id *out_ids, uint32_t cap, uint32_t *out_count);
+
 /* DropTargetPattern: query drop target effect. */
 im_peer_result im_peer_drop_target_get(im_peer_tree *tree, im_peer_id id, im_peer_drop_target_info *out_info);
 
-/* WindowPattern: query window modal/maximize/minimize/visual state. */
+/* WindowPattern: query window modal/maximize/minimize/visual/interaction state. */
 im_peer_result im_peer_window_get(im_peer_tree *tree, im_peer_id id, im_peer_window_info *out_info);
+
+/* WindowPattern.WaitForInputIdle: query whether the window is ready for input. */
+im_peer_result im_peer_window_wait_for_input_idle(im_peer_tree *tree, im_peer_id id,
+                                                  int32_t milliseconds, bool *out_idle);
 
 /* WindowPattern.Close: close the window and raise IM_PEER_EVENT_WINDOW_CLOSED on success. */
 im_peer_result im_peer_window_close(im_peer_tree *tree, im_peer_id id);

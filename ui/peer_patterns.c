@@ -523,6 +523,7 @@ im_peer_result im_peer_realize(im_peer_tree *tree, im_peer_id id) {
 /* 16 & 17. DragPattern & DropTargetPattern */
 im_peer_result im_peer_drag_get(im_peer_tree *tree, im_peer_id id, im_peer_drag_info *out_info) {
     if (!out_info) return IM_PEER_ERR_INVALID;
+    im_peer_memzero(out_info, sizeof(*out_info));
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_DRAG, false, &slot);
     if (r != IM_PEER_OK) return r;
@@ -530,8 +531,20 @@ im_peer_result im_peer_drag_get(im_peer_tree *tree, im_peer_id id, im_peer_drag_
     return slot->pattern_ops->drag_get(tree, id, slot->pattern_ctx, out_info);
 }
 
+im_peer_result im_peer_drag_get_grabbed_items(im_peer_tree *tree, im_peer_id id,
+                                              im_peer_id *out_ids, uint32_t cap, uint32_t *out_count) {
+    if (!out_count || (cap > 0u && !out_ids)) return IM_PEER_ERR_INVALID;
+    *out_count = 0u;
+    im_peer_slot *slot = NULL;
+    im_peer_result r = resolve_pattern(tree, id, IM_PAT_DRAG, false, &slot);
+    if (r != IM_PEER_OK) return r;
+    if (!slot->pattern_ops->drag_get_grabbed_items) return IM_PEER_OK;
+    return slot->pattern_ops->drag_get_grabbed_items(tree, id, slot->pattern_ctx, out_ids, cap, out_count);
+}
+
 im_peer_result im_peer_drop_target_get(im_peer_tree *tree, im_peer_id id, im_peer_drop_target_info *out_info) {
     if (!out_info) return IM_PEER_ERR_INVALID;
+    im_peer_memzero(out_info, sizeof(*out_info));
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_DROP_TARGET, false, &slot);
     if (r != IM_PEER_OK) return r;
@@ -542,11 +555,34 @@ im_peer_result im_peer_drop_target_get(im_peer_tree *tree, im_peer_id id, im_pee
 /* 18. WindowPattern */
 im_peer_result im_peer_window_get(im_peer_tree *tree, im_peer_id id, im_peer_window_info *out_info) {
     if (!out_info) return IM_PEER_ERR_INVALID;
+    im_peer_memzero(out_info, sizeof(*out_info));
     im_peer_slot *slot = NULL;
     im_peer_result r = resolve_pattern(tree, id, IM_PAT_WINDOW, false, &slot);
     if (r != IM_PEER_OK) return r;
     if (!slot->pattern_ops->window_get) return IM_PEER_ERR_UNSUPPORTED;
     return slot->pattern_ops->window_get(tree, id, slot->pattern_ctx, out_info);
+}
+
+im_peer_result im_peer_window_wait_for_input_idle(im_peer_tree *tree, im_peer_id id,
+                                                  int32_t milliseconds, bool *out_idle) {
+    if (!out_idle || milliseconds < 0) return IM_PEER_ERR_INVALID;
+    *out_idle = false;
+    im_peer_slot *slot = NULL;
+    im_peer_result r = resolve_pattern(tree, id, IM_PAT_WINDOW, false, &slot);
+    if (r != IM_PEER_OK) return r;
+    if (!slot->pattern_ops->window_wait_for_input_idle) {
+        im_peer_window_info info;
+        im_peer_memzero(&info, sizeof(info));
+        if (slot->pattern_ops->window_get &&
+            slot->pattern_ops->window_get(tree, id, slot->pattern_ctx, &info) == IM_PEER_OK) {
+            *out_idle = (info.interaction_state == IM_WINDOW_INTERACTION_READY_FOR_USER_INTERACTION ||
+                         info.interaction_state == IM_WINDOW_INTERACTION_RUNNING);
+        } else {
+            *out_idle = true;
+        }
+        return IM_PEER_OK;
+    }
+    return slot->pattern_ops->window_wait_for_input_idle(tree, id, slot->pattern_ctx, milliseconds, out_idle);
 }
 
 im_peer_result im_peer_window_close(im_peer_tree *tree, im_peer_id id) {
@@ -556,14 +592,16 @@ im_peer_result im_peer_window_close(im_peer_tree *tree, im_peer_id id) {
     if (!slot->pattern_ops->window_close) return IM_PEER_ERR_UNSUPPORTED;
     const im_peer_pattern_ops *ops = slot->pattern_ops;
     IM_CONTEXT void *ctx = slot->pattern_ctx;
+    im_peer_dispatch_enter(tree);
     r = ops->window_close(tree, id, ctx);
-    if (r == IM_PEER_OK) {
+    if (r == IM_PEER_OK && !tree->destroy_pending) {
         im_peer_event ev;
         im_peer_memzero(&ev, sizeof(ev));
         ev.kind = IM_PEER_EVENT_WINDOW_CLOSED;
         ev.peer = id;
         (void)im_peer_raise_event(tree, &ev);
     }
+    im_peer_dispatch_leave(tree);
     return r;
 }
 
