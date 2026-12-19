@@ -110,6 +110,7 @@ typedef struct im_textbox {
     bool *in_callback_destroyed;
     im_peer_tree *peer_tree;
     im_peer_id peer_id;
+    bool suppress_peer_value_ev;
 } im_textbox;
 
 /* Convert a UTF-8 byte offset within utf8[0..len] into a WinUI UTF-16 code-unit index. */

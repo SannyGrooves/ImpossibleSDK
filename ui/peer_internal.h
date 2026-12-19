@@ -3,19 +3,20 @@
 #include "peer.h"
 
 /* Packing layout for 64-bit im_peer_id:
-   bits 48..63 (16 bits): non-zero tree_token (catches wrong-tree handles)
-   bits 20..47 (28 bits): generation (1..IM_PEER_GEN_MAX; retired at IM_PEER_GEN_MAX to prevent ABA wrap)
-   bits  0..19 (20 bits): slot_index + 1 (1..IM_PEER_MAX_SLOTS) */
-#define IM_PEER_INDEX_MASK  ((uint64_t)0xFFFFFu)
-#define IM_PEER_GEN_SHIFT   20u
-#define IM_PEER_GEN_MASK    ((uint64_t)0x0FFFFFFFu)
-#define IM_PEER_GEN_MAX     ((uint32_t)0x0FFFFFFFu)
-#define IM_PEER_TOKEN_SHIFT 48u
-#define IM_PEER_MAX_SLOTS   ((uint32_t)0xFFFFEu)
+   bits 36..63 (28 bits): non-zero monotonic tree_token (268M trees, prevents cross-tree handle aliasing)
+   bits 18..35 (18 bits): generation (1..IM_PEER_GEN_MAX; retired at IM_PEER_GEN_MAX to prevent ABA wrap)
+   bits  0..17 (18 bits): slot_index + 1 (1..IM_PEER_MAX_SLOTS) */
+#define IM_PEER_INDEX_MASK  ((uint64_t)0x3FFFFu)
+#define IM_PEER_GEN_SHIFT   18u
+#define IM_PEER_GEN_MASK    ((uint64_t)0x3FFFFu)
+#define IM_PEER_GEN_MAX     ((uint32_t)0x3FFFFu)
+#define IM_PEER_TOKEN_SHIFT 36u
+#define IM_PEER_TOKEN_MASK  ((uint32_t)0x0FFFFFFFu)
+#define IM_PEER_MAX_SLOTS   ((uint32_t)0x3FFFEu)
 
 /* Build a 64-bit generation-counted, tree-tagged peer handle. */
-static inline im_peer_id im_peer_make_id(uint16_t tree_token, uint32_t gen, uint32_t slot_index) {
-    return (((uint64_t)tree_token) << IM_PEER_TOKEN_SHIFT) |
+static inline im_peer_id im_peer_make_id(uint32_t tree_token, uint32_t gen, uint32_t slot_index) {
+    return ((((uint64_t)tree_token) & (uint64_t)IM_PEER_TOKEN_MASK) << IM_PEER_TOKEN_SHIFT) |
            ((((uint64_t)gen) & IM_PEER_GEN_MASK) << IM_PEER_GEN_SHIFT) |
            ((uint64_t)(slot_index + 1u) & IM_PEER_INDEX_MASK);
 }

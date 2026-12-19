@@ -11050,7 +11050,7 @@ int main(void) {
     im_peer_id foreign = IM_PEER_NONE;
     CHECK(im_peer_create(&pt2, IM_PEER_NONE, &rd, &foreign) == IM_PEER_OK, "foreign peer");
     CHECK(im_peer_get_info(&pt, foreign, &pinfo) == IM_PEER_ERR_TREE_MISMATCH, "cross-tree mismatch");
-    CHECK(im_peer_get_info(&pt, ((uint64_t)pt.tree_token << 48) | 0xFFFFu, &pinfo) == IM_PEER_ERR_INVALID, "forged index");
+    CHECK(im_peer_get_info(&pt, ((uint64_t)pt.tree_token << 36) | 0x3FFFEu, &pinfo) == IM_PEER_ERR_INVALID, "forged index");
     im_peer_tree_destroy(&pt2);
 
     /* Attach to real im_tree: detaching/destroying node invalidates bound peer automatically. */
@@ -11156,8 +11156,8 @@ static bool get_row_a(void *c, uint32_t i, im_list_item *o) {
     o->text = g_rows_a[i]; o->text_len = std::strlen(g_rows_a[i]); o->disabled = (i == 2); o->is_placeholder = false; return true;
 }
 static bool get_row_b(void *c, uint32_t i, im_list_item *o) {
-    (void)c; if (i >= 3) return false;
-    o->text = g_rows_b[i]; o->text_len = std::strlen(g_rows_b[i]); o->disabled = false; o->is_placeholder = false; return true;
+    (void)c; if (i >= 20) return false;
+    o->text = g_rows_b[i % 3]; o->text_len = std::strlen(g_rows_b[i % 3]); o->disabled = false; o->is_placeholder = false; return true;
 }
 
 static int g_ev_toggle_props = 0;
@@ -11275,6 +11275,27 @@ int main() {
     CHECK(im_peer_get_info(&pt, tbp, &tbi) == IM_PEER_OK && (tbi.state_flags & IM_PEER_STATE_READONLY), "tb readonly synced");
     CHECK(im_peer_set_value(&pt, tbp, "Nope", 4) == IM_PEER_ERR_READONLY, "tb readonly rejected");
     CHECK(im_peer_get_value(&pt, tbp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "HelloWorld") == 0, "tb intact after refusals");
+    /* TextBox Undo (Ctrl+Z) and Redo (Ctrl+Y) after automation SetValue */
+    im_textbox_set_read_only(&tb, false, 0);
+    CHECK(im_peer_set_value(&pt, tbp, "AfterEdit", 9) == IM_PEER_OK, "tb set for undo");
+    im_input_event kundo{}; kundo.kind = IM_INPUT_KEY_DOWN; kundo.key = 'Z'; kundo.mods = IM_INPUT_MOD_CTRL;
+    im_input_event kredo{}; kredo.kind = IM_INPUT_KEY_DOWN; kredo.key = 'Y'; kredo.mods = IM_INPUT_MOD_CTRL;
+    bool tb_rp = false;
+    im_rect tb_rect{0, 0, 200 * IM_ONE, 32 * IM_ONE};
+    (void)im_textbox_handle_event(&tb, &kundo, tb_rect, IM_ONE, nullptr, 10, &tb_rp);
+    CHECK(im_peer_get_value(&pt, tbp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "HelloWorld") == 0, "tb undo restored prior text");
+    (void)im_textbox_handle_event(&tb, &kredo, tb_rect, IM_ONE, nullptr, 20, &tb_rp);
+    CHECK(im_peer_get_value(&pt, tbp, nbuf, sizeof(nbuf), &nlen) == IM_PEER_OK && std::strcmp(nbuf, "AfterEdit") == 0, "tb redo restored edited text");
+    /* Long >300-byte value: unchanged write raises 0 events, equal-length suffix change raises 1 event */
+    char long1[320], long2[320];
+    std::memset(long1, 'A', 300); long1[300] = '\0';
+    std::memset(long2, 'A', 300); long2[299] = 'B'; long2[300] = '\0';
+    CHECK(im_peer_set_value(&pt, tbp, long1, 300) == IM_PEER_OK, "tb set long1");
+    int lv_ev_before = g_ev_value_props;
+    CHECK(im_peer_set_value(&pt, tbp, long1, 300) == IM_PEER_OK, "tb unchanged long1");
+    CHECK(g_ev_value_props == lv_ev_before, "tb unchanged >255B value raises 0 events");
+    CHECK(im_peer_set_value(&pt, tbp, long2, 300) == IM_PEER_OK, "tb suffix-changed long2");
+    CHECK(g_ev_value_props == lv_ev_before + 1, "tb equal-length >255B suffix change raises 1 event");
     im_textbox_destroy(&tb);
 
     /* ListView: all 4 selection modes, shrink & regrowth, stale row rejection, scroll */
@@ -11321,6 +11342,17 @@ int main() {
     CHECK(im_peer_find_item_by_property(&pt, lvp, IM_PEER_NONE, IM_PEER_PROP_NAME, "Two", 3, &found) == IM_PEER_OK && found != IM_PEER_NONE, "FindItemByProperty");
     CHECK(im_peer_find_item_by_property(&pt, lvp, IM_PEER_NONE, IM_PEER_PROP_NAME, "Two", 3, &found2) == IM_PEER_OK && found2 == found, "FindItemByProperty returns unique existing row peer");
     CHECK(im_peer_realize(&pt, found) == IM_PEER_OK, "Realize row");
+    /* Offscreen row realization: 20 rows in 120-DIP viewport -> row 15 starts OFFSCREEN, realize scrolls & clears OFFSCREEN */
+    im_listview_set_row_count(&lv, 20u, 120 * IM_ONE);
+    CHECK(im_peer_set_bounds(&pt, lvp, (im_rect){0, 0, 200 * IM_ONE, 120 * IM_ONE}) == IM_PEER_OK, "lv viewport bounds");
+    im_peer_id r15 = IM_PEER_NONE;
+    CHECK(im_listview_create_row_peer(&lv, &pt, 15u, &r15) == IM_PEER_OK, "create offscreen row 15");
+    im_peer_info r15i{};
+    CHECK(im_peer_get_info(&pt, r15, &r15i) == IM_PEER_OK && (r15i.state_flags & IM_PEER_STATE_OFFSCREEN) != 0u, "row 15 initially offscreen");
+    CHECK(im_peer_realize(&pt, r15) == IM_PEER_OK, "realize row 15");
+    CHECK(lv.scroll_y > 0, "realize scrolled viewport");
+    CHECK(im_peer_get_info(&pt, r15, &r15i) == IM_PEER_OK && (r15i.state_flags & IM_PEER_STATE_OFFSCREEN) == 0u &&
+          r15i.bounds.top >= 0 && r15i.bounds.bottom <= 120 * IM_ONE, "row 15 visible with in-viewport bounds");
     /* Large 1,000,000-row virtualized list scroll percentage must not overflow 64-bit arithmetic */
     im_listview_set_row_count(&lv, 1000000u, 200 * IM_ONE);
     CHECK(im_peer_scroll_set_percent(&pt, lvp, IM_FIXED_AUTO, 100 * IM_ONE) == IM_PEER_OK, "1M rows 100% scroll");
@@ -11372,6 +11404,24 @@ int main() {
     CHECK(im_peer_create(&pt_kill, kroot, &rdesc, &kchild) == IM_PEER_ERR_REMOVED && kchild == IM_PEER_NONE, "listener-killed create returns REMOVED");
     im_peer_tree_destroy(&pt_kill);
 
+    /* Emit actual SDK Button peer metadata for field-by-field comparison against tests/reference/cases.json */
+    im_button b_en{}; im_button_init(&b_en, IM_BUTTON, &pal);
+    im_button b_dis{}; im_button_init(&b_dis, IM_BUTTON, &pal);
+    im_button_set_enabled(&b_dis, false, 0);
+    im_peer_id ben_id = IM_PEER_NONE, bdis_id = IM_PEER_NONE;
+    CHECK(im_button_create_peer(&b_en, &pt, root, &ben_id) == IM_PEER_OK, "b_en peer");
+    CHECK(im_button_create_peer(&b_dis, &pt, root, &bdis_id) == IM_PEER_OK, "b_dis peer");
+    im_peer_info bei{}, bdi{};
+    CHECK(im_peer_get_info(&pt, ben_id, &bei) == IM_PEER_OK && im_peer_get_info(&pt, bdis_id, &bdi) == IM_PEER_OK, "sdk btn infos");
+    std::printf("SDK_BTN_EN=%s|%d|%d\n", bei.role == IM_ROLE_BUTTON ? "Button" : "Other",
+                (bei.effective_state_flags & IM_PEER_STATE_ENABLED) ? 1 : 0,
+                im_peer_supports_pattern(&pt, ben_id, IM_PAT_INVOKE) ? 1 : 0);
+    std::printf("SDK_BTN_DIS=%s|%d|%d\n", bdi.role == IM_ROLE_BUTTON ? "Button" : "Other",
+                (bdi.effective_state_flags & IM_PEER_STATE_ENABLED) ? 1 : 0,
+                im_peer_supports_pattern(&pt, bdis_id, IM_PAT_INVOKE) ? 1 : 0);
+    im_button_destroy(&b_en);
+    im_button_destroy(&b_dis);
+
     /* Peer-tree destroyed BEFORE controls must detach cleanly (zero UAF when controls are later updated/destroyed). */
     im_button btn2{}; im_button_init(&btn2, IM_BUTTON, &pal);
     im_peer_id bp2 = IM_PEER_NONE;
@@ -11389,18 +11439,21 @@ int main() {
         self.assertIn("PHASE1_CONTROLS_CXX23_OK", res.stdout)
 
         # Verify stored WinUI automation dump parity in tests/reference/cases.json (must exist, never skip).
+        # Compare ACTUAL compiled SDK Button peer output (SDK_BTN_EN / SDK_BTN_DIS) against every stored Button entry.
+        self.assertIn("SDK_BTN_EN=Button|1|1", res.stdout)
+        self.assertIn("SDK_BTN_DIS=Button|0|1", res.stdout)
+        sdk_en = ("Button", True, True)
+        sdk_dis = ("Button", False, True)
         cases_path = ROOT / "tests" / "reference" / "cases.json"
         self.assertTrue(cases_path.is_file(), f"missing stored WinUI reference cases: {cases_path}")
         cases = json.loads(cases_path.read_text(encoding="utf-8")).get("cases", [])
         btn_cases = [c for c in cases if isinstance(c.get("automation"), dict) and c["automation"].get("ControlType") == "Button"]
         self.assertGreaterEqual(len(btn_cases), 1, "expected stored Button automation dumps in tests/reference/cases.json")
-        # Compare SDK Button peer fields against every stored WinUI Button entry (ControlType, IsEnabled, Patterns).
         for bc in btn_cases:
             auto = bc["automation"]
-            self.assertEqual(auto.get("ControlType"), "Button")
-            self.assertIn("Invoke", auto.get("Patterns", []))
-            want_enabled = bc.get("id") != "button-ReallyDisabled-Dark"
-            self.assertEqual(bool(auto.get("IsEnabled", True)), want_enabled, f"case {bc.get('id')} IsEnabled mismatch")
+            ref_tuple = (auto.get("ControlType"), bool(auto.get("IsEnabled", True)), "Invoke" in auto.get("Patterns", []))
+            want_sdk = sdk_dis if bc.get("id") == "button-ReallyDisabled-Dark" else sdk_en
+            self.assertEqual(want_sdk, ref_tuple, f"SDK Button peer mismatch against stored WinUI case {bc.get('id')}")
 
         # Negative contract check: swapping toggle's inventory ID to controls:ToggleButton must fail check_control.py.
         with tempfile.TemporaryDirectory() as td:

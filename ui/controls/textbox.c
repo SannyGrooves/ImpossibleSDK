@@ -264,7 +264,7 @@ static void tb_sync_states(im_textbox *tb, uint32_t now_ms) {
 
 static bool tb_fire_text_changed(im_textbox *tb) {
     if (!tb) return true;
-    if (tb->peer_tree && tb->peer_id != IM_PEER_NONE) {
+    if (!tb->suppress_peer_value_ev && tb->peer_tree && tb->peer_id != IM_PEER_NONE) {
         im_peer_event ev;
         for (size_t i = 0u; i < sizeof(ev); i++) ((unsigned char *)&ev)[i] = 0u;
         ev.kind = IM_PEER_EVENT_PROPERTY_CHANGED;
@@ -1549,9 +1549,14 @@ static im_peer_result tb_peer_set_value(im_peer_tree *tree, im_peer_id peer, IM_
         uint32_t clamped = im_textbox_utf16_to_utf8(src, eff_len, tb->max_length);
         if ((size_t)clamped < eff_len) eff_len = (size_t)clamped;
     }
-    if (!tb_replace_range(tb, 0u, (uint32_t)tb->text_len, src, eff_len, IM_TB_EDIT_PROGRAMMATIC, true, 0u)) {
-        return IM_PEER_ERR_NO_MEMORY;
+    if (eff_len == tb->text_len && im_peer_bytes_eq(tb->text ? tb->text : "", tb->text_len, src, eff_len)) {
+        return IM_PEER_OK;
     }
+    bool prev_sup = tb->suppress_peer_value_ev;
+    tb->suppress_peer_value_ev = true;
+    bool ok = tb_replace_range(tb, 0u, (uint32_t)tb->text_len, src, eff_len, IM_TB_EDIT_PROGRAMMATIC, true, 0u);
+    if (im_peer_is_alive(tree, peer)) tb->suppress_peer_value_ev = prev_sup;
+    if (!ok) return IM_PEER_ERR_NO_MEMORY;
     return IM_PEER_OK;
 }
 

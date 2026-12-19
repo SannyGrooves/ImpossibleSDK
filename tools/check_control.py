@@ -613,10 +613,22 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     upper = name.upper()
     inv_id_match = re.search(rf'#\s*define\s+IM_{re.escape(upper)}_INVENTORY_ID\s+"([^"]+)"', h_clean)
     peer_fn = find_c_func_body(c_clean, rf"im_{re.escape(name)}_create_peer")
+    phase1_roles = {
+        "button": "IM_ROLE_BUTTON",
+        "toggle": "IM_ROLE_TOGGLESWITCH",
+        "textbox": "IM_ROLE_EDIT",
+        "listview": "IM_ROLE_LIST",
+    }
+    want_role = phase1_roles.get(name)
+    role_ok = (
+        bool(re.search(rf"\b{re.escape(want_role)}\b", peer_fn or ""))
+        if want_role
+        else bool(re.search(r"\bIM_ROLE_[A-Za-z0-9_]+\b", peer_fn or ""))
+    )
     has_peer = (
         _is_nonempty_body(peer_fn)
         and bool(re.search(r"\bim_peer_create\s*\(", peer_fn or ""))
-        and bool(re.search(r"\bIM_ROLE_[A-Za-z0-9_]+\b", peer_fn or ""))
+        and role_ok
         and bool(re.search(rf"\bIM_{re.escape(upper)}_INVENTORY_ID\b", peer_fn or ""))
     )
     if not inv_id_match or not has_peer:

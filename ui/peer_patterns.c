@@ -120,33 +120,73 @@ im_peer_result im_peer_set_value(im_peer_tree *tree, im_peer_id id, const char *
     if (ro) return IM_PEER_ERR_READONLY;
 
     char old_val[256];
+    char *old_heap = NULL;
+    size_t old_heap_cap = 0u;
     old_val[0] = '\0';
     size_t old_len = 0u;
     bool had_old = false;
+    const char *old_ptr = old_val;
+    size_t old_cmp_len = 0u;
     if (ops->get_value &&
         ops->get_value(tree, id, ctx, old_val, sizeof(old_val), &old_len) == IM_PEER_OK) {
         had_old = true;
+        old_cmp_len = im_peer_cstr_len(old_val);
+        if (old_len >= sizeof(old_val) && tree->alloc.alloc && old_len + 1u > old_len) {
+            old_heap = (char *)tree->alloc.alloc(tree->alloc.ctx, old_len + 1u);
+            if (old_heap) {
+                old_heap_cap = old_len + 1u;
+                old_heap[0] = '\0';
+                if (ops->get_value(tree, id, ctx, old_heap, old_heap_cap, &old_len) == IM_PEER_OK) {
+                    old_ptr = old_heap;
+                    old_cmp_len = im_peer_cstr_len(old_heap);
+                }
+            }
+        }
     }
-    if (im_peer_resolve_slot(tree, id, &slot) != IM_PEER_OK) return IM_PEER_ERR_REMOVED;
+    if (im_peer_resolve_slot(tree, id, &slot) != IM_PEER_OK) {
+        if (old_heap) tree->alloc.free(tree->alloc.ctx, old_heap, old_heap_cap);
+        return IM_PEER_ERR_REMOVED;
+    }
     ops = slot->pattern_ops;
     ctx = slot->pattern_ctx;
     size_t actual_len = utf8 ? (len ? len : im_peer_cstr_len(utf8)) : 0u;
     r = ops->set_value(tree, id, ctx, utf8 ? utf8 : "", actual_len);
-    if (r == IM_PEER_OK && !im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
+    if (r == IM_PEER_OK && !im_peer_is_alive(tree, id)) {
+        if (old_heap) tree->alloc.free(tree->alloc.ctx, old_heap, old_heap_cap);
+        return IM_PEER_ERR_REMOVED;
+    }
     if (r == IM_PEER_OK && ops->get_value) {
         char new_val[256];
+        char *new_heap = NULL;
+        size_t new_heap_cap = 0u;
         new_val[0] = '\0';
         size_t new_len = 0u;
         if (ops->get_value(tree, id, ctx, new_val, sizeof(new_val), &new_len) == IM_PEER_OK) {
-            size_t oc = had_old ? im_peer_cstr_len(old_val) : 0u;
-            size_t nc = im_peer_cstr_len(new_val);
-            bool truncated = (had_old && old_len >= sizeof(old_val)) || (new_len >= sizeof(new_val));
-            if (!had_old || old_len != new_len || truncated || !im_peer_bytes_eq(old_val, oc, new_val, nc)) {
-                im_peer_emit_prop_text(tree, id, IM_PEER_PROP_VALUE, had_old ? old_val : "", oc, new_val, nc);
-                if (!im_peer_is_alive(tree, id)) return IM_PEER_ERR_REMOVED;
+            const char *new_ptr = new_val;
+            size_t new_cmp_len = im_peer_cstr_len(new_val);
+            if (new_len >= sizeof(new_val) && tree->alloc.alloc && new_len + 1u > new_len) {
+                new_heap = (char *)tree->alloc.alloc(tree->alloc.ctx, new_len + 1u);
+                if (new_heap) {
+                    new_heap_cap = new_len + 1u;
+                    new_heap[0] = '\0';
+                    if (ops->get_value(tree, id, ctx, new_heap, new_heap_cap, &new_len) == IM_PEER_OK) {
+                        new_ptr = new_heap;
+                        new_cmp_len = im_peer_cstr_len(new_heap);
+                    }
+                }
+            }
+            if (!had_old || old_len != new_len || !im_peer_bytes_eq(old_ptr, old_cmp_len, new_ptr, new_cmp_len)) {
+                im_peer_emit_prop_text(tree, id, IM_PEER_PROP_VALUE, had_old ? old_ptr : "", had_old ? old_cmp_len : 0u, new_ptr, new_cmp_len);
+                if (!im_peer_is_alive(tree, id)) {
+                    if (old_heap) tree->alloc.free(tree->alloc.ctx, old_heap, old_heap_cap);
+                    if (new_heap) tree->alloc.free(tree->alloc.ctx, new_heap, new_heap_cap);
+                    return IM_PEER_ERR_REMOVED;
+                }
             }
         }
+        if (new_heap) tree->alloc.free(tree->alloc.ctx, new_heap, new_heap_cap);
     }
+    if (old_heap) tree->alloc.free(tree->alloc.ctx, old_heap, old_heap_cap);
     return r;
 }
 

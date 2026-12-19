@@ -359,7 +359,7 @@ typedef struct im_peer_event {
 /* Automation peer tree owning generation-counted slots, listeners, and optional im_tree observer hook. */
 typedef struct im_peer_tree {
     im_allocator alloc;
-    uint16_t tree_token;
+    uint32_t tree_token;
     struct im_peer_slot *slots;
     uint32_t slot_count;
     uint32_t slot_cap;
