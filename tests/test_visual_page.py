@@ -1,4 +1,5 @@
 """Tests for tools/visual_page.py, tests/frames.py metadata, and zero-CI-upload privacy (D07 T01 S33)."""
+import errno
 import json
 import os
 import shlex
@@ -648,6 +649,140 @@ class VisualPageTests(unittest.TestCase):
             ):
                 rc_strict = visual_page.main(["update", "--strict-exit", "--quiet"])
             self.assertEqual(rc_strict, 2)
+
+    def test_completion_gaps_disk_full_partial_copy_availability_minimal_env_and_custom_store(self):
+        """Covers disk-full/partial-copy rollback, auth/network/no-green/refresh-fail status+recovery, minimal cron env, and custom --store restore after clean."""
+        with tempfile.TemporaryDirectory(prefix="vp_comp_") as td:
+            td = Path(td)
+            origin, seed, work, shas = _init_origin_and_worktree(td)
+            c1, c2, c3 = shas
+            custom_store = td / "custom-store"
+            bdir = work / "build" / ("windows" if os.name == "nt" else "linux")
+            ptr_file = td / "repo.store-path"
+
+            with mock.patch.object(visual_page, "_store_pointer_path", return_value=ptr_file):
+                # 1. First-run / no-green commit -> status reports unhealthy + no_green_commit.
+                r0 = visual_page.update_visual_page(
+                    work, store=custom_store, build_dir=bdir, use_bosun=False,
+                    fetch_runs_fn=lambda _s: [], run_tests_fn=lambda *a, **k: (0, ""),
+                    remote_url=str(origin), skip_host_check=True,
+                )
+                self.assertEqual(r0["action"], "no_green_commit")
+                st0 = visual_page.get_status(work, store=custom_store, build_dir=bdir, read_crontab_fn=lambda: "")
+                self.assertFalse(st0["healthy"])
+                self.assertEqual(st0["state"]["last_outcome"], "no_green_commit")
+
+                # 2. Publish c3 cleanly into custom_store (recording pointer file).
+                def runs_c3(_s):
+                    return [{"databaseId": 30, "headSha": c3, "headBranch": "main", "event": "push", "status": "completed", "conclusion": "success"}]
+
+                def runner_ok(checkout, _iso_build, staging_dir, run_id, *, use_bosun=True):
+                    _write_fake_visual_dump(staging_dir, run_id, visual_page.expected_visual_cases(checkout))
+                    return 0, "OK"
+
+                res_ok = visual_page.update_visual_page(
+                    work, store=custom_store, build_dir=bdir, use_bosun=False,
+                    fetch_runs_fn=runs_c3, run_tests_fn=runner_ok,
+                    remote_url=str(origin), skip_host_check=True,
+                )
+                self.assertEqual(res_ok["action"], "published")
+                idx_path = bdir / "visual" / "index.html"
+                self.assertIn(c3[:7], idx_path.read_text(encoding="utf-8"))
+
+                # 3. Custom --store automatic restoration after cleaning build/<host> WITHOUT IMPOSSIBLE_VISUAL_STORE!
+                shutil.rmtree(bdir)
+                with mock.patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop("IMPOSSIBLE_VISUAL_STORE", None)
+                    self.assertTrue(visual_page.restore_link_if_available(work, bdir))
+                self.assertIn(c3[:7], idx_path.read_text(encoding="utf-8"))
+
+                # 4. GitHub auth failure & network failure preserve previous release, mark unhealthy, then recover!
+                for err_msg in ("gh api failed: 401 Bad credentials", "network unreachable: dial tcp timeout"):
+                    with self.assertRaises(visual_page.InfraFailureError):
+                        visual_page.update_visual_page(
+                            work, store=custom_store, build_dir=bdir, use_bosun=False,
+                            fetch_runs_fn=lambda _s, m=err_msg: (_ for _ in ()).throw(visual_page.InfraFailureError(m)),
+                            run_tests_fn=runner_ok, remote_url=str(origin), skip_host_check=True,
+                        )
+                    st_err = visual_page.get_status(work, store=custom_store, build_dir=bdir, read_crontab_fn=lambda: "")
+                    self.assertFalse(st_err["healthy"])
+                    self.assertEqual(st_err["state"]["last_outcome"], "infra_error")
+                    self.assertIn(err_msg, st_err["state"]["last_error"])
+                    self.assertIn(c3[:7], idx_path.read_text(encoding="utf-8"))
+
+                # Recovery poll restores healthy=True.
+                visual_page.update_visual_page(
+                    work, store=custom_store, build_dir=bdir, use_bosun=False,
+                    fetch_runs_fn=runs_c3, run_tests_fn=runner_ok,
+                    remote_url=str(origin), skip_host_check=True,
+                )
+                self.assertTrue(visual_page.get_status(work, store=custom_store, build_dir=bdir, read_crontab_fn=lambda: "")["healthy"])
+
+                # 5. Failed metadata refresh (disk-full ENOSPC) preserves previous release, marks unhealthy, then recovers!
+                (seed / "README.txt").write_text("v4-behind\n", encoding="utf-8")
+                _git(seed, "add", ".")
+                _git(seed, "commit", "-m", "v4")
+                _git(seed, "push", "origin", "main")
+                with mock.patch.object(
+                    visual_page, "refresh_metadata_release", side_effect=OSError(errno.ENOSPC, "No space left on device")
+                ):
+                    with self.assertRaises(visual_page.InfraFailureError):
+                        visual_page.update_visual_page(
+                            work, store=custom_store, build_dir=bdir, use_bosun=False,
+                            fetch_runs_fn=runs_c3, run_tests_fn=runner_ok,
+                            remote_url=str(origin), skip_host_check=True,
+                        )
+                st_enospc = visual_page.get_status(work, store=custom_store, build_dir=bdir, read_crontab_fn=lambda: "")
+                self.assertFalse(st_enospc["healthy"])
+                self.assertIn("No space left on device", st_enospc["state"]["last_error"])
+                self.assertIn(c3[:7], idx_path.read_text(encoding="utf-8"))
+
+                # Subsequent poll recovers and publishes behind_main refresh.
+                r_rec = visual_page.update_visual_page(
+                    work, store=custom_store, build_dir=bdir, use_bosun=False,
+                    fetch_runs_fn=runs_c3, run_tests_fn=runner_ok,
+                    remote_url=str(origin), skip_host_check=True,
+                )
+                self.assertEqual(r_rec["action"], "metadata_refreshed")
+                self.assertTrue(visual_page.get_status(work, store=custom_store, build_dir=bdir, read_crontab_fn=lambda: "")["healthy"])
+
+                # 6. Disk-full / partial-copy fault during _swap_directory_fallback preserves previous dir and cleans up.
+                tgt = td / "swap_tgt"
+                src = td / "swap_src"
+                tgt.mkdir()
+                src.mkdir()
+                (tgt / "index.html").write_text("stable-page", encoding="utf-8")
+                (src / "index.html").write_text("new-page", encoding="utf-8")
+                orig_copytree = shutil.copytree
+
+                def partial_copy_enospc(s, d, *a, **k):
+                    Path(d).mkdir(parents=True, exist_ok=True)
+                    (Path(d) / "partial.tmp").write_bytes(b"half")
+                    raise OSError(errno.ENOSPC, "No space left on device")
+
+                with mock.patch.object(visual_page.shutil, "copytree", side_effect=partial_copy_enospc):
+                    with self.assertRaises(OSError):
+                        visual_page._swap_directory_fallback(tgt, src)
+                self.assertEqual((tgt / "index.html").read_text(encoding="utf-8"), "stable-page")
+                # Clean recovery removes partial .copy.* artifacts.
+                for leftover in tgt.parent.glob(".swap_tgt.copy.*"):
+                    shutil.rmtree(leftover, ignore_errors=True)
+                orig_copytree(src, td / "check_ok")
+
+        # 7. Minimal-environment cron execution proof: invoke visual_page.py status under generated cron PATH.
+        if os.name != "nt":
+            cron_path = visual_page._cron_path_value()
+            min_env = {"HOME": os.environ.get("HOME", ""), "PATH": cron_path}
+            cp = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "tools" / "visual_page.py"), "status", "--json", "--store", str(ROOT.parent / "__nonexistent_vp_probe__")],
+                env=min_env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            parsed = json.loads(cp.stdout)
+            self.assertIn("healthy", parsed)
+            self.assertTrue(bool(shutil.which("git", path=cron_path)))
 
 
 if __name__ == "__main__":

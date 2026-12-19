@@ -86,6 +86,41 @@ def repo_key(repo_root):
     return hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:12]
 
 
+def _store_pointer_path(repo_root=ROOT):
+    """Return the external pointer file recording a custom --store for repo_root."""
+    key = repo_key(repo_root)
+    if os.name == "nt":
+        local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(local_app) / "ImpossibleSDKVisual" / f"{key}.store-path"
+    xdg_state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(xdg_state) / "impossible-sdk-visual" / f"{key}.store-path"
+
+
+def _record_configured_store(repo_root, store):
+    """Persist the resolved store path so non-visual builds can restore build/<host>/visual after cleans."""
+    ptr = _store_pointer_path(repo_root)
+    try:
+        frames._atomic_write_bytes(ptr, (os.path.realpath(str(store)) + "\n").encode("utf-8"))
+    except OSError as exc:
+        sys.stderr.write(f"visual_page: could not record store pointer {ptr}: {exc}\n")
+
+
+def resolve_configured_store(repo_root=ROOT, *, store=None):
+    """Resolve store in order: explicit arg, IMPOSSIBLE_VISUAL_STORE, recorded custom pointer, default."""
+    if store is not None:
+        return Path(store)
+    override = os.environ.get("IMPOSSIBLE_VISUAL_STORE", "").strip()
+    if override:
+        return Path(override)
+    ptr = _store_pointer_path(repo_root)
+    if ptr.is_file():
+        try:
+            recorded = ptr.read_text(encoding="utf-8", errors="replace").strip()
+            if recorded and (Path(recorded) / STORE_MARKER).is_file():
+                return Path(recorded)
+        except OSError as exc:
+            sys.stderr.write(f"visual_page: could not read store pointer {ptr}: {exc}\n")
+    return default_store_root(repo_root)
 def default_store_root(repo_root=ROOT):
     """Return the default persistent store path outside all CI caches and the repo."""
     override = os.environ.get("IMPOSSIBLE_VISUAL_STORE", "").strip()
@@ -704,7 +739,7 @@ def ensure_visual_link(store, repo_root, *, build_dir=None):
 def restore_link_if_available(repo_root=ROOT, build_dir=None, *, store=None):
     """Restore build/<host>/visual from the external store if missing (called by tools/build.py)."""
     try:
-        st = Path(store) if store is not None else default_store_root(repo_root)
+        st = resolve_configured_store(repo_root, store=store)
         if not (st / STORE_MARKER).is_file():
             return False
         bdir = Path(build_dir) if build_dir is not None else (Path(repo_root) / "build" / _host_platform())
@@ -795,6 +830,7 @@ def promote_staged_release(store, staging_dir, run_id, repo_root, *, build_dir=N
         _atomic_symlink_replace(current, os.path.relpath(str(release_dir), str(store)))
 
     ensure_visual_link(store, repo_root, build_dir=build_dir)
+    _record_configured_store(repo_root, store)
     prune_releases(store, keep=MAX_RELEASES)
     return release_dir
 
@@ -1123,6 +1159,7 @@ def install_schedule(
     """Install the per-repo local schedule idempotently and verify read-back."""
     repo_root = Path(repo_root).resolve()
     st = validate_store_root(store if store is not None else default_store_root(repo_root), repo_root)
+    _record_configured_store(repo_root, st)
     use_schtasks = (backend == "schtasks") or (
         backend is None and os.name == "nt" and read_crontab_fn is None and write_crontab_fn is None
     )
@@ -1282,7 +1319,7 @@ def main(argv=None):
                     print(f"last_error: {st['state']['last_error']}")
             return 0 if st["healthy"] else 1
         if args.command == "restore-link":
-            st_root = args.store if args.store is not None else default_store_root(args.repo)
+            st_root = resolve_configured_store(args.repo, store=args.store)
             ok = ensure_visual_link(st_root, args.repo, build_dir=args.build_dir)
             if not ok:
                 sys.stderr.write("visual_page: no published release available to link\n")
