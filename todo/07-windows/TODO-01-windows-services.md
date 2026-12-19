@@ -988,12 +988,15 @@ Expose changed mouse button, held button mask, and system double-click on down i
 
 ## 35. CI-only real keyboard and mouse input tests
 
+> **Started:** 2026-12-19T07:45Z
+
 Add a small suite of real `SendInput` keyboard and mouse tests that run strictly on GitHub's hosted Windows runners (never on the operator's local PC) to prove the real input-desktop path that posted messages on a private desktop cannot cover.
 
 **Requested-by:** impossible/watcher 1797637860361339-46f804
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** no
+**Threat model:** Hosted GitHub Actions `windows-latest` runners only (`os.name == "nt"` AND `CI == "true"` AND `GITHUB_ACTIONS == "true"` AND `RUNNER_ENVIRONMENT == "github-hosted"`), Python 3.13 + C23 (`llvm-mingw`); defense-in-depth strict local refusal in BOTH `tests/test_ci_input.py` (reports `skipped` with explicit hosted-CI-only reason locally, never passed and never launching real input) AND `tests/fixtures/test_ci_input.c` (`main()` verifies `CI=true`, `GITHUB_ACTIONS=true`, and `RUNNER_ENVIRONMENT=github-hosted` before creating any window or calling `OpenInputDesktop`/`SendInput`/`InjectTouchInput`, exiting code `77` with `REFUSED: hosted GitHub Actions Windows runner required` on any local or self-hosted invocation); on the hosted runner, any input-desktop or `SendInput` refusal is a hard test failure (never a skip); every wait in `test_ci_input.c` is strictly message-driven (`MsgWaitForMultipleObjects` + `PeekMessageW` with bounded `GetTickCount64` deadline, zero fixed `Sleep` calls); `test_ci_input.c` first probes `OpenInputDesktop` + `SendInput` (one click + one key) and records desktop name and received events, then tests overlapping-window click routing and close fall-through, focus and activation movement between two windows by click and `Alt+Tab` with keyboard following, typed text, `Ctrl+K` modifier shortcut, mouse-capture drag leaving the window, mouse wheel, hover enter/leave, and optional `InitializeTouchInjection`/`InjectTouchInput` tap (reporting `TOUCH_PROBE: unsupported` cleanly if the runner lacks touch injection, failing if supported but undelivered); `test_ci_input.py` runs locally to prove `is_hosted_github_windows_runner()` rejects local/WSL/self-hosted/partial environments and proves `test-ci-input.exe` exits `77` locally through `tools/private_desktop.py` without opening any window.
 
 **Build order:**
 
