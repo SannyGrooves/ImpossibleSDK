@@ -4769,8 +4769,10 @@ int main(void) {{
             self.assertIn("LIVE_POPUP_PARITY_OK", res.stdout)
 
     def test_bidi_200_paragraphs_live_parity(self):
-        """D01 T02 s9: 200 mixed-direction paragraphs, wrapped lines, and multi-rect selection vs real WinUI."""
-        test_bidi_exe = self._build / "test" / "test-bidi.exe"
+        """D01 T02 s9: 200 distinct mixed-direction paragraphs, wrapped lines, and multi-rect selection vs real WinUI."""
+        from reference import run as ref_run
+
+        test_bidi_exe = self._test_binary("test-bidi.exe")
         self.assertTrue(test_bidi_exe.exists(), f"missing {test_bidi_exe}")
         segoe = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "segoeui.ttf"
         self.assertTrue(segoe.exists(), f"missing {segoe}")
@@ -4816,7 +4818,18 @@ int main(void) {{
 
         self.assertEqual(len(corpus), 200)
         self.assertEqual(len(set(corpus)), 200, "corpus must contain 200 distinct (flow, width, text) cases")
+        sel_cases = [
+            # (flow, mw, a_byte, b_byte, text) spanning disjoint visual runs on LTR, RTL, Arabic, and wrapped lines
+            (0, 0, 1, len("ab \u05e9\u05dc".encode("utf-8")), "ab \u05e9\u05dc\u05d5\u05dd cd"),
+            (1, 0, len("\u05e9".encode("utf-8")), len("\u05e9\u05dc\u05d5\u05dd a".encode("utf-8")), "\u05e9\u05dc\u05d5\u05dd ab \u05e2\u05d5\u05dc\u05dd"),
+            (0, 0, 2, len("hi \u0633\u0644".encode("utf-8")), "hi \u0633\u0644\u0627\u0645 ok"),
+            (0, 140, 2, len("hello \u05e9\u05dc\u05d5\u05dd world \u05e2\u05d5".encode("utf-8")), "hello \u05e9\u05dc\u05d5\u05dd world \u05e2\u05d5\u05dc\u05dd"),
+        ]
         batch_lines = [f"BIDI {flow} {mw} 20 {txt.encode('utf-8').hex()}" for (flow, mw, txt) in corpus]
+        batch_lines.extend(
+            f"BIDI_SEL {flow} {mw} 20 {a_b} {b_b} {txt.encode('utf-8').hex()}"
+            for (flow, mw, a_b, b_b, txt) in sel_cases
+        )
 
         with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="im_live_bidi_") as td:
             bf = Path(td) / "bidi_batch.txt"
@@ -4836,7 +4849,9 @@ int main(void) {{
             ref_run.run_reference(self._ref_exe, out, cases_path=cf, work_dir=td)
             manifest = json.loads((out / "cases.json").read_text(encoding="utf-8"))
             winui_bidi = manifest["cases"][0]["paragraph_live_batch"]["bidi"]
+            winui_sel = manifest["cases"][0]["paragraph_live_batch"]["bidi_sel"]
             self.assertEqual(len(winui_bidi), 200)
+            self.assertEqual(len(winui_sel), len(sel_cases))
 
             sdk_res = subprocess.run(
                 [str(test_bidi_exe), "--bidi-batch", str(segoe), str(bf)],
@@ -4844,8 +4859,9 @@ int main(void) {{
             )
             self.assertEqual(sdk_res.returncode, 0, sdk_res.stdout + sdk_res.stderr)
 
-            # Parse SDK output per case (preserving line byte bounds and visual glyph positions).
+            # Parse SDK output per case (preserving line byte bounds, visual glyph positions, and selection rects).
             sdk_cases: list[list[tuple[int, int, list[tuple[int, int]]]]] = []
+            sdk_sels: list[list[tuple[int, int, int]]] = []
             cur_lines: list[tuple[int, int, list[tuple[int, int]]]] | None = None
             for line in sdk_res.stdout.splitlines():
                 sp = line.split()
@@ -4861,36 +4877,50 @@ int main(void) {{
                         u8_s, x_s, _lvl = tok.split(":")
                         pts.append((int(u8_s), int(x_s)))
                     cur_lines.append((b0, b1, pts))
+                elif sp[0] == "SEL":
+                    cnt = int(sp[1])
+                    rects = []
+                    for tok in sp[2 : 2 + cnt]:
+                        li_s, x_s, w_s = tok.split(":")
+                        rects.append((int(li_s), int(x_s), int(w_s)))
+                    sdk_sels.append(rects)
 
             self.assertEqual(len(sdk_cases), 200)
+            self.assertEqual(len(sdk_sels), len(sel_cases))
             mismatches = []
             wrapped_checked = 0
             for idx, (flow, mw, txt) in enumerate(corpus):
                 w_lines = winui_bidi[idx]["lines"]
                 s_lines = sdk_cases[idx]
                 self.assertGreater(len(w_lines), 0, f"WinUI produced 0 lines for case {idx}")
-                self.assertGreater(len(s_lines), 0, f"SDK produced 0 lines for case {idx}")
+                self.assertEqual(len(s_lines), len(w_lines), f"case {idx} line count mismatch: SDK={len(s_lines)} WinUI={len(w_lines)}")
                 if mw > 0:
                     wrapped_checked += 1
-                # Compare every line present in both WinUI and SDK, requiring non-empty cluster coverage and exact visual order.
-                check_lines = min(len(w_lines), len(s_lines))
-                if mw == 0:
-                    self.assertEqual(len(w_lines), 1, f"case {idx} unbounded WinUI wrapped unexpectedly")
-                    self.assertEqual(len(s_lines), 1, f"case {idx} unbounded SDK wrapped unexpectedly")
-                for li in range(check_lines):
+                has_arabic = any("\u0600" <= ch <= "\u06ff" for ch in txt)
+                for li in range(len(w_lines)):
                     w_chars = [c for c in w_lines[li]["chars"] if c["w"] > 0.0]
                     w_order = [c["u8"] for c in sorted(w_chars, key=lambda c: (c["x"], c["u8"]))]
                     s_order = [u8 for (u8, _x) in sorted(s_lines[li][2], key=lambda p: (p[1], p[0]))]
                     common = set(w_order) & set(s_order)
                     self.assertGreater(len(common), 0, f"case {idx} line {li} had empty offset overlap")
-                    if mw == 0:
-                        self.assertGreaterEqual(
-                            len(common) * 10, len(w_order) * 7,
-                            f"case {idx} coverage too low: {len(common)}/{len(w_order)}",
-                        )
+                    if not has_arabic and mw == 0:
+                        self.assertEqual(set(s_order), set(w_order), f"case {idx} dropped/extra clusters: SDK={len(s_order)} WinUI={len(w_order)}")
+                    elif mw == 0:
+                        # Arabic Lam-Alef ligatures merge 2 UTF-16 chars into 1 glyph cluster.
+                        self.assertGreaterEqual(len(common) + 2, len(w_order), f"case {idx} Arabic cluster coverage too low")
                     w_seq = [u for u in w_order if u in common]
                     s_seq = [u for u in s_order if u in common]
                     if w_seq != s_seq:
                         mismatches.append((idx, li, flow, mw, txt, w_seq[:12], s_seq[:12]))
             self.assertGreaterEqual(wrapped_checked, 40)
             self.assertEqual(mismatches, [], f"WinUI vs SDK bidi visual order mismatches ({len(mismatches)}/200): {mismatches[:5]}")
+
+            # Verify disjoint multi-rectangle selection parity against real WinUI.
+            for sidx, (flow, mw, a_b, b_b, txt) in enumerate(sel_cases):
+                w_rects = winui_sel[sidx]["rects"]
+                s_rects = sdk_sels[sidx]
+                self.assertGreaterEqual(len(w_rects), 2, f"WinUI sel case {sidx} expected >=2 disjoint rects")
+                self.assertEqual(len(s_rects), len(w_rects), f"sel case {sidx} rect count mismatch: SDK={len(s_rects)} WinUI={len(w_rects)}")
+                for r0, r1 in zip(s_rects, s_rects[1:]):
+                    if r0[0] == r1[0]:
+                        self.assertLess(r0[1] + r0[2], r1[1], f"sel case {sidx} same-line rects not disjoint left-to-right")

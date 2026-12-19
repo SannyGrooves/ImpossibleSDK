@@ -752,7 +752,7 @@ static void tb_move(im_textbox *tb, im_caret_move_kind kind, bool extend, im_rec
         if (!im_caret_move(&tb->para, &tb->nav, kind, extend, vp_h)) {
             tb_move_fallback(tb, kind, extend);
         }
-    } else {
+    } else if (!tb->font) {
         tb_move_fallback(tb, kind, extend);
     }
     im_caret_blink_notify_activity(&tb->blink, now_ms);
@@ -1030,6 +1030,9 @@ static im_caret_pos tb_hit_pos(im_textbox *tb, im_rect bounds, im_fixed scale, i
         if (im_caret_hit_test(&tb->para, px, py, &hit)) {
             return hit.pos;
         }
+    } else if (tb->font) {
+        /* Font-backed TextBox whose paragraph rebuild failed under OOM: preserve current active position safely. */
+        return tb->nav.active;
     }
     /* Headless fallback when no font is attached: proportional estimate across bytes. */
     if (tb->text_len == 0u) return (im_caret_pos){ 0u, IM_CARET_LEADING };

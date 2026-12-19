@@ -3112,6 +3112,7 @@ public partial class App : Application
         var align = new List<Dictionary<string, object?>>();
         var trim = new List<Dictionary<string, object?>>();
         var bidi = new List<Dictionary<string, object?>>();
+        var bidiSel = new List<Dictionary<string, object?>>();
         string? paraPath = spec.ParaFile;
         if (!string.IsNullOrEmpty(paraPath) && File.Exists(paraPath))
         {
@@ -3335,6 +3336,77 @@ public partial class App : Application
                         ["lines"] = lineData,
                     });
                 }
+                else if (kind == "BIDI_SEL")
+                {
+                    int flow = int.Parse(sp[1]);
+                    double w = double.Parse(sp[2]);
+                    double sz = double.Parse(sp[3]);
+                    int aByte = int.Parse(sp[4]);
+                    int bByte = int.Parse(sp[5]);
+                    string text = HexToUtf8(sp[6]);
+                    tb.FlowDirection = flow == 1 ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+                    tb.FontFamily = new FontFamily("Segoe UI");
+                    tb.FontSize = sz;
+                    tb.TextWrapping = w > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
+                    tb.Width = w > 0 ? w : double.NaN;
+                    tb.Text = text;
+                    double mw = w > 0 ? w : double.PositiveInfinity;
+                    tb.Measure(new Windows.Foundation.Size(mw, double.PositiveInfinity));
+                    double arrangeW = w > 0 ? w : Math.Max(tb.DesiredSize.Width, 1.0);
+                    tb.Arrange(new Windows.Foundation.Rect(0, 0, arrangeW, Math.Max(tb.DesiredSize.Height, 1.0)));
+                    tb.UpdateLayout();
+                    var lines = Dump.ExtractTextLines(tb, 1.0);
+                    var rects = new List<Dictionary<string, object?>>();
+                    if (tb.Inlines.Count == 1 && tb.Inlines[0] is Microsoft.UI.Xaml.Documents.Run srun)
+                    {
+                        int loB = Math.Min(aByte, bByte);
+                        int hiB = Math.Max(aByte, bByte);
+                        for (int li = 0; li < lines.Count; li++)
+                        {
+                            var ln = lines[li];
+                            var spans = new List<(double x0, double x1)>();
+                            for (int ci = ln.Utf16Start; ci < ln.Utf16End; ci++)
+                            {
+                                if (char.IsLowSurrogate(text[ci])) continue;
+                                int u8 = System.Text.Encoding.UTF8.GetByteCount(text.AsSpan(0, ci));
+                                int u8Next = System.Text.Encoding.UTF8.GetByteCount(text.AsSpan(0, ci + (char.IsHighSurrogate(text[ci]) ? 2 : 1)));
+                                if (u8 < hiB && u8Next > loB)
+                                {
+                                    var cp = srun.ContentStart.GetPositionAtOffset(ci, Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
+                                    if (cp == null) continue;
+                                    var rc = cp.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
+                                    if (rc.Width > 0.0) spans.Add((rc.Left, rc.Left + rc.Width));
+                                }
+                            }
+                            spans.Sort((p, q) => p.x0.CompareTo(q.x0));
+                            foreach (var spn in spans)
+                            {
+                                if (rects.Count > 0 && (int)rects[^1]["line"]! == li &&
+                                    spn.x0 <= (double)rects[^1]["x"]! + (double)rects[^1]["w"]! + 1.0)
+                                {
+                                    double prevX = (double)rects[^1]["x"]!;
+                                    double prevX1 = prevX + (double)rects[^1]["w"]!;
+                                    double newX1 = Math.Max(prevX1, spn.x1);
+                                    rects[^1]["w"] = Math.Round(newX1 - prevX, 3);
+                                }
+                                else
+                                {
+                                    rects.Add(new Dictionary<string, object?>
+                                    {
+                                        ["line"] = li,
+                                        ["x"] = Math.Round(spn.x0, 3),
+                                        ["w"] = Math.Round(spn.x1 - spn.x0, 3),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    bidiSel.Add(new Dictionary<string, object?>
+                    {
+                        ["rect_count"] = rects.Count,
+                        ["rects"] = rects,
+                    });
+                }
             }
             await Task.Yield();
         }
@@ -3344,6 +3416,7 @@ public partial class App : Application
             ["align"] = align,
             ["trim"] = trim,
             ["bidi"] = bidi,
+            ["bidi_sel"] = bidiSel,
         };
     }
 

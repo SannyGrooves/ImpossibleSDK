@@ -769,6 +769,40 @@ static bool test_layout_and_textbox_rtl(const im_font *f) {
         im_tree_destroy(&tree);
         return fail("FlowDirection change did not invalidate TextBox cached paragraph");
     }
+    /* Safe refusal under initial-layout OOM on font-backed TextBox: pointer click must preserve active pos. */
+    im_textbox tb_oom;
+    if (!im_textbox_init(&tb_oom, alloc, NULL, &pal)) {
+        im_textbox_destroy(&tb);
+        im_tree_destroy(&tree);
+        return fail("tb_oom init");
+    }
+    im_textbox_set_font(&tb_oom, f, 20 * IM_ONE);
+    if (!im_textbox_set_text(&tb_oom, "ab\xD7\xA9\xD7\x9C", 6u, 0u)) {
+        im_textbox_destroy(&tb_oom);
+        im_textbox_destroy(&tb);
+        im_tree_destroy(&tree);
+        return fail("tb_oom set_text");
+    }
+    im_textbox_set_selection_utf8(&tb_oom, 2u, 2u);
+    ta.alloc_count = 0;
+    ta.fail_after = 0;
+    (void)im_textbox_handle_event(&tb_oom, &ev, bounds, IM_ONE, NULL, 25u, &rep);
+    ta.fail_after = -1;
+    if (tb_oom.para_valid || tb_oom.nav.active.byte_offset != 2u) {
+        im_textbox_destroy(&tb_oom);
+        im_textbox_destroy(&tb);
+        im_tree_destroy(&tree);
+        return fail("font-backed TextBox under OOM did not safely preserve active caret position");
+    }
+    /* Recovery once memory is available. */
+    (void)im_textbox_handle_event(&tb_oom, &ev, bounds, IM_ONE, NULL, 26u, &rep);
+    if (!tb_oom.para_valid) {
+        im_textbox_destroy(&tb_oom);
+        im_textbox_destroy(&tb);
+        im_tree_destroy(&tree);
+        return fail("TextBox did not recover after OOM cleared");
+    }
+    im_textbox_destroy(&tb_oom);
     im_textbox_destroy(&tb);
     im_tree_destroy(&tree);
     if (ta.live_blocks != 0) return fail("leak in layout/textbox RTL test");
