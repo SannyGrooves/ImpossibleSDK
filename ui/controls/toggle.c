@@ -542,12 +542,15 @@ static const im_peer_pattern_ops g_toggle_peer_ops = {
 im_peer_result im_toggle_create_peer(im_toggle *t, im_peer_tree *tree, im_peer_id parent, im_peer_id *out_id) {
     if (!t || !tree || !out_id) return IM_PEER_ERR_INVALID;
     *out_id = IM_PEER_NONE;
+    im_peer_tree *old_tree = NULL;
+    im_peer_id old_id = IM_PEER_NONE;
     if (t->peer_tree && t->peer_id != IM_PEER_NONE && im_peer_is_alive(t->peer_tree, t->peer_id)) {
         if (t->peer_tree == tree) {
             *out_id = t->peer_id;
             return IM_PEER_OK;
         }
-        (void)im_peer_remove(t->peer_tree, t->peer_id);
+        old_tree = t->peer_tree;
+        old_id = t->peer_id;
     }
     im_peer_desc desc;
     for (size_t i = 0u; i < sizeof(desc); i++) ((unsigned char *)&desc)[i] = 0u;
@@ -573,6 +576,9 @@ im_peer_result im_toggle_create_peer(im_toggle *t, im_peer_tree *tree, im_peer_i
     }
     t->peer_tree = tree;
     t->peer_id = id;
+    if (old_tree && old_id != IM_PEER_NONE) {
+        (void)im_peer_remove(old_tree, old_id);
+    }
     *out_id = id;
     return IM_PEER_OK;
 }

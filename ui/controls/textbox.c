@@ -1586,12 +1586,15 @@ static const im_peer_pattern_ops g_textbox_peer_ops = {
 im_peer_result im_textbox_create_peer(im_textbox *tb, im_peer_tree *tree, im_peer_id parent, im_peer_id *out_id) {
     if (!tb || !tree || !out_id) return IM_PEER_ERR_INVALID;
     *out_id = IM_PEER_NONE;
+    im_peer_tree *old_tree = NULL;
+    im_peer_id old_id = IM_PEER_NONE;
     if (tb->peer_tree && tb->peer_id != IM_PEER_NONE && im_peer_is_alive(tb->peer_tree, tb->peer_id)) {
         if (tb->peer_tree == tree) {
             *out_id = tb->peer_id;
             return IM_PEER_OK;
         }
-        (void)im_peer_remove(tb->peer_tree, tb->peer_id);
+        old_tree = tb->peer_tree;
+        old_id = tb->peer_id;
     }
     im_peer_desc desc;
     im_peer_memzero(&desc, sizeof(desc));
@@ -1619,6 +1622,9 @@ im_peer_result im_textbox_create_peer(im_textbox *tb, im_peer_tree *tree, im_pee
     }
     tb->peer_tree = tree;
     tb->peer_id = id;
+    if (old_tree && old_id != IM_PEER_NONE) {
+        (void)im_peer_remove(old_tree, old_id);
+    }
     *out_id = id;
     return IM_PEER_OK;
 }

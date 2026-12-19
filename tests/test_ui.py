@@ -11312,7 +11312,7 @@ int main() {
     CHECK(im_peer_realize(&pt, found) == IM_PEER_OK, "Realize row");
     im_listview_destroy(&lv);
 
-    /* Transactional OOM rollback and clean retry on toggle peer creation */
+    /* Transactional OOM rollback and clean retry on toggle peer creation + transactional rebind OOM */
     im_allocator fail_alloc = {f_alloc, f_realloc, c_free, nullptr};
     im_peer_tree pt_oom{};
     CHECK(im_peer_tree_init(&pt_oom, fail_alloc) == IM_PEER_OK, "oom tree init");
@@ -11326,8 +11326,35 @@ int main() {
     CHECK(tg_oom.peer_tree == nullptr && tg_oom.peer_id == IM_PEER_NONE && oom_tp == IM_PEER_NONE, "oom left no partial binding");
     g_fail_alloc_after = -1;
     CHECK(im_toggle_create_peer(&tg_oom, &pt_oom, oom_root, &oom_tp) == IM_PEER_OK && oom_tp != IM_PEER_NONE, "oom retry succeeds");
+    /* Rebinding tg_oom to pt with failing alloc in pt_oom2 must preserve tg_oom's existing binding on pt_oom */
+    im_peer_tree pt_oom2{};
+    CHECK(im_peer_tree_init(&pt_oom2, fail_alloc) == IM_PEER_OK, "oom2 tree init");
+    im_peer_id oom2_root = IM_PEER_NONE;
+    CHECK(im_peer_create(&pt_oom2, IM_PEER_NONE, &rdesc, &oom2_root) == IM_PEER_OK, "oom2 root");
+    g_fail_alloc_after = 0;
+    im_peer_id rebind_tp = IM_PEER_NONE;
+    CHECK(im_toggle_create_peer(&tg_oom, &pt_oom2, oom2_root, &rebind_tp) == IM_PEER_ERR_NO_MEMORY, "rebind oom fails");
+    CHECK(tg_oom.peer_tree == &pt_oom && tg_oom.peer_id == oom_tp && im_peer_is_alive(&pt_oom, oom_tp), "rebind oom preserved old binding");
+    g_fail_alloc_after = -1;
     im_toggle_destroy(&tg_oom);
+    im_peer_tree_destroy(&pt_oom2);
     im_peer_tree_destroy(&pt_oom);
+
+    /* Listener removing newly created peer during STRUCTURE_CHILD_ADDED must return IM_PEER_ERR_REMOVED */
+    auto kill_new_child = [](im_peer_tree *t, const im_peer_event *ev, void *c) {
+        (void)c;
+        if (ev->kind == IM_PEER_EVENT_STRUCTURE_CHILD_ADDED && ev->related_peer != IM_PEER_NONE) {
+            (void)im_peer_remove(t, ev->related_peer);
+        }
+    };
+    im_peer_tree pt_kill{};
+    CHECK(im_peer_tree_init(&pt_kill, alloc) == IM_PEER_OK, "kill tree init");
+    im_peer_id kroot = IM_PEER_NONE, kchild = IM_PEER_NONE;
+    CHECK(im_peer_create(&pt_kill, IM_PEER_NONE, &rdesc, &kroot) == IM_PEER_OK, "kroot");
+    uint64_t klid = 0;
+    CHECK(im_peer_add_listener(&pt_kill, kill_new_child, nullptr, &klid) == IM_PEER_OK, "add kill listener");
+    CHECK(im_peer_create(&pt_kill, kroot, &rdesc, &kchild) == IM_PEER_ERR_REMOVED && kchild == IM_PEER_NONE, "listener-killed create returns REMOVED");
+    im_peer_tree_destroy(&pt_kill);
 
     /* Peer-tree destroyed BEFORE controls must detach cleanly (zero UAF when controls are later updated/destroyed). */
     im_button btn2{}; im_button_init(&btn2, IM_BUTTON, &pal);

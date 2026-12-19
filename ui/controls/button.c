@@ -532,12 +532,15 @@ static const im_peer_pattern_ops g_button_peer_ops = {
 im_peer_result im_button_create_peer(im_button *btn, im_peer_tree *tree, im_peer_id parent, im_peer_id *out_id) {
     if (!btn || !tree || !out_id) return IM_PEER_ERR_INVALID;
     *out_id = IM_PEER_NONE;
+    im_peer_tree *old_tree = NULL;
+    im_peer_id old_id = IM_PEER_NONE;
     if (btn->peer_tree && btn->peer_id != IM_PEER_NONE && im_peer_is_alive(btn->peer_tree, btn->peer_id)) {
         if (btn->peer_tree == tree) {
             *out_id = btn->peer_id;
             return IM_PEER_OK;
         }
-        (void)im_peer_remove(btn->peer_tree, btn->peer_id);
+        old_tree = btn->peer_tree;
+        old_id = btn->peer_id;
     }
     im_peer_desc desc;
     for (size_t i = 0u; i < sizeof(desc); i++) ((unsigned char *)&desc)[i] = 0u;
@@ -563,6 +566,9 @@ im_peer_result im_button_create_peer(im_button *btn, im_peer_tree *tree, im_peer
     }
     btn->peer_tree = tree;
     btn->peer_id = id;
+    if (old_tree && old_id != IM_PEER_NONE) {
+        (void)im_peer_remove(old_tree, old_id);
+    }
     *out_id = id;
     return IM_PEER_OK;
 }

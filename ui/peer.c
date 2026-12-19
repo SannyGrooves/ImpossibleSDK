@@ -287,6 +287,10 @@ im_peer_result im_peer_create(im_peer_tree *tree, im_peer_id parent, const im_pe
         ev.peer = parent;
         ev.related_peer = id;
         (void)im_peer_raise_event(tree, &ev);
+        if (!im_peer_is_alive(tree, id)) {
+            *out_id = IM_PEER_NONE;
+            return IM_PEER_ERR_REMOVED;
+        }
     }
     return IM_PEER_OK;
 }

@@ -1088,12 +1088,15 @@ static const im_peer_pattern_ops g_listview_row_peer_ops = {
 im_peer_result im_listview_create_peer(im_listview *lv, im_peer_tree *tree, im_peer_id parent, im_peer_id *out_id) {
     if (!lv || !tree || !out_id) return IM_PEER_ERR_INVALID;
     *out_id = IM_PEER_NONE;
+    im_peer_tree *old_tree = NULL;
+    im_peer_id old_id = IM_PEER_NONE;
     if (lv->peer_tree && lv->peer_id != IM_PEER_NONE && im_peer_is_alive(lv->peer_tree, lv->peer_id)) {
         if (lv->peer_tree == tree) {
             *out_id = lv->peer_id;
             return IM_PEER_OK;
         }
-        (void)im_peer_remove(lv->peer_tree, lv->peer_id);
+        old_tree = lv->peer_tree;
+        old_id = lv->peer_id;
     }
     im_peer_desc desc;
     im_peer_memzero(&desc, sizeof(desc));
@@ -1112,6 +1115,9 @@ im_peer_result im_listview_create_peer(im_listview *lv, im_peer_tree *tree, im_p
     if (r != IM_PEER_OK) return r;
     lv->peer_tree = tree;
     lv->peer_id = id;
+    if (old_tree && old_id != IM_PEER_NONE) {
+        (void)im_peer_remove(old_tree, old_id);
+    }
     *out_id = id;
     return IM_PEER_OK;
 }
