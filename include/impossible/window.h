@@ -203,7 +203,7 @@ typedef struct im_window {
     bool active; /* true while this window (or one of its owned pop-ups) is the active window; false when closed */
     bool (*on_close)(struct im_window *window); /* optional user close-request callback (WM_CLOSE from title bar, system menu, or unhandled Alt+F4; false vetoes close, NULL or true closes; does not intercept WM_QUERYENDSESSION logoff/shutdown) */
     im_window_theme_mode theme_mode; /* native title-bar/frame theme override (0 = AUTO follows system dark/light; high contrast always leaves frame to the system) */
-    bool has_initial_placement; /* true when initial_placement was configured via im_window_set_placement before open */
+    bool has_initial_placement; /* true when initial_placement was configured via im_window_set_placement before open (appending these fields grew sizeof(im_window) to 440 bytes; callers must rebuild) */
     im_window_placement initial_placement; /* saved outer placement applied and clamped to surviving monitor work areas on open */
 } im_window;
 

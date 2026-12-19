@@ -60,6 +60,8 @@ typedef struct im_window_state {
     int last_notified_left;
     int last_notified_top;
     bool skip_initial_dpi_fit;
+    bool placement_work_active;
+    RECT placement_active_work;
     uint32_t painted_epoch;
     bool has_full_paint;
     bool painted_active;

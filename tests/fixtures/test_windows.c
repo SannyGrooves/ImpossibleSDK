@@ -6145,8 +6145,34 @@ static int test_window_placement_and_moved(void) {
         im_window_close(&w);
         return 1;
     }
+    /* Size-only resize via im_window_set_client_size updates cached normal_rect before maximize. */
+    if (!im_window_set_client_size(&w, 280, 190)) {
+        write_str("placement: im_window_set_client_size failed\n");
+        im_window_close(&w);
+        return 1;
+    }
+    im_window_placement resized_norm = {0};
+    if (!im_window_get_placement(&w, &resized_norm)) {
+        im_window_close(&w);
+        return 1;
+    }
+    if (!im_window_set_state(&w, IM_WINDOW_MAXIMIZED)) {
+        im_window_close(&w);
+        return 1;
+    }
+    im_window_placement resized_max = {0};
+    if (!im_window_get_placement(&w, &resized_max) ||
+        resized_max.width != resized_norm.width || resized_max.height != resized_norm.height) {
+        write_str("placement: size-only resize left stale normal_rect when maximized\n");
+        im_window_close(&w);
+        return 1;
+    }
+    if (!im_window_set_state(&w, IM_WINDOW_NORMAL)) {
+        im_window_close(&w);
+        return 1;
+    }
 
-    /* 3. Live set_placement refuses NULL and rolls back on native failure; succeeds cleanly on valid target. */
+    /* 3. Live set_placement refuses NULL and rolls back on 2nd SetWindowPos failure preserving exact geometry & state. */
     if (im_window_set_placement(&w, NULL) || w.last_error != IM_WINDOW_ERR_ALREADY_OPEN) {
         write_str("placement: live NULL set_placement must fail ALREADY_OPEN\n");
         im_window_close(&w);
@@ -6160,13 +6186,27 @@ static int test_window_placement_and_moved(void) {
         .dpi = saved.dpi,
         .state = IM_WINDOW_NORMAL
     };
-    im_win_test_fail_next_placement_pos(1);
+    im_window_placement before_fail = {0};
+    if (!im_window_get_placement(&w, &before_fail)) {
+        im_window_close(&w);
+        return 1;
+    }
+    im_win_test_fail_next_placement_pos(-1); /* step 1 probe succeeds, step 2 final SetWindowPos fails -> full rollback */
     if (im_window_set_placement(&w, &live_target)) {
-        write_str("placement: injected SetWindowPos failure should fail live set_placement\n");
+        write_str("placement: injected 2nd SetWindowPos failure should fail live set_placement\n");
         im_window_close(&w);
         return 1;
     }
     im_win_test_fail_next_placement_pos(0);
+    im_window_placement after_fail = {0};
+    if (!im_window_get_placement(&w, &after_fail) ||
+        after_fail.left != before_fail.left || after_fail.top != before_fail.top ||
+        after_fail.width != before_fail.width || after_fail.height != before_fail.height ||
+        after_fail.state != IM_WINDOW_NORMAL) {
+        write_str("placement: rollback after 2nd SetWindowPos failure did not restore exact prior placement\n");
+        im_window_close(&w);
+        return 1;
+    }
     rec.count = 0;
     if (!im_window_set_placement(&w, &live_target) || rec.count != 0) {
         write_str("placement: live set_placement failed or emitted spurious move\n");
@@ -6238,18 +6278,42 @@ static int test_window_placement_and_moved(void) {
         return 1;
     }
 
-    /* 5. Save-close-reopen round trip with initial IM_WINDOW_MAXIMIZED on non-activating open + missing-monitor seam + DPI override. */
-    pl_fake_monitors fm = {
-        .works = {{ (LONG)mi.rcWork.left + 20, (LONG)mi.rcWork.top + 20, (LONG)mi.rcWork.left + 620, (LONG)mi.rcWork.top + 420 }},
-        .count = 1,
+    /* 5. Real save-close-reopen round trip using actual saved placement, plus competing 2-monitor selection,
+       both public-API DPI scaling directions (100->150 and 150->100), non-activating maximized open,
+       tiny-monitor min_width precedence in WM_GETMINMAXINFO, and enumeration-failure fallback. */
+    im_window w_rt = {.title = L"PlaceRoundTrip", .width = 240, .height = 180, .paint = tm_paint};
+    if (!im_window_set_placement(&w_rt, &after_live) || !im_window_open(&w_rt, false)) {
+        write_str("placement: save-close-reopen round trip open failed\n");
+        return 1;
+    }
+    im_window_placement rt_read = {0};
+    if (!im_window_get_placement(&w_rt, &rt_read) ||
+        rt_read.left != after_live.left || rt_read.top != after_live.top ||
+        rt_read.width != after_live.width || rt_read.height != after_live.height) {
+        write_str("placement: save-close-reopen round trip read-back mismatch\n");
+        im_window_close(&w_rt);
+        return 1;
+    }
+    im_window_close(&w_rt);
+
+    /* Competing 2-monitor selection + 100% -> 150% DPI scaling with exact scaled dimensions + non-activating maximize. */
+    pl_fake_monitors fm2 = {
+        .works = {
+            { (LONG)mi.rcWork.left, (LONG)mi.rcWork.top, (LONG)mi.rcWork.left + 400, (LONG)mi.rcWork.top + 300 },
+            { (LONG)mi.rcWork.left + 400, (LONG)mi.rcWork.top, (LONG)mi.rcWork.left + 1000, (LONG)mi.rcWork.top + 500 }
+        },
+        .count = 2,
         .fail_enum = false
     };
-    im_win_popup_monitor_ops mops = {.enum_monitors = pl_fake_enum, .get_monitor_info = pl_fake_info, .user = &fm};
+    im_win_popup_monitor_ops mops = {.enum_monitors = pl_fake_enum, .get_monitor_info = pl_fake_info, .user = &fm2};
     im_win_test_set_placement_monitor_ops(&mops);
     im_win_test_set_placement_dpi_override(144);
     im_window w2 = {.title = L"PlaceMax", .width = 200, .height = 150, .paint = tm_paint};
-    im_window_placement req_m = {.left = 5000, .top = 5000, .width = 300, .height = 200, .dpi = 96, .state = IM_WINDOW_MAXIMIZED};
-    if (!im_window_set_placement(&w2, &req_m) || !im_window_open(&w2, false)) {
+    im_window_placement req_up_api = {
+        .left = (int)fm2.works[1].left + 20, .top = (int)fm2.works[1].top + 20,
+        .width = 300, .height = 200, .dpi = 96, .state = IM_WINDOW_MAXIMIZED
+    };
+    if (!im_window_set_placement(&w2, &req_up_api) || !im_window_open(&w2, false)) {
         im_win_test_set_placement_monitor_ops(NULL);
         im_win_test_set_placement_dpi_override(0);
         write_str("placement: maximized non-activating open failed\n");
@@ -6259,13 +6323,56 @@ static int test_window_placement_and_moved(void) {
     im_win_test_set_placement_dpi_override(0);
     im_window_placement max_read = {0};
     if (!im_window_get_placement(&w2, &max_read) || max_read.state != IM_WINDOW_MAXIMIZED ||
-        max_read.dpi != 144 || max_read.left < fm.works[0].left || max_read.left + max_read.width > fm.works[0].right ||
-        max_read.top < fm.works[0].top || max_read.top + max_read.height > fm.works[0].bottom) {
-        write_str("placement: maximized DPI-override clamped normal rect mismatch\n");
+        im_window_is_active(&w2) ||
+        max_read.dpi != 144 || max_read.width != 450 || max_read.height != 300 ||
+        max_read.left < fm2.works[1].left || max_read.left + max_read.width > fm2.works[1].right ||
+        max_read.top < fm2.works[1].top || max_read.top + max_read.height > fm2.works[1].bottom) {
+        write_str("placement: 100->150 maximized non-activating scaled normal rect mismatch\n");
         im_window_close(&w2);
         return 1;
     }
     im_window_close(&w2);
+
+    /* Reverse public-API DPI scaling (150% -> 100%) + tiny monitor overriding larger min_width/min_height in WM_GETMINMAXINFO. */
+    pl_fake_monitors fm_tiny = {
+        .works = {{ (LONG)mi.rcWork.left + 10, (LONG)mi.rcWork.top + 10, (LONG)mi.rcWork.left + 330, (LONG)mi.rcWork.top + 250 }},
+        .count = 1,
+        .fail_enum = false
+    };
+    im_win_popup_monitor_ops mops_tiny = {.enum_monitors = pl_fake_enum, .get_monitor_info = pl_fake_info, .user = &fm_tiny};
+    im_win_test_set_placement_monitor_ops(&mops_tiny);
+    im_win_test_set_placement_dpi_override(96);
+    im_window w3 = {.title = L"PlaceDown", .width = 200, .height = 150, .min_width = 500, .min_height = 400, .paint = tm_paint};
+    im_window_placement req_down_api = {.left = 9999, .top = 9999, .width = 450, .height = 300, .dpi = 144, .state = IM_WINDOW_NORMAL};
+    if (!im_window_set_placement(&w3, &req_down_api) || !im_window_open(&w3, false)) {
+        im_win_test_set_placement_monitor_ops(NULL);
+        im_win_test_set_placement_dpi_override(0);
+        write_str("placement: 150->100 tiny-monitor open failed\n");
+        return 1;
+    }
+    im_win_test_set_placement_monitor_ops(NULL);
+    im_win_test_set_placement_dpi_override(0);
+    RECT tiny_actual = {0};
+    GetWindowRect(w3.state->native, &tiny_actual);
+    if (tiny_actual.left < fm_tiny.works[0].left || tiny_actual.right > fm_tiny.works[0].right ||
+        tiny_actual.top < fm_tiny.works[0].top || tiny_actual.bottom > fm_tiny.works[0].bottom) {
+        write_str("placement: WM_GETMINMAXINFO violated tiny surviving work area\n");
+        im_window_close(&w3);
+        return 1;
+    }
+    im_window_close(&w3);
+
+    /* Monitor enumeration failure degrades cleanly on open without failing window creation. */
+    fm_tiny.fail_enum = true;
+    im_win_test_set_placement_monitor_ops(&mops_tiny);
+    im_window w4 = {.title = L"PlaceEnumFail", .width = 200, .height = 150, .paint = tm_paint};
+    if (!im_window_set_placement(&w4, &req_down_api) || !im_window_open(&w4, false)) {
+        im_win_test_set_placement_monitor_ops(NULL);
+        write_str("placement: monitor enum failure should degrade cleanly on open\n");
+        return 1;
+    }
+    im_win_test_set_placement_monitor_ops(NULL);
+    im_window_close(&w4);
 
     /* 6. im_win_event_to_input rejects IM_WINDOW_MOVED. */
     im_input_event inp = {0};

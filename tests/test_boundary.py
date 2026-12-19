@@ -837,7 +837,12 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 '_Static_assert(offsetof(im_window, active) == 396, "active");\n'
                 '_Static_assert(offsetof(im_window, on_close) == 400, "on_close");\n'
                 '_Static_assert(offsetof(im_window, theme_mode) == 408, "theme_mode");\n'
-                '_Static_assert(sizeof(im_window) == 416, "sizeof im_window");\n'
+                '_Static_assert(offsetof(im_window, has_initial_placement) == 412, "has_initial_placement");\n'
+                '_Static_assert(offsetof(im_window, initial_placement) == 416, "initial_placement");\n'
+                '_Static_assert(sizeof(im_window_placement) == 24, "sizeof im_window_placement");\n'
+                '_Static_assert(sizeof(im_window) == 440, "sizeof im_window");\n'
+                '_Static_assert(IM_WINDOW_MOVED == 19, "IM_WINDOW_MOVED");\n'
+                '_Static_assert(sizeof(im_event) == 88, "sizeof im_event");\n'
                 '_Static_assert(IM_WINDOW_THEME_AUTO == 0, "auto");\n'
                 '_Static_assert(IM_WINDOW_THEME_LIGHT == 1, "light");\n'
                 '_Static_assert(IM_WINDOW_THEME_DARK == 2, "dark");\n'
@@ -856,6 +861,8 @@ class OpaqueWindowBoundary(unittest.TestCase):
             )
             r_c = _run_kill_tree([cc, "-std=c11", "-Wall", "-Wextra", "-Werror", f"-I{ROOT / 'include'}", "-fsyntax-only", str(c_ok)])
             self.assertEqual(r_c.returncode, 0, r_c.stderr + r_c.stdout)
+            r_c23 = _run_kill_tree([cc, "-std=c23", "-Wall", "-Wextra", "-Werror", f"-I{ROOT / 'include'}", "-fsyntax-only", str(c_ok)])
+            self.assertEqual(r_c23.returncode, 0, r_c23.stderr + r_c23.stdout)
 
             c_opaque = tmp / "opaque_fail.c"
             c_opaque.write_text(
