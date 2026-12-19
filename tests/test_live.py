@@ -4704,3 +4704,56 @@ int main(void) {{
             res = test_ui.AutomationPeerTests._compile_and_run_c(self, driver)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn("LIVE_PEERS_PARITY_OK", res.stdout)
+
+    def test_live_popup_flyout_matches_winui(self):
+        """D05 T01 s3: live WinUI 3 Flyout placement sides and open->focus->close->return match SDK."""
+        import test_ui
+
+        cases = [{
+            "id": "popup-flyout-live",
+            "control": "Button",
+            "theme": "Light",
+            "scale": 100,
+            "state": "Normal",
+            "case_group": "popup_flyout",
+        }]
+        with tempfile.TemporaryDirectory(prefix="im_live_popup_") as td:
+            out = Path(td)
+            manifest = _capture_cases(cases, out)
+            pf = manifest["cases"][0]["popup_flyout"]
+            placements = pf["placements"]
+            self.assertEqual(len(placements), 4)
+            by_mode = {p["mode"]: p for p in placements}
+            for mode in ("Top", "Bottom", "Left", "Right"):
+                self.assertTrue(by_mode[mode]["opened"], f"WinUI Flyout {mode} failed to open")
+            self.assertLessEqual(by_mode["Top"]["flyout_bottom"], by_mode["Top"]["anchor_top"] + 8)
+            self.assertGreaterEqual(by_mode["Bottom"]["flyout_top"], by_mode["Bottom"]["anchor_bottom"] - 8)
+            self.assertLessEqual(by_mode["Left"]["flyout_right"], by_mode["Left"]["anchor_left"] + 8)
+            self.assertGreaterEqual(by_mode["Right"]["flyout_left"], by_mode["Right"]["anchor_right"] - 8)
+            self.assertEqual(pf["focus_events"], ["opened", "closed"])
+            self.assertTrue(pf["focus_moved_in"])
+            self.assertTrue(pf["focus_returned"])
+            # Cross-check SDK im_placement_compute produces the exact same side ordering on the WinUI anchor geometry.
+            a = by_mode["Top"]
+            driver = f'''
+#include <stdio.h>
+#include "placement.h"
+int main(void) {{
+    im_popup_monitor mon = {{ {{0, 0, 1280, 720}}, 96 }};
+    im_popup_rect anchor = {{ {int(a["anchor_left"])}, {int(a["anchor_top"])}, {int(a["anchor_right"])}, {int(a["anchor_bottom"])} }};
+    im_placement_options o = {{IM_PLACE_TOP, 4, 8, false, true, true}};
+    im_placement_result r;
+    if (!im_placement_compute(anchor, 96, 32, &o, &mon, 1, &r) || r.rect.bottom > anchor.top) return 1;
+    o.mode = IM_PLACE_BOTTOM;
+    if (!im_placement_compute(anchor, 96, 32, &o, &mon, 1, &r) || r.rect.top < anchor.bottom) return 2;
+    o.mode = IM_PLACE_LEFT;
+    if (!im_placement_compute(anchor, 96, 32, &o, &mon, 1, &r) || r.rect.right > anchor.left) return 3;
+    o.mode = IM_PLACE_RIGHT;
+    if (!im_placement_compute(anchor, 96, 32, &o, &mon, 1, &r) || r.rect.left < anchor.right) return 4;
+    printf("LIVE_POPUP_PARITY_OK\\n");
+    return 0;
+}}
+'''
+            res = test_ui.AutomationPeerTests._compile_and_run_c(self, driver)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("LIVE_POPUP_PARITY_OK", res.stdout)

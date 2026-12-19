@@ -11615,6 +11615,7 @@ class PopupAndFlyoutTests(unittest.TestCase):
 #include "font.h"
 #include "host.h"
 #include "layer.h"
+#include "material.h"
 #include "placement.h"
 #include "popup.h"
 #include "peer.h"
@@ -11641,6 +11642,130 @@ static im_host_result fake_popup_close(void *ctx, im_host_popup_handle h) {
     (void)ctx; (void)h; g_fake_hclose_count++; return IM_HOST_OK;
 }
 static uint32_t fake_now_ms(void *ctx) { (void)ctx; return 5000u; }
+static bool g_fake_backdrop_active = false;
+static im_host_result fake_present_materials(void *ctx, const im_material_region *regions, uint32_t count) {
+    (void)ctx;
+    g_fake_backdrop_active = false;
+    for (uint32_t i = 0u; i < count; i++) {
+        if (im_material_region_covers_client(&regions[i], 320, 240)) {
+            g_fake_backdrop_active = true;
+            break;
+        }
+    }
+    return IM_HOST_OK;
+}
+
+/* Independent WinUI FlyoutBase geometric oracle for all 14 placement modes. */
+static void winui_oracle_place(im_popup_rect anchor, int32_t w_dip, int32_t h_dip,
+                               const im_placement_options *opts, const im_popup_monitor *mons, int32_t mcnt,
+                               im_popup_rect *out_rect, int32_t *out_mi) {
+    int32_t best_m = 0;
+    int64_t best_area = -1;
+    bool best_ctr = false;
+    int64_t acx0 = (int64_t)anchor.left + ((int64_t)anchor.right - (int64_t)anchor.left) / 2;
+    int64_t acy0 = (int64_t)anchor.top + ((int64_t)anchor.bottom - (int64_t)anchor.top) / 2;
+    for (int32_t i = 0; i < mcnt; i++) {
+        int64_t il = anchor.left > mons[i].work_area.left ? anchor.left : mons[i].work_area.left;
+        int64_t it = anchor.top > mons[i].work_area.top ? anchor.top : mons[i].work_area.top;
+        int64_t ir = anchor.right < mons[i].work_area.right ? anchor.right : mons[i].work_area.right;
+        int64_t ib = anchor.bottom < mons[i].work_area.bottom ? anchor.bottom : mons[i].work_area.bottom;
+        int64_t area = (ir > il && ib > it) ? (ir - il) * (ib - it) : 0;
+        bool has_ctr = (acx0 >= mons[i].work_area.left && acx0 < mons[i].work_area.right &&
+                        acy0 >= mons[i].work_area.top && acy0 < mons[i].work_area.bottom);
+        if (area > best_area || (area == best_area && has_ctr && !best_ctr)) {
+            best_area = area; best_ctr = has_ctr; best_m = i;
+        }
+    }
+    *out_mi = best_m;
+    im_popup_rect wk = mons[best_m].work_area;
+    int32_t dpi = mons[best_m].dpi > 0 ? mons[best_m].dpi : 96;
+    int64_t w = ((int64_t)w_dip * dpi + 48) / 96; if (w < 1) w = 1;
+    int64_t h = ((int64_t)h_dip * dpi + 48) / 96; if (h < 1) h = 1;
+    int64_t wl = (int64_t)wk.left + opts->margin_px, wt = (int64_t)wk.top + opts->margin_px;
+    int64_t wr = (int64_t)wk.right - opts->margin_px, wb = (int64_t)wk.bottom - opts->margin_px;
+    if (w > wr - wl) w = wr - wl;
+    if (h > wb - wt) h = wb - wt;
+    im_placement_mode m = opts->mode;
+    if (m == IM_PLACE_AUTO) m = IM_PLACE_TOP;
+    if (opts->flow_rtl) {
+        if (m == IM_PLACE_LEFT) m = IM_PLACE_RIGHT;
+        else if (m == IM_PLACE_RIGHT) m = IM_PLACE_LEFT;
+        else if (m == IM_PLACE_TOP_EDGE_ALIGNED_LEFT) m = IM_PLACE_TOP_EDGE_ALIGNED_RIGHT;
+        else if (m == IM_PLACE_TOP_EDGE_ALIGNED_RIGHT) m = IM_PLACE_TOP_EDGE_ALIGNED_LEFT;
+        else if (m == IM_PLACE_BOTTOM_EDGE_ALIGNED_LEFT) m = IM_PLACE_BOTTOM_EDGE_ALIGNED_RIGHT;
+        else if (m == IM_PLACE_BOTTOM_EDGE_ALIGNED_RIGHT) m = IM_PLACE_BOTTOM_EDGE_ALIGNED_LEFT;
+        else if (m == IM_PLACE_LEFT_EDGE_ALIGNED_TOP) m = IM_PLACE_RIGHT_EDGE_ALIGNED_TOP;
+        else if (m == IM_PLACE_LEFT_EDGE_ALIGNED_BOTTOM) m = IM_PLACE_RIGHT_EDGE_ALIGNED_BOTTOM;
+        else if (m == IM_PLACE_RIGHT_EDGE_ALIGNED_TOP) m = IM_PLACE_LEFT_EDGE_ALIGNED_TOP;
+        else if (m == IM_PLACE_RIGHT_EDGE_ALIGNED_BOTTOM) m = IM_PLACE_LEFT_EDGE_ALIGNED_BOTTOM;
+    }
+    int64_t acx = ((int64_t)anchor.left + (int64_t)anchor.right) / 2;
+    int64_t acy = ((int64_t)anchor.top + (int64_t)anchor.bottom) / 2;
+    int64_t off = opts->offset_px;
+    int64_t x = 0, y = 0;
+    im_placement_mode cands[5];
+    int ncand = 0;
+    if (opts->mode == IM_PLACE_AUTO) {
+        cands[0] = IM_PLACE_TOP; cands[1] = IM_PLACE_BOTTOM;
+        cands[2] = opts->flow_rtl ? IM_PLACE_RIGHT : IM_PLACE_LEFT;
+        cands[3] = opts->flow_rtl ? IM_PLACE_LEFT : IM_PLACE_RIGHT;
+        cands[4] = IM_PLACE_FULL;
+        ncand = 5;
+    } else {
+        cands[0] = m; ncand = 1;
+        if (opts->allow_flip && m != IM_PLACE_FULL) {
+            im_placement_mode fm = m;
+            if (m == IM_PLACE_TOP) fm = IM_PLACE_BOTTOM;
+            else if (m == IM_PLACE_BOTTOM) fm = IM_PLACE_TOP;
+            else if (m == IM_PLACE_LEFT) fm = IM_PLACE_RIGHT;
+            else if (m == IM_PLACE_RIGHT) fm = IM_PLACE_LEFT;
+            else if (m == IM_PLACE_TOP_EDGE_ALIGNED_LEFT) fm = IM_PLACE_BOTTOM_EDGE_ALIGNED_LEFT;
+            else if (m == IM_PLACE_TOP_EDGE_ALIGNED_RIGHT) fm = IM_PLACE_BOTTOM_EDGE_ALIGNED_RIGHT;
+            else if (m == IM_PLACE_BOTTOM_EDGE_ALIGNED_LEFT) fm = IM_PLACE_TOP_EDGE_ALIGNED_LEFT;
+            else if (m == IM_PLACE_BOTTOM_EDGE_ALIGNED_RIGHT) fm = IM_PLACE_TOP_EDGE_ALIGNED_RIGHT;
+            else if (m == IM_PLACE_LEFT_EDGE_ALIGNED_TOP) fm = IM_PLACE_RIGHT_EDGE_ALIGNED_TOP;
+            else if (m == IM_PLACE_LEFT_EDGE_ALIGNED_BOTTOM) fm = IM_PLACE_RIGHT_EDGE_ALIGNED_BOTTOM;
+            else if (m == IM_PLACE_RIGHT_EDGE_ALIGNED_TOP) fm = IM_PLACE_LEFT_EDGE_ALIGNED_TOP;
+            else if (m == IM_PLACE_RIGHT_EDGE_ALIGNED_BOTTOM) fm = IM_PLACE_LEFT_EDGE_ALIGNED_BOTTOM;
+            cands[1] = fm; ncand = 2;
+        }
+    }
+    int64_t first_x = 0, first_y = 0;
+    bool picked = false;
+    for (int ci = 0; ci < ncand; ci++) {
+        im_placement_mode cm = cands[ci];
+        int64_t cx = 0, cy = 0;
+        switch (cm) {
+        case IM_PLACE_TOP: cx = acx - w / 2; cy = (int64_t)anchor.top - off - h; break;
+        case IM_PLACE_BOTTOM: cx = acx - w / 2; cy = (int64_t)anchor.bottom + off; break;
+        case IM_PLACE_LEFT: cx = (int64_t)anchor.left - off - w; cy = acy - h / 2; break;
+        case IM_PLACE_RIGHT: cx = (int64_t)anchor.right + off; cy = acy - h / 2; break;
+        case IM_PLACE_FULL: cx = ((int64_t)wk.left + (int64_t)wk.right - w) / 2; cy = ((int64_t)wk.top + (int64_t)wk.bottom - h) / 2; break;
+        case IM_PLACE_TOP_EDGE_ALIGNED_LEFT: cx = anchor.left; cy = (int64_t)anchor.top - off - h; break;
+        case IM_PLACE_TOP_EDGE_ALIGNED_RIGHT: cx = (int64_t)anchor.right - w; cy = (int64_t)anchor.top - off - h; break;
+        case IM_PLACE_BOTTOM_EDGE_ALIGNED_LEFT: cx = anchor.left; cy = (int64_t)anchor.bottom + off; break;
+        case IM_PLACE_BOTTOM_EDGE_ALIGNED_RIGHT: cx = (int64_t)anchor.right - w; cy = (int64_t)anchor.bottom + off; break;
+        case IM_PLACE_LEFT_EDGE_ALIGNED_TOP: cx = (int64_t)anchor.left - off - w; cy = anchor.top; break;
+        case IM_PLACE_LEFT_EDGE_ALIGNED_BOTTOM: cx = (int64_t)anchor.left - off - w; cy = (int64_t)anchor.bottom - h; break;
+        case IM_PLACE_RIGHT_EDGE_ALIGNED_TOP: cx = (int64_t)anchor.right + off; cy = anchor.top; break;
+        case IM_PLACE_RIGHT_EDGE_ALIGNED_BOTTOM: cx = (int64_t)anchor.right + off; cy = (int64_t)anchor.bottom - h; break;
+        default: cx = acx - w / 2; cy = (int64_t)anchor.top - off - h; break;
+        }
+        if (ci == 0) { first_x = cx; first_y = cy; }
+        bool fits = true;
+        if (cm == IM_PLACE_TOP || cm == IM_PLACE_TOP_EDGE_ALIGNED_LEFT || cm == IM_PLACE_TOP_EDGE_ALIGNED_RIGHT) fits = (cy >= wt);
+        else if (cm == IM_PLACE_BOTTOM || cm == IM_PLACE_BOTTOM_EDGE_ALIGNED_LEFT || cm == IM_PLACE_BOTTOM_EDGE_ALIGNED_RIGHT) fits = (cy + h <= wb);
+        else if (cm == IM_PLACE_LEFT || cm == IM_PLACE_LEFT_EDGE_ALIGNED_TOP || cm == IM_PLACE_LEFT_EDGE_ALIGNED_BOTTOM) fits = (cx >= wl);
+        else if (cm == IM_PLACE_RIGHT || cm == IM_PLACE_RIGHT_EDGE_ALIGNED_TOP || cm == IM_PLACE_RIGHT_EDGE_ALIGNED_BOTTOM) fits = (cx + w <= wr);
+        if (fits) { x = cx; y = cy; picked = true; break; }
+    }
+    if (!picked) { x = first_x; y = first_y; }
+    if (x + w > wr) x = wr - w;
+    if (x < wl) x = wl;
+    if (y + h > wb) y = wb - h;
+    if (y < wt) y = wt;
+    *out_rect = (im_popup_rect){(int32_t)x, (int32_t)y, (int32_t)(x + w), (int32_t)(y + h)};
+}
 
 int main(void) {
     im_allocator alloc = {c_alloc, c_realloc, c_free, NULL};
@@ -11665,6 +11790,13 @@ int main(void) {
         opts.allow_slide = true;
         im_placement_result pr;
         CHECK(im_placement_compute(anchor, 220, 140, &opts, mons, 2, &pr), "placement compute ok");
+        im_popup_rect want_r;
+        int32_t want_mi = -1;
+        winui_oracle_place(anchor, 220, 140, &opts, mons, 2, &want_r, &want_mi);
+        CHECK(pr.monitor_index == want_mi &&
+              pr.rect.left == want_r.left && pr.rect.top == want_r.top &&
+              pr.rect.right == want_r.right && pr.rect.bottom == want_r.bottom,
+              "500-target placement exact rectangle matches WinUI oracle");
         im_popup_rect w = mons[pr.monitor_index].work_area;
         CHECK(pr.rect.left >= w.left && pr.rect.top >= w.top &&
               pr.rect.right <= w.right && pr.rect.bottom <= w.bottom, "placement wholly inside work area");
@@ -11751,11 +11883,18 @@ int main(void) {
     surf.pixels = fb; surf.width = 320; surf.height = 240; surf.stride = 320;
     surf.palette.theme = IM_LIGHT; surf.scale = IM_ONE;
     im_fixed prev_prog = -1;
+    uint32_t prev_cov = 255u;
     for (int k = 0; k < 10; k++) {
         uint32_t tms = 2000u + (uint32_t)(k * 19);
         im_fixed prog = im_popup_open_progress(&mgr, p1, tms);
         CHECK(prog > prev_prog, "opening motion monotonic across 10 instants");
         prev_prog = prog;
+        for (size_t pi = 0u; pi < 320u * 240u; pi++) fb[pi] = 0xFFFFFFFFu;
+        CHECK(im_popup_manager_paint(&mgr, &surf, (im_rect){0, 0, 320 * IM_ONE, 240 * IM_ONE}, tms), "render opening frame");
+        /* Covered page pixel outside both pop-ups is monotonically dimmed by the modal overlay across all 10 instants. */
+        uint32_t cov = fb[10 * 320 + 10] & 0xFFu;
+        if (k > 0) CHECK(cov <= prev_cov && cov < 255u && cov > 100u, "covered page pixel monotonically dimmed by modal overlay");
+        prev_cov = cov;
     }
     CHECK(im_popup_manager_paint(&mgr, &surf, (im_rect){0, 0, 320 * IM_ONE, 240 * IM_ONE}, 2200u), "paint frame 1 (2 simultaneous popups)");
     uint32_t blurs_f1 = mgr.shadow_cache.blur_computations;
@@ -11798,11 +11937,28 @@ int main(void) {
           "150% DPI outside pass-through closes without swallowing");
     im_popup_mgr_set_host(&mgr, NULL);
 
-    /* 4. Premultiplied-alpha compositing over active system backdrop: button + real glyph text + shadow! */
-    memset(fb, 0, 320u * 240u * sizeof(uint32_t));
+    /* 4. Premultiplied-alpha compositing over active system backdrop: driven via im_host_present_materials
+       activation (not manual premul_alpha) AND composed through both direct draw and real im_layer_push/pop! */
+    im_host bhost; memset(&bhost, 0, sizeof(bhost));
+    bhost.version = IM_HOST_VERSION; bhost.size = (uint32_t)sizeof(bhost);
+    bhost.present_materials = fake_present_materials;
+    im_material_list mlist;
+    im_material_list_init(&mlist, alloc);
+    memset(fb, 0xFF, 320u * 240u * sizeof(uint32_t));
     im_accent_fill_palette(&surf.palette, 0xFF0078D4u);
-    surf.premul_alpha = true;
+    CHECK(im_material_draw(&surf, &mlist, (im_rect){0, 0, 320 * IM_ONE, 240 * IM_ONE}, (im_radii){0},
+                           IM_MATERIAL_MICA, NULL, &surf.palette, true, true), "im_material_draw mica");
+    g_fake_backdrop_active = false;
+    CHECK(im_host_present_materials(&bhost, &mlist) == IM_HOST_OK && g_fake_backdrop_active, "host activated mica backdrop");
+    im_material_list_destroy(&mlist);
+    surf.premul_alpha = g_fake_backdrop_active;
+    im_layer_ctx lctx;
+    CHECK(im_layer_init(&lctx, &surf, alloc, 4u * 1024u * 1024u), "init layer ctx for backdrop");
     im_draw_button(&surf, (im_rect){40 * IM_ONE, 40 * IM_ONE, 160 * IM_ONE, 72 * IM_ONE}, IM_BUTTON_ACCENT, IM_REST);
+    /* Push a real offscreen group-opacity layer (opacity=200) over the active backdrop and draw a second button + text! */
+    im_layer_result lr = im_layer_push(&lctx, (im_rect){170 * IM_ONE, 40 * IM_ONE, 300 * IM_ONE, 135 * IM_ONE}, 200u, false, (im_radii){0});
+    CHECK(lr == IM_LAYER_OK, "layer push over backdrop ok");
+    im_draw_button(&surf, (im_rect){175 * IM_ONE, 44 * IM_ONE, 290 * IM_ONE, 76 * IM_ONE}, IM_BUTTON_ACCENT, IM_REST);
     FILE *ff = fopen("fonts/selawk.ttf", "rb");
     CHECK(ff != NULL, "open selawk.ttf for backdrop text");
     fseek(ff, 0, SEEK_END); long fsz = ftell(ff); fseek(ff, 0, SEEK_SET);
@@ -11811,10 +11967,20 @@ int main(void) {
     fclose(ff);
     im_font sfont; CHECK(im_font_init(&sfont, fbuf, (size_t)fsz), "init selawk");
     uint16_t gid = im_font_glyph_index(&sfont, 'A');
-    CHECK(im_font_draw_glyph(&surf, alloc, &sfont, gid, 50 * IM_ONE, 120 * IM_ONE, 20 * IM_ONE, 0xFFFFFFFFu), "draw glyph over backdrop");
+    CHECK(im_font_draw_glyph(&surf, alloc, &sfont, gid, 185 * IM_ONE, 118 * IM_ONE, 20 * IM_ONE, 0xFFFFFFFFu), "draw glyph in layer over backdrop");
+    im_layer_pop(&lctx);
+    CHECK(im_font_draw_glyph(&surf, alloc, &sfont, gid, 50 * IM_ONE, 120 * IM_ONE, 20 * IM_ONE, 0xFFFFFFFFu), "draw direct glyph over backdrop");
+    im_layer_destroy(&lctx);
     free(fbuf);
     CHECK((fb[0] >> 24) == 0u, "backdrop premul alpha 0 outside button/text");
-    CHECK((fb[56 * 320 + 100] >> 24) == 255u, "backdrop premul alpha 255 inside accent button");
+    CHECK((fb[56 * 320 + 100] >> 24) == 255u, "backdrop premul alpha 255 inside direct accent button");
+    uint32_t layer_btn_px = fb[58 * 320 + 230];
+    uint32_t layer_btn_a = layer_btn_px >> 24;
+    CHECK(layer_btn_a >= 195u && layer_btn_a <= 205u &&
+          ((layer_btn_px >> 16) & 255u) <= layer_btn_a &&
+          ((layer_btn_px >> 8) & 255u) <= layer_btn_a &&
+          (layer_btn_px & 255u) <= layer_btn_a,
+          "offscreen layer over backdrop composites premultiplied opacity ~200");
     int partial_btn = 0, glyph_px = 0;
     for (int y = 40; y < 74; y++) {
         for (int x = 40; x < 160; x++) {
