@@ -782,25 +782,76 @@ def _run_windows_private(cmd: list[str], **kwargs) -> subprocess.CompletedProces
     return _run_windows_job(cmd, use_private_desktop=True, **kwargs)
 
 
+def find_windows_python(env: dict[str, str] | None = None) -> list[str]:
+    """Locate a Windows Python 3 launcher from WSL or Windows without hardcoded user paths.
+
+    Precedence: WINDOWS_PYTHON env var -> python.exe on PATH -> py.exe -3 on PATH ->
+    /mnt/c/Windows/py.exe -3 on WSL. Raises FileNotFoundError when none is available.
+    """
+    src_env = os.environ if env is None else env
+    configured = (src_env.get("WINDOWS_PYTHON") or "").strip()
+    if configured:
+        return [configured]
+    if os.name == "nt":
+        return [sys.executable]
+    py = shutil.which("python.exe")
+    if py:
+        return [py]
+    py_launcher = shutil.which("py.exe")
+    if py_launcher:
+        return [py_launcher, "-3"]
+    fallback = Path("/mnt/c/Windows/py.exe")
+    if fallback.is_file():
+        return [str(fallback), "-3"]
+    raise FileNotFoundError(
+        "no Windows Python interpreter found (set WINDOWS_PYTHON or put python.exe/py.exe on PATH)"
+    )
+
+
+def _drain_stream_bounded(stream, dest: list, max_bytes: int | None, text: bool) -> None:
+    """Drain stream until EOF, retaining at most max_bytes (or chars in text mode) to prevent OOM."""
+    kept = 0
+    chunk_size = 65536
+    try:
+        while True:
+            chunk = stream.read(chunk_size)
+            if not chunk:
+                break
+            if max_bytes is None:
+                dest.append(chunk)
+            elif kept < max_bytes:
+                rem = max_bytes - kept
+                piece = chunk[:rem]
+                dest.append(piece)
+                kept += len(piece)
+    finally:
+        try:
+            stream.close()
+        except OSError:
+            pass
+
+
 def _make_linux_pgid_preexec(pgid_fd: int | None):
-    if pgid_fd is None:
-        return None
     parent_pid = os.getpid()
 
     def _preexec():
         os.setsid()
+        if pgid_fd is not None:
+            try:
+                os.write(pgid_fd, f"{os.getpid()}\n".encode("ascii"))
+            except OSError as exc:
+                if exc.errno not in (errno.EBADF, errno.EPIPE):
+                    raise
+            try:
+                os.close(pgid_fd)
+            except OSError as exc:
+                if exc.errno != errno.EBADF:
+                    raise
         try:
-            os.write(pgid_fd, f"{os.getpid()}\n".encode("ascii"))
-        except OSError as exc:
-            if exc.errno not in (errno.EBADF, errno.EPIPE):
-                raise
-        try:
-            os.close(pgid_fd)
-        except OSError as exc:
-            if exc.errno != errno.EBADF:
-                raise
-        libc = ctypes.CDLL("libc.so.6")
-        libc.prctl(1, signal.SIGKILL, 0, 0, 0)
+            libc = ctypes.CDLL("libc.so.6")
+            libc.prctl(1, signal.SIGKILL, 0, 0, 0)
+        except OSError:
+            pass
         if os.getppid() != parent_pid:
             os._exit(128 + signal.SIGKILL)
 
@@ -829,6 +880,7 @@ def _run_direct_kill_tree_linux(
     capture_output: bool = False,
     text: bool = False,
     check: bool = False,
+    max_output_bytes: int | None = None,
 ) -> subprocess.CompletedProcess:
     kw: dict = {
         "cwd": cwd,
@@ -842,17 +894,39 @@ def _run_direct_kill_tree_linux(
     pgid_fd = _read_pgid_fd()
     if pgid_fd is not None:
         kw["pass_fds"] = (pgid_fd,)
-        kw["preexec_fn"] = _make_linux_pgid_preexec(pgid_fd)
-    else:
-        kw["start_new_session"] = True
+    kw["preexec_fn"] = _make_linux_pgid_preexec(pgid_fd)
 
     proc = subprocess.Popen(cmd, **kw)
+    out_chunks: list = []
+    err_chunks: list = []
+    threads: list[threading.Thread] = []
     try:
-        out, err = proc.communicate(input=input_val, timeout=timeout)
-        if check and proc.returncode != 0:
-            raise subprocess.CalledProcessError(proc.returncode, cmd, output=out, stderr=err)
-        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
-    except BaseException:
+        if capture_output:
+            t1 = threading.Thread(
+                target=_drain_stream_bounded,
+                args=(proc.stdout, out_chunks, max_output_bytes, text),
+                daemon=True,
+            )
+            t2 = threading.Thread(
+                target=_drain_stream_bounded,
+                args=(proc.stderr, err_chunks, max_output_bytes, text),
+                daemon=True,
+            )
+            t1.start()
+            t2.start()
+            threads = [t1, t2]
+        if input_val is not None and proc.stdin is not None:
+            try:
+                proc.stdin.write(input_val)
+            except BrokenPipeError:
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+        proc.wait(timeout=timeout)
+    finally:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except OSError as exc:
@@ -862,7 +936,13 @@ def _run_direct_kill_tree_linux(
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             pass
-        raise
+        for t in threads:
+            t.join(timeout=5)
+    out = ("".join(out_chunks) if text else b"".join(out_chunks)) if capture_output else None
+    err = ("".join(err_chunks) if text else b"".join(err_chunks)) if capture_output else None
+    if check and proc.returncode != 0:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, output=out, stderr=err)
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
 def _run_wsl_windows(
@@ -878,9 +958,11 @@ def _run_wsl_windows(
     startupinfo=None,
     force_private: bool = False,
     use_private: bool = True,
+    max_output_bytes: int | None = None,
 ) -> subprocess.CompletedProcess:
-    """From WSL, launch a Windows executable via Windows python.exe inside a Job Object
-    (and private desktop unless opted out), with dedicated owner-liveness pipe and timeout marker."""
+    """From WSL, launch a Windows executable via Windows Python inside a Job Object
+    (and private desktop unless opted out), with dedicated owner-liveness pipe, timeout marker,
+    and exact exit-code transport."""
     win_script = _wsl_to_win(SCRIPT_PATH)
     exe_str = str(cmd[0])
     win_exe = _wsl_to_win(exe_str) if ("/" in exe_str and not _is_windows_path(exe_str)) else exe_str
@@ -888,16 +970,25 @@ def _run_wsl_windows(
 
     temp_stdin_wsl: str | None = None
     timeout_marker_wsl: str | None = None
+    exit_code_wsl: str | None = None
     try:
         fd_m, timeout_marker_wsl = tempfile.mkstemp(prefix="im_pd_to_")
         os.close(fd_m)
         os.unlink(timeout_marker_wsl)
         win_timeout_marker = _wsl_to_win(timeout_marker_wsl)
 
+        fd_ec, exit_code_wsl = tempfile.mkstemp(prefix="im_pd_rc_")
+        os.close(fd_ec)
+        os.unlink(exit_code_wsl)
+        win_exit_code = _wsl_to_win(exit_code_wsl)
+
+        child_env = dict(os.environ if env is None else env)
+        win_python = find_windows_python(child_env)
         wrapper_cmd = [
-            "python.exe", "-B", win_script,
+            *win_python, "-B", win_script,
             "--watch-stdin-eof",
             "--timeout-marker", win_timeout_marker,
+            "--exit-code-file", win_exit_code,
         ]
         if force_private:
             wrapper_cmd.append("--force-private")
@@ -919,7 +1010,6 @@ def _run_wsl_windows(
         wrapper_cmd.append("--")
         wrapper_cmd.extend(win_args)
 
-        child_env = dict(os.environ if env is None else env)
         bridge_keys = [
             k for k in (
                 "IMPOSSIBLE_BUILD",
@@ -934,6 +1024,12 @@ def _run_wsl_windows(
             )
             if k in child_env
         ]
+        if env is not None:
+            for k, v in env.items():
+                if k in ("WSLENV", "PATH", "Path") or k in bridge_keys:
+                    continue
+                if os.environ.get(k) != v:
+                    bridge_keys.append(k)
         if bridge_keys:
             child_env["WSLENV"] = _merge_wslenv(child_env.get("WSLENV"), bridge_keys)
 
@@ -949,9 +1045,7 @@ def _run_wsl_windows(
         pgid_fd = _read_pgid_fd()
         if pgid_fd is not None:
             kw["pass_fds"] = (pgid_fd,)
-            kw["preexec_fn"] = _make_linux_pgid_preexec(pgid_fd)
-        else:
-            kw["start_new_session"] = True
+        kw["preexec_fn"] = _make_linux_pgid_preexec(pgid_fd)
 
         proc = subprocess.Popen(wrapper_cmd, **kw)
         try:
@@ -959,16 +1053,16 @@ def _run_wsl_windows(
             err_chunks: list = []
             threads = []
             if capture_output:
-                def _drain(stream, dest):
-                    try:
-                        data = stream.read()
-                        if data:
-                            dest.append(data)
-                    finally:
-                        stream.close()
-
-                t1 = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
-                t2 = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
+                t1 = threading.Thread(
+                    target=_drain_stream_bounded,
+                    args=(proc.stdout, out_chunks, max_output_bytes, text),
+                    daemon=True,
+                )
+                t2 = threading.Thread(
+                    target=_drain_stream_bounded,
+                    args=(proc.stderr, err_chunks, max_output_bytes, text),
+                    daemon=True,
+                )
                 t1.start(); t2.start()
                 threads = [t1, t2]
 
@@ -985,9 +1079,15 @@ def _run_wsl_windows(
             err_val = ("".join(err_chunks) if text else b"".join(err_chunks)) if capture_output else None
             if timeout_marker_wsl and os.path.isfile(timeout_marker_wsl):
                 raise subprocess.TimeoutExpired(cmd, timeout, output=out_val, stderr=err_val)
-            if check and proc.returncode != 0:
-                raise subprocess.CalledProcessError(proc.returncode, cmd, output=out_val, stderr=err_val)
-            return subprocess.CompletedProcess(cmd, proc.returncode, out_val, err_val)
+            returncode = proc.returncode
+            if exit_code_wsl and os.path.isfile(exit_code_wsl):
+                try:
+                    returncode = int(Path(exit_code_wsl).read_text(encoding="utf-8").strip())
+                except (OSError, ValueError):
+                    pass
+            if check and returncode != 0:
+                raise subprocess.CalledProcessError(returncode, cmd, output=out_val, stderr=err_val)
+            return subprocess.CompletedProcess(cmd, returncode, out_val, err_val)
         except BaseException:
             if proc.stdin is not None:
                 try:
@@ -1010,7 +1110,7 @@ def _run_wsl_windows(
                 pass
             raise
     finally:
-        for p in (temp_stdin_wsl, timeout_marker_wsl):
+        for p in (temp_stdin_wsl, timeout_marker_wsl, exit_code_wsl):
             if p is not None:
                 try:
                     os.unlink(p)
@@ -1031,6 +1131,7 @@ def run(
     check: bool = False,
     startupinfo=None,
     force_private: bool = False,
+    max_output_bytes: int | None = None,
 ) -> subprocess.CompletedProcess:
     """Run cmd, isolating Windows executables on a private desktop inside a Job Object."""
     str_cmd = [str(a) for a in cmd]
@@ -1042,7 +1143,7 @@ def run(
 
     if os.name == "nt":
         use_private = should_use_private_desktop(env, force_private=force_private)
-        return _run_windows_job(
+        res = _run_windows_job(
             str_cmd,
             use_private_desktop=use_private,
             cwd=cwd,
@@ -1054,6 +1155,11 @@ def run(
             check=check,
             startupinfo=startupinfo,
         )
+        if capture_output and max_output_bytes is not None:
+            out_v = res.stdout[:max_output_bytes] if res.stdout is not None else None
+            err_v = res.stderr[:max_output_bytes] if res.stderr is not None else None
+            return subprocess.CompletedProcess(res.args, res.returncode, out_v, err_v)
+        return res
     if is_windows_exe(str_cmd[0]) and _is_wsl():
         use_private = should_use_private_desktop(env, force_private=force_private)
         return _run_wsl_windows(
@@ -1068,6 +1174,7 @@ def run(
             startupinfo=startupinfo,
             force_private=force_private,
             use_private=use_private,
+            max_output_bytes=max_output_bytes,
         )
     return _run_direct_kill_tree_linux(
         str_cmd,
@@ -1079,6 +1186,7 @@ def run(
         capture_output=capture_output,
         text=text,
         check=check,
+        max_output_bytes=max_output_bytes,
     )
 
 
@@ -1187,7 +1295,8 @@ def popen(
         exe_str = str_cmd[0]
         win_exe = _wsl_to_win(exe_str) if ("/" in exe_str and not _is_windows_path(exe_str)) else exe_str
         win_args = [win_exe, *str_cmd[1:]]
-        wrapper_cmd = ["python.exe", "-B", win_script]
+        win_python = find_windows_python(env)
+        wrapper_cmd = [*win_python, "-B", win_script]
         if force_private:
             wrapper_cmd.append("--force-private")
         elif not use_private:
@@ -1265,6 +1374,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--passthrough-stdin", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--stdin-file", type=str, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--timeout-marker", type=str, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--exit-code-file", type=str, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--show-window", type=int, default=None, help=argparse.SUPPRESS)
     parser.add_argument("cmd", nargs=argparse.REMAINDER, help="command after --")
     args = parser.parse_args(argv)
@@ -1301,6 +1411,11 @@ def main(argv: list[str] | None = None) -> int:
                 owner_port=args.owner_port,
                 owner_token=args.owner_token,
             )
+            if args.exit_code_file:
+                try:
+                    Path(args.exit_code_file).write_text(f"{res.returncode}\n", encoding="utf-8")
+                except OSError:
+                    pass
             return res.returncode
         env = dict(os.environ)
         if args.visible and not args.force_private:
