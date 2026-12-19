@@ -1,4 +1,7 @@
 #include "popup.h"
+#include "host.h"
+#include "material.h"
+#include "theme.h"
 
 int32_t im_popup_scale_dip(int32_t dip, int32_t dpi) {
     if (dip <= 0) return 0;
@@ -157,5 +160,359 @@ bool im_popup_place(im_popup_rect anchor, int32_t width_dip, int32_t height_dip,
     out_rect->right = (int32_t)(x + w);
     out_rect->bottom = (int32_t)(y + h);
     if (out_dpi) *out_dpi = dpi;
+    return true;
+}
+
+static void popup_memzero(void *p, size_t n) {
+    unsigned char *b = (unsigned char *)p;
+    for (size_t i = 0u; i < n; i++) b[i] = 0u;
+}
+
+static bool rect_contains_pt(im_rect r, im_fixed x, im_fixed y) {
+    return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+}
+
+static int32_t popup_find_index(const im_popup_manager *mgr, im_popup_id id) {
+    if (!mgr || id == IM_POPUP_NONE) return -1;
+    for (uint32_t i = 0u; i < mgr->count; i++) {
+        if (mgr->stack[i].open && mgr->stack[i].id == id) return (int32_t)i;
+    }
+    return -1;
+}
+
+static im_peer_result popup_peer_window_close(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx) {
+    (void)tree;
+    im_popup_manager *mgr = (im_popup_manager *)ctx;
+    if (!mgr) return IM_PEER_ERR_INVALID;
+    for (uint32_t i = 0u; i < mgr->count; i++) {
+        if (mgr->stack[i].open && mgr->stack[i].peer_id == peer) {
+            (void)im_popup_mgr_close(mgr, mgr->stack[i].id, IM_POPUP_CLOSE_AUTOMATION);
+            return IM_PEER_OK;
+        }
+    }
+    return IM_PEER_ERR_REMOVED;
+}
+
+static im_peer_result popup_peer_window_get(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT void *ctx,
+                                            im_peer_window_info *out_info) {
+    (void)tree;
+    im_popup_manager *mgr = (im_popup_manager *)ctx;
+    if (!mgr || !out_info) return IM_PEER_ERR_INVALID;
+    popup_memzero(out_info, sizeof(*out_info));
+    for (uint32_t i = 0u; i < mgr->count; i++) {
+        if (mgr->stack[i].open && mgr->stack[i].peer_id == peer) {
+            out_info->is_modal = mgr->stack[i].desc.modal;
+            out_info->is_topmost = (i + 1u == mgr->count);
+            out_info->can_maximize = false;
+            out_info->can_minimize = false;
+            return IM_PEER_OK;
+        }
+    }
+    return IM_PEER_ERR_REMOVED;
+}
+
+static const im_peer_pattern_ops g_popup_window_ops = {
+    .window_close = popup_peer_window_close,
+    .window_get = popup_peer_window_get
+};
+
+void im_popup_manager_init(im_popup_manager *mgr, im_allocator alloc, size_t shadow_cache_bytes,
+                           im_peer_tree *peer_tree, im_peer_id peer_parent) {
+    if (!mgr) return;
+    popup_memzero(mgr, sizeof(*mgr));
+    mgr->next_id = 1u;
+    mgr->peer_tree = peer_tree;
+    mgr->peer_parent = peer_parent;
+    if (alloc.alloc && alloc.free) {
+        im_shadow_cache_init(&mgr->shadow_cache, alloc, shadow_cache_bytes);
+        mgr->shadow_cache_ready = true;
+    }
+}
+
+void im_popup_manager_destroy(im_popup_manager *mgr) {
+    if (!mgr) return;
+    while (mgr->count > 0u) {
+        im_popup_id top = mgr->stack[mgr->count - 1u].id;
+        (void)im_popup_mgr_close(mgr, top, IM_POPUP_CLOSE_PROGRAMMATIC);
+    }
+    if (mgr->shadow_cache_ready) {
+        im_shadow_cache_destroy(&mgr->shadow_cache);
+        mgr->shadow_cache_ready = false;
+    }
+}
+
+void im_popup_mgr_set_host(im_popup_manager *mgr, const struct im_host *host) {
+    if (mgr) mgr->host = host;
+}
+
+static void popup_host_on_dismiss(IM_CONTEXT void *user, im_host_popup_handle handle) {
+    im_popup_manager *mgr = (im_popup_manager *)user;
+    (void)im_popup_mgr_on_host_closed(mgr, (uint64_t)handle, IM_POPUP_CLOSE_FOCUS_LOSS);
+}
+
+bool im_popup_mgr_on_host_closed(im_popup_manager *mgr, uint64_t host_popup_handle, im_popup_close_reason reason) {
+    if (!mgr || host_popup_handle == 0u) return false;
+    for (uint32_t i = 0u; i < mgr->count; i++) {
+        if (mgr->stack[i].open && mgr->stack[i].host_popup_handle == host_popup_handle) {
+            mgr->stack[i].host_popup_handle = 0u; /* already closed by host */
+            return im_popup_mgr_close(mgr, mgr->stack[i].id, reason);
+        }
+    }
+    return false;
+}
+
+bool im_popup_mgr_open(im_popup_manager *mgr, const im_popup_desc *desc, uint32_t now_ms, im_popup_id *out_id) {
+    if (!mgr || !desc || mgr->count >= IM_POPUP_MAX_OPEN) return false;
+    if (desc->bounds.right <= desc->bounds.left || desc->bounds.bottom <= desc->bounds.top) return false;
+    if (desc->parent_popup != IM_POPUP_NONE && popup_find_index(mgr, desc->parent_popup) < 0) return false;
+
+    im_popup_id id = mgr->next_id++;
+    if (id == IM_POPUP_NONE) id = mgr->next_id++;
+
+    im_popup_entry *e = &mgr->stack[mgr->count];
+    popup_memzero(e, sizeof(*e));
+    e->open = true;
+    e->id = id;
+    e->desc = *desc;
+    e->opened_ms = now_ms;
+    if (desc->host_mode == IM_POPUP_HOST_OWN_WINDOW && mgr->host) {
+        im_host_popup_desc hdesc;
+        popup_memzero(&hdesc, sizeof(hdesc));
+        hdesc.anchor_dip = desc->bounds;
+        int32_t hw = (int32_t)((desc->bounds.right - desc->bounds.left) >> 16);
+        int32_t hh = (int32_t)((desc->bounds.bottom - desc->bounds.top) >> 16);
+        hdesc.width_dip = hw > 0 ? hw : 1;
+        hdesc.height_dip = hh > 0 ? hh : 1;
+        hdesc.placement = IM_POPUP_BELOW;
+        hdesc.user = mgr;
+        hdesc.on_dismiss = popup_host_on_dismiss;
+        im_host_popup_handle hpid = 0u;
+        if (im_host_popup_open(mgr->host, &hdesc, &hpid) != IM_HOST_OK || hpid == 0u) {
+            popup_memzero(e, sizeof(*e));
+            return false;
+        }
+        e->host_popup_handle = (uint64_t)hpid;
+    }
+    if (mgr->peer_tree) {
+        e->prev_focus_peer = mgr->peer_tree->focused_peer;
+        im_peer_desc pd;
+        popup_memzero(&pd, sizeof(pd));
+        pd.role = IM_ROLE_WINDOW;
+        pd.state_flags = IM_PEER_STATE_CONTROL_ELEMENT | IM_PEER_STATE_CONTENT_ELEMENT |
+                         IM_PEER_STATE_ENABLED | IM_PEER_STATE_KEYBOARD_FOCUSABLE |
+                         (desc->modal ? IM_PEER_STATE_MODAL : 0u);
+        pd.bounds = desc->bounds;
+        pd.class_name = "Popup";
+        pd.explicit_name = desc->title_utf8;
+        pd.pattern_mask = IM_PAT_WINDOW;
+        pd.pattern_ops = &g_popup_window_ops;
+        pd.pattern_ctx = mgr;
+        im_peer_id pid = IM_PEER_NONE;
+        if (im_peer_create(mgr->peer_tree, mgr->peer_parent, &pd, &pid) == IM_PEER_OK) {
+            e->peer_id = pid;
+            if (desc->move_focus_in) {
+                im_peer_id target = (desc->initial_focus_peer != IM_PEER_NONE &&
+                                     im_peer_is_alive(mgr->peer_tree, desc->initial_focus_peer))
+                                        ? desc->initial_focus_peer
+                                        : pid;
+                (void)im_peer_set_focus(mgr->peer_tree, target);
+            }
+        }
+    }
+    mgr->count++;
+    if (out_id) *out_id = id;
+    return true;
+}
+
+bool im_popup_mgr_close(im_popup_manager *mgr, im_popup_id id, im_popup_close_reason reason) {
+    int32_t idx = popup_find_index(mgr, id);
+    if (idx < 0) return false;
+    /* Close nested pop-ups above idx first (LIFO). */
+    while (mgr->count > (uint32_t)idx + 1u) {
+        im_popup_id child_id = mgr->stack[mgr->count - 1u].id;
+        (void)im_popup_mgr_close(mgr, child_id, IM_POPUP_CLOSE_PARENT_CLOSED);
+        idx = popup_find_index(mgr, id);
+        if (idx < 0) return true;
+    }
+    im_popup_entry closing = mgr->stack[idx];
+    mgr->count = (uint32_t)idx;
+    popup_memzero(&mgr->stack[idx], sizeof(im_popup_entry));
+
+    if (closing.host_popup_handle != 0u && mgr->host) {
+        (void)im_host_popup_close(mgr->host, (im_host_popup_handle)closing.host_popup_handle);
+    }
+
+    if (mgr->peer_tree) {
+        if (closing.peer_id != IM_PEER_NONE && im_peer_is_alive(mgr->peer_tree, closing.peer_id)) {
+            (void)im_peer_remove(mgr->peer_tree, closing.peer_id);
+        }
+        if (closing.desc.move_focus_in) {
+            if (closing.prev_focus_peer != IM_PEER_NONE && im_peer_is_alive(mgr->peer_tree, closing.prev_focus_peer)) {
+                (void)im_peer_set_focus(mgr->peer_tree, closing.prev_focus_peer);
+            } else {
+                (void)im_peer_set_focus(mgr->peer_tree, IM_PEER_NONE);
+            }
+        }
+    }
+    if (closing.desc.on_closed) {
+        closing.desc.on_closed(closing.id, reason, closing.desc.user_ctx);
+    }
+    return true;
+}
+
+bool im_popup_mgr_is_open(const im_popup_manager *mgr, im_popup_id id) {
+    return popup_find_index(mgr, id) >= 0;
+}
+
+bool im_popup_effective_bounds(const im_popup_manager *mgr, im_popup_id id, im_rect owner_bounds, im_rect *out_bounds) {
+    if (!out_bounds) return false;
+    int32_t idx = popup_find_index(mgr, id);
+    if (idx < 0) return false;
+    im_rect b = mgr->stack[idx].desc.bounds;
+    if (mgr->stack[idx].desc.host_mode == IM_POPUP_HOST_OWN_WINDOW) {
+        *out_bounds = b;
+        return true;
+    }
+    /* Over-page mode clips to owner_bounds. */
+    if (b.left < owner_bounds.left) b.left = owner_bounds.left;
+    if (b.top < owner_bounds.top) b.top = owner_bounds.top;
+    if (b.right > owner_bounds.right) b.right = owner_bounds.right;
+    if (b.bottom > owner_bounds.bottom) b.bottom = owner_bounds.bottom;
+    *out_bounds = b;
+    return true;
+}
+
+im_fixed im_popup_open_progress(const im_popup_manager *mgr, im_popup_id id, uint32_t now_ms) {
+    int32_t idx = popup_find_index(mgr, id);
+    if (idx < 0) return 0;
+    if (mgr->reduced_motion) return IM_ONE;
+    uint32_t dt = now_ms >= mgr->stack[idx].opened_ms ? (now_ms - mgr->stack[idx].opened_ms) : 0u;
+    if (dt >= IM_POPUP_OPEN_DURATION_MS) return IM_ONE;
+    /* Cubic ease-out 1 - (1 - t)^3 in 16.16 fixed point (zero floating point). */
+    int64_t t = ((int64_t)dt * (int64_t)IM_ONE) / (int64_t)IM_POPUP_OPEN_DURATION_MS;
+    int64_t inv = (int64_t)IM_ONE - t;
+    int64_t inv2 = (inv * inv + (IM_ONE / 2)) >> 16;
+    int64_t inv3 = (inv2 * inv + (IM_ONE / 2)) >> 16;
+    int64_t out = (int64_t)IM_ONE - inv3;
+    if (out < 0) out = 0;
+    if (out > IM_ONE) out = IM_ONE;
+    return (im_fixed)out;
+}
+
+bool im_popup_handle_pointer_down(im_popup_manager *mgr, im_fixed x, im_fixed y, bool *out_swallow_press) {
+    if (out_swallow_press) *out_swallow_press = false;
+    if (!mgr || mgr->count == 0u) return false;
+    /* Find top-most open pop-up containing (x, y). */
+    int32_t hit = -1;
+    for (int32_t i = (int32_t)mgr->count - 1; i >= 0; i--) {
+        if (rect_contains_pt(mgr->stack[i].desc.bounds, x, y)) {
+            hit = i;
+            break;
+        }
+    }
+    if (hit == (int32_t)mgr->count - 1) return false;
+
+    bool dismissed = false;
+    bool swallow = false;
+    while (mgr->count > (uint32_t)(hit + 1)) {
+        const im_popup_entry *top = &mgr->stack[mgr->count - 1u];
+        if (top->desc.light_dismiss == IM_LIGHT_DISMISS_NONE) break;
+        if (top->desc.light_dismiss == IM_LIGHT_DISMISS_SWALLOW) swallow = true;
+        (void)im_popup_mgr_close(mgr, top->id, IM_POPUP_CLOSE_OUTSIDE_PRESS);
+        dismissed = true;
+    }
+    if (out_swallow_press) *out_swallow_press = swallow;
+    return dismissed;
+}
+
+bool im_popup_handle_key_down(im_popup_manager *mgr, int32_t vk) {
+    if (!mgr || mgr->count == 0u) return false;
+    const im_popup_entry *top = &mgr->stack[mgr->count - 1u];
+    if (vk == 0x1B /* VK_ESCAPE */ && top->desc.dismiss_on_escape) {
+        (void)im_popup_mgr_close(mgr, top->id, IM_POPUP_CLOSE_ESCAPE);
+        return true;
+    }
+    if (vk == 0x09 /* VK_TAB */ && top->desc.trap_focus) {
+        return true;
+    }
+    return false;
+}
+
+uint32_t im_popup_handle_focus_loss(im_popup_manager *mgr) {
+    if (!mgr) return 0u;
+    uint32_t closed = 0u;
+    while (mgr->count > 0u) {
+        const im_popup_entry *top = &mgr->stack[mgr->count - 1u];
+        if (!top->desc.dismiss_on_focus_loss) break;
+        (void)im_popup_mgr_close(mgr, top->id, IM_POPUP_CLOSE_FOCUS_LOSS);
+        closed++;
+    }
+    return closed;
+}
+
+uint32_t im_popup_handle_scroll(im_popup_manager *mgr) {
+    if (!mgr) return 0u;
+    uint32_t closed = 0u;
+    while (mgr->count > 0u) {
+        const im_popup_entry *top = &mgr->stack[mgr->count - 1u];
+        if (!top->desc.dismiss_on_scroll) break;
+        (void)im_popup_mgr_close(mgr, top->id, IM_POPUP_CLOSE_SCROLL);
+        closed++;
+    }
+    return closed;
+}
+
+bool im_popup_manager_paint(im_popup_manager *mgr, im_surface *surface, im_rect owner_bounds, uint32_t now_ms) {
+    if (!mgr || !surface || !surface->pixels) return false;
+    for (uint32_t i = 0u; i < mgr->count; i++) {
+        const im_popup_entry *e = &mgr->stack[i];
+        if (!e->open) continue;
+        im_fixed prog = im_popup_open_progress(mgr, e->id, now_ms);
+        uint32_t alpha_scale = (uint32_t)(((int64_t)prog * 255 + (IM_ONE / 2)) >> 16);
+        if (alpha_scale > 255u) alpha_scale = 255u;
+
+        /* 1. Optional LightDismissOverlay behind modal/overlay pop-up using WinUI SmokeFillColorDefault. */
+        if (e->desc.draw_overlay) {
+            uint32_t ov_base = im_brush_over(&surface->palette, IM_BRUSH_SmokeFillColorDefault, 0, IM_ONE, IM_ONE);
+            uint32_t ov_a = (((ov_base >> 24) & 255u) * alpha_scale + 127u) / 255u;
+            uint32_t ov_col = (ov_a << 24) | (ov_base & 0x00FFFFFFu);
+            im_radii zr = {0, 0, 0, 0};
+            im_fill_argb(surface, owner_bounds, zr, ov_col);
+        }
+
+        /* 2. Opening slide-in offset (WinUI 8 DIP vertical entrance slide scaled by (1 - prog)). */
+        im_fixed slide_y = (im_fixed)(((int64_t)(IM_ONE - prog) * (int64_t)(8 * IM_ONE) + (IM_ONE / 2)) >> 16);
+        im_rect r = e->desc.bounds;
+        r.top -= slide_y;
+        r.bottom -= slide_y;
+        im_fixed rad = e->desc.corner_radius > 0 ? e->desc.corner_radius : (8 * IM_ONE);
+        im_radii rr = {rad, rad, rad, rad};
+        im_fixed elev = e->desc.elevation_z > 0 ? e->desc.elevation_z : (32 * IM_ONE);
+
+        /* 3. Elevation shadow through the single shared im_shadow_cache. */
+        im_shadow_cache *sc = mgr->shadow_cache_ready ? &mgr->shadow_cache : NULL;
+        (void)im_shadow_draw(surface, sc, r, rr, elev);
+
+        /* 4. Acrylic (via im_material_draw) or solid theme fill + WinUI SurfaceStrokeColorFlyout border. */
+        if (e->desc.use_acrylic && alpha_scale == 255u) {
+            (void)im_material_draw(surface, NULL, r, rr, IM_MATERIAL_ACRYLIC_IN_APP, NULL, &surface->palette, true, true);
+        } else {
+            uint32_t fill_base = im_brush_over(&surface->palette,
+                                               e->desc.use_acrylic ? IM_BRUSH_AcrylicInAppFillColorDefaultBrush
+                                                                   : IM_BRUSH_SolidBackgroundFillColorBase,
+                                               0, IM_ONE, IM_ONE);
+            uint32_t fa = (((fill_base >> 24) & 255u) * alpha_scale + 127u) / 255u;
+            im_fill_argb(surface, r, rr, (fa << 24) | (fill_base & 0x00FFFFFFu));
+        }
+
+        uint32_t stroke_base = im_brush_over(&surface->palette, IM_BRUSH_SurfaceStrokeColorFlyout, 0, IM_ONE, IM_ONE);
+        uint32_t sa = (((stroke_base >> 24) & 255u) * alpha_scale + 127u) / 255u;
+        im_stroke_argb(surface, r, rr, IM_ONE, (sa << 24) | (stroke_base & 0x00FFFFFFu));
+
+        /* 5. Interior content callback. */
+        if (e->desc.paint_content) {
+            e->desc.paint_content(surface, r, prog, e->desc.user_ctx);
+        }
+    }
     return true;
 }

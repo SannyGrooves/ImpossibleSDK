@@ -259,10 +259,12 @@ static void dispatch_const_span(uint32_t *line, int x0, int x1, uint32_t color, 
 }
 
 static uint32_t blend(uint32_t below, uint32_t color, uint32_t coverage);
+static uint32_t blend_premul(uint32_t below, uint32_t color, uint32_t coverage);
 
 static void shade_plain_span(uint32_t *line, int x0, int x1, uint32_t color,
                              const int64_t left[ROWS], const int64_t right[ROWS],
-                             const int64_t hole_left[ROWS], const int64_t hole_right[ROWS]) {
+                             const int64_t hole_left[ROWS], const int64_t hole_right[ROWS],
+                             bool premul_alpha) {
     bool rec = __atomic_load_n(&g_stats_enabled, __ATOMIC_RELAXED);
     uint64_t drawn = 0u;
     for (int x = x0; x < x1; x++) {
@@ -270,7 +272,8 @@ static void shade_plain_span(uint32_t *line, int x0, int x1, uint32_t color,
         for (int row = 0; row < ROWS; row++)
             covered += overlap(x, left[row], right[row]) - overlap(x, larger64(left[row], hole_left[row]), smaller64(right[row], hole_right[row]));
         if (covered > 0) {
-            line[x] = blend(line[x], color, (uint32_t)(covered / ROWS));
+            uint32_t cov = (uint32_t)(covered / ROWS);
+            line[x] = premul_alpha ? blend_premul(line[x], color, cov) : blend(line[x], color, cov);
             drawn++;
         }
     }
@@ -287,6 +290,30 @@ static uint32_t blend(uint32_t below, uint32_t color, uint32_t coverage) {
         out |= ((((over * alpha + 127) / 255) * 255 + under * (255 - alpha) + 127) / 255) << shift;
     }
     return out;
+}
+
+/* Porter-Duff Source-Over onto a premultiplied 0xAARRGGBB target (for active DWM system backdrops). */
+static uint32_t blend_premul(uint32_t below, uint32_t color, uint32_t coverage) {
+    uint32_t sa = (uint32_t)(((uint64_t)(color >> 24) * coverage + IM_ONE / 2) >> 16);
+    if (sa == 0u) return below;
+    uint32_t sr = (((color >> 16) & 255u) * sa + 127u) / 255u;
+    uint32_t sg = (((color >> 8) & 255u) * sa + 127u) / 255u;
+    uint32_t sb = ((color & 255u) * sa + 127u) / 255u;
+    if (sa == 255u) return (255u << 24) | (sr << 16) | (sg << 8) | sb;
+    uint32_t inv = 255u - sa;
+    uint32_t da = (below >> 24) & 255u;
+    uint32_t dr = (below >> 16) & 255u;
+    uint32_t dg = (below >> 8) & 255u;
+    uint32_t db = below & 255u;
+    uint32_t oa = sa + (da * inv + 127u) / 255u;
+    uint32_t or_ = sr + (dr * inv + 127u) / 255u;
+    uint32_t og = sg + (dg * inv + 127u) / 255u;
+    uint32_t ob = sb + (db * inv + 127u) / 255u;
+    if (oa > 255u) oa = 255u;
+    if (or_ > 255u) or_ = 255u;
+    if (og > 255u) og = 255u;
+    if (ob > 255u) ob = 255u;
+    return (oa << 24) | (or_ << 16) | (og << 8) | ob;
 }
 
 /* The whole pixel at or above a coordinate, within 0 and the limit. */
@@ -350,7 +377,7 @@ static void shade_transformed(im_surface *surface, im_rect outer, const fitted_r
             if (surface->layers) {
                 im_layer_blend_pixel(surface->layers, x, y, color, cov);
             } else {
-                line[x] = blend(line[x], color, cov);
+                line[x] = surface->premul_alpha ? blend_premul(line[x], color, cov) : blend(line[x], color, cov);
             }
         }
     }
@@ -398,8 +425,8 @@ static void shade_color(im_surface *surface, im_rect outer, im_radii outer_radii
             }
         } else {
             uint32_t *line = surface->pixels + (size_t)y * (size_t)surface->stride;
-            if (g_force_plain) {
-                shade_plain_span(line, from, to, color, left, right, hole_left, hole_right);
+            if (g_force_plain || surface->premul_alpha) {
+                shade_plain_span(line, from, to, color, left, right, hole_left, hole_right, surface->premul_alpha);
                 continue;
             }
             /* Find horizontal span(s) where every active subscanline covers the full pixel width
@@ -427,11 +454,11 @@ static void shade_color(im_surface *surface, im_rect outer, im_radii outer_radii
             if (inner_l < from) inner_l = from;
             if (inner_r > to) inner_r = to;
             if (inner_l >= inner_r) {
-                shade_plain_span(line, from, to, color, left, right, hole_left, hole_right);
+                shade_plain_span(line, from, to, color, left, right, hole_left, hole_right, false);
             } else if (!any_hole) {
-                shade_plain_span(line, from, inner_l, color, left, right, hole_left, hole_right);
+                shade_plain_span(line, from, inner_l, color, left, right, hole_left, hole_right, false);
                 dispatch_const_span(line, inner_l, inner_r, color, row_cov);
-                shade_plain_span(line, inner_r, to, color, left, right, hole_left, hole_right);
+                shade_plain_span(line, inner_r, to, color, left, right, hole_left, hole_right, false);
             } else {
                 int h_l = (int)(min_hl >> 16);
                 int h_r = (int)((max_hr + IM_ONE - 1) >> 16);
@@ -439,11 +466,11 @@ static void shade_color(im_surface *surface, im_rect outer, im_radii outer_radii
                 if (h_l > inner_r) h_l = inner_r;
                 if (h_r < inner_l) h_r = inner_l;
                 if (h_r > inner_r) h_r = inner_r;
-                shade_plain_span(line, from, inner_l, color, left, right, hole_left, hole_right);
+                shade_plain_span(line, from, inner_l, color, left, right, hole_left, hole_right, false);
                 if (h_l > inner_l) dispatch_const_span(line, inner_l, h_l, color, row_cov);
-                if (h_r > h_l) shade_plain_span(line, h_l, h_r, color, left, right, hole_left, hole_right);
+                if (h_r > h_l) shade_plain_span(line, h_l, h_r, color, left, right, hole_left, hole_right, false);
                 if (inner_r > h_r) dispatch_const_span(line, h_r, inner_r, color, row_cov);
-                shade_plain_span(line, inner_r, to, color, left, right, hole_left, hole_right);
+                shade_plain_span(line, inner_r, to, color, left, right, hole_left, hole_right, false);
             }
         }
     }
@@ -667,7 +694,7 @@ void im_draw_alpha_mask(im_surface *surface, im_rect dst_rect, const uint8_t *al
             if (surface->layers) {
                 im_layer_blend_pixel(surface->layers, x, y, argb, cov);
             } else {
-                line[x] = blend(line[x], argb, cov);
+                line[x] = surface->premul_alpha ? blend_premul(line[x], argb, cov) : blend(line[x], argb, cov);
             }
         }
         row_u_q30 += du_dy_q30;

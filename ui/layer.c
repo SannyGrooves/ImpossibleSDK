@@ -303,7 +303,9 @@ void im_layer_pop(im_layer_ctx *ctx) {
                     }
                 } else {
                     uint32_t *dp = ctx->target->pixels + (size_t)ty * (size_t)ctx->target->stride + (size_t)tx;
-                    *dp = blend_premul_over_opaque(*dp, sa, sr, sg, sb);
+                    *dp = ctx->target->premul_alpha
+            ? blend_premul_over_premul(*dp, sa, sr, sg, sb)
+            : blend_premul_over_opaque(*dp, sa, sr, sg, sb);
                 }
             }
         }
@@ -379,7 +381,9 @@ void im_layer_blend_pixel(im_layer_ctx *ctx, int x, int y, uint32_t argb, uint32
     } else {
         if (x < 0 || x >= ctx->target->width || y < 0 || y >= ctx->target->height) return;
         uint32_t *dp = ctx->target->pixels + (size_t)y * (size_t)ctx->target->stride + (size_t)x;
-        *dp = blend_premul_over_opaque(*dp, sa, sr, sg, sb);
+        *dp = ctx->target->premul_alpha
+            ? blend_premul_over_premul(*dp, sa, sr, sg, sb)
+            : blend_premul_over_opaque(*dp, sa, sr, sg, sb);
     }
 }
 
@@ -430,6 +434,8 @@ void im_layer_blend_premul_pixel(im_layer_ctx *ctx, int x, int y, uint32_t premu
     } else {
         if (x < 0 || x >= ctx->target->width || y < 0 || y >= ctx->target->height) return;
         uint32_t *dp = ctx->target->pixels + (size_t)y * (size_t)ctx->target->stride + (size_t)x;
-        *dp = blend_premul_over_opaque(*dp, sa, sr, sg, sb);
+        *dp = ctx->target->premul_alpha
+            ? blend_premul_over_premul(*dp, sa, sr, sg, sb)
+            : blend_premul_over_opaque(*dp, sa, sr, sg, sb);
     }
 }

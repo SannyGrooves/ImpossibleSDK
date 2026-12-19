@@ -412,7 +412,8 @@ static void gallery_paint(im_window *window, im_canvas *canvas) {
 
     im_surface surf = {
         .pixels = canvas->pixels, .width = canvas->width, .height = canvas->height,
-        .stride = canvas->width, .scale = scale, .palette = app.palette
+        .stride = canvas->width, .scale = scale, .palette = app.palette,
+        .premul_alpha = window->backdrop_active
     };
     im_allocator alloc = im_host_allocator(&st->host);
     im_button_draw(&st->button, &surf, scale_rect(st->n_button->absolute_rect, scale), alloc, now_ms);

@@ -54,6 +54,7 @@ typedef struct im_surface {
     struct im_layer_ctx *layers; /* NULL when drawing directly without clips or layers */
     const struct im_transform *transform; /* NULL for identity; when set, shapes and masks transform through it */
     struct im_glyph_cache *glyphs; /* NULL when drawing glyphs uncached */
+    bool premul_alpha; /* true when composing premultiplied 0xAARRGGBB over an active system backdrop */
 } im_surface;
 
 /* Pixel coverage (0 to IM_ONE) of a rounded rectangle at integer pixel (x, y),

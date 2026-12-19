@@ -192,6 +192,7 @@ static void win_host_popup_paint_thunk(im_popup_handle handle, void *raw, im_can
         .stride = canvas->width,
         .palette = pal,
         .scale = (im_fixed)(canvas->scale * (float)IM_ONE + 0.5f),
+        .premul_alpha = (br->owner && br->owner->backdrop_active),
     };
     br->paint((im_host_popup_handle)handle, br->user, &surface);
 }

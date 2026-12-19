@@ -26,6 +26,7 @@ typedef struct backdrop_test {
     bool refusal_ok;     /* real DwmSetWindowAttribute refusal path verified */
     bool clip_skip_ok;   /* clipped, rounded-clipped, zero-opacity, and partial-opacity Mica Alt do not override Mica */
     bool initial_fallback; /* true when live OS starts with transparency off or High Contrast */
+    bool phase1_ran;       /* true only after Phase 1 actually captured slot 1 */
     bool unsupported;
 } backdrop_test;
 
@@ -86,6 +87,7 @@ static void CALLBACK on_timer(HWND hwnd, UINT msg, UINT_PTR id, DWORD now) {
     DwmGetWindowAttribute(hwnd, 38u /* DWMWA_SYSTEMBACKDROP_TYPE */, &attr, sizeof(attr));
     g_test.attr[p] = attr;
     g_test.active[p] = window && window->backdrop_active;
+    if (p == 1) g_test.phase1_ran = true;
     if (p == 0 && !g_test.active[0] && !g_test.initial_fallback) {
         /* Only skip on pre-22H2 Windows where DwmSetWindowAttribute is absent; on Windows 11 a failure fails. */
         HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
@@ -290,22 +292,36 @@ int im_main(void) {
            g_test.seen[0] != 0xFFFFFFFFu && g_test.seen[0] != 0x00000000u);
     bool fallback_ok = g_test.initial_fallback
         ? true
-        : (!g_test.active[1] && g_test.attr[1] == 1u && g_test.seen[1] == g_test.want_fb);
-    print_str("mica: active=");
-    print_str(g_test.active[0] ? "1" : "0");
-    print_str(" attr=");
-    print_hex(g_test.attr[0]);
-    print_str(" seen=");
-    print_hex(g_test.seen[0]);
-    print_str("\nfallback: active=");
-    print_str(g_test.active[1] ? "1" : "0");
-    print_str(" attr=");
-    print_hex(g_test.attr[1]);
-    print_str(" seen=");
-    print_hex(g_test.seen[1]);
-    print_str(" want=");
-    print_hex(g_test.want_fb);
-    print_str("\n");
+        : (g_test.phase1_ran && !g_test.active[1] && g_test.attr[1] == 1u && g_test.seen[1] == g_test.want_fb);
+    if (g_test.initial_fallback) {
+        print_str("initial_fallback: active=");
+        print_str(g_test.active[0] ? "1" : "0");
+        print_str(" attr=");
+        print_hex(g_test.attr[0]);
+        print_str(" seen=");
+        print_hex(g_test.seen[0]);
+        print_str(" want=");
+        print_hex(g_test.want_fb);
+        print_str("\n");
+    } else {
+        print_str("mica: active=");
+        print_str(g_test.active[0] ? "1" : "0");
+        print_str(" attr=");
+        print_hex(g_test.attr[0]);
+        print_str(" seen=");
+        print_hex(g_test.seen[0]);
+        if (g_test.phase1_ran) {
+            print_str("\nfallback: active=");
+            print_str(g_test.active[1] ? "1" : "0");
+            print_str(" attr=");
+            print_hex(g_test.attr[1]);
+            print_str(" seen=");
+            print_hex(g_test.seen[1]);
+            print_str(" want=");
+            print_hex(g_test.want_fb);
+        }
+        print_str("\n");
+    }
     if (mica_ok && fallback_ok && g_test.host_pref_ok && g_test.refusal_ok && g_test.clip_skip_ok) {
         print_str("test_backdrop: ALL PASSED\n");
         return 0;
