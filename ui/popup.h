@@ -7,12 +7,12 @@
 #include "peer.h"
 #include "shadow.h"
 
-/* Forward declaration of host callback table (defined in ui/host.h). */
-struct im_host;
-
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Forward declaration of host callback table (defined in ui/host.h). */
+struct im_host;
 
 /* An integer device-pixel rectangle [left, right) x [top, bottom), signed for multi-monitor coordinates. */
 typedef struct im_popup_rect {

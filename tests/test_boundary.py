@@ -861,17 +861,13 @@ class OpaqueWindowBoundary(unittest.TestCase):
             r_op = _run_kill_tree([cc, "-std=c11", f"-I{ROOT / 'include'}", "-fsyntax-only", str(c_opaque)])
             self.assertNotEqual(r_op.returncode, 0, "sizeof(*w->state) must fail for opaque im_window_state")
 
-            # Compile C++23 caller and link against compiled C src/window.c + src/host.c to verify extern "C" linkage.
+            # Compile C++23 caller and link against compiled C src/window.c + src/host.c + libImpossibleUI.a to verify extern "C" linkage.
             win_flags = ["-DWIN32_LEAN_AND_MEAN", "-D_WIN32_WINNT=0x0A00", "-DNTDDI_VERSION=0x0A000002"]
             win_obj = tmp / "window.o"
             app_obj = tmp / "appearance.o"
             ptr_obj = tmp / "pointer.o"
             popup_obj = tmp / "popup.o"
-            ui_popup_obj = tmp / "ui_popup.o"
             host_obj = tmp / "host.o"
-            accent_obj = tmp / "accent.o"
-            theme_obj = tmp / "theme.o"
-            theme_data_obj = tmp / "theme_data.o"
             r_w = _run_kill_tree([cc, "-std=c11", "-O2", *win_flags, f"-I{ROOT / 'include'}", "-c", str(ROOT / "src/window.c"), "-o", str(win_obj)])
             self.assertEqual(r_w.returncode, 0, r_w.stderr + r_w.stdout)
             r_ap = _run_kill_tree([cc, "-std=c11", "-O2", *win_flags, f"-I{ROOT / 'include'}", f"-I{ROOT / 'ui'}", "-c", str(ROOT / "src/appearance.c"), "-o", str(app_obj)])
@@ -880,16 +876,10 @@ class OpaqueWindowBoundary(unittest.TestCase):
             self.assertEqual(r_pt.returncode, 0, r_pt.stderr + r_pt.stdout)
             r_p = _run_kill_tree([cc, "-std=c11", "-O2", *win_flags, f"-I{ROOT / 'include'}", f"-I{ROOT / 'ui'}", "-c", str(ROOT / "src/popup.c"), "-o", str(popup_obj)])
             self.assertEqual(r_p.returncode, 0, r_p.stderr + r_p.stdout)
-            r_up = _run_kill_tree([cc, "-std=c11", "-O2", f"-I{ROOT / 'ui'}", "-c", str(ROOT / "ui/popup.c"), "-o", str(ui_popup_obj)])
-            self.assertEqual(r_up.returncode, 0, r_up.stderr + r_up.stdout)
             r_h = _run_kill_tree([cc, "-std=c11", "-O2", *win_flags, f"-I{ROOT / 'include'}", f"-I{ROOT / 'ui'}", "-c", str(ROOT / "src/host.c"), "-o", str(host_obj)])
             self.assertEqual(r_h.returncode, 0, r_h.stderr + r_h.stdout)
-            r_a = _run_kill_tree([cc, "-std=c11", "-O2", f"-I{ROOT / 'ui'}", "-c", str(ROOT / "ui/accent.c"), "-o", str(accent_obj)])
-            self.assertEqual(r_a.returncode, 0, r_a.stderr + r_a.stdout)
-            r_t = _run_kill_tree([cc, "-std=c11", "-O2", f"-I{ROOT / 'ui'}", "-c", str(ROOT / "ui/theme.c"), "-o", str(theme_obj)])
-            self.assertEqual(r_t.returncode, 0, r_t.stderr + r_t.stdout)
-            r_td = _run_kill_tree([cc, "-std=c11", "-O2", f"-I{ROOT / 'ui'}", "-c", str(ROOT / "ui/theme_data.c"), "-o", str(theme_data_obj)])
-            self.assertEqual(r_td.returncode, 0, r_td.stderr + r_td.stdout)
+            ui_lib = Path(os.environ.get("IMPOSSIBLE_BUILD") or (ROOT / "build" / ("windows" if os.name == "nt" else "linux"))) / "libImpossibleUI.a"
+            self.assertTrue(ui_lib.is_file(), f"missing {ui_lib}")
             cpp_ok = tmp / "consumer.cpp"
             cpp_ok.write_text(
                 '#include <impossible/window.h>\n'
@@ -977,7 +967,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 encoding="utf-8",
             )
             cpp_exe = tmp / "consumer_cpp.exe"
-            r_cpp = _run_kill_tree([cxx, "-std=c++23", "-O2", f"-I{ROOT / 'include'}", str(cpp_ok), str(win_obj), str(app_obj), str(ptr_obj), str(popup_obj), str(ui_popup_obj), str(host_obj), str(accent_obj), str(theme_obj), str(theme_data_obj), "-lgdi32", "-luser32", "-o", str(cpp_exe)])
+            r_cpp = _run_kill_tree([cxx, "-std=c++23", "-O2", f"-I{ROOT / 'include'}", str(cpp_ok), str(win_obj), str(app_obj), str(ptr_obj), str(popup_obj), str(host_obj), str(ui_lib), str(ui_lib.with_name("libImpossibleParts.a")), "-lgdi32", "-luser32", "-o", str(cpp_exe)])
             self.assertEqual(r_cpp.returncode, 0, r_cpp.stderr + r_cpp.stdout)
             if _windows_host_available():
                 r_run = _run_kill_tree([str(cpp_exe)], timeout=30)

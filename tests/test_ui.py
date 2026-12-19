@@ -491,6 +491,12 @@ class Generated(unittest.TestCase):
                 "STATE DragOver: setters=0 anims=1",
                 "TRANSITION * -> NotDragging dur=200ms anims=0",
             ],
+            "DefaultToolTipStyle (ToolTip)": [
+                "ELEM[0] parent=-1 IM_ELEM_CONTENT_PRESENTER name=LayoutRoot",
+                "GROUP OpenStates: states=2 transitions=0",
+                "STATE Closed: setters=0 anims=1",
+                "STATE Opened: setters=0 anims=1",
+            ],
         }
         self.assertEqual(blocks, expected_inventory)
 
@@ -10687,7 +10693,7 @@ class AutomationPeerTests(unittest.TestCase):
             ]
             rl = subprocess.run(link_cmd, capture_output=True, text=True, timeout=60)
             self.assertEqual(rl.returncode, 0, f"link failed:\n{rl.stdout}\n{rl.stderr}")
-            return private_desktop.run([str(exe)], capture_output=True, text=True, timeout=60)
+            return private_desktop.run([str(exe)], capture_output=True, text=True, cwd=str(ROOT), timeout=60)
 
     def test_peers_patterns_names_events_tree_lifetime_and_10k_removals(self):
         """Exercise all 19 D07 T01 s8 patterns + Text, 100+ name precedence/UTF-8/cycle cases,
