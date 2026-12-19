@@ -61,7 +61,7 @@ Sections: 13 | Checklist items: 68
 
 ### Phase 3: All controls
 
-Sections: 111 | Checklist items: 1109
+Sections: 113 | Checklist items: 1115
 
 | Status | Reference   | Deliverable                                         | Needs                         | Items |
 | ------ | ----------- | --------------------------------------------------- | ----------------------------- | ----- |
@@ -171,11 +171,13 @@ Sections: 111 | Checklist items: 1109
 | [ ]    | D05 T03 §6  | Folder dialog                                       | windows-host, display-session | 7     |
 | [ ]    | D05 T02 §22 | All controls accepted                               | windows-host, display-session | 6     |
 | [x]    | D07 T01 §20 | Streaming file reader with sharing-violation status | windows-host                  | 5     |
-| [ ]    | D07 T01 §29 | Native capture cancellation for open windows        | windows-host, display-session | 3     |
+| [x]    | D07 T01 §29 | Native capture cancellation for open windows        | windows-host, display-session | 3     |
 | [ ]    | D07 T01 §30 | Atomic multi-file and directory publication         | windows-host                  | 3     |
 | [ ]    | D07 T01 §31 | Dark-mode native title bar                          | windows-host, display-session | 3     |
 | [ ]    | D07 T01 §32 | Private desktop test launcher                       | windows-host                  | 3     |
 | [ ]    | D07 T01 §33 | Local private visual test page                      | windows-host                  | 2     |
+| [ ]    | D07 T01 §34 | Mouse buttons, held mask and double-click           | windows-host, display-session | 3     |
+| [ ]    | D07 T01 §35 | CI-only real keyboard and mouse input tests         | windows-host, display-session | 3     |
 
 ### Phase 4: Formats and services
 
@@ -327,6 +329,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 78/265 verified sections, 39 ready to run now.
+Progress: 79/267 verified sections, 39 ready to run now.
 
-Checklist: 437/1926 items completed (includes Commit items).
+Checklist: 440/1932 items completed (includes Commit items).

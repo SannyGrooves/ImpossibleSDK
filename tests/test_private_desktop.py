@@ -510,6 +510,72 @@ class PrivateDesktopWindowsExecutionTests(unittest.TestCase):
                 if s:
                     s.close()
 
+        # Abrupt owner death through public private_desktop.popen(..., stdin=PIPE):
+        # killing the Python owner subprocess (NOT the wrapper) must terminate both child and grandchild promptly.
+        owner_script = (
+            "import subprocess, sys, time\n"
+            f"sys.path.insert(0, {str(ROOT / 'tools')!r})\n"
+            "import private_desktop\n"
+            f"win_py = {self._win_py()!r}\n"
+            "p = private_desktop.popen(\n"
+            "    [win_py, '-c',\n"
+            "     'import os, subprocess, sys, time; '\n"
+            "     'gc = subprocess.Popen([sys.executable, \"-c\", \"import time; time.sleep(60)\"]); '\n"
+            "     'msg = sys.stdin.readline().strip(); '\n"
+            "     'print(f\"{os.getpid()}|{gc.pid}|{msg}\", flush=True); '\n"
+            "     'time.sleep(60)'],\n"
+            "    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, force_private=True,\n"
+            ")\n"
+            "p.stdin.write('alive-popen\\n')\n"
+            "p.stdin.flush()\n"
+            "print(p.stdout.readline().strip(), flush=True)\n"
+            "time.sleep(60)\n"
+        )
+        owner_sub = subprocess.Popen(
+            [sys.executable, "-B", "-c", owner_script],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            oline = owner_sub.stdout.readline().strip()
+            oparts = oline.split("|")
+            self.assertEqual(len(oparts), 3, f"unexpected popen owner line: {oline!r}")
+            self.assertEqual(oparts[2], "alive-popen")
+            child_pid, gc_pid_pub = int(oparts[0]), int(oparts[1])
+            t_owner = time.monotonic()
+            owner_sub.kill()
+            owner_sub.wait(timeout=10)
+            deadline_pub = time.monotonic() + 10.0
+            both_dead = False
+            while time.monotonic() < deadline_pub:
+                chk_pub = subprocess.run(
+                    [self._win_py(), "-c",
+                     f"import ctypes; "
+                     f"pids = [{child_pid}, {gc_pid_pub}]; "
+                     "alive = []\n"
+                     "for pid in pids:\n"
+                     "    h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)\n"
+                     "    ec = ctypes.c_ulong(0)\n"
+                     "    is_a = bool(h) and bool(ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(ec))) and ec.value == 259\n"
+                     "    if h: ctypes.windll.kernel32.CloseHandle(h)\n"
+                     "    if is_a: alive.append(pid)\n"
+                     "print('DEAD' if not alive else f'ALIVE:{alive}')"],
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15,
+                )
+                if chk_pub.stdout.strip() == "DEAD":
+                    both_dead = True
+                    break
+                time.sleep(0.2)
+            self.assertTrue(both_dead, f"public popen() child/grandchild ({child_pid}, {gc_pid_pub}) survived abrupt owner death")
+            self.assertLess(time.monotonic() - t_owner, 10.0)
+        finally:
+            if owner_sub.poll() is None:
+                owner_sub.kill()
+                owner_sub.wait(timeout=10)
+            if owner_sub.stdout:
+                owner_sub.stdout.close()
+            if owner_sub.stderr:
+                owner_sub.stderr.close()
+
         # Abrupt owner-loss test: close wrapper stdin pipe while child+grandchild sleep -> job terminates promptly.
         owner_proc = subprocess.Popen(
             [self._win_py(), "-B", self._win_script_path(), "--force-private", "--watch-stdin-eof", "--timeout", "60",

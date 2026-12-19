@@ -60,11 +60,13 @@ title: "TODO-01 -- Windows Services"
 | 26 | §26 | Window client pointer-leave event | §1 | [x] |
 | 27 | §27 | File test observers, disk-full and im_move OOM | §23 | [x] |
 | 28 | §28 | Cancellable user window close callback | §1 | [x] |
-| 29 | §29 | Native capture cancellation for open windows | §1, §26 | [ ] |
+| 29 | §29 | Native capture cancellation for open windows | §1, §26 | [x] |
 | 30 | §30 | Atomic multi-file and directory publication | §23, §27 | [ ] |
 | 31 | §31 | Dark-mode native title bar | §1 | [ ] |
 | 32 | §32 | Private desktop test launcher | §1, §24 | [ ] |
 | 33 | §33 | Local private visual test page | §32, §31, D05 T01 §14 | [ ] |
+| 34 | §34 | Mouse buttons, held mask and double-click | §1, §29 | [ ] |
+| 35 | §35 | CI-only real keyboard and mouse input tests | §32, §33 | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -840,6 +842,9 @@ Expose `bool im_window_cancel_capture(im_window *window);` in `include/impossibl
 
 **Test checkpoint:** Targeted Windows window/boundary tests pass, planted faults fail, and four-shard `build.yml` CI passes.
 
+> **Verified:** 2026-12-19 | §29 | 2d5f92af3f874f15489123c8249d3932259f482e
+> **Review:** `docs/reviews/d07-t01-s29.json`
+
 ## 30. Atomic multi-file and directory publication
 
 > **Started:** 2026-12-18T22:57Z
@@ -875,16 +880,18 @@ Apply `DWMWA_USE_IMMERSIVE_DARK_MODE` (attribute 20) in `src/window.c` so every 
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** no
-**Threat model:** Windows 10/11 x64 (`dwmapi.dll` `DwmSetWindowAttribute` already in `abi/tiers.json` Tier 1 `resolved`, zero new `abi/tiers.json` imports) with C23/C++23 callers; `im_window_theme_mode` (`IM_WINDOW_THEME_AUTO = 0`, `IM_WINDOW_THEME_LIGHT = 1`, `IM_WINDOW_THEME_DARK = 2`) appended at the end of `im_window` preserving zero-default initialization (`AUTO`) and every existing x64 field offset; `im_window_set_theme_mode(window, mode)` rejecting `NULL` window, invalid enum values, or closing/non-live open windows with `false` without mutating state; `DWMWA_USE_IMMERSIVE_DARK_MODE` (20) applied before `ShowWindow` so the first visible frame has no white title-bar flash, re-applied on `IM_THEME_CHANGED` / `sync_window_palette` and on live `im_window_set_theme_mode`; high contrast (`appearance.high_contrast == true`) leaving the frame to the system (never forcing dark `TRUE` and clearing any previously forced `TRUE` back to `FALSE`); missing `dwmapi.dll` or unsupported attribute `HRESULT` ignored cleanly with `IM_WINDOW_OK`; UI-thread safety and re-entrancy preserved across open/reopen/close.
+**Threat model:** Windows 10/11 x64 (`dwmapi.dll` `DwmSetWindowAttribute` already in `abi/tiers.json` Tier 5 `resolved`, zero new `abi/tiers.json` imports) with C23/C++23 callers; `im_window_theme_mode` (`IM_WINDOW_THEME_AUTO = 0`, `IM_WINDOW_THEME_LIGHT = 1`, `IM_WINDOW_THEME_DARK = 2`) appended at the end of `im_window` (offset 408, `sizeof(im_window) == 416` on x64, requiring callers to rebuild while preserving zero-default initialization `AUTO` and every existing x64 field offset `0..400`); `im_window_set_theme_mode(window, mode)` supporting pre-open/reopen configuration when `state == NULL`, refusing `NULL` window, invalid enum values, non-UI thread calls while open, or closing/non-live open windows with `false` without mutating `theme_mode`, and preserving instance-identity re-entrancy safety; `DWMWA_USE_IMMERSIVE_DARK_MODE` (20) applied before the first `ShowWindow` (verified via a test-only before-show observation hook for both activating and non-activating opens) so the first visible frame has no white title-bar flash, re-applied on `IM_THEME_CHANGED` / `sync_window_palette` and immediately on live `im_window_set_theme_mode` without depending on appearance change; high contrast (`palette.theme == IM_CONTRAST`) always leaving the frame to the system (clearing attribute 20 to `FALSE` even during accent-fallback reads without violating complete-snapshot publication, and restoring the active mode on contrast exit); missing `dwmapi.dll`, missing `DwmSetWindowAttribute`, or unsupported attribute `HRESULT` ignored cleanly with `IM_WINDOW_OK` (verified via deterministic failure injection independently of supported-host `DwmGetWindowAttribute` read-back).
+
+**Corrected 2026-12-19 (plan review):** Folds all 6 Astra plan-review findings from `docs/reviews/07-windows/D07-T01-s31.md`: (1) uses `palette.theme == IM_CONTRAST` (not nonexistent `high_contrast`) and tracks `last_frame_system_theme` in `im_window_state` so high contrast clears attribute 20 even during accent-fallback reads without publishing a mixed `last_appearance`, and restores attribute 20 on equal-snapshot recovery after contrast exit; (2) updates both C23 and C++23 ABI probes in `tests/test_boundary.py` to `sizeof(im_window) == 416` with `offsetof(im_window, theme_mode) == 408` while preserving every prior offset assertion, verifying enum values, zero-init, and `im_window_set_theme_mode` linkage, and documenting caller rebuild in `docs/guide/first-window.md`; (3) separates supported-host `DwmGetWindowAttribute(hwnd, 20)` read-back (never counting an unexecuted assertion as a pass) from deterministic injected missing-module / missing-proc / failed-HRESULT tests and adds light-system forced-dark visual/read-back verification; (4) adds `im_win_test_set_before_show_hook` immediately before `ShowWindow` in `src/window.c` verifying AUTO dark and forced dark before show for activating and non-activating opens, plus a planted-fault mutation moving application after show (exit 13); (5) defines and tests pre-open/reopen persistence, closing-window refusal (`IM_WINDOW_ERR_NOT_OPEN`), wrong-thread refusal, direct invalid `theme_mode` field handling (treated as `AUTO`), `last_error` semantics, nested `IM_THEME_CHANGED` setter calls, closing callbacks, replacement windows, and sibling window isolation; (6) applies `apply_native_frame_theme` directly in `im_window_set_theme_mode` (bypassing equal-snapshot early return) for immediate forced-light -> forced-dark -> AUTO restoration, override retention across system changes, contrast exit restoration, and `NULL`/handled event callbacks, with separate planted-fault mutations for post-show application, omitted `sync_window_palette` sync, stale AUTO restoration, and omitted contrast clearing.
 
 **Build order:**
 
 1. Add `im_window_theme_mode` (`IM_WINDOW_THEME_AUTO = 0`, `IM_WINDOW_THEME_LIGHT = 1`, `IM_WINDOW_THEME_DARK = 2`), append `im_window_theme_mode theme_mode;` at the end of `im_window`, and declare `bool im_window_set_theme_mode(im_window *window, im_window_theme_mode mode);` in `include/impossible/window.h`; implement `apply_native_frame_theme` in `src/window.c` sharing the existing cached `dwmapi.dll` `DwmSetWindowAttribute` loader (zero new `abi/tiers.json` imports), calling it before `ShowWindow`, in `sync_window_palette` on appearance/theme changes, and in `im_window_set_theme_mode`, skipping dark override in high contrast (clearing any previously forced dark state) and ignoring unsupported `HRESULT` cleanly; update `docs/guide/first-window.md`. Done when: `tools/header_check.py`, `tools/check_parts.py`, `tools/check_imports.py`, and `tools/site/build.py --check` pass.
 2. Add native Windows regression tests in `tests/fixtures/test_windows.c` (distinct exit code 13) and planted-fault mutations in `tests/test_boundary.py` reading attribute 20 back with `DwmGetWindowAttribute` across system light, system dark (verified before `ShowWindow`), forced light, forced dark, high contrast, live runtime theme change (`IM_THEME_CHANGED` + live `im_window_set_theme_mode`), invalid-mode/NULL/closed refusals, and unsupported-attribute graceful degradation. Done when: tests pass on Windows and fail on planted faults.
 
-- [ ] Apply `DWMWA_USE_IMMERSIVE_DARK_MODE` (attribute 20) in `src/window.c` on window creation (before show), on `IM_THEME_CHANGED`, and on explicit app light/dark override while leaving high contrast to the system and ignoring missing attribute support cleanly. Done when: `DwmGetWindowAttribute(hwnd, 20, ...)` matches system light, system dark, forced light, forced dark, contrast, and live change. Cheaper substitute: setting attribute 20 only after `ShowWindow` or omitting runtime updates.
-- [ ] Add regression tests in `tests/fixtures/test_windows.c` and `tests/test_boundary.py` and update `docs/guide/first-window.md`. Done when: targeted tests and four-shard CI pass and planted faults fail. Cheaper substitute: checking return value without reading back via `DwmGetWindowAttribute`.
-- [ ] Commit: `win: sync DWMWA_USE_IMMERSIVE_DARK_MODE with appearance and app theme override`
+- [x] Apply `DWMWA_USE_IMMERSIVE_DARK_MODE` (attribute 20) in `src/window.c` on window creation (before show), on `IM_THEME_CHANGED`, and on explicit app light/dark override while leaving high contrast to the system and ignoring missing attribute support cleanly. Done when: `DwmGetWindowAttribute(hwnd, 20, ...)` matches system light, system dark, forced light, forced dark, contrast, and live change. Cheaper substitute: setting attribute 20 only after `ShowWindow` or omitting runtime updates.
+- [x] Add regression tests in `tests/fixtures/test_windows.c` and `tests/test_boundary.py` and update `docs/guide/first-window.md`. Done when: targeted tests and four-shard CI pass and planted faults fail. Cheaper substitute: checking return value without reading back via `DwmGetWindowAttribute`.
+- [x] Commit: `win: sync DWMWA_USE_IMMERSIVE_DARK_MODE with appearance and app theme override`
 
 **Test checkpoint:** Targeted Windows window/boundary tests pass, planted faults fail, and four-shard `build.yml` CI passes.
 
@@ -919,7 +926,7 @@ Add `tools/private_desktop.py` so every local Windows test run (via `tools/prove
 
 ## 33. Local private visual test page
 
-Keep all WinUI visual comparison frames strictly private on the operator's PC (zero CI uploads, zero Pages publishing, zero artifacts): after a push to `main` turns green, build the visual comparison page locally from a clean checkout of its own (never touching the active working tree), running only the visual comparison tests through Bosun on the private desktop of §32, and atomically replace `build/linux/visual` (where the desktop shortcut "Impossible SDK - Visual tests" points) with commit SHA, build timestamp, pass/fail status (still publishing failed comparisons marked as failed), and a stale-behind-main indicator while coalescing queued commits to the newest one.
+Keep all WinUI visual comparison frames strictly private on the operator's PC (zero CI uploads, zero Pages publishing, zero artifacts): after a push to `main` turns green, build the visual comparison page locally from a clean checkout of its own (never touching the active working tree), running only the visual comparison tests against stored reference frames (never live `InjectTouchInput` WinUI captures, which cannot run on a private desktop) through Bosun on the private desktop of §32, and atomically replace `build/linux/visual` (where the desktop shortcut "Impossible SDK - Visual tests" points) with commit SHA, build timestamp, pass/fail status (still publishing failed comparisons marked as failed), and a stale-behind-main indicator while coalescing queued commits to the newest one.
 
 **Requested-by:** impossible/watcher 1797630087017151-a11c06, 1797630400914914-934244
 **Phase:** 3
@@ -934,6 +941,46 @@ Keep all WinUI visual comparison frames strictly private on the operator's PC (z
 - [ ] Commit: `tools: build private local visual test page after green main pushes`
 
 **Test checkpoint:** `python3 -m unittest tests.test_visual_page -v` passes (atomic swap, failed-run marking, behind-main notice, coalescing, clean-checkout isolation) and CI publishes zero visual artifacts or frames.
+
+## 34. Mouse buttons, held mask and double-click
+
+Expose changed mouse button, held button mask, and system double-click on down in `im_event` (`include/impossible/window.h`, `src/window.c`), delivering primary, secondary, and middle down/up with client capture held until the last button releases, capture-loss cancel, and zero touch duplication (needed by Minesweeper for flag, middle, left+right in either order, and double-click chords in `D01 T01 §13`).
+
+**Requested-by:** impossible/minesweeper 1797637135132581-0a5013
+**Phase:** 3
+**Needs:** windows-host, display-session
+**Surface:** no
+
+**Build order:**
+
+1. Append mouse button kind (`IM_MOUSE_BUTTON_NONE`/`PRIMARY`/`SECONDARY`/`MIDDLE`), held button bitmask (`IM_MOUSE_MASK_*`), and double-click flag (`is_double_click`) to `im_event` in `include/impossible/window.h` (preserving all existing offsets and C23/C++23 ABI checks), enable `CS_DBLCLKS` and handle `WM_LBUTTONDBLCLK`, `WM_RBUTTONDOWN`/`UP`/`DBLCLK`, `WM_MBUTTONDOWN`/`UP`/`DBLCLK` in `src/window.c` with client capture retained until the final held button releases, clean `WM_CAPTURECHANGED` / `im_window_cancel_capture` cancellation, and zero touch-to-mouse duplication; update `docs/guide/first-window.md`. Done when: `tools/header_check.py`, `tools/check_parts.py`, and `tools/site/build.py --check` pass.
+2. Add native Windows regression tests in `tests/fixtures/test_windows.c` and planted-fault mutations in `tests/test_boundary.py` covering primary, secondary, middle, simultaneous left+right in both orders, capture held until last release, capture-loss cancel, system double-click on down, and touch non-duplication. Done when: targeted tests and four-shard CI pass and planted faults fail.
+
+- [ ] Expose changed mouse button, held mask, and system double-click on `im_event` in `include/impossible/window.h` and `src/window.c` with simultaneous-button capture until last release, loss cancel, and zero touch duplication. Done when: primary, secondary, middle, left+right in either order, and double-click deliver exact button/mask/double-click fields. Cheaper substitute: left-button-only events or releasing capture on the first button up.
+- [ ] Add regression tests in `tests/fixtures/test_windows.c` and `tests/test_boundary.py` and update `docs/guide/first-window.md`. Done when: targeted tests and four-shard CI pass and planted faults fail. Cheaper substitute: synthetic single-button test only.
+- [ ] Commit: `win: expose mouse buttons, held mask, simultaneous capture and double-click`
+
+**Test checkpoint:** Targeted Windows boundary tests pass, planted faults fail, and four-shard `build.yml` CI passes.
+
+## 35. CI-only real keyboard and mouse input tests
+
+Add a small suite of real `SendInput` keyboard and mouse tests that run strictly on GitHub's hosted Windows runners (never on the operator's local PC) to prove the real input-desktop path that posted messages on a private desktop cannot cover.
+
+**Requested-by:** impossible/watcher 1797637860361339-46f804
+**Phase:** 3
+**Needs:** windows-host, display-session
+**Surface:** no
+
+**Build order:**
+
+1. First run a hosted-runner probe calling `OpenInputDesktop` and `SendInput` (one key and one mouse click to its own window) and recording what the window received; if the hosted runner refuses injected input, document the evidence in this section and answer `impossible/watcher` without ever falling back to the operator's PC. Done when: hosted runner probe evidence is recorded.
+2. Add a small CI-only test suite gated strictly to hosted GitHub Actions runners (refusing to start locally and reporting skipped with that reason, while treating any input refusal on the hosted runner as a failure) with message-driven waits (no fixed sleeps) covering: overlapping-window click routing (top window, hole/close fall-through), focus and activation movement between two windows by click and Alt+Tab with keyboard following, typed text, modifier shortcut, mouse-capture drag leaving the window, wheel, hover enter/leave, and one injected tap if touch is supported. Done when: local run reports skipped with the CI-only reason and hosted `build.yml` Windows CI passes cleanly without retries.
+
+- [ ] Probe `OpenInputDesktop` + `SendInput` on GitHub's hosted Windows runner and record evidence (never falling back to the operator's PC). Done when: hosted runner either delivers real input to the probe window or refusal is recorded and answered to `impossible/watcher`. Cheaper substitute: running `SendInput` on the operator's desktop.
+- [ ] Add CI-only real keyboard, mouse, and optional touch input tests with event-driven waits (no fixed sleeps) and strict local skip guard. Done when: local run skips cleanly and hosted Windows CI passes. Cheaper substitute: fixed sleeps or retries on flake.
+- [ ] Commit: `test: add CI-only real keyboard and mouse input tests`
+
+**Test checkpoint:** Local run reports skipped (hosted-CI-only reason) and hosted `build.yml` Windows CI passes.
 
 ## Verification
 

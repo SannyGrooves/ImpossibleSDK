@@ -240,7 +240,8 @@ def _eval_int_macro(expr: str) -> int | None:
                 return a * b
             if b == 0:
                 raise ValueError("div by zero")
-            return a // b
+            # C integer division truncates toward zero (not Python floor division).
+            return (abs(a) // abs(b)) * (-1 if (a < 0) ^ (b < 0) else 1)
         raise ValueError("unsupported expression")
 
     try:
@@ -257,9 +258,105 @@ def _is_skipped_node(node: ast.AST) -> bool:
     return _ast_has_skip_call(node)
 
 
-def _check_control_test_file(test_text: str, name: str) -> tuple[bool, bool]:
-    """Return (has_discoverable_registry_test, has_discoverable_behaviour_test) from executable AST,
-    rejecting comment-only bodies, missing assertions, and class/method/setUp skips."""
+def _run_test_file_assertion_counts(test_text: str, test_path: pathlib.Path | None = None) -> tuple[bool, dict[str, int]]:
+    """Execute unittest methods in test_path (or temp file with test_text) in an isolated subprocess,
+    instrumenting unittest.TestCase.assert* methods so unreachable/skipped/early-return assertions count as 0."""
+    runner = r"""
+import importlib.util, json, pathlib, sys, unittest
+
+test_file = pathlib.Path(sys.argv[1])
+counts = {}
+current_test = [None]
+
+orig_run = unittest.TestCase.run
+def _wrapped_run(self, result=None):
+    prev = current_test[0]
+    current_test[0] = self._testMethodName
+    counts.setdefault(self._testMethodName, 0)
+    try:
+        return orig_run(self, result)
+    finally:
+        current_test[0] = prev
+unittest.TestCase.run = _wrapped_run
+
+for attr in list(dir(unittest.TestCase)):
+    if attr.startswith("assert") and callable(getattr(unittest.TestCase, attr)):
+        orig = getattr(unittest.TestCase, attr)
+        def _make_wrap(fn):
+            def _wrapped(self, *args, **kwargs):
+                name = current_test[0]
+                if name is not None:
+                    counts[name] = counts.get(name, 0) + 1
+                return fn(self, *args, **kwargs)
+            return _wrapped
+        setattr(unittest.TestCase, attr, _make_wrap(orig))
+
+spec = importlib.util.spec_from_file_location("_im_checked_control_test", str(test_file))
+if spec is None or spec.loader is None:
+    print(json.dumps({"ok": False, "counts": {}}))
+    sys.exit(0)
+mod = importlib.util.module_from_spec(spec)
+try:
+    spec.loader.exec_module(mod)
+except BaseException:
+    print(json.dumps({"ok": False, "counts": {}}))
+    sys.exit(0)
+
+suite = unittest.defaultTestLoader.loadTestsFromModule(mod)
+import io
+buf = io.StringIO()
+res = unittest.TextTestRunner(stream=buf, verbosity=0).run(suite)
+ok = res.testsRun > 0 and len(res.skipped) == 0 and len(res.errors) == 0
+print(json.dumps({"ok": ok, "counts": counts}))
+"""
+    import json as _json
+    import os as _os
+    import shutil as _shutil
+    import subprocess as _sp
+    import tempfile as _tf
+
+    env = _os.environ.copy()
+    if not (env.get("CC") or _shutil.which("cc") or _shutil.which("clang") or _shutil.which("gcc")):
+        try:
+            sys.path.insert(0, str(ROOT / "tools"))
+            import bootstrap as _bs
+            cand = _bs.ensure_llvm() / "bin" / ("clang.exe" if _os.name == "nt" else "clang")
+            if cand.is_file():
+                env["CC"] = str(cand)
+        except Exception:
+            pass
+
+    def _exec(path: pathlib.Path) -> tuple[bool, dict[str, int]]:
+        try:
+            proc = _sp.run(
+                [sys.executable, "-B", "-c", runner, str(path)],
+                capture_output=True, text=True, timeout=60, env=env,
+            )
+        except Exception:
+            return False, {}
+        if proc.returncode != 0:
+            return False, {}
+        lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+        if not lines:
+            return False, {}
+        try:
+            data = _json.loads(lines[-1])
+        except Exception:
+            return False, {}
+        return bool(data.get("ok")), {str(k): int(v) for k, v in data.get("counts", {}).items()}
+
+    if test_path is not None and test_path.is_file():
+        return _exec(test_path)
+    with _tf.TemporaryDirectory() as td:
+        tmp_f = pathlib.Path(td) / "test_probe.py"
+        tmp_f.write_text(test_text, encoding="utf-8")
+        return _exec(tmp_f)
+
+
+def _check_control_test_file(test_text: str, name: str, test_path: pathlib.Path | None = None) -> tuple[bool, bool]:
+    """Return (has_executable_registry_test, has_executable_behaviour_test) by matching required symbols
+    in unittest.TestCase methods AND executing the test file to verify >= 1 runtime assertion executed
+    with zero skips and zero failures."""
     if not test_text.strip():
         return False, False
     try:
@@ -269,8 +366,8 @@ def _check_control_test_file(test_text: str, name: str) -> tuple[bool, bool]:
     for top in tree.body:
         if isinstance(top, ast.FunctionDef) and top.name == "setUpModule" and _ast_has_skip_call(top):
             return False, False
-    has_reg = False
-    has_beh = False
+    reg_methods: set[str] = set()
+    beh_methods: set[str] = set()
     for node in tree.body:
         if not isinstance(node, ast.ClassDef):
             continue
@@ -281,7 +378,6 @@ def _check_control_test_file(test_text: str, name: str) -> tuple[bool, bool]:
         )
         if not is_tc or _is_skipped_node(node):
             continue
-        # Reject TestCase classes whose setUp / setUpClass skips all tests.
         fixture_skips = any(
             isinstance(m, ast.FunctionDef) and m.name in ("setUp", "setUpClass") and _ast_has_skip_call(m)
             for m in node.body
@@ -299,9 +395,16 @@ def _check_control_test_file(test_text: str, name: str) -> tuple[bool, bool]:
                     and "im_templates" in tokens
                     and "IM_TEMPLATE_COUNT" in tokens
                 ):
-                    has_reg = True
+                    reg_methods.add(item.name)
                 if f"im_{name}_activate" in tokens or f"im_{name}_init" in tokens:
-                    has_beh = True
+                    beh_methods.add(item.name)
+    if not reg_methods and not beh_methods:
+        return False, False
+    run_ok, counts = _run_test_file_assertion_counts(test_text, test_path=test_path)
+    if not run_ok:
+        return False, False
+    has_reg = any(counts.get(m, 0) > 0 for m in reg_methods)
+    has_beh = any(counts.get(m, 0) > 0 for m in beh_methods)
     return has_reg, has_beh
 
 
@@ -386,7 +489,7 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     case_flows = {c.get("flow_direction") for c in (cases or []) if isinstance(c.get("flow_direction"), str)}
 
     t_text = test_path.read_text(encoding="utf-8", errors="replace") if test_path.is_file() else ""
-    has_ctrl_test_registry, has_ctrl_test_behaviour = _check_control_test_file(t_text, name)
+    has_ctrl_test_registry, has_ctrl_test_behaviour = _check_control_test_file(t_text, name, test_path=test_path)
 
     # 1. template (compiler-backed discoverable non-skipped registry test + no raw hex color literals in .h or .c)
     if not c_path.is_file() or not h_path.is_file():

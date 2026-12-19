@@ -379,6 +379,11 @@ def scaffold_control(
         (case_path, case_content),
         (test_path, test_content),
     ]
+    # Persist recoverable ownership BEFORE creating any scaffold file so abrupt termination
+    # (SIGKILL/power loss) between file creations can be cleaned up cleanly by recover_scaffold().
+    journal = root / f".im_scaffold_cleanup_{name}.json"
+    planned_rels = [str(p.relative_to(root)) for p, _ in plan]
+    journal.write_text(json.dumps(planned_rels, indent=2) + "\n", encoding="utf-8")
     created: list[pathlib.Path] = []
     try:
         for p, text in plan:
@@ -392,9 +397,11 @@ def scaffold_control(
                 sys.stderr.write(f"scaffold cleanup deferred for {p}: {rb_err}\n")
                 still_locked.append(str(p.relative_to(root)))
         if still_locked:
-            journal = root / f".im_scaffold_cleanup_{name}.json"
             journal.write_text(json.dumps(still_locked, indent=2) + "\n", encoding="utf-8")
+        else:
+            journal.unlink(missing_ok=True)
         raise
+    journal.unlink(missing_ok=True)
     return created
 
 

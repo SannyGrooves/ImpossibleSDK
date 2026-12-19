@@ -106,6 +106,13 @@ typedef enum im_backdrop_kind {
     IM_BACKDROP_ACRYLIC
 } im_backdrop_kind;
 
+/* Native window title-bar and frame theme override (DWMWA_USE_IMMERSIVE_DARK_MODE). */
+typedef enum im_window_theme_mode {
+    IM_WINDOW_THEME_AUTO = 0,
+    IM_WINDOW_THEME_LIGHT = 1,
+    IM_WINDOW_THEME_DARK = 2
+} im_window_theme_mode;
+
 /* Named error codes reported when a window or pop-up operation fails. */
 typedef enum im_window_error {
     IM_WINDOW_OK = 0,
@@ -163,6 +170,7 @@ typedef struct im_window {
     im_window_error last_error; /* named error from the most recent operation on this window */
     bool active; /* true while this window (or one of its owned pop-ups) is the active window; false when closed */
     bool (*on_close)(struct im_window *window); /* optional user close-request callback (WM_CLOSE from title bar, system menu, or unhandled Alt+F4; false vetoes close, NULL or true closes; does not intercept WM_QUERYENDSESSION logoff/shutdown) */
+    im_window_theme_mode theme_mode; /* native title-bar/frame theme override (0 = AUTO follows system dark/light; high contrast always leaves frame to the system) */
 } im_window;
 
 /* Return true while window is open and either window or one of its owned pop-ups is the active window (false when NULL or closed). */
@@ -214,6 +222,13 @@ bool im_window_cancel_frame(im_window *window);
    Valid before open (deferred until creation) and while open; returns false on invalid kind or host failure
    without corrupting the previously active backdrop state. */
 bool im_window_set_backdrop(im_window *window, im_backdrop_kind backdrop);
+
+/* Set the native title-bar and frame theme override (auto, light, or dark) for a window.
+   Valid before open (retained across open and reopen) and while open on the UI thread.
+   High contrast always leaves the native frame to the system; unsupported hosts ignore the attribute cleanly.
+   Returns false without mutating theme_mode when window is NULL, mode is invalid, called from a non-UI thread
+   while open, or called while the window is closing. */
+bool im_window_set_theme_mode(im_window *window, im_window_theme_mode mode);
 
 /* Set per-window minimum client size at 96 DPI (0 clears that axis). Valid before open or while open. */
 bool im_window_set_min_size(im_window *window, int min_width_dip, int min_height_dip);

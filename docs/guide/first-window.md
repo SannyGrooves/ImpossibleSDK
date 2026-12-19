@@ -1,4 +1,4 @@
-<!-- page: group="Start here" order=2 sources=include/impossible/window.h,include/impossible/win_host.h,include/impossible/pointer.h,samples/window/main.c reviewed=2026-12-18 -->
+<!-- page: group="Start here" order=2 sources=include/impossible/window.h,include/impossible/win_host.h,include/impossible/pointer.h,samples/window/main.c reviewed=2026-12-19 -->
 # Your first window
 
 How do you open a window and paint it? Fill in one structure, give it a function that writes pixels, and run it.
@@ -46,6 +46,8 @@ The kinds of event cover pointer move, down, up, cancel, wheel, and client-area 
 ## What happens on a screen at 150 percent?
 
 Set `.backdrop = IM_BACKDROP_MICA` (or Mica Alt, or Acrylic) to ask Windows 11 for a system backdrop. While `window->backdrop_active` is true the canvas is premultiplied `0xAARRGGBB`: alpha 0 lets the backdrop show through and 255 is opaque. When Windows refuses, or the user turns transparency effects off or enables Contrast, it stays false and you paint the fallback colour opaquely; `samples/window/main.c` reads `im_host_appearance`, hands its Mica region to the host each frame with `im_host_present_materials`, and paints either premultiplied light over Mica or the opaque fallback alongside a live appearance-driven panel and scaled tree text.
+
+Every window also synchronizes its native title bar and frame with `DWMWA_USE_IMMERSIVE_DARK_MODE` before the first frame is shown and on live `IM_THEME_CHANGED` updates. Zero-initialized `im_window` structs start with `theme_mode = IM_WINDOW_THEME_AUTO` (0), following the system dark/light preference. Programs with their own theme setting can pre-configure `window->theme_mode` or call `im_window_set_theme_mode(window, mode)` before open (retained across open and reopen) or live on the UI thread with `IM_WINDOW_THEME_AUTO`, `IM_WINDOW_THEME_LIGHT`, or `IM_WINDOW_THEME_DARK`; high contrast (`IM_CONTRAST`) always takes precedence and clears the dark override so the system owns the frame, while missing `dwmapi.dll` or unsupported attribute `HRESULT` values are ignored cleanly with `IM_WINDOW_OK`. `im_window_set_theme_mode` returns `false` without mutating `theme_mode` when `window` is `NULL`, `mode` is invalid, the call comes from a non-UI thread while open, or the window is closing. Appending `theme_mode` preserves all prior x64 field offsets (`0..400`) but increases `sizeof(im_window)` from 408 to 416 bytes, so existing callers must rebuild against the updated header.
 
 The width and height you give are for 100 percent. The canvas you get is already in real pixels, and `canvas->scale` is 1.5, so multiply your own sizes by it. Moving the window to a screen with another scale paints it again at that scale.
 

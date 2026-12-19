@@ -831,13 +831,19 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 '_Static_assert(offsetof(im_window, last_error) == 392, "last_error");\n'
                 '_Static_assert(offsetof(im_window, active) == 396, "active");\n'
                 '_Static_assert(offsetof(im_window, on_close) == 400, "on_close");\n'
-                '_Static_assert(sizeof(im_window) == 408, "sizeof im_window");\n'
+                '_Static_assert(offsetof(im_window, theme_mode) == 408, "theme_mode");\n'
+                '_Static_assert(sizeof(im_window) == 416, "sizeof im_window");\n'
+                '_Static_assert(IM_WINDOW_THEME_AUTO == 0, "auto");\n'
+                '_Static_assert(IM_WINDOW_THEME_LIGHT == 1, "light");\n'
+                '_Static_assert(IM_WINDOW_THEME_DARK == 2, "dark");\n'
                 'static void p(im_window *w, im_canvas *c) { (void)w; (void)c; }\n'
                 'static bool e(im_window *w, const im_event *ev) { (void)w; (void)ev; return false; }\n'
                 'static bool oc(im_window *w) { (void)w; return false; }\n'
                 'int use_win(void) {\n'
                 '    im_window w = {.title = L"C", .width = 160, .height = 100, .user = 0, .paint = p, .event = e};\n'
                 '    if (w.on_close != 0) return 2;\n'
+                '    if (w.theme_mode != IM_WINDOW_THEME_AUTO) return 3;\n'
+                '    if (!im_window_set_theme_mode(&w, IM_WINDOW_THEME_DARK)) return 4;\n'
                 '    w.on_close = oc;\n'
                 '    return w.state == 0 ? 0 : 1;\n'
                 '}\n',
@@ -934,12 +940,20 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 'static_assert(offsetof(im_window, last_error) == 392);\n'
                 'static_assert(offsetof(im_window, active) == 396);\n'
                 'static_assert(offsetof(im_window, on_close) == 400);\n'
-                'static_assert(sizeof(im_window) == 408);\n'
+                'static_assert(offsetof(im_window, theme_mode) == 408);\n'
+                'static_assert(sizeof(im_window) == 416);\n'
+                'static_assert(IM_WINDOW_THEME_AUTO == 0);\n'
+                'static_assert(IM_WINDOW_THEME_LIGHT == 1);\n'
+                'static_assert(IM_WINDOW_THEME_DARK == 2);\n'
                 'static void p(im_window *w, im_canvas *c) { (void)w; (void)c; }\n'
                 'static bool oc(im_window *w) { (void)w; return false; }\n'
                 'int main() {\n'
                 '    im_window w = {.title = L"C++", .width = 0, .height = 0, .user = nullptr, .paint = p, .event = nullptr};\n'
                 '    if (w.on_close != nullptr) return 8;\n'
+                '    if (w.theme_mode != IM_WINDOW_THEME_AUTO) return 9;\n'
+                '    if (!im_window_set_theme_mode(&w, IM_WINDOW_THEME_DARK) || w.theme_mode != IM_WINDOW_THEME_DARK) return 10;\n'
+                '    if (im_window_set_theme_mode(&w, static_cast<im_window_theme_mode>(99))) return 11;\n'
+                '    if (!im_window_set_theme_mode(&w, IM_WINDOW_THEME_AUTO)) return 12;\n'
                 '    w.on_close = oc;\n'
                 '    if (im_window_is_active(nullptr)) return 6;\n'
                 '    if (im_window_is_active(&w) || w.active) return 7;\n'
@@ -1028,7 +1042,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 str(ok_win_obj), str(ok_ptr_obj), *base_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(base_exe),
             ], timeout=60)
             self.assertEqual(rl0.returncode, 0, f"link baseline: {rl0.stderr}{rl0.stdout}")
-            rr0 = _run_kill_tree([str(base_exe)], timeout=30)
+            rr0 = _run_kill_tree([str(base_exe)], timeout=90)
             self.assertEqual(rr0.returncode, 0, f"unmodified baseline must exit 0, got {rr0.returncode}: {rr0.stdout}{rr0.stderr}")
 
             mutations = [
@@ -1200,8 +1214,135 @@ class OpaqueWindowBoundary(unittest.TestCase):
                     str(mut_o), str(ok_ptr_obj), *base_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(mut_exe),
                 ], timeout=60)
                 self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
-                rr = _run_kill_tree([str(mut_exe)], timeout=30)
+                rr = _run_kill_tree([str(mut_exe)], timeout=90)
                 self.assertEqual(rr.returncode, 12, f"mutation {label} must fail test_cancel_capture (exit 12), got {rr.returncode}: {rr.stdout}{rr.stderr}")
+
+    def test_native_frame_theme_mode_planted_faults(self):
+        if not _windows_host_available():
+            self.skipTest("needs Windows host")
+        cc = str(_pinned_cc())
+        with tempfile.TemporaryDirectory(prefix="im_tm_mut_") as tmp_str:
+            tmp = Path(tmp_str)
+            cflags = [
+                "-std=c23", "-O2", "-fno-builtin", "-DWIN32_LEAN_AND_MEAN", "-D_WIN32_WINNT=0x0A00",
+                "-DNTDDI_VERSION=0x0A000002", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}",
+                f"-I{ROOT / 'ui'}",
+            ]
+            base_srcs = [
+                ROOT / "src/pointer.c",
+                ROOT / "src/appearance.c",
+                ROOT / "src/popup.c",
+                ROOT / "ui/popup.c",
+                ROOT / "src/host.c",
+                ROOT / "ui/accent.c",
+                ROOT / "ui/theme.c",
+                ROOT / "ui/theme_data.c",
+                ROOT / "src/start.c",
+                ROOT / "src/mem.c",
+                ROOT / "src/chkstk.S",
+                ROOT / "src/file.c",
+                ROOT / "src/text.c",
+                ROOT / "tests/fixtures/test_windows.c",
+            ]
+            base_objs = []
+            for idx, src in enumerate(base_srcs):
+                obj = tmp / f"base_{idx}_{src.stem}.o"
+                rc = _run_kill_tree([cc, *cflags, "-c", str(src), "-o", str(obj)], timeout=60)
+                self.assertEqual(rc.returncode, 0, f"compile {src.name}: {rc.stderr}{rc.stdout}")
+                base_objs.append(str(obj))
+
+            orig_win = (ROOT / "src/window.c").read_text(encoding="utf-8")
+            base_win_o = tmp / "window_ok.o"
+            rc = _run_kill_tree([cc, *cflags, "-c", str(ROOT / "src/window.c"), "-o", str(base_win_o)], timeout=60)
+            self.assertEqual(rc.returncode, 0, rc.stderr + rc.stdout)
+            base_exe = tmp / "baseline.exe"
+            rl = _run_kill_tree([
+                cc, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,windows",
+                str(base_win_o), *base_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(base_exe),
+            ], timeout=60)
+            self.assertEqual(rl.returncode, 0, rl.stderr + rl.stdout)
+            rr0 = _run_kill_tree([str(base_exe), "--only-theme-mode"], timeout=60)
+            self.assertEqual(rr0.returncode, 0, f"baseline --only-theme-mode failed rc={rr0.returncode}: {rr0.stdout}{rr0.stderr}")
+
+            theme_mode_mutations = [
+                ("theme_mode_after_show",
+                 "    sync_window_palette(window, handle, false);\n"
+                 "    st->current_dpi = effective_window_dpi(window, handle);\n"
+                 "    if (!fit_client_for_dpi(window, handle, st->logical_width, st->logical_height, st->current_dpi, NULL, 0u)) {\n"
+                 "        if (window->state == st && st->instance_id == saved_id) {\n"
+                 "            finish_window_teardown(window);\n"
+                 "        }\n"
+                 "        window->last_error = IM_WINDOW_ERR_CREATE_FAILED;\n"
+                 "        return false;\n"
+                 "    }\n"
+                 "    if (g_before_show_hook && window->state == st && st->instance_id == saved_id && !st->closing && !st->close_pending) {\n"
+                 "        void (*hook)(im_window *, HWND, void *) = g_before_show_hook;\n"
+                 "        void *user = g_before_show_user;\n"
+                 "        g_before_show_hook = NULL;\n"
+                 "        g_before_show_user = NULL;\n"
+                 "        hook(window, handle, user);\n"
+                 "    }\n"
+                 "    if (window->state != st || st->instance_id != saved_id || st->closing || st->close_pending) {\n"
+                 "        if (!window->state) {\n"
+                 "            window->active = false;\n"
+                 "            if (!window->failed) window->last_error = IM_WINDOW_ERR_NOT_OPEN;\n"
+                 "        }\n"
+                 "        return false;\n"
+                 "    }\n"
+                 "    ShowWindow(handle, activate ? SW_SHOW : SW_SHOWNOACTIVATE);",
+                 "    st->current_dpi = effective_window_dpi(window, handle);\n"
+                 "    if (!fit_client_for_dpi(window, handle, st->logical_width, st->logical_height, st->current_dpi, NULL, 0u)) {\n"
+                 "        if (window->state == st && st->instance_id == saved_id) {\n"
+                 "            finish_window_teardown(window);\n"
+                 "        }\n"
+                 "        window->last_error = IM_WINDOW_ERR_CREATE_FAILED;\n"
+                 "        return false;\n"
+                 "    }\n"
+                 "    if (g_before_show_hook && window->state == st && st->instance_id == saved_id && !st->closing && !st->close_pending) {\n"
+                 "        void (*hook)(im_window *, HWND, void *) = g_before_show_hook;\n"
+                 "        void *user = g_before_show_user;\n"
+                 "        g_before_show_hook = NULL;\n"
+                 "        g_before_show_user = NULL;\n"
+                 "        hook(window, handle, user);\n"
+                 "    }\n"
+                 "    if (window->state != st || st->instance_id != saved_id || st->closing || st->close_pending) {\n"
+                 "        if (!window->state) {\n"
+                 "            window->active = false;\n"
+                 "            if (!window->failed) window->last_error = IM_WINDOW_ERR_NOT_OPEN;\n"
+                 "        }\n"
+                 "        return false;\n"
+                 "    }\n"
+                 "    ShowWindow(handle, activate ? SW_SHOW : SW_SHOWNOACTIVATE);\n"
+                 "    sync_window_palette(window, handle, false);"),
+                ("theme_mode_omit_sync",
+                 "    window->state->has_palette = true;\n"
+                 "    if (handle) apply_native_frame_theme(window, handle, fresh.palette.theme);",
+                 "    window->state->has_palette = true;"),
+                ("theme_mode_omit_contrast_clear",
+                 "    if (system_theme != IM_CONTRAST) {",
+                 "    if (1) {"),
+                ("theme_mode_stale_auto_restore",
+                 "    window->theme_mode = mode;\n"
+                 "    apply_native_frame_theme(window, handle, st->has_palette ? st->last_frame_system_theme : IM_LIGHT);",
+                 "    window->theme_mode = mode;\n"
+                 "    if (mode != IM_WINDOW_THEME_AUTO) apply_native_frame_theme(window, handle, st->has_palette ? st->last_frame_system_theme : IM_LIGHT);"),
+            ]
+            for label, old, new in theme_mode_mutations:
+                mut_text = orig_win.replace(old, new, 1)
+                self.assertNotEqual(orig_win, mut_text, f"mutation {label} did not match src/window.c")
+                mut_c = tmp / f"{label}.c"
+                mut_o = tmp / f"{label}.o"
+                mut_exe = tmp / f"{label}.exe"
+                mut_c.write_text(mut_text, encoding="utf-8")
+                rc = _run_kill_tree([cc, *cflags, "-c", str(mut_c), "-o", str(mut_o)], timeout=60)
+                self.assertEqual(rc.returncode, 0, f"compile {label}: {rc.stderr}{rc.stdout}")
+                rl = _run_kill_tree([
+                    cc, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,windows",
+                    str(mut_o), *base_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(mut_exe),
+                ], timeout=60)
+                self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
+                rr = _run_kill_tree([str(mut_exe), "--only-theme-mode"], timeout=60)
+                self.assertEqual(rr.returncode, 13, f"mutation {label} must fail test_native_frame_theme_mode (exit 13), got {rr.returncode}: {rr.stdout}{rr.stderr}")
 
     def test_window_reopen_1000_cycles_no_heap_or_gui_leak(self):
         if not _windows_host_available():

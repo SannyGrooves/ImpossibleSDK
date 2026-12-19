@@ -4204,11 +4204,517 @@ static int test_cancel_capture(void) {
     return 0;
 }
 
+typedef HRESULT (WINAPI *dwm_get_attr_fn)(HWND, DWORD, PVOID, DWORD);
+
+static bool read_dwm_dark_attr(HWND hwnd, BOOL *out_val) {
+    static bool probed = false;
+    static dwm_get_attr_fn get_attr = NULL;
+    if (!probed) {
+        probed = true;
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        if (dwm) get_attr = (dwm_get_attr_fn)(void *)GetProcAddress(dwm, "DwmGetWindowAttribute");
+    }
+    if (!get_attr || !hwnd || !out_val) return false;
+    BOOL val = (BOOL)0x5A5A5A5A;
+    HRESULT hr = get_attr(hwnd, 20u /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &val, sizeof(val));
+    if (!SUCCEEDED(hr)) return false;
+    if (val != FALSE && val != TRUE) return false;
+    *out_val = val;
+    return true;
+}
+
+typedef struct theme_mode_app_ctx {
+    DWORD light_theme;
+    bool high_contrast;
+    bool fail_accent;
+    bool fail_all;
+} theme_mode_app_ctx;
+
+static LONG tm_fake_reg_get(void *user, HKEY key, LPCWSTR subkey, LPCWSTR value,
+                            DWORD flags, LPDWORD type, PVOID data, LPDWORD pcb) {
+    (void)key; (void)flags;
+    theme_mode_app_ctx *ctx = (theme_mode_app_ctx *)user;
+    if (!ctx || !value || !pcb) return ERROR_FILE_NOT_FOUND;
+    if (ctx->fail_all) return ERROR_FILE_NOT_FOUND;
+    if (value[0] == L'A' && value[1] == L'p') { /* AppsUseLightTheme */
+        if (type) *type = REG_DWORD;
+        if (data && *pcb >= sizeof(DWORD)) *(DWORD *)data = ctx->light_theme;
+        *pcb = sizeof(DWORD);
+        return ERROR_SUCCESS;
+    }
+    if (value[0] == L'E' && value[1] == L'n') { /* EnableTransparency */
+        if (type) *type = REG_DWORD;
+        if (data && *pcb >= sizeof(DWORD)) *(DWORD *)data = 1u;
+        *pcb = sizeof(DWORD);
+        return ERROR_SUCCESS;
+    }
+    if (value[0] == L'T' && value[1] == L'e') { /* TextScaleFactor */
+        if (type) *type = REG_DWORD;
+        if (data && *pcb >= sizeof(DWORD)) *(DWORD *)data = 100u;
+        *pcb = sizeof(DWORD);
+        return ERROR_SUCCESS;
+    }
+    if (value[0] == L'F' && value[1] == L'l') { /* HighContrast Flags */
+        const wchar_t *s = ctx->high_contrast ? L"127" : L"126";
+        DWORD bytes = 4u * (DWORD)sizeof(wchar_t);
+        if (type) *type = REG_SZ;
+        if (data && *pcb >= bytes) {
+            wchar_t *dst = (wchar_t *)data;
+            for (int i = 0; i < 4; i++) dst[i] = s[i];
+        }
+        *pcb = bytes;
+        return ERROR_SUCCESS;
+    }
+    if (subkey && subkey[0] == L'C' && subkey[14] == L'C') { /* Control Panel\Colors */
+        const wchar_t *s = L"10 20 30";
+        DWORD bytes = 9u * (DWORD)sizeof(wchar_t);
+        if (type) *type = REG_SZ;
+        if (data && *pcb >= bytes) {
+            wchar_t *dst = (wchar_t *)data;
+            for (int i = 0; i < 9; i++) dst[i] = s[i];
+        }
+        *pcb = bytes;
+        return ERROR_SUCCESS;
+    }
+    if (value[0] == L'A' && value[1] == L'c' && value[6] == L'P') { /* AccentPalette */
+        if (ctx->fail_accent) return ERROR_FILE_NOT_FOUND;
+        if (type) *type = REG_BINARY;
+        if (data && *pcb >= 32u) {
+            uint8_t *b = (uint8_t *)data;
+            for (int i = 0; i < 32; i++) b[i] = (uint8_t)(0x20 + i);
+        }
+        *pcb = 32u;
+        return ERROR_SUCCESS;
+    }
+    if (value[0] == L'A' && value[1] == L'c' && value[6] == L'C') { /* AccentColor fallback */
+        if (ctx->fail_accent) return ERROR_FILE_NOT_FOUND;
+        if (type) *type = REG_DWORD;
+        if (data && *pcb >= sizeof(DWORD)) *(DWORD *)data = 0xFF336699u;
+        *pcb = sizeof(DWORD);
+        return ERROR_SUCCESS;
+    }
+    return ERROR_FILE_NOT_FOUND;
+}
+
+static BOOL tm_fake_spi(void *user, UINT action, UINT param, PVOID pv, UINT win_ini) {
+    (void)param; (void)win_ini;
+    theme_mode_app_ctx *ctx = (theme_mode_app_ctx *)user;
+    if (!ctx) return FALSE;
+    if (action == SPI_GETHIGHCONTRAST && pv) {
+        HIGHCONTRASTW *hc = (HIGHCONTRASTW *)pv;
+        hc->dwFlags = ctx->high_contrast ? HCF_HIGHCONTRASTON : 0u;
+        return TRUE;
+    }
+    if (action == SPI_GETCLIENTAREAANIMATION && pv) {
+        *(BOOL *)pv = TRUE;
+        return TRUE;
+    }
+    if (action == SPI_GETWHEELSCROLLLINES && pv) {
+        *(UINT *)pv = 3u;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static UINT tm_fake_blink(void *user) { (void)user; return 530u; }
+static UINT tm_fake_dblclk(void *user) { (void)user; return 500u; }
+
+typedef struct before_show_obs {
+    bool called;
+    bool was_hidden;
+    bool read_ok;
+    BOOL dark_val;
+} before_show_obs;
+
+static void tm_before_show_hook(im_window *w, HWND hwnd, void *user) {
+    (void)w;
+    before_show_obs *obs = (before_show_obs *)user;
+    obs->called = true;
+    obs->was_hidden = ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) == 0);
+    obs->read_ok = read_dwm_dark_attr(hwnd, &obs->dark_val);
+}
+
+static void tm_paint(im_window *w, im_canvas *c) {
+    (void)w;
+    if (c && c->pixels && c->width > 0 && c->height > 0) {
+        c->pixels[0] = 0x00224466u;
+    }
+}
+
+typedef struct tm_event_ctx {
+    int theme_events;
+    bool return_handled;
+    bool set_light_on_theme;
+    bool replace_on_theme;
+    bool set_result;
+    im_window *replacement;
+    bool replace_opened;
+} tm_event_ctx;
+
+static bool tm_event(im_window *w, const im_event *ev) {
+    tm_event_ctx *ctx = (tm_event_ctx *)w->user;
+    if (!ctx || !ev) return false;
+    if (ev->kind == IM_THEME_CHANGED) {
+        ctx->theme_events++;
+        if (ctx->set_light_on_theme) {
+            ctx->set_light_on_theme = false;
+            ctx->set_result = im_window_set_theme_mode(w, IM_WINDOW_THEME_LIGHT);
+        } else if (ctx->replace_on_theme && ctx->replacement) {
+            ctx->replace_on_theme = false;
+            im_window_close(w);
+            ctx->replace_opened = im_window_open(ctx->replacement, false);
+        }
+    }
+    return ctx->return_handled;
+}
+
+typedef struct tm_worker_args {
+    im_window *win;
+    bool result;
+} tm_worker_args;
+
+static DWORD WINAPI tm_worker_thread(LPVOID param) {
+    tm_worker_args *a = (tm_worker_args *)param;
+    a->result = im_window_set_theme_mode(a->win, IM_WINDOW_THEME_DARK);
+    return 0;
+}
+
+static int test_native_frame_theme_mode(void) {
+    theme_mode_app_ctx app = {.light_theme = 1u, .high_contrast = false, .fail_accent = false, .fail_all = false};
+    im_win_appearance_ops ops = {
+        .reg_get_value = tm_fake_reg_get,
+        .system_parameters_info = tm_fake_spi,
+        .get_caret_blink_time = tm_fake_blink,
+        .get_double_click_time = tm_fake_dblclk,
+        .user = &app,
+    };
+    im_win_set_appearance_ops(&ops);
+
+    /* 1. Zero-init, NULL, invalid enum, and pre-open configuration. */
+    im_window w = {.title = L"ThemeMode", .width = 200, .height = 140, .paint = tm_paint};
+    if (w.theme_mode != IM_WINDOW_THEME_AUTO) {
+        write_str("theme_mode: zero-init not AUTO\n");
+        im_win_set_appearance_ops(NULL);
+        return 1;
+    }
+    if (im_window_set_theme_mode(NULL, IM_WINDOW_THEME_DARK)) {
+        write_str("theme_mode: NULL accepted\n");
+        im_win_set_appearance_ops(NULL);
+        return 1;
+    }
+    if (im_window_set_theme_mode(&w, (im_window_theme_mode)99) ||
+        im_window_set_theme_mode(&w, (im_window_theme_mode)-1) ||
+        w.theme_mode != IM_WINDOW_THEME_AUTO) {
+        write_str("theme_mode: invalid enum accepted or mutated state\n");
+        im_win_set_appearance_ops(NULL);
+        return 1;
+    }
+    if (!im_window_set_theme_mode(&w, IM_WINDOW_THEME_DARK) ||
+        w.theme_mode != IM_WINDOW_THEME_DARK || w.last_error != IM_WINDOW_OK) {
+        write_str("theme_mode: pre-open DARK failed\n");
+        im_win_set_appearance_ops(NULL);
+        return 1;
+    }
+
+    /* 2. Before-show first-frame checks (activating + non-activating) for forced DARK and AUTO dark. */
+    for (int act = 0; act < 2; act++) {
+        app.light_theme = 1u;
+        before_show_obs obs = {0};
+        im_win_test_set_before_show_hook(tm_before_show_hook, &obs);
+        if (!im_window_open(&w, act != 0)) {
+            write_str("theme_mode: open preconfigured DARK failed\n");
+            im_win_set_appearance_ops(NULL);
+            return 1;
+        }
+        if (!obs.called || !obs.was_hidden || !obs.read_ok || obs.dark_val != TRUE) {
+            write_str("theme_mode: preconfigured DARK not applied before ShowWindow\n");
+            im_window_close(&w);
+            im_win_set_appearance_ops(NULL);
+            return 1;
+        }
+        im_window_close(&w);
+    }
+
+    for (int act = 0; act < 2; act++) {
+        app.light_theme = 0u;
+        w.theme_mode = IM_WINDOW_THEME_AUTO;
+        before_show_obs obs = {0};
+        im_win_test_set_before_show_hook(tm_before_show_hook, &obs);
+        if (!im_window_open(&w, act != 0)) {
+            write_str("theme_mode: open AUTO dark failed\n");
+            im_win_set_appearance_ops(NULL);
+            return 1;
+        }
+        if (!obs.called || !obs.was_hidden || !obs.read_ok || obs.dark_val != TRUE) {
+            write_str("theme_mode: AUTO dark not applied before ShowWindow\n");
+            im_window_close(&w);
+            im_win_set_appearance_ops(NULL);
+            return 1;
+        }
+        im_window_close(&w);
+    }
+
+    /* Direct invalid theme_mode field before open degrades to AUTO cleanly. */
+    app.light_theme = 0u;
+    w.theme_mode = (im_window_theme_mode)77;
+    if (!im_window_open(&w, false)) {
+        write_str("theme_mode: direct invalid field failed open\n");
+        im_win_set_appearance_ops(NULL);
+        return 1;
+    }
+    BOOL val = FALSE;
+    if (!read_dwm_dark_attr(w.state->native, &val) || val != TRUE) {
+        write_str("theme_mode: direct invalid field did not behave as AUTO\n");
+        im_window_close(&w);
+        im_win_set_appearance_ops(NULL);
+        return 1;
+    }
+    im_window_close(&w);
+
+    /* 3. Live forced-light <-> forced-dark <-> AUTO reversal (unchanged cached appearance). */
+    app.light_theme = 1u;
+    w.theme_mode = IM_WINDOW_THEME_AUTO;
+    if (!im_window_open(&w, false)) {
+        write_str("theme_mode: open live light failed\n");
+        im_win_set_appearance_ops(NULL);
+        return 1;
+    }
+    HWND hw = w.state->native;
+    if (!read_dwm_dark_attr(hw, &val) || val != FALSE) {
+        write_str("theme_mode: initial AUTO light not FALSE\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    if (!im_window_set_theme_mode(&w, IM_WINDOW_THEME_DARK) ||
+        !read_dwm_dark_attr(hw, &val) || val != TRUE) {
+        write_str("theme_mode: live forced DARK failed under light system\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    if (!im_window_set_theme_mode(&w, IM_WINDOW_THEME_LIGHT) ||
+        !read_dwm_dark_attr(hw, &val) || val != FALSE) {
+        write_str("theme_mode: live forced LIGHT did not clear after DARK\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    if (!im_window_set_theme_mode(&w, IM_WINDOW_THEME_DARK) ||
+        !read_dwm_dark_attr(hw, &val) || val != TRUE) {
+        write_str("theme_mode: live forced DARK second pass failed\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    if (!im_window_set_theme_mode(&w, IM_WINDOW_THEME_AUTO) ||
+        !read_dwm_dark_attr(hw, &val) || val != FALSE) {
+        write_str("theme_mode: live AUTO restoration failed under unchanged light appearance\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+
+    /* 4. Live WM_SETTINGCHANGE with NULL, false-returning, and true-returning event handlers,
+          plus override retention across system flips. */
+    for (int hmode = 0; hmode < 3; hmode++) {
+        tm_event_ctx ectx = {.return_handled = (hmode == 2)};
+        w.user = &ectx;
+        w.event = (hmode == 0) ? NULL : tm_event;
+        app.light_theme = 0u;
+        SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+        if (!read_dwm_dark_attr(hw, &val) || val != TRUE) {
+            write_str("theme_mode: WM_SETTINGCHANGE to dark failed\n");
+            im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+        }
+        /* Under cached dark appearance: forced LIGHT -> AUTO must immediately restore TRUE. */
+        if (!im_window_set_theme_mode(&w, IM_WINDOW_THEME_LIGHT) ||
+            !read_dwm_dark_attr(hw, &val) || val != FALSE ||
+            !im_window_set_theme_mode(&w, IM_WINDOW_THEME_AUTO) ||
+            !read_dwm_dark_attr(hw, &val) || val != TRUE) {
+            write_str("theme_mode: live AUTO restoration failed under unchanged dark appearance\n");
+            im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+        }
+        app.light_theme = 1u;
+        SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+        if (!read_dwm_dark_attr(hw, &val) || val != FALSE) {
+            write_str("theme_mode: WM_SETTINGCHANGE back to light failed\n");
+            im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+        }
+    }
+    w.event = NULL;
+    w.user = NULL;
+
+    /* Override retention across system light <-> dark flips. */
+    if (!im_window_set_theme_mode(&w, IM_WINDOW_THEME_DARK) ||
+        !read_dwm_dark_attr(hw, &val) || val != TRUE) {
+        write_str("theme_mode: set DARK for retention failed\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    app.light_theme = 0u;
+    SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+    app.light_theme = 1u;
+    SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+    if (!read_dwm_dark_attr(hw, &val) || val != TRUE) {
+        write_str("theme_mode: explicit DARK override lost across system flip\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+
+    /* 5. High contrast clears forced DARK (complete read AND accent-fallback read) and restores on exit. */
+    app.high_contrast = true;
+    SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+    if (!read_dwm_dark_attr(hw, &val) || val != FALSE) {
+        write_str("theme_mode: high contrast did not clear forced DARK\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    app.high_contrast = false;
+    app.light_theme = 1u;
+    SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+    if (!read_dwm_dark_attr(hw, &val) || val != TRUE) {
+        write_str("theme_mode: contrast exit did not restore forced DARK\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+
+    /* Accent-fallback dark -> contrast -> equal-snapshot dark recovery. */
+    if (!im_window_set_theme_mode(&w, IM_WINDOW_THEME_AUTO)) {
+        write_str("theme_mode: set AUTO failed\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    app.light_theme = 0u;
+    app.high_contrast = false;
+    app.fail_accent = false;
+    SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+    if (!read_dwm_dark_attr(hw, &val) || val != TRUE) {
+        write_str("theme_mode: setup dark before accent-fallback contrast failed\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    app.high_contrast = true;
+    app.fail_accent = true;
+    SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+    if (!read_dwm_dark_attr(hw, &val) || val != FALSE) {
+        write_str("theme_mode: accent-fallback high contrast left dark frame active\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    /* Explicit DARK during accent-fallback contrast must still stay FALSE. */
+    if (!im_window_set_theme_mode(&w, IM_WINDOW_THEME_DARK) ||
+        !read_dwm_dark_attr(hw, &val) || val != FALSE) {
+        write_str("theme_mode: explicit DARK overrode accent-fallback contrast\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    /* Recovery back to equal dark snapshot must restore TRUE. */
+    app.high_contrast = false;
+    app.fail_accent = false;
+    app.light_theme = 0u;
+    SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+    if (!read_dwm_dark_attr(hw, &val) || val != TRUE) {
+        write_str("theme_mode: equal-snapshot recovery after accent-fallback contrast did not restore dark\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+
+    /* 6. Sibling isolation, wrong-thread refusal, closing refusal, and reopen persistence. */
+    app.light_theme = 1u;
+    SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+    im_window sib = {.title = L"ThemeSib", .width = 180, .height = 120, .paint = tm_paint};
+    if (!im_window_open(&sib, false)) {
+        write_str("theme_mode: open sibling failed\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    if (!read_dwm_dark_attr(sib.state->native, &val) || val != FALSE ||
+        !read_dwm_dark_attr(hw, &val) || val != TRUE) {
+        write_str("theme_mode: sibling isolation failed\n");
+        im_window_close(&sib); im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    tm_worker_args wargs = {.win = &sib, .result = true};
+    HANDLE th = CreateThread(NULL, 0, tm_worker_thread, &wargs, 0, NULL);
+    if (!th) {
+        write_str("theme_mode: CreateThread failed\n");
+        im_window_close(&sib); im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    WaitForSingleObject(th, INFINITE);
+    CloseHandle(th);
+    if (wargs.result || sib.theme_mode != IM_WINDOW_THEME_AUTO) {
+        write_str("theme_mode: worker thread was allowed to set theme mode\n");
+        im_window_close(&sib); im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    sib.state->close_pending = true;
+    if (im_window_set_theme_mode(&sib, IM_WINDOW_THEME_DARK) ||
+        sib.theme_mode != IM_WINDOW_THEME_AUTO ||
+        sib.last_error != IM_WINDOW_ERR_NOT_OPEN) {
+        write_str("theme_mode: closing window did not refuse setter\n");
+        sib.state->close_pending = false;
+        im_window_close(&sib); im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    sib.state->close_pending = false;
+    im_window_close(&sib);
+
+    /* Re-entrancy: nested im_window_set_theme_mode inside IM_THEME_CHANGED + close/reopen replacement. */
+    tm_event_ctx rctx = {.set_light_on_theme = true};
+    w.user = &rctx;
+    w.event = tm_event;
+    if (!im_window_set_theme_mode(&w, IM_WINDOW_THEME_AUTO)) {
+        write_str("theme_mode: reset AUTO before nested test failed\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    app.light_theme = 0u;
+    SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+    if (!rctx.set_result || w.theme_mode != IM_WINDOW_THEME_LIGHT ||
+        !read_dwm_dark_attr(hw, &val) || val != FALSE) {
+        write_str("theme_mode: nested setter inside IM_THEME_CHANGED did not win\n");
+        im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
+    }
+    im_window rep = {.title = L"ThemeRep", .width = 180, .height = 120, .paint = tm_paint, .theme_mode = IM_WINDOW_THEME_DARK};
+    rctx.replacement = &rep;
+    rctx.replace_on_theme = true;
+    app.light_theme = 1u;
+    SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+    if (!rctx.replace_opened || w.state != NULL || !rep.state || !rep.state->native ||
+        !read_dwm_dark_attr(rep.state->native, &val) || val != TRUE) {
+        write_str("theme_mode: replacement window during IM_THEME_CHANGED failed\n");
+        if (rep.state) im_window_close(&rep);
+        if (w.state) im_window_close(&w);
+        im_win_set_appearance_ops(NULL); return 1;
+    }
+    im_window_close(&rep);
+    w.event = NULL;
+    w.user = NULL;
+
+    /* Reopen persistence: DARK retained across close and reopen. */
+    if (!im_window_set_theme_mode(&w, IM_WINDOW_THEME_DARK)) {
+        write_str("theme_mode: set DARK before reopen failed\n");
+        im_win_set_appearance_ops(NULL); return 1;
+    }
+    app.light_theme = 1u;
+    if (!im_window_open(&w, false) || !read_dwm_dark_attr(w.state->native, &val) || val != TRUE) {
+        write_str("theme_mode: DARK not persisted across reopen\n");
+        if (w.state) im_window_close(&w);
+        im_win_set_appearance_ops(NULL); return 1;
+    }
+    im_window_close(&w);
+
+    /* 7. Failed initial appearance read still applies explicit DARK; injected DWM failures degrade cleanly. */
+    app.fail_all = true;
+    w.theme_mode = IM_WINDOW_THEME_DARK;
+    if (!im_window_open(&w, false) || !read_dwm_dark_attr(w.state->native, &val) || val != TRUE) {
+        write_str("theme_mode: explicit DARK not applied when initial appearance read failed\n");
+        if (w.state) im_window_close(&w);
+        im_win_set_appearance_ops(NULL); return 1;
+    }
+    im_window_close(&w);
+    app.fail_all = false;
+
+    for (int fmode = 1; fmode <= 3; fmode++) {
+        im_win_test_set_dwm_dark_fault(fmode);
+        w.theme_mode = IM_WINDOW_THEME_DARK;
+        if (!im_window_open(&w, false) || w.last_error != IM_WINDOW_OK ||
+            !im_window_set_theme_mode(&w, IM_WINDOW_THEME_LIGHT) || w.last_error != IM_WINDOW_OK) {
+            write_str("theme_mode: injected DWM failure did not degrade cleanly\n");
+            im_win_test_set_dwm_dark_fault(0);
+            if (w.state) im_window_close(&w);
+            im_win_set_appearance_ops(NULL); return 1;
+        }
+        im_window_close(&w);
+    }
+    im_win_test_set_dwm_dark_fault(0);
+    im_win_set_appearance_ops(NULL);
+    return 0;
+}
+
 int im_main(void) {
     const wchar_t *cmdline = GetCommandLineW();
     if (wcs_contains(cmdline, L"--minimized-startup")) return run_minimized_startup_mode();
     if (wcs_contains(cmdline, L"--minimized-one-frame")) return run_one_frame_startup_mode(0, "test-windows minimized-one-frame OK\n");
     if (wcs_contains(cmdline, L"--hidden-one-frame")) return run_one_frame_startup_mode(1, "test-windows hidden-one-frame OK\n");
+    if (wcs_contains(cmdline, L"--only-theme-mode")) return test_native_frame_theme_mode() != 0 ? 13 : 0;
 
     if (test_popup_placement_oracle() != 0) return 1;
     if (test_native_monitor_collection() != 0) return 5;
@@ -4222,6 +4728,7 @@ int im_main(void) {
     if (test_live_client_resize() != 0) return 10;
     if (test_on_close_callback() != 0) return 11;
     if (test_cancel_capture() != 0) return 12;
+    if (test_native_frame_theme_mode() != 0) return 13;
     write_str("test-windows OK\n");
     return 0;
 }

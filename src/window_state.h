@@ -55,6 +55,7 @@ typedef struct im_window_state {
     bool palette_retry_pending;
     bool last_accent_fallback;
     bool last_transparency;
+    im_theme last_frame_system_theme;
     im_palette last_palette;
     im_appearance last_appearance;
 } im_window_state;
@@ -121,7 +122,9 @@ void im_win_test_reset_full_invalidates(im_window *window);
 int im_win_test_full_invalidates(const im_window *window);
 void im_win_test_fail_next_invalidate(int fail_count);
 void im_win_test_fail_next_post(int fail_count);
+void im_win_test_set_before_show_hook(void (*hook)(im_window *window, HWND hwnd, void *user), void *user);
 void im_win_test_set_after_show_hook(void (*hook)(im_window *window, HWND hwnd, void *user), void *user);
+void im_win_test_set_dwm_dark_fault(int mode);
 void im_win_test_set_track_mouse_event_hook(BOOL (*hook)(LPTRACKMOUSEEVENT tme, void *user), void *user);
 void im_win_test_set_drain_hook(void (*hook)(HWND hwnd, int phase, void *user), void *user);
 void im_win_test_fail_next_client_rect(int fail_count);

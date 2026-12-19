@@ -420,6 +420,7 @@ def _run_windows_job(
     check: bool = False,
     startupinfo=None,
     watch_stdin_eof: bool = False,
+    owner_port: int | None = None,
 ) -> subprocess.CompletedProcess:
     """Execute cmd on Windows inside an atomic creation-time kill-on-close Job Object,
     optionally on a brand-new private desktop."""
@@ -454,6 +455,7 @@ def _run_windows_job(
     child_created = False
     t_out: threading.Thread | None = None
     t_err: threading.Thread | None = None
+    owner_sock = None
     owner_lost = threading.Event()
     stop_watcher = threading.Event()
 
@@ -638,6 +640,30 @@ def _run_windows_job(
 
             threading.Thread(target=_watch_parent, daemon=True).start()
 
+        if owner_port is not None:
+            import socket as _socket
+
+            try:
+                owner_sock = _socket.create_connection(("127.0.0.1", int(owner_port)), timeout=5.0)
+            except OSError:
+                owner_lost.set()
+                _kernel32.TerminateJobObject(hjob, 137)
+            else:
+                def _watch_owner_sock():
+                    try:
+                        while not stop_watcher.is_set():
+                            data = owner_sock.recv(1)
+                            if not data:
+                                owner_lost.set()
+                                _kernel32.TerminateJobObject(hjob, 137)
+                                break
+                    except OSError:
+                        if not stop_watcher.is_set():
+                            owner_lost.set()
+                            _kernel32.TerminateJobObject(hjob, 137)
+
+                threading.Thread(target=_watch_owner_sock, daemon=True).start()
+
         deadline = None if timeout is None else (time.monotonic() + float(timeout))
         timed_out = False
         while True:
@@ -712,6 +738,11 @@ def _run_windows_job(
         raise
     finally:
         stop_watcher.set()
+        if owner_sock is not None:
+            try:
+                owner_sock.close()
+            except OSError:
+                pass
         if attr_init and attr_buf is not None:
             _kernel32.DeleteProcThreadAttributeList(attr_buf)
         # Never close pipe read handles while a reader thread is still executing ReadFile on them.
@@ -1035,6 +1066,30 @@ def run(
     )
 
 
+def _start_owner_liveness_server() -> tuple[int, list]:
+    """Bind a local loopback TCP server whose open socket is held by the owner process.
+    When the owner process dies abruptly (SIGKILL / crash), the OS closes the socket and
+    the Windows wrapper immediately detects EOF and terminates its Job Object."""
+    import socket as _socket
+
+    srv = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    srv.settimeout(10.0)
+    port = srv.getsockname()[1]
+    held: list = [srv]
+
+    def _accept():
+        try:
+            conn, _ = srv.accept()
+            held.append(conn)
+        except OSError:
+            pass
+
+    threading.Thread(target=_accept, daemon=True).start()
+    return port, held
+
+
 def popen(
     cmd: list[str | Path],
     *,
@@ -1057,6 +1112,7 @@ def popen(
 
     if os.name == "nt":
         use_private = should_use_private_desktop(env, force_private=force_private)
+        owner_port, held_socks = _start_owner_liveness_server()
         wrapper_cmd = [sys.executable, "-B", str(SCRIPT_PATH)]
         if force_private:
             wrapper_cmd.append("--force-private")
@@ -1064,12 +1120,13 @@ def popen(
             wrapper_cmd.append("--visible")
         if stdin == subprocess.PIPE:
             wrapper_cmd.append("--passthrough-stdin")
+        wrapper_cmd.extend(["--owner-port", str(owner_port)])
         if cwd is not None:
             wrapper_cmd.extend(["--cwd", str(cwd)])
         wrapper_cmd.append("--")
         wrapper_cmd.extend(str_cmd)
         flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-        return subprocess.Popen(
+        proc = subprocess.Popen(
             wrapper_cmd,
             stdin=stdin,
             stdout=stdout,
@@ -1078,9 +1135,12 @@ def popen(
             text=text,
             creationflags=flags,
         )
+        proc._im_owner_sockets = held_socks
+        return proc
 
     if is_windows_exe(str_cmd[0]) and _is_wsl():
         use_private = should_use_private_desktop(env, force_private=force_private)
+        owner_port, held_socks = _start_owner_liveness_server()
         win_script = _wsl_to_win(SCRIPT_PATH)
         exe_str = str_cmd[0]
         win_exe = _wsl_to_win(exe_str) if ("/" in exe_str and not _is_windows_path(exe_str)) else exe_str
@@ -1092,6 +1152,7 @@ def popen(
             wrapper_cmd.append("--visible")
         if stdin == subprocess.PIPE:
             wrapper_cmd.append("--passthrough-stdin")
+        wrapper_cmd.extend(["--owner-port", str(owner_port)])
         if cwd is not None:
             wrapper_cmd.extend(["--cwd", _wsl_to_win(cwd)])
         wrapper_cmd.append("--")
@@ -1119,7 +1180,7 @@ def popen(
         if bridge_keys:
             child_env["WSLENV"] = _merge_wslenv(child_env.get("WSLENV"), bridge_keys)
 
-        return subprocess.Popen(
+        proc = subprocess.Popen(
             wrapper_cmd,
             cwd="/mnt/c/Windows/Temp" if Path("/mnt/c/Windows/Temp").is_dir() else None,
             env=child_env,
@@ -1129,6 +1190,14 @@ def popen(
             text=text,
             start_new_session=True,
         )
+        proc._im_owner_sockets = held_socks
+        pgid_fd_str = os.environ.get("IMPOSSIBLE_TREE_PGID_FD")
+        if pgid_fd_str:
+            try:
+                os.write(int(pgid_fd_str), f"{proc.pid}\n".encode("ascii"))
+            except OSError:
+                pass
+        return proc
 
     return subprocess.Popen(
         str_cmd,
@@ -1149,6 +1218,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force-private", action="store_true", help="always create a private desktop (even in CI)")
     parser.add_argument("--visible", action="store_true", help="keep the caller's desktop while still containing the child in a Job Object")
     parser.add_argument("--watch-stdin-eof", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--owner-port", type=int, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--passthrough-stdin", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--stdin-file", type=str, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--timeout-marker", type=str, default=None, help=argparse.SUPPRESS)
@@ -1185,6 +1255,7 @@ def main(argv: list[str] | None = None) -> int:
                 capture_output=False,
                 startupinfo=si,
                 watch_stdin_eof=args.watch_stdin_eof,
+                owner_port=args.owner_port,
             )
             return res.returncode
         env = dict(os.environ)

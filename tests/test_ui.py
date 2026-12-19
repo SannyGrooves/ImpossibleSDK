@@ -10118,6 +10118,50 @@ class ControlsContractTests(unittest.TestCase):
             self.assertNotEqual(r_sk.returncode, 0, "@unittest.skip on registry test must fail [template]")
             self.assertIn("[template]", r_sk.stderr)
             t_path.write_text(orig_t.replace("def test_sample_widget_activation_implemented", "def helper_sample_widget_activation_implemented"), encoding="utf-8")
+            # Reconciliation #1: unconditional early return before assertions must fail both obligations.
+            import check_control as _cc_mod
+            early_ret_src = (
+                "import unittest\n"
+                "class TestEarly(unittest.TestCase):\n"
+                "    def test_early_reg(self):\n"
+                "        return\n"
+                "        self.assertTrue('im_template_sample_widget' and 'IM_CONTROL_TEMPLATE_KEY' and 'im_templates' and 'IM_TEMPLATE_COUNT')\n"
+                "    def test_early_beh(self):\n"
+                "        return\n"
+                "        self.assertTrue('im_sample_widget_init')\n"
+            )
+            self.assertEqual(_cc_mod._check_control_test_file(early_ret_src, "sample_widget"), (False, False))
+            # Reconciliation #5: C integer division truncates toward zero (not Python floor division).
+            self.assertEqual(_cc_mod._eval_int_macro("39 - (39 - 40) / 2"), 39)
+            h_path.write_text(orig_h.replace("#define IM_TOUCH_MIN_DIP 40", "#define IM_TOUCH_MIN_DIP (39 - (39 - 40) / 2)"), encoding="utf-8")
+            t_path.write_text(orig_t, encoding="utf-8")
+            r_div = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(r_div.returncode, 0, "C truncated 39-DIP touch expression must fail [touch]")
+            self.assertIn("[touch]", r_div.stderr)
+            h_path.write_text(orig_h, encoding="utf-8")
+            # Reconciliation #6: abrupt process termination (os._exit) between scaffold file creations leaves
+            # journal on disk so follow-up scaffold_control recovers cleanly.
+            crash_code = (
+                "import os, pathlib, sys\n"
+                f"sys.path.insert(0, {str(ROOT / 'tools')!r})\n"
+                "import new_control\n"
+                "orig = new_control._write_exclusive\n"
+                "n = [0]\n"
+                "def _boom(path, content, created):\n"
+                "    n[0] += 1\n"
+                "    if n[0] == 2: os._exit(99)\n"
+                "    return orig(path, content, created)\n"
+                "new_control._write_exclusive = _boom\n"
+                f"new_control.scaffold_control(pathlib.Path({str(tr)!r}), 'crash_widget', 'controls:Button', 'winui_package', 'Button')\n"
+            )
+            r_cr = subprocess.run([sys.executable, "-B", "-c", crash_code], capture_output=True, text=True, timeout=30)
+            self.assertEqual(r_cr.returncode, 99)
+            self.assertTrue((tr / "ui" / "controls" / "crash_widget.h").is_file())
+            self.assertTrue((tr / ".im_scaffold_cleanup_crash_widget.json").is_file())
+            rec_cr = _nc_mod.scaffold_control(tr, "crash_widget", "controls:Button", "winui_package", "Button")
+            self.assertEqual(len(rec_cr), 5)
+            self.assertFalse((tr / ".im_scaffold_cleanup_crash_widget.json").is_file())
+            t_path.write_text(orig_t.replace("def test_sample_widget_activation_implemented", "def helper_sample_widget_activation_implemented"), encoding="utf-8")
             r_bh = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=30)
             self.assertNotEqual(r_bh.returncode, 0, "renaming activation test to helper_ must fail [test_file]")
             self.assertIn("[test_file]", r_bh.stderr)
