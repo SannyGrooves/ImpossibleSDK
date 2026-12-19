@@ -251,12 +251,82 @@ void im_popup_mgr_set_host(im_popup_manager *mgr, const struct im_host *host) {
     if (mgr) mgr->host = host;
 }
 
+static void popup_paint_entry(im_popup_manager *mgr, const im_popup_entry *e, im_surface *surface,
+                              im_rect owner_bounds, im_rect eff_dip, bool host_trans, uint32_t now_ms) {
+    im_fixed dpi = (surface->scale > 0) ? surface->scale : IM_ONE;
+    im_fixed prog = im_popup_open_progress(mgr, e->id, now_ms);
+    uint32_t alpha_scale = (uint32_t)(((int64_t)prog * 255 + (IM_ONE / 2)) >> 16);
+    if (alpha_scale > 255u) alpha_scale = 255u;
+
+    im_rect ob_px = {
+        (im_fixed)(((int64_t)owner_bounds.left * (int64_t)dpi) >> 16),
+        (im_fixed)(((int64_t)owner_bounds.top * (int64_t)dpi) >> 16),
+        (im_fixed)(((int64_t)owner_bounds.right * (int64_t)dpi) >> 16),
+        (im_fixed)(((int64_t)owner_bounds.bottom * (int64_t)dpi) >> 16)
+    };
+    if (e->desc.draw_overlay) {
+        uint32_t ov_base = im_brush_over(&surface->palette, IM_BRUSH_SmokeFillColorDefault, 0, IM_ONE, IM_ONE);
+        uint32_t ov_a = (((ov_base >> 24) & 255u) * alpha_scale + 127u) / 255u;
+        uint32_t ov_col = (ov_a << 24) | (ov_base & 0x00FFFFFFu);
+        im_radii zr = {0, 0, 0, 0};
+        im_fill_argb(surface, ob_px, zr, ov_col);
+    }
+
+    if (eff_dip.right <= eff_dip.left || eff_dip.bottom <= eff_dip.top) return;
+    int64_t slide_y = ((int64_t)(IM_ONE - prog) * (int64_t)(8 * IM_ONE) + (IM_ONE / 2)) >> 16;
+    im_rect r = {
+        (im_fixed)(((int64_t)eff_dip.left * (int64_t)dpi) >> 16),
+        (im_fixed)((((int64_t)eff_dip.top - slide_y) * (int64_t)dpi) >> 16),
+        (im_fixed)(((int64_t)eff_dip.right * (int64_t)dpi) >> 16),
+        (im_fixed)((((int64_t)eff_dip.bottom - slide_y) * (int64_t)dpi) >> 16)
+    };
+    im_fixed rad_dip = e->desc.corner_radius > 0 ? e->desc.corner_radius : (8 * IM_ONE);
+    im_fixed rad = (im_fixed)(((int64_t)rad_dip * (int64_t)dpi) >> 16);
+    im_radii rr = {rad, rad, rad, rad};
+    im_fixed elev = e->desc.elevation_z > 0 ? e->desc.elevation_z : (32 * IM_ONE);
+
+    im_shadow_cache *sc = mgr->shadow_cache_ready ? &mgr->shadow_cache : NULL;
+    (void)im_shadow_draw(surface, sc, r, rr, elev);
+
+    if (e->desc.use_acrylic && alpha_scale == 255u) {
+        (void)im_material_draw(surface, NULL, r, rr, IM_MATERIAL_ACRYLIC_IN_APP, NULL, &surface->palette, host_trans, host_trans);
+    } else {
+        uint32_t fill_base = im_brush_over(&surface->palette,
+                                           (e->desc.use_acrylic && host_trans) ? IM_BRUSH_AcrylicInAppFillColorDefaultBrush
+                                                                               : IM_BRUSH_SolidBackgroundFillColorBase,
+                                           0, IM_ONE, IM_ONE);
+        uint32_t fa = (((fill_base >> 24) & 255u) * alpha_scale + 127u) / 255u;
+        im_fill_argb(surface, r, rr, (fa << 24) | (fill_base & 0x00FFFFFFu));
+    }
+
+    uint32_t stroke_base = im_brush_over(&surface->palette, IM_BRUSH_SurfaceStrokeColorFlyout, 0, IM_ONE, IM_ONE);
+    uint32_t sa = (((stroke_base >> 24) & 255u) * alpha_scale + 127u) / 255u;
+    im_stroke_argb(surface, r, rr, dpi, (sa << 24) | (stroke_base & 0x00FFFFFFu));
+
+    if (e->desc.paint_content) {
+        e->desc.paint_content(surface, r, prog, e->desc.user_ctx);
+    }
+}
+
 static void popup_host_on_paint(im_host_popup_handle handle, IM_CONTEXT void *user, im_surface *surface) {
     im_popup_manager *mgr = (im_popup_manager *)user;
-    if (!mgr || !surface || handle == 0u) return;
+    if (!mgr || !surface || !surface->pixels || handle == 0u) return;
     uint32_t now_ms = mgr->host ? im_host_now_ms(mgr->host) : 0u;
-    im_rect full = {0, 0, surface->width * IM_ONE, surface->height * IM_ONE};
-    (void)im_popup_manager_paint(mgr, surface, full, now_ms);
+    bool host_trans = true;
+    if (mgr->host) {
+        bool t = true;
+        if (im_host_transparency_enabled(mgr->host, &t) == IM_HOST_OK) host_trans = t;
+    }
+    for (uint32_t i = 0u; i < mgr->count; i++) {
+        const im_popup_entry *e = &mgr->stack[i];
+        if (!e->open || e->host_popup_handle != (uint64_t)handle) continue;
+        /* Paint ONLY this entry in its own window-local (0,0)-(w,h) DIP coordinates. */
+        im_fixed w_dip = e->desc.bounds.right - e->desc.bounds.left;
+        im_fixed h_dip = e->desc.bounds.bottom - e->desc.bounds.top;
+        im_rect local = {0, 0, w_dip, h_dip};
+        popup_paint_entry(mgr, e, surface, local, local, host_trans, now_ms);
+        break;
+    }
 }
 
 static bool popup_host_on_event(im_host_popup_handle handle, IM_CONTEXT void *user, const im_input_event *event) {
@@ -267,7 +337,14 @@ static bool popup_host_on_event(im_host_popup_handle handle, IM_CONTEXT void *us
     }
     if (event->kind == IM_INPUT_POINTER_DOWN) {
         bool swallow = false;
-        return im_popup_handle_pointer_down(mgr, event->dev_x, event->dev_y, &swallow);
+        (void)im_popup_handle_pointer_down(mgr, event->dev_x, event->dev_y, &swallow);
+        return swallow;
+    }
+    if (event->kind == IM_INPUT_POINTER_WHEEL) {
+        return im_popup_handle_scroll(mgr) > 0u;
+    }
+    if (event->kind == IM_INPUT_FOCUS_LOST) {
+        return im_popup_handle_focus_loss(mgr) > 0u;
     }
     return false;
 }

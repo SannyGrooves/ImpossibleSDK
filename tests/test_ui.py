@@ -11812,10 +11812,11 @@ int main(void) {
     rd.role = IM_ROLE_BUTTON;
     CHECK(im_peer_create(&pt, root, &rd, &owner_p) == IM_PEER_OK, "owner");
     const char *long_help =
-        "Original accessible description exceeding 128 UTF-8 bytes so we prove zero truncation on restore "
-        "when a tooltip is attached, updated, removed externally, or destroyed cleanly.";
+        "Original accessible description exceeding 300 UTF-8 bytes so we prove heap preservation and zero truncation "
+        "when a tooltip is attached, cleared, replaced with new text, removed externally from the automation peer tree, "
+        "or destroyed cleanly without losing a single byte of the owner control's original accessible help text!";
     size_t long_help_len = strlen(long_help);
-    CHECK(long_help_len > 150u, "long_help > 150 bytes");
+    CHECK(long_help_len > 280u, "long_help > 280 bytes (exercises heap preservation)");
     CHECK(im_peer_set_help_text(&pt, owner_p, long_help, long_help_len) == IM_PEER_OK, "owner long original help");
     CHECK(im_tooltip_create_peer(&tt, &pt, root, owner_p, &tip_p) == IM_PEER_OK, "tooltip peer");
     im_peer_info tpi, opi;
@@ -11826,9 +11827,13 @@ int main(void) {
           strcmp(tname, "New Game (F2)") == 0, "ToolTip role + inv id + resolved name");
     CHECK(im_peer_get_info(&pt, owner_p, &opi) == IM_PEER_OK &&
           opi.help_text && strcmp(opi.help_text, "New Game (F2)") == 0, "owner HelpText synced");
+    /* Clear text then replace -> must re-save original HelpText so destroy still restores long_help! */
+    im_tooltip_set_text(&tt, NULL, NULL, 0u);
+    CHECK(im_peer_get_info(&pt, owner_p, &opi) == IM_PEER_OK &&
+          opi.help_text && strcmp(opi.help_text, long_help) == 0, "clear restores long_help");
     im_tooltip_set_text(&tt, NULL, "Updated Tip", 11u);
     CHECK(im_peer_get_info(&pt, owner_p, &opi) == IM_PEER_OK &&
-          opi.help_text && strcmp(opi.help_text, "Updated Tip") == 0, "owner HelpText updated");
+          opi.help_text && strcmp(opi.help_text, "Updated Tip") == 0, "owner HelpText updated after clear+replace");
 
     /* 6b. 2048-line oversized text saturates cleanly without negative height */
     char big_lines[4096];
@@ -11878,27 +11883,35 @@ int main(void) {
     const im_theme themes[3] = {IM_LIGHT, IM_DARK, IM_CONTRAST};
     surf.palette.slot[IM_SLOT_COLOR_WINDOW] = 0xFF101010u;
     surf.palette.slot[IM_SLOT_COLOR_WINDOW_TEXT] = 0xFFFFFFFFu;
+    uint32_t *fb_bg = (uint32_t *)calloc(320u * 200u, sizeof(uint32_t));
+    CHECK(fb_bg != NULL, "fb_bg alloc");
     for (int ti = 0; ti < 3; ti++) {
         memset(fb, 0, 320u * 200u * sizeof(uint32_t));
+        memset(fb_bg, 0, 320u * 200u * sizeof(uint32_t));
         surf.palette.theme = themes[ti];
+        /* Render with real font (glyphs + bg + border) vs NULL font (bg + border only) and prove glyphs drew ink! */
+        surf.pixels = fb;
         im_tooltip_paint(&tt, &surf, 25000u);
-        uint32_t bg_c = im_brush_over(&surf.palette, IM_BRUSH_ToolTipBackgroundBrush, 0, IM_ONE, IM_ONE);
-        int nz = 0, ink_diff = 0;
+        const im_font *saved_font = tt.font;
+        tt.font = NULL;
+        surf.pixels = fb_bg;
+        im_tooltip_paint(&tt, &surf, 25000u);
+        tt.font = saved_font;
+        int glyph_diff = 0;
         for (int k = 0; k < 320 * 200; k++) {
-            if (fb[k] != 0u) {
-                nz++;
-                if ((fb[k] & 0x00FFFFFFu) != (bg_c & 0x00FFFFFFu)) ink_diff++;
-            }
+            if (fb[k] != fb_bg[k]) glyph_diff++;
         }
-        CHECK(nz > 0 && ink_diff > 0, "tooltip painted background AND distinct glyph/border ink in theme");
+        CHECK(glyph_diff > 10, "real glyph rendering produced distinct ink pixels beyond border/background");
     }
 
+    free(fb_bg);
     free(fb);
     free(fbuf);
-    im_tooltip_destroy(&tt);
-    /* Destroy restores owner's full >127-byte original HelpText */
+    /* External peer removal restores owner's full >280-byte original HelpText */
+    CHECK(im_peer_remove(&pt, tip_p) == IM_PEER_OK, "external remove tip_p");
     CHECK(im_peer_get_info(&pt, owner_p, &opi) == IM_PEER_OK &&
-          opi.help_text && strcmp(opi.help_text, long_help) == 0, "full >127-byte owner HelpText restored on destroy");
+          opi.help_text && strcmp(opi.help_text, long_help) == 0, "external peer removal restored full >280-byte HelpText");
+    im_tooltip_destroy(&tt);
     im_peer_tree_destroy(&pt);
     printf("TOOLTIP_OK\n");
     return 0;

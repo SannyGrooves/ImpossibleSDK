@@ -216,6 +216,8 @@ void im_tooltip_destroy(im_tooltip *tt) {
     tt->is_pending = false;
 }
 
+static im_peer_result tt_bind_owner_help_text(im_tooltip *tt, im_peer_tree *tree, im_peer_id owner_peer);
+
 static void tt_apply_text_internal(im_tooltip *tt, const im_font *font, const char *utf8, size_t len) {
     tt->font = font;
     tt->text = utf8;
@@ -237,9 +239,7 @@ static void tt_apply_text_internal(im_tooltip *tt, const im_font *font, const ch
         }
         if (tt->owner_peer_id != IM_PEER_NONE && im_peer_is_alive(tt->peer_tree, tt->owner_peer_id)) {
             if (tt->text && tt->text_len > 0u) {
-                if (im_peer_set_help_text(tt->peer_tree, tt->owner_peer_id, tt->text, tt->text_len) == IM_PEER_OK) {
-                    tt->owns_owner_help_text = true;
-                }
+                (void)tt_bind_owner_help_text(tt, tt->peer_tree, tt->owner_peer_id);
             } else {
                 tt_restore_owner_help_text(tt);
             }
@@ -710,51 +710,64 @@ static void tt_peer_on_removed(im_peer_tree *tree, im_peer_id peer, IM_CONTEXT v
 }
 
 static im_peer_result tt_bind_owner_help_text(im_tooltip *tt, im_peer_tree *tree, im_peer_id owner_peer) {
-    if (tt->peer_tree != tree || tt->owner_peer_id != owner_peer) {
-        tt_restore_owner_help_text(tt);
+    bool rebinding = (tt->peer_tree != tree || tt->owner_peer_id != owner_peer);
+    if (!tree || owner_peer == IM_PEER_NONE || !im_peer_is_alive(tree, owner_peer)) {
+        if (rebinding) tt_restore_owner_help_text(tt);
+        tt->owner_peer_id = owner_peer;
+        return IM_PEER_OK;
     }
+    /* Prepare new owner's saved HelpText and apply tooltip text BEFORE dismantling any prior owner binding. */
+    char *new_heap = NULL;
+    size_t new_cap = 0u;
+    char new_inline[256];
+    new_inline[0] = '\0';
+    size_t new_len = 0u;
+    bool need_save = rebinding || !tt->owns_owner_help_text;
+    if (need_save) {
+        im_peer_info oinfo;
+        if (im_peer_get_info(tree, owner_peer, &oinfo) == IM_PEER_OK && oinfo.help_text && oinfo.help_text[0] != '\0') {
+            size_t full_len = 0u;
+            while (oinfo.help_text[full_len] != '\0') full_len++;
+            if (full_len < sizeof(new_inline)) {
+                for (size_t i = 0u; i < full_len; i++) new_inline[i] = oinfo.help_text[i];
+                new_inline[full_len] = '\0';
+                new_len = full_len;
+            } else if (tt->alloc.alloc) {
+                new_heap = (char *)tt->alloc.alloc(tt->alloc.ctx, full_len + 1u);
+                if (!new_heap) return IM_PEER_ERR_NO_MEMORY;
+                for (size_t i = 0u; i < full_len; i++) new_heap[i] = oinfo.help_text[i];
+                new_heap[full_len] = '\0';
+                new_cap = full_len + 1u;
+                new_len = full_len;
+            } else {
+                size_t cap = sizeof(new_inline) - 1u;
+                while (cap > 0u && (((unsigned char)oinfo.help_text[cap]) & 0xC0u) == 0x80u) cap--;
+                for (size_t i = 0u; i < cap; i++) new_inline[i] = oinfo.help_text[i];
+                new_inline[cap] = '\0';
+                new_len = cap;
+            }
+        }
+    }
+    if (tt->text && tt->text_len > 0u) {
+        im_peer_result hr = im_peer_set_help_text(tree, owner_peer, tt->text, tt->text_len);
+        if (hr != IM_PEER_OK) {
+            if (new_heap && tt->alloc.free) tt->alloc.free(tt->alloc.ctx, new_heap, new_cap);
+            return hr;
+        }
+    }
+    if (rebinding) tt_restore_owner_help_text(tt);
     tt->owner_peer_id = owner_peer;
-    if (tree && owner_peer != IM_PEER_NONE && im_peer_is_alive(tree, owner_peer)) {
-        if (!tt->owns_owner_help_text) {
-            im_peer_info oinfo;
-            tt_free_prev_help(tt);
-            tt->prev_owner_help_len = 0u;
-            tt->prev_owner_help[0] = '\0';
-            if (im_peer_get_info(tree, owner_peer, &oinfo) == IM_PEER_OK && oinfo.help_text && oinfo.help_text[0] != '\0') {
-                size_t full_len = 0u;
-                while (oinfo.help_text[full_len] != '\0') full_len++;
-                if (full_len < sizeof(tt->prev_owner_help)) {
-                    for (size_t i = 0u; i < full_len; i++) tt->prev_owner_help[i] = oinfo.help_text[i];
-                    tt->prev_owner_help[full_len] = '\0';
-                    tt->prev_owner_help_len = full_len;
-                } else if (tt->alloc.alloc) {
-                    char *buf = (char *)tt->alloc.alloc(tt->alloc.ctx, full_len + 1u);
-                    if (!buf) return IM_PEER_ERR_NO_MEMORY;
-                    for (size_t i = 0u; i < full_len; i++) buf[i] = oinfo.help_text[i];
-                    buf[full_len] = '\0';
-                    tt->prev_owner_help_heap = buf;
-                    tt->prev_owner_help_cap = full_len + 1u;
-                    tt->prev_owner_help_len = full_len;
-                } else {
-                    /* Without allocator, trim cleanly at a UTF-8 lead-byte boundary. */
-                    size_t cap = sizeof(tt->prev_owner_help) - 1u;
-                    while (cap > 0u && (((unsigned char)oinfo.help_text[cap]) & 0xC0u) == 0x80u) cap--;
-                    for (size_t i = 0u; i < cap; i++) tt->prev_owner_help[i] = oinfo.help_text[i];
-                    tt->prev_owner_help[cap] = '\0';
-                    tt->prev_owner_help_len = cap;
-                }
-            }
+    if (need_save) {
+        tt_free_prev_help(tt);
+        tt->prev_owner_help_heap = new_heap;
+        tt->prev_owner_help_cap = new_cap;
+        tt->prev_owner_help_len = new_len;
+        if (!new_heap) {
+            for (size_t i = 0u; i <= new_len && i < sizeof(tt->prev_owner_help); i++) tt->prev_owner_help[i] = new_inline[i];
         }
-        if (tt->text && tt->text_len > 0u) {
-            im_peer_result hr = im_peer_set_help_text(tree, owner_peer, tt->text, tt->text_len);
-            if (hr != IM_PEER_OK) {
-                tt_free_prev_help(tt);
-                tt->prev_owner_help_len = 0u;
-                tt->prev_owner_help[0] = '\0';
-                return hr;
-            }
-            tt->owns_owner_help_text = true;
-        }
+    }
+    if (tt->text && tt->text_len > 0u) {
+        tt->owns_owner_help_text = true;
     }
     return IM_PEER_OK;
 }
