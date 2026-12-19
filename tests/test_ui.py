@@ -12919,6 +12919,52 @@ class BidiTests(unittest.TestCase):
             ff = self._compile_and_run_bidi(td, "test_bidi_ff", {"paragraph.c": mut_para2})
             self.assertNotEqual(ff.returncode, 0, "planted fault (collapse before bidi skipped) must fail")
 
+            # 8. Planted fault G: break RTL word-ellipsis boundary snap in ui/paragraph.c.
+            mut_para3 = td / "paragraph_nowordell.c"
+            target_g = "bool valid = (style->trim == IM_PARA_TRIM_CHAR_ELLIPSIS)"
+            self.assertIn(target_g, para_src)
+            mut_para3.write_text(para_src.replace(target_g, "bool valid = (true || style->trim == IM_PARA_TRIM_CHAR_ELLIPSIS)", 1), encoding="utf-8")
+            fg = self._compile_and_run_bidi(td, "test_bidi_fg", {"paragraph.c": mut_para3})
+            self.assertNotEqual(fg.returncode, 0, "planted fault (RTL word-ellipsis broken) must fail")
+
+            # 9. Planted fault H: force O(N) selection buffer overflow into quadratic sweep in ui/caret.c.
+            mut_caret3 = td / "caret_quadsel.c"
+            target_h = "if (!fctx.overflow) {"
+            self.assertIn(target_h, caret_src)
+            mut_caret3.write_text(caret_src.replace(target_h, "if (false && !fctx.overflow) {", 1), encoding="utf-8")
+            fh = self._compile_and_run_bidi(td, "test_bidi_fh", {"caret.c": mut_caret3})
+            self.assertNotEqual(fh.returncode, 0, "planted fault (quadratic selection fallback) must fail")
+
+            # 10. Planted fault I: use per-line base_level instead of document direction across AUTO hard breaks.
+            mut_caret4 = td / "caret_hardbreak_cycle.c"
+            target_i = "    bool doc_rtl = para_doc_is_rtl(para);"
+            self.assertIn(target_i, caret_src)
+            mut_caret4.write_text(
+                caret_src.replace(target_i, "    bool doc_rtl = (ln->base_level != 0u);", 1),
+                encoding="utf-8",
+            )
+            fi = self._compile_and_run_bidi(td, "test_bidi_fi", {"caret.c": mut_caret4})
+            self.assertNotEqual(fi.returncode, 0, "planted fault (AUTO hard-break direction cycle) must fail")
+
+            # 11. Planted fault J: drop !blk_has_bidi guard on intra_splice in ui/paragraph.c.
+            mut_para4 = td / "paragraph_intrasplice.c"
+            target_j = "if (!blk_has_bidi && b0 == b1 && eff_wrap_pre == IM_PARA_WRAP && para->blocks[b0].line_count > 3u &&"
+            self.assertIn(target_j, para_src)
+            mut_para4.write_text(
+                para_src.replace(target_j, "if (b0 == b1 && eff_wrap_pre == IM_PARA_WRAP && para->blocks[b0].line_count > 3u &&", 1),
+                encoding="utf-8",
+            )
+            fj = self._compile_and_run_bidi(td, "test_bidi_fj", {"paragraph.c": mut_para4})
+            self.assertNotEqual(fj.returncode, 0, "planted fault (intra_splice on bidi block) must fail")
+
+            # 12. Planted fault K: allow TextBox hit-test fallback under font OOM in ui/controls/textbox.c.
+            mut_tb2 = td / "textbox_oomfallback.c"
+            target_k = "    } else if (tb->font) {\n        /* Font-backed TextBox whose paragraph rebuild failed under OOM (or stale config): refuse geometry hit-test safely. */\n        return false;\n    }"
+            self.assertIn(target_k, tb_src)
+            mut_tb2.write_text(tb_src.replace(target_k, "    } else if (false && tb->font) {\n        return false;\n    }", 1), encoding="utf-8")
+            fk = self._compile_and_run_bidi(td, "test_bidi_fk", {"controls/textbox.c": mut_tb2})
+            self.assertNotEqual(fk.returncode, 0, "planted fault (TextBox OOM hit-test fallback) must fail")
+
 
 if __name__ == "__main__":
     unittest.main()

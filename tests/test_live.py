@@ -4996,6 +4996,27 @@ int main(void) {{
                 self.assertEqual(len(sdk_steps), len(win_steps), f"caret case {cidx} key step count mismatch")
                 prev_sli, prev_sx = 0, sdk_start_x / 65536.0
                 prev_wy, prev_wx = win_start_y, win_start_x
+                # Compute direction-run boundary byte pairs so dual-affinity boundary spellings (e.g.
+                # LTR trailing vs RTL trailing at the exact same pixel X) are accepted only at true
+                # run boundaries while every interior and wrapped destination is checked byte-for-byte.
+                run_bounds: set[tuple[int, int]] = set()
+                u8_bytes = txt.encode("utf-8")
+                cur_b = 0
+                in_rtl = False
+                run_start = 0
+                for ch in txt:
+                    ch_rtl = ("\u0590" <= ch <= "\u08ff")
+                    if ch_rtl and not in_rtl:
+                        in_rtl = True
+                        run_start = cur_b
+                    elif not ch_rtl and in_rtl:
+                        in_rtl = False
+                        run_bounds.add((run_start, cur_b))
+                        run_bounds.add((cur_b, run_start))
+                    cur_b += len(ch.encode("utf-8"))
+                if in_rtl:
+                    run_bounds.add((run_start, cur_b))
+                    run_bounds.add((cur_b, run_start))
                 for sti, (act, (sb, _sa, sli, sx_fx), ws) in enumerate(zip(acts, sdk_steps, win_steps)):
                     sx = sx_fx / 65536.0
                     wx = float(ws["x"])
@@ -5014,12 +5035,14 @@ int main(void) {{
                             sdk_xdir, win_xdir,
                             f"caret case {cidx} step {sti} ({act}) visual X direction mismatch sdk={prev_sx:.1f}->{sx:.1f} win={prev_wx:.1f}->{wx:.1f}",
                         )
-                        if mw == 0:
-                            self.assertAlmostEqual(
-                                sx - (sdk_start_x / 65536.0), wx - win_start_x, delta=8.0,
-                                msg=f"caret case {cidx} step {sti} ({act}) visual X vs WinUI",
-                            )
-                    if act in ("H", "E") and mw == 0:
-                        self.assertEqual(sb, wb, f"caret case {cidx} step {sti} ({act}) byte mismatch sdk={sb} win={wb}")
+                    self.assertAlmostEqual(
+                        sx - (sdk_start_x / 65536.0), wx - win_start_x, delta=8.0,
+                        msg=f"caret case {cidx} step {sti} ({act}) destination visual X vs WinUI (mw={mw})",
+                    )
+                    if sb != wb:
+                        self.assertIn(
+                            (sb, wb), run_bounds,
+                            f"caret case {cidx} step {sti} ({act}) destination byte mismatch sdk={sb} win={wb} (not a run boundary)",
+                        )
                     prev_sli, prev_sx = sli, sx
                     prev_wy, prev_wx = wy, wx

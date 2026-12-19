@@ -460,6 +460,64 @@ static bool test_paragraph_bidi_and_edits(const im_font *f) {
     }
     im_paragraph_destroy(&p4);
 
+    /* 4b. RTL word-ellipsis trimming snaps cleanly to a word boundary on visual left. */
+    const char *rtl_words = "\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D \xD7\xA2\xD7\x95\xD7\x9C\xD7\x9D \xD7\x98\xD7\x95\xD7\x91"; /* "שלום עולם טוב" */
+    im_para_run r4w = { 0u, (uint32_t)s_len(rtl_words), f, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_NONE, false, 0, NULL, 0, 0, 0, NULL };
+    im_para_style st4w = st4;
+    st4w.max_width = 120 * IM_ONE;
+    st4w.trim = IM_PARA_TRIM_WORD_ELLIPSIS;
+    im_paragraph p4w;
+    if (!im_paragraph_build(&p4w, alloc, rtl_words, s_len(rtl_words), &r4w, 1u, &st4w)) return fail("rtl_words trim build");
+    if (!p4w.lines[0].trimmed || p4w.glyph_count < 2u || p4w.lines[0].byte_end != 8u) {
+        im_paragraph_destroy(&p4w);
+        return fail("RTL word-ellipsis did not trim cleanly on first word boundary (byte 8)");
+    }
+    const im_para_glyph *ell_gw = &p4w.glyphs[p4w.glyph_count - 1u];
+    if (!ell_gw->is_ellipsis || ell_gw->x >= p4w.glyphs[0].x) {
+        im_paragraph_destroy(&p4w);
+        return fail("RTL word-ellipsis not placed on visual left");
+    }
+    im_paragraph_destroy(&p4w);
+
+    /* 4c. Wrapped multi-line AUTO incremental edit adding a strong RTL char at the tail must
+       rebuild the whole block (flipping line 0 base_level to RTL) instead of stale intra_splice. */
+    {
+        const char *m_init = "111 222 333 444 555 666 777 888 999 ";
+        const char *m_after = "111 222 333 444 555 666 777 888 999 \xD7\xA9";
+        im_para_run rm1 = { 0u, (uint32_t)s_len(m_init), f, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_NONE, false, 0, NULL, 0, 0, 0, NULL };
+        im_para_run rm2 = { 0u, (uint32_t)s_len(m_after), f, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_NONE, false, 0, NULL, 0, 0, 0, NULL };
+        im_para_style stm = { 0 };
+        stm.base_dir = IM_BIDI_BASE_AUTO;
+        stm.max_width = 70 * IM_ONE;
+        stm.wrap = IM_PARA_WRAP;
+        im_paragraph pm_edit, pm_full;
+        if (!im_paragraph_build(&pm_edit, alloc, m_init, s_len(m_init), &rm1, 1u, &stm)) return fail("pm_edit build");
+        if (pm_edit.line_count <= 3u) {
+            im_paragraph_destroy(&pm_edit);
+            return fail("pm_edit expected >3 wrapped lines");
+        }
+        uint32_t edit_at = (uint32_t)s_len(m_init);
+        if (!im_paragraph_edit(&pm_edit, edit_at, edit_at, "\xD7\xA9", 2u, NULL, 0u)) {
+            im_paragraph_destroy(&pm_edit);
+            return fail("pm_edit incremental edit failed");
+        }
+        if (!im_paragraph_build(&pm_full, alloc, m_after, s_len(m_after), &rm2, 1u, &stm)) {
+            im_paragraph_destroy(&pm_edit);
+            return fail("pm_full build");
+        }
+        bool eq = (pm_edit.line_count == pm_full.line_count && pm_edit.glyph_count == pm_full.glyph_count &&
+                   pm_edit.lines[0].base_level == 1u && pm_full.lines[0].base_level == 1u);
+        for (uint32_t gi = 0u; eq && gi < pm_edit.glyph_count; ++gi) {
+            if (pm_edit.glyphs[gi].x != pm_full.glyphs[gi].x ||
+                pm_edit.glyphs[gi].bidi_level != pm_full.glyphs[gi].bidi_level) {
+                eq = false;
+            }
+        }
+        im_paragraph_destroy(&pm_edit);
+        im_paragraph_destroy(&pm_full);
+        if (!eq) return fail("wrapped AUTO incremental edit diverged from full rebuild");
+    }
+
     /* 5. Disjoint visual decorations for one styled run split across mixed LTR/RTL visual spans. */
     const char *dec_txt = "ab\xD7\xA9\xD7\x9C";
     im_para_run dec_runs[2] = {
@@ -918,12 +976,23 @@ static bool test_caret_and_selection_bidi(const im_font *f) {
         if (!im_paragraph_build(&plong, alloc, long_buf, lp, &rlong, 1u, &stlong)) return fail("long mixed sel build");
         im_caret_sel_rect srs[4];
         uint32_t scnt = 0u;
+#ifdef IM_HOST_TEST
+        extern uint64_t im_caret_sel_cluster_visits;
+        im_caret_sel_cluster_visits = 0u;
+#endif
         im_caret_selection_rects(&plong, (im_caret_pos){ 0u, IM_CARET_LEADING },
                                  (im_caret_pos){ (uint32_t)lp, IM_CARET_LEADING }, srs, 4u, &scnt);
         if (scnt != 1u || srs[0].width <= 0) {
             im_paragraph_destroy(&plong);
             return fail("long alternating mixed full-line selection did not coalesce to 1 rect");
         }
+#ifdef IM_HOST_TEST
+        /* 70*3 + 200 = 410 clusters; linear O(N) enumeration visits each cluster exactly once (<= 450). */
+        if (im_caret_sel_cluster_visits == 0u || im_caret_sel_cluster_visits > 450u) {
+            im_paragraph_destroy(&plong);
+            return fail("long alternating mixed selection exceeded linear O(N) cluster visit bound");
+        }
+#endif
         im_paragraph_destroy(&plong);
     }
 

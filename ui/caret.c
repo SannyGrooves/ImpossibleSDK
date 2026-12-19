@@ -505,8 +505,15 @@ typedef struct sel_sweep_ctx {
     int64_t best_x1;
 } sel_sweep_ctx;
 
+#ifdef IM_HOST_TEST
+uint64_t im_caret_sel_cluster_visits = 0u;
+#endif
+
 static bool sel_find_next_cb(const caret_cluster *cl, void *vctx) {
     sel_sweep_ctx *c = (sel_sweep_ctx *)vctx;
+#ifdef IM_HOST_TEST
+    ++im_caret_sel_cluster_visits;
+#endif
     if (cl->is_invisible || cl->x1 <= cl->x0) return true;
     if (!(cl->byte_start < c->b && cl->byte_end > c->a)) return true;
     if (c->have_min_x && cl->x0 < c->min_x) return true;
@@ -528,6 +535,9 @@ typedef struct sel_grow_ctx {
 
 static bool sel_grow_cb(const caret_cluster *cl, void *vctx) {
     sel_grow_ctx *c = (sel_grow_ctx *)vctx;
+#ifdef IM_HOST_TEST
+    ++im_caret_sel_cluster_visits;
+#endif
     if (cl->is_invisible || cl->x1 <= cl->x0) return true;
     if (!(cl->byte_start < c->b && cl->byte_end > c->a)) return true;
     if (cl->x0 <= c->x1 && cl->x1 >= c->x0) {
@@ -552,6 +562,9 @@ typedef struct sel_fast_ctx {
 
 static bool sel_fast_cb(const caret_cluster *cl, void *vctx) {
     sel_fast_ctx *c = (sel_fast_ctx *)vctx;
+#ifdef IM_HOST_TEST
+    ++im_caret_sel_cluster_visits;
+#endif
     if (cl->is_invisible || cl->x1 <= cl->x0) return true;
     if (!(cl->byte_start < c->b && cl->byte_end > c->a)) return true;
     /* Maintain spans[0..count) sorted by x0 and mutually disjoint so contiguous selections
