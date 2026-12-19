@@ -65,6 +65,7 @@ typedef BOOL (WINAPI *pfn_DeleteObject)(HGDIOBJ);
 typedef BOOL (WINAPI *pfn_InitializeTouchInjection)(UINT32, DWORD);
 typedef BOOL (WINAPI *pfn_InjectTouchInput)(UINT32, const POINTER_TOUCH_INFO *);
 typedef BOOL (WINAPI *pfn_SetForegroundWindow)(HWND);
+typedef HWND (WINAPI *pfn_GetForegroundWindow)(void);
 typedef BOOL (WINAPI *pfn_ClientToScreen)(HWND, LPPOINT);
 typedef int (WINAPI *pfn_GetSystemMetrics)(int);
 typedef BOOL (WINAPI *pfn_SetWindowPos)(HWND, HWND, int, int, int, int, UINT);
@@ -83,6 +84,7 @@ typedef struct win_apis {
     pfn_InitializeTouchInjection InitializeTouchInjection;
     pfn_InjectTouchInput InjectTouchInput;
     pfn_SetForegroundWindow SetForegroundWindow;
+    pfn_GetForegroundWindow GetForegroundWindow;
     pfn_ClientToScreen ClientToScreen;
     pfn_GetSystemMetrics GetSystemMetrics;
     pfn_SetWindowPos SetWindowPos;
@@ -108,6 +110,7 @@ static bool load_win_apis(void) {
     g_api.InitializeTouchInjection = (pfn_InitializeTouchInjection)(void *)GetProcAddress(u32, "InitializeTouchInjection");
     g_api.InjectTouchInput = (pfn_InjectTouchInput)(void *)GetProcAddress(u32, "InjectTouchInput");
     g_api.SetForegroundWindow = (pfn_SetForegroundWindow)(void *)GetProcAddress(u32, "SetForegroundWindow");
+    g_api.GetForegroundWindow = (pfn_GetForegroundWindow)(void *)GetProcAddress(u32, "GetForegroundWindow");
     g_api.ClientToScreen = (pfn_ClientToScreen)(void *)GetProcAddress(u32, "ClientToScreen");
     g_api.GetSystemMetrics = (pfn_GetSystemMetrics)(void *)GetProcAddress(u32, "GetSystemMetrics");
     g_api.SetWindowPos = (pfn_SetWindowPos)(void *)GetProcAddress(u32, "SetWindowPos");
@@ -115,9 +118,9 @@ static bool load_win_apis(void) {
     g_api.GetTickCount64 = (pfn_GetTickCount64)(void *)GetProcAddress(k32, "GetTickCount64");
     return g_api.OpenInputDesktop && g_api.CloseDesktop && g_api.GetUserObjectInformationW &&
            g_api.SendInput && g_api.SetWindowRgn && g_api.CreateRectRgn && g_api.CombineRgn &&
-           g_api.DeleteObject && g_api.SetForegroundWindow && g_api.ClientToScreen &&
-           g_api.GetSystemMetrics && g_api.SetWindowPos && g_api.MsgWaitForMultipleObjects &&
-           g_api.GetTickCount64;
+           g_api.DeleteObject && g_api.SetForegroundWindow && g_api.GetForegroundWindow &&
+           g_api.ClientToScreen && g_api.GetSystemMetrics && g_api.SetWindowPos &&
+           g_api.MsgWaitForMultipleObjects && g_api.GetTickCount64;
 }
 
 typedef struct win_rec {
@@ -565,15 +568,36 @@ int im_main(void) {
 
     rec_reset(&ra);
     rec_reset(&rb);
-    /* Give Windows' shell Alt+Tab hook real chord spacing between key-down and key-up events. */
+    /* Wait for Windows' shell Alt+Tab switcher to appear (foreground leaving B) while pumping
+       our message loop, then release Tab and Alt and wait for switcher dismissal and A activation. */
     if (!send_key(VK_MENU, false)) { print_str("FAIL: Alt+Tab SendInput failed\n"); goto cleanup; }
-    Sleep(40);
+    pump_bounded(g_api.GetTickCount64() + 50u);
     if (!send_key(VK_TAB, false)) { (void)send_key(VK_MENU, true); print_str("FAIL: Alt+Tab SendInput failed\n"); goto cleanup; }
-    Sleep(40);
+    {
+        ULONGLONG sw_deadline = g_api.GetTickCount64() + 2000u;
+        while (g_api.GetTickCount64() < sw_deadline) {
+            pump_bounded(g_api.GetTickCount64() + 25u);
+            HWND fg = g_api.GetForegroundWindow();
+            if (fg != wb.state->native) break;
+            (void)g_api.MsgWaitForMultipleObjects(0, NULL, FALSE, 25u, QS_ALLINPUT);
+        }
+    }
     if (!send_key(VK_TAB, true)) { (void)send_key(VK_MENU, true); print_str("FAIL: Alt+Tab SendInput failed\n"); goto cleanup; }
-    Sleep(40);
+    pump_bounded(g_api.GetTickCount64() + 50u);
     if (!send_key(VK_MENU, true)) { print_str("FAIL: Alt+Tab SendInput failed\n"); goto cleanup; }
-    if (!wait_until(pred_activated_cb, &ra, 3000) || rb.focus_lost_count == 0) {
+    {
+        ULONGLONG act_deadline = g_api.GetTickCount64() + 5000u;
+        while (g_api.GetTickCount64() < act_deadline) {
+            pump_bounded(g_api.GetTickCount64() + 25u);
+            if (pred_activated_cb(&ra) && rb.focus_lost_count > 0 &&
+                g_api.GetForegroundWindow() == wa.state->native) {
+                break;
+            }
+            (void)g_api.MsgWaitForMultipleObjects(0, NULL, FALSE, 25u, QS_ALLINPUT);
+        }
+    }
+    if (!pred_activated_cb(&ra) || rb.focus_lost_count == 0 ||
+        g_api.GetForegroundWindow() != wa.state->native) {
         print_str("FAIL: Alt+Tab did not switch activation back to A\n");
         goto cleanup;
     }
