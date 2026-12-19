@@ -2242,6 +2242,10 @@ public partial class App : Application
             {
                 entry["gesture_live_batch"] = await ProbeGestureBatchAsync(window, innerFrame);
             }
+            if (string.Equals(spec.CaseGroup, "automation_peers", StringComparison.Ordinal))
+            {
+                entry["automation_peers"] = await ProbeAutomationPeersAsync(innerFrame);
+            }
             results.Add(entry);
         }
 
@@ -4286,6 +4290,217 @@ public partial class App : Application
             ["raw_bounce_count"] = rawBounce.Count,
             ["bounce_times_ms"] = bounceTimes,
             ["bounce_offsets"] = bounceOffsets,
+        };
+    }
+
+    private static async Task<Dictionary<string, object?>> ProbeAutomationPeersAsync(Grid innerFrame)
+    {
+        var prevChildren = innerFrame.Children.ToList();
+        innerFrame.Children.Clear();
+        var host = new StackPanel();
+        innerFrame.Children.Add(host);
+
+        var nameCases = new List<Dictionary<string, object?>>();
+        string[] optExplicit = { "", "ExplicitName", "CustomLabel" };
+        string[] optLabeled = { "", "LabelTarget" };
+        string[] optHeader = { "", "HeaderText" };
+        string[] optContent = { "", "ContentText" };
+        string[] optTooltip = { "", "TipText" };
+
+        // 100 real WinUI 3 name-precedence cases across Button, CheckBox, ToggleSwitch, and TextBox.
+        string[] kinds = { "Button", "CheckBox", "ToggleSwitch", "TextBox" };
+        int idx = 0;
+        for (int k = 0; k < kinds.Length; k++)
+        {
+            string kind = kinds[k];
+            for (int c = 0; c < 25; c++)
+            {
+                string exp = optExplicit[c % optExplicit.Length];
+                string lbl = optLabeled[(c / 3) % optLabeled.Length];
+                string hdr = optHeader[(c / 6) % optHeader.Length];
+                string cnt = optContent[(c / 12) % optContent.Length];
+                string tip = optTooltip[(c / 2) % optTooltip.Length];
+
+                host.Children.Clear();
+                TextBlock? labelTb = null;
+                if (!string.IsNullOrEmpty(lbl))
+                {
+                    labelTb = new TextBlock { Text = $"{lbl}-{idx}" };
+                    host.Children.Add(labelTb);
+                }
+
+                FrameworkElement el;
+                string effHeader = "";
+                string effContent = "";
+                if (kind == "Button")
+                {
+                    var b = new Button();
+                    if (!string.IsNullOrEmpty(cnt))
+                    {
+                        effContent = $"{cnt}-{idx}";
+                        b.Content = effContent;
+                    }
+                    el = b;
+                }
+                else if (kind == "CheckBox")
+                {
+                    var cb = new CheckBox();
+                    if (!string.IsNullOrEmpty(cnt))
+                    {
+                        effContent = $"{cnt}-{idx}";
+                        cb.Content = effContent;
+                    }
+                    el = cb;
+                }
+                else if (kind == "ToggleSwitch")
+                {
+                    var ts = new ToggleSwitch();
+                    if (!string.IsNullOrEmpty(hdr))
+                    {
+                        effHeader = $"{hdr}-{idx}";
+                        ts.Header = effHeader;
+                    }
+                    el = ts;
+                }
+                else
+                {
+                    var tb = new TextBox();
+                    if (!string.IsNullOrEmpty(hdr))
+                    {
+                        effHeader = $"{hdr}-{idx}";
+                        tb.Header = effHeader;
+                    }
+                    el = tb;
+                }
+
+                string effExplicit = string.IsNullOrEmpty(exp) ? "" : $"{exp}-{idx}";
+                string effLabeled = labelTb != null ? labelTb.Text : "";
+                string effTooltip = string.IsNullOrEmpty(tip) ? "" : $"{tip}-{idx}";
+                if (!string.IsNullOrEmpty(effExplicit))
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(el, effExplicit);
+                if (labelTb != null)
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetLabeledBy(el, labelTb);
+                if (!string.IsNullOrEmpty(effTooltip))
+                    ToolTipService.SetToolTip(el, effTooltip);
+
+                host.Children.Add(el);
+                innerFrame.UpdateLayout();
+                var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(el);
+                string winuiName = peer?.GetName() ?? "";
+
+                nameCases.Add(new Dictionary<string, object?>
+                {
+                    ["id"] = idx,
+                    ["control"] = kind,
+                    ["explicit_name"] = effExplicit,
+                    ["labeled_by"] = effLabeled,
+                    ["header"] = effHeader,
+                    ["content"] = effContent,
+                    ["tooltip"] = effTooltip,
+                    ["winui_name"] = winuiName,
+                });
+                idx++;
+            }
+        }
+
+        // Real WinUI 3 metadata cases (LandmarkType, HeadingLevel, PositionInSet, SizeOfSet, Level, LiveSetting, HelpText, AutomationId).
+        var metaSpecs = new (string Id, Microsoft.UI.Xaml.Automation.Peers.AutomationLandmarkType Landmark,
+                             Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel Heading,
+                             int Pos, int Size, int Level,
+                             Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting Live,
+                             string Help)[]
+        {
+            ("meta-nav", Microsoft.UI.Xaml.Automation.Peers.AutomationLandmarkType.Navigation, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level1, 1, 5, 1, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Off, "Nav help"),
+            ("meta-main", Microsoft.UI.Xaml.Automation.Peers.AutomationLandmarkType.Main, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2, 2, 5, 2, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite, "Main help"),
+            ("meta-search", Microsoft.UI.Xaml.Automation.Peers.AutomationLandmarkType.Search, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level3, 3, 5, 3, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Assertive, "Search help"),
+            ("meta-form", Microsoft.UI.Xaml.Automation.Peers.AutomationLandmarkType.Form, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.None, 4, 5, 1, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Off, ""),
+        };
+        var metadataCases = new List<Dictionary<string, object?>>();
+        foreach (var ms in metaSpecs)
+        {
+            host.Children.Clear();
+            var b = new Button { Content = ms.Id };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(b, ms.Id);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetLandmarkType(b, ms.Landmark);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHeadingLevel(b, ms.Heading);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetPositionInSet(b, ms.Pos);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetSizeOfSet(b, ms.Size);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetLevel(b, ms.Level);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(b, ms.Live);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(b, ms.Help);
+            host.Children.Add(b);
+            innerFrame.UpdateLayout();
+            var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(b);
+            metadataCases.Add(new Dictionary<string, object?>
+            {
+                ["automation_id"] = peer?.GetAutomationId() ?? "",
+                ["landmark"] = peer != null ? peer.GetLandmarkType().ToString() : "",
+                ["heading"] = peer != null ? peer.GetHeadingLevel().ToString() : "",
+                ["position_in_set"] = peer?.GetPositionInSet() ?? -1,
+                ["size_of_set"] = peer?.GetSizeOfSet() ?? -1,
+                ["level"] = peer?.GetLevel() ?? -1,
+                ["live_setting"] = peer != null ? peer.GetLiveSetting().ToString() : "",
+                ["help_text"] = peer?.GetHelpText() ?? "",
+            });
+        }
+
+        // Real WinUI 3 event & pattern log: Button Invoke, ToggleSwitch Toggle, TextBox Value, ListView Selection.
+        var eventLog = new List<string>();
+        host.Children.Clear();
+        var evBtn = new Button { Content = "Go" };
+        evBtn.Click += (_, _) => eventLog.Add("button:invoked");
+        var evToggle = new ToggleSwitch { Header = "Sync" };
+        evToggle.Toggled += (_, _) => eventLog.Add($"toggle:{(evToggle.IsOn ? "on" : "off")}");
+        var evText = new TextBox { Header = "Input" };
+        evText.TextChanged += (_, _) => eventLog.Add($"textbox:{evText.Text}");
+        var evList = new ListView();
+        evList.Items.Add("Item0");
+        evList.Items.Add("Item1");
+        evList.SelectionChanged += (_, _) => eventLog.Add($"listview:{evList.SelectedIndex}");
+        host.Children.Add(evBtn);
+        host.Children.Add(evToggle);
+        host.Children.Add(evText);
+        host.Children.Add(evList);
+        innerFrame.UpdateLayout();
+        await Task.Delay(30);
+
+        var btnPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(evBtn);
+        if (btnPeer?.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke) is Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider inv)
+            inv.Invoke();
+        await Task.Delay(20);
+        var togPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(evToggle);
+        if (togPeer?.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Toggle) is Microsoft.UI.Xaml.Automation.Provider.IToggleProvider tog)
+        {
+            tog.Toggle();
+            await Task.Delay(15);
+            tog.Toggle();
+            await Task.Delay(15);
+        }
+        var txtPeer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(evText);
+        if (txtPeer?.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Value) is Microsoft.UI.Xaml.Automation.Provider.IValueProvider val)
+        {
+            val.SetValue("hello");
+            await Task.Delay(15);
+            val.SetValue("hello"); // no-op same value: must not raise a duplicate change
+            await Task.Delay(15);
+            val.SetValue("world");
+            await Task.Delay(15);
+        }
+        evList.SelectedIndex = 0;
+        await Task.Delay(15);
+        evList.SelectedIndex = 0; // no-op same index
+        await Task.Delay(15);
+        evList.SelectedIndex = 1;
+        await Task.Delay(30);
+
+        innerFrame.Children.Clear();
+        foreach (var ch in prevChildren) innerFrame.Children.Add(ch);
+
+        return new Dictionary<string, object?>
+        {
+            ["name_cases"] = nameCases,
+            ["metadata_cases"] = metadataCases,
+            ["event_log"] = eventLog,
         };
     }
 }

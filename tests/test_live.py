@@ -4375,3 +4375,332 @@ class LiveReference(unittest.TestCase):
             bad_focus["Extended"]["focused_index"] = 0
             with self.assertRaises(AssertionError):
                 verify_lv_modes(bad_focus)
+
+    def test_live_automation_peers_match_winui(self):
+        """D05 T01 s5: 100 real WinUI 3 name cases, metadata dump, and event log match ui/peer*.c 1:1."""
+        sys.path.insert(0, str(ROOT / "reference"))
+        try:
+            import run as ref_run
+        finally:
+            sys.path.pop(0)
+        import test_ui
+
+        cases = [{
+            "id": "automation-peers-probe",
+            "case_group": "automation_peers",
+            "control": "Grid",
+            "theme": "Dark",
+            "scale": 1.0,
+            "frame": {"width": 240, "height": 160, "background": "#FF202020"},
+            "properties": {"Width": 240, "Height": 160},
+        }]
+        with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="impossible-live-peers-") as tmp:
+            cf = Path(tmp) / "peer_cases.json"
+            cf.write_text(json.dumps({"cases": cases}), encoding="utf-8")
+            out_dir = Path(tmp) / "out"
+            ref_run.run_reference(self._ref_exe, out_dir, cases_path=cf, work_dir=tmp)
+            manifest = json.loads((out_dir / "cases.json").read_text(encoding="utf-8"))
+            ap = manifest["cases"][0]["automation_peers"]
+            name_cases = ap["name_cases"]
+            meta_cases = ap["metadata_cases"]
+            winui_events = ap["event_log"]
+            self.assertEqual(len(name_cases), 100)
+            self.assertEqual(len(meta_cases), 4)
+            self.assertEqual(
+                winui_events,
+                ["button:invoked", "toggle:on", "toggle:off", "textbox:hello", "textbox:world", "listview:0", "listview:1"],
+            )
+
+            # Build C driver that evaluates the exact same 100 name cases, 4 metadata cases, and event script in ui/peer*.c.
+            def c_str(s: str) -> str:
+                return json.dumps(s)
+
+            lm_map = {
+                "None": "IM_LANDMARK_NONE",
+                "Custom": "IM_LANDMARK_CUSTOM",
+                "Form": "IM_LANDMARK_FORM",
+                "Main": "IM_LANDMARK_MAIN",
+                "Navigation": "IM_LANDMARK_NAVIGATION",
+                "Search": "IM_LANDMARK_SEARCH",
+            }
+            hd_map = {
+                "None": "IM_HEADING_NONE",
+                "Level1": "IM_HEADING_LEVEL1",
+                "Level2": "IM_HEADING_LEVEL2",
+                "Level3": "IM_HEADING_LEVEL3",
+            }
+            ls_map = {
+                "Off": "IM_LIVE_OFF",
+                "Polite": "IM_LIVE_POLITE",
+                "Assertive": "IM_LIVE_ASSERTIVE",
+            }
+
+            name_rows = ",\n".join(
+                f"    {{{c['id']}, {c_str(c['explicit_name'])}, {c_str(c['labeled_by'])}, {c_str(c['header'])}, {c_str(c['content'])}, {c_str(c['tooltip'])}, {c_str(c['winui_name'])}}}"
+                for c in name_cases
+            )
+            meta_rows = ",\n".join(
+                f"    {{{c_str(m['automation_id'])}, {lm_map[m['landmark']]}, {hd_map[m['heading']]}, {int(m['position_in_set'])}, {int(m['size_of_set'])}, {int(m['level'])}, {ls_map[m['live_setting']]}, {c_str(m['help_text'])}}}"
+                for m in meta_cases
+            )
+            ev_rows = ",\n".join(f"    {c_str(ev)}" for ev in winui_events)
+
+            driver = f'''
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "peer.h"
+
+static void *c_alloc(void *ctx, size_t n) {{ (void)ctx; return malloc(n ? n : 1); }}
+static void *c_realloc(void *ctx, void *p, size_t o, size_t n) {{ (void)ctx; (void)o; return realloc(p, n ? n : 1); }}
+static void c_free(void *ctx, void *p, size_t o) {{ (void)ctx; (void)o; free(p); }}
+
+typedef struct name_case {{
+    int id;
+    const char *exp_name;
+    const char *labeled_by;
+    const char *header;
+    const char *content;
+    const char *tooltip;
+    const char *want_winui;
+}} name_case;
+
+static const name_case CASES[100] = {{
+{name_rows}
+}};
+
+typedef struct meta_case {{
+    const char *id;
+    im_peer_landmark lm;
+    im_peer_heading_level hd;
+    int32_t pos;
+    int32_t sz;
+    int32_t lv;
+    im_peer_live_setting ls;
+    const char *help;
+}} meta_case;
+
+static const meta_case METAS[4] = {{
+{meta_rows}
+}};
+
+static const char *WANT_EVENTS[{len(winui_events)}] = {{
+{ev_rows}
+}};
+
+typedef struct fake_ctrl {{
+    im_peer_toggle_state toggle_state;
+    char value[64];
+    int selected_idx;
+    im_peer_id item_ids[2];
+    im_peer_id list_id;
+}} fake_ctrl;
+
+static im_peer_result op_invoke(im_peer_tree *t, im_peer_id p, IM_CONTEXT void *ctx) {{
+    (void)t; (void)p; (void)ctx;
+    return IM_PEER_OK;
+}}
+
+static im_peer_result op_toggle(im_peer_tree *t, im_peer_id p, IM_CONTEXT void *ctx) {{
+    (void)t; (void)p;
+    fake_ctrl *fc = (fake_ctrl *)ctx;
+    fc->toggle_state = (fc->toggle_state == IM_TOGGLE_STATE_ON) ? IM_TOGGLE_STATE_OFF : IM_TOGGLE_STATE_ON;
+    return IM_PEER_OK;
+}}
+
+static im_peer_result op_get_toggle(im_peer_tree *t, im_peer_id p, IM_CONTEXT void *ctx, im_peer_toggle_state *out) {{
+    (void)t; (void)p;
+    *out = ((fake_ctrl *)ctx)->toggle_state;
+    return IM_PEER_OK;
+}}
+
+static im_peer_result op_get_value(im_peer_tree *t, im_peer_id p, IM_CONTEXT void *ctx, char *buf, size_t cap, size_t *out_len) {{
+    (void)t; (void)p;
+    fake_ctrl *fc = (fake_ctrl *)ctx;
+    size_t n = strlen(fc->value);
+    if (out_len) *out_len = n;
+    if (buf && cap > 0) {{
+        size_t cp = n < cap - 1 ? n : cap - 1;
+        memcpy(buf, fc->value, cp);
+        buf[cp] = '\\0';
+    }}
+    return IM_PEER_OK;
+}}
+
+static im_peer_result op_set_value(im_peer_tree *t, im_peer_id p, IM_CONTEXT void *ctx, const char *utf8, size_t len) {{
+    (void)t; (void)p;
+    fake_ctrl *fc = (fake_ctrl *)ctx;
+    size_t cp = len < sizeof(fc->value) - 1 ? len : sizeof(fc->value) - 1;
+    memcpy(fc->value, utf8, cp);
+    fc->value[cp] = '\\0';
+    return IM_PEER_OK;
+}}
+
+static im_peer_result op_sel_select(im_peer_tree *t, im_peer_id p, IM_CONTEXT void *ctx) {{
+    (void)t;
+    fake_ctrl *fc = (fake_ctrl *)ctx;
+    if (p == fc->item_ids[0]) fc->selected_idx = 0;
+    else if (p == fc->item_ids[1]) fc->selected_idx = 1;
+    return IM_PEER_OK;
+}}
+
+static im_peer_result op_sel_is_selected(im_peer_tree *t, im_peer_id p, IM_CONTEXT void *ctx, bool *out_sel, im_peer_id *out_cont) {{
+    (void)t;
+    fake_ctrl *fc = (fake_ctrl *)ctx;
+    int idx = (p == fc->item_ids[0]) ? 0 : (p == fc->item_ids[1] ? 1 : -1);
+    *out_sel = (idx >= 0 && fc->selected_idx == idx);
+    if (out_cont) *out_cont = fc->list_id;
+    return IM_PEER_OK;
+}}
+
+typedef struct ev_buf {{
+    char items[16][64];
+    int count;
+    im_peer_id lp0;
+    im_peer_id lp1;
+}} ev_buf;
+
+static void on_ev(im_peer_tree *tree, const im_peer_event *ev, IM_CONTEXT void *ctx) {{
+    (void)tree;
+    ev_buf *eb = (ev_buf *)ctx;
+    if (eb->count >= 16) return;
+    if (ev->kind == IM_PEER_EVENT_INVOKE) {{
+        snprintf(eb->items[eb->count++], 64, "button:invoked");
+    }} else if (ev->kind == IM_PEER_EVENT_PROPERTY_CHANGED && ev->property == IM_PEER_PROP_TOGGLE_STATE) {{
+        snprintf(eb->items[eb->count++], 64, "toggle:%s", ev->new_int == IM_TOGGLE_STATE_ON ? "on" : "off");
+    }} else if (ev->kind == IM_PEER_EVENT_PROPERTY_CHANGED && ev->property == IM_PEER_PROP_VALUE) {{
+        snprintf(eb->items[eb->count++], 64, "textbox:%s", ev->new_text ? ev->new_text : "");
+    }} else if (ev->kind == IM_PEER_EVENT_SELECTION_ITEM_SELECTED) {{
+        int idx = (ev->peer == eb->lp0) ? 0 : (ev->peer == eb->lp1 ? 1 : -1);
+        snprintf(eb->items[eb->count++], 64, "listview:%d", idx);
+    }}
+}}
+
+int main(void) {{
+    im_allocator alloc = {{c_alloc, c_realloc, c_free, NULL}};
+    im_peer_tree tree;
+    if (im_peer_tree_init(&tree, alloc) != IM_PEER_OK) return 1;
+    im_peer_desc rd = {{0}};
+    rd.role = IM_ROLE_WINDOW;
+    rd.state_flags = IM_PEER_STATE_ENABLED | IM_PEER_STATE_CONTROL_ELEMENT;
+    im_peer_id root = IM_PEER_NONE;
+    if (im_peer_create(&tree, IM_PEER_NONE, &rd, &root) != IM_PEER_OK) return 1;
+
+    /* 1. Verify all 100 real WinUI 3 name-precedence cases 1:1. */
+    for (int i = 0; i < 100; ++i) {{
+        const name_case *nc = &CASES[i];
+        im_peer_desc d = {{0}};
+        d.role = IM_ROLE_BUTTON;
+        d.state_flags = IM_PEER_STATE_ENABLED | IM_PEER_STATE_CONTROL_ELEMENT | IM_PEER_STATE_CONTENT_ELEMENT;
+        im_peer_id pid = IM_PEER_NONE, lbl_id = IM_PEER_NONE;
+        if (im_peer_create(&tree, root, &d, &pid) != IM_PEER_OK) return 2;
+        if (nc->labeled_by[0]) {{
+            im_peer_desc ld = {{0}};
+            ld.role = IM_ROLE_TEXT;
+            ld.state_flags = IM_PEER_STATE_ENABLED | IM_PEER_STATE_CONTROL_ELEMENT | IM_PEER_STATE_CONTENT_ELEMENT;
+            if (im_peer_create(&tree, root, &ld, &lbl_id) != IM_PEER_OK) return 3;
+            im_peer_set_content(&tree, lbl_id, nc->labeled_by, strlen(nc->labeled_by));
+            im_peer_set_labeled_by(&tree, pid, lbl_id);
+        }}
+        if (nc->exp_name[0]) im_peer_set_name(&tree, pid, nc->exp_name, strlen(nc->exp_name));
+        if (nc->header[0]) im_peer_set_header(&tree, pid, nc->header, strlen(nc->header));
+        if (nc->content[0]) im_peer_set_content(&tree, pid, nc->content, strlen(nc->content));
+        if (nc->tooltip[0]) im_peer_set_tooltip(&tree, pid, nc->tooltip, strlen(nc->tooltip), false);
+        char got[256] = {{0}};
+        size_t got_len = 0;
+        if (im_peer_compute_name(&tree, pid, got, sizeof(got), &got_len) != IM_PEER_OK) return 4;
+        if (strcmp(got, nc->want_winui) != 0) {{
+            fprintf(stderr, "name case %d mismatch: sdk='%s' winui='%s'\\n", nc->id, got, nc->want_winui);
+            return 5;
+        }}
+        im_peer_remove(&tree, pid);
+        if (lbl_id != IM_PEER_NONE) im_peer_remove(&tree, lbl_id);
+    }}
+
+    /* 2. Verify metadata dump matches real WinUI 3. */
+    for (int i = 0; i < 4; ++i) {{
+        im_peer_desc d = {{0}};
+        d.role = IM_ROLE_BUTTON;
+        d.state_flags = IM_PEER_STATE_ENABLED | IM_PEER_STATE_CONTROL_ELEMENT | IM_PEER_STATE_CONTENT_ELEMENT;
+        d.automation_id = METAS[i].id;
+        im_peer_id pid = IM_PEER_NONE;
+        if (im_peer_create(&tree, root, &d, &pid) != IM_PEER_OK) return 6;
+        im_peer_set_landmark(&tree, pid, METAS[i].lm, NULL, 0);
+        im_peer_set_heading_level(&tree, pid, METAS[i].hd);
+        im_peer_set_position_and_level(&tree, pid, METAS[i].pos, METAS[i].sz, METAS[i].lv);
+        im_peer_set_live_setting(&tree, pid, METAS[i].ls);
+        im_peer_set_help_text(&tree, pid, METAS[i].help, strlen(METAS[i].help));
+        im_peer_info info;
+        if (im_peer_get_info(&tree, pid, &info) != IM_PEER_OK) return 7;
+        if (strcmp(info.automation_id ? info.automation_id : "", METAS[i].id) != 0 ||
+            info.landmark != METAS[i].lm || info.heading_level != METAS[i].hd ||
+            info.position_in_set != METAS[i].pos || info.size_of_set != METAS[i].sz ||
+            info.level != METAS[i].lv || info.live_setting != METAS[i].ls ||
+            strcmp(info.help_text ? info.help_text : "", METAS[i].help) != 0) {{
+            fprintf(stderr, "meta case %d mismatch\\n", i);
+            return 8;
+        }}
+        im_peer_remove(&tree, pid);
+    }}
+
+    /* 3. Verify event log matches real WinUI 3 once-per-change semantics. */
+    fake_ctrl fc = {{0}};
+    fc.toggle_state = IM_TOGGLE_STATE_OFF;
+    fc.selected_idx = -1;
+    im_peer_pattern_ops ops = {{0}};
+    ops.invoke = op_invoke;
+    ops.toggle = op_toggle;
+    ops.get_toggle_state = op_get_toggle;
+    ops.get_value = op_get_value;
+    ops.set_value = op_set_value;
+    ops.selection_item_select = op_sel_select;
+    ops.selection_item_is_selected = op_sel_is_selected;
+
+    ev_buf eb = {{0}};
+    uint64_t tok = 0;
+    if (im_peer_add_listener(&tree, on_ev, &eb, &tok) != IM_PEER_OK) return 9;
+    uint32_t fl = IM_PEER_STATE_ENABLED | IM_PEER_STATE_CONTROL_ELEMENT | IM_PEER_STATE_CONTENT_ELEMENT;
+    im_peer_desc bd = {{0}}; bd.role = IM_ROLE_BUTTON; bd.state_flags = fl; bd.pattern_mask = IM_PAT_INVOKE; bd.pattern_ops = &ops; bd.pattern_ctx = &fc;
+    im_peer_desc td = {{0}}; td.role = IM_ROLE_TOGGLESWITCH; td.state_flags = fl; td.pattern_mask = IM_PAT_TOGGLE; td.pattern_ops = &ops; td.pattern_ctx = &fc;
+    im_peer_desc xd = {{0}}; xd.role = IM_ROLE_EDIT; xd.state_flags = fl; xd.pattern_mask = IM_PAT_VALUE; xd.pattern_ops = &ops; xd.pattern_ctx = &fc;
+    im_peer_desc listd = {{0}}; listd.role = IM_ROLE_LIST; listd.state_flags = fl;
+    im_peer_desc ld = {{0}}; ld.role = IM_ROLE_LISTITEM; ld.state_flags = fl; ld.pattern_mask = IM_PAT_SELECTION_ITEM; ld.pattern_ops = &ops; ld.pattern_ctx = &fc;
+    im_peer_id bp = IM_PEER_NONE, tp = IM_PEER_NONE, xp = IM_PEER_NONE, listp = IM_PEER_NONE, lp0 = IM_PEER_NONE, lp1 = IM_PEER_NONE;
+    im_peer_create(&tree, root, &bd, &bp);
+    im_peer_create(&tree, root, &td, &tp);
+    im_peer_create(&tree, root, &xd, &xp);
+    im_peer_create(&tree, root, &listd, &listp);
+    im_peer_create(&tree, listp, &ld, &lp0);
+    im_peer_create(&tree, listp, &ld, &lp1);
+    fc.list_id = listp;
+    fc.item_ids[0] = lp0;
+    fc.item_ids[1] = lp1;
+    eb.lp0 = lp0;
+    eb.lp1 = lp1;
+    im_peer_invoke(&tree, bp);
+    im_peer_toggle(&tree, tp);
+    im_peer_toggle(&tree, tp);
+    im_peer_set_value(&tree, xp, "hello", 5u);
+    im_peer_set_value(&tree, xp, "hello", 5u);
+    im_peer_set_value(&tree, xp, "world", 5u);
+    im_peer_selection_item_select(&tree, lp0);
+    im_peer_selection_item_select(&tree, lp0);
+    im_peer_selection_item_select(&tree, lp1);
+    if (eb.count != {len(winui_events)}) {{
+        fprintf(stderr, "expected {len(winui_events)} events, got %d\\n", eb.count);
+        return 10;
+    }}
+    for (int i = 0; i < eb.count; ++i) {{
+        if (strcmp(eb.items[i], WANT_EVENTS[i]) != 0) {{
+            fprintf(stderr, "event %d mismatch: sdk='%s' winui='%s'\\n", i, eb.items[i], WANT_EVENTS[i]);
+            return 11;
+        }}
+    }}
+    im_peer_tree_destroy(&tree);
+    printf("LIVE_PEERS_PARITY_OK\\n");
+    return 0;
+}}
+'''
+            res = test_ui.AutomationPeerTests._compile_and_run_c(self, driver)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("LIVE_PEERS_PARITY_OK", res.stdout)
