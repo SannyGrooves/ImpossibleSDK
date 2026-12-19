@@ -908,6 +908,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 'static_assert(IM_POINTER_LEAVE == 16);\n'
                 'static_assert(IM_WINDOW_MINIMIZED_CHANGED == 17);\n'
                 'static_assert(IM_SESSION_LOCK_CHANGED == 18);\n'
+                'static_assert(IM_WINDOW_MOVED == 19);\n'
                 'static_assert(offsetof(im_event, kind) == 0);\n'
                 'static_assert(offsetof(im_event, x) == 4);\n'
                 'static_assert(offsetof(im_event, y) == 8);\n'
@@ -951,7 +952,10 @@ class OpaqueWindowBoundary(unittest.TestCase):
                 'static_assert(offsetof(im_window, active) == 396);\n'
                 'static_assert(offsetof(im_window, on_close) == 400);\n'
                 'static_assert(offsetof(im_window, theme_mode) == 408);\n'
-                'static_assert(sizeof(im_window) == 416);\n'
+                'static_assert(offsetof(im_window, has_initial_placement) == 412);\n'
+                'static_assert(offsetof(im_window, initial_placement) == 416);\n'
+                'static_assert(sizeof(im_window_placement) == 24);\n'
+                'static_assert(sizeof(im_window) == 440);\n'
                 'static_assert(IM_WINDOW_THEME_AUTO == 0);\n'
                 'static_assert(IM_WINDOW_THEME_LIGHT == 1);\n'
                 'static_assert(IM_WINDOW_THEME_DARK == 2);\n'
@@ -1869,6 +1873,93 @@ class UntypedPointerMarkers(unittest.TestCase):
                 self.assertNotEqual(mut, win_orig, f"mutation anchor not found for {tag}")
                 r_mut = build_and_run(tag, mut)
                 self.assertEqual(r_mut.returncode, 16, f"mutation {tag} must fail rc=16, got {r_mut.returncode}: {r_mut.stdout}{r_mut.stderr}")
+
+    def test_placement_and_moved_planted_faults(self):
+        """D07 T01 s37: baseline passes and planted faults in clamping, DPI scaling, initial open, normal-rect, and move suppression fail."""
+        if not _windows_host_available():
+            self.skipTest("needs Windows host")
+        cc = str(_pinned_cc())
+        with tempfile.TemporaryDirectory(prefix="im_pl37_mut_") as tmp_str:
+            tmp = Path(tmp_str)
+            cflags = ["-std=c23", "-O2", "-fno-builtin", "-DWIN32_LEAN_AND_MEAN", "-D_WIN32_WINNT=0x0A00", "-DNTDDI_VERSION=0x0A000002",
+                      f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}", f"-I{ROOT / 'ui'}"]
+            base_srcs = [
+                ("appearance", ROOT / "src/appearance.c"),
+                ("pointer", ROOT / "src/pointer.c"),
+                ("popup", ROOT / "src/popup.c"),
+                ("host", ROOT / "src/host.c"),
+                ("start", ROOT / "src/start.c"),
+                ("mem", ROOT / "src/mem.c"),
+                ("chkstk", ROOT / "src/chkstk.S"),
+                ("file", ROOT / "src/file.c"),
+                ("text", ROOT / "src/text.c"),
+                ("fixture", ROOT / "tests/fixtures/test_windows.c"),
+            ]
+            base_objs = []
+            for name, src in base_srcs:
+                obj = tmp / f"{name}.o"
+                cmd = [cc, "-c", str(src), "-o", str(obj)] if src.suffix == ".S" else [cc, *cflags, "-c", str(src), "-o", str(obj)]
+                r = _run_kill_tree(cmd, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+                base_objs.append(str(obj))
+            ui_libs = _ui_static_libs()
+            win_orig = (ROOT / "src/window.c").read_text(encoding="utf-8")
+
+            def build_and_run(tag, src_text):
+                c_path = tmp / f"window_{tag}.c"
+                o_path = tmp / f"window_{tag}.o"
+                exe_path = tmp / f"test_pl37_{tag}.exe"
+                c_path.write_text(src_text, encoding="utf-8")
+                r_c = _run_kill_tree([cc, *cflags, "-c", str(c_path), "-o", str(o_path)], timeout=60)
+                self.assertEqual(r_c.returncode, 0, f"{tag} compile failed: {r_c.stderr}{r_c.stdout}")
+                r_l = _run_kill_tree([
+                    cc, "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,console",
+                    str(o_path), *base_objs, *ui_libs,
+                    "-lkernel32", "-luser32", "-lgdi32", "-o", str(exe_path),
+                ], timeout=60)
+                self.assertEqual(r_l.returncode, 0, f"{tag} link failed: {r_l.stderr}{r_l.stdout}")
+                return _run_kill_tree([str(exe_path), "--only-placement"], timeout=60)
+
+            r_base = build_and_run("base", win_orig)
+            self.assertEqual(r_base.returncode, 0, f"baseline failed rc={r_base.returncode}: {r_base.stdout}{r_base.stderr}")
+
+            mutations = [
+                (
+                    "drop_initial_placement_open",
+                    "    if (window->has_initial_placement && placement_is_valid(&window->initial_placement)) {",
+                    "    if (false && window->has_initial_placement && placement_is_valid(&window->initial_placement)) {",
+                ),
+                (
+                    "drop_dpi_scaling",
+                    "    if (req->dpi > 0 && eff_dpi > 0 && req->dpi != eff_dpi) {",
+                    "    if (false && req->dpi > 0 && eff_dpi > 0 && req->dpi != eff_dpi) {",
+                ),
+                (
+                    "drop_right_edge_clamp",
+                    "    if (left + w > (int64_t)work->right) left = (int64_t)work->right - w;",
+                    "    /* right edge clamp omitted */",
+                ),
+                (
+                    "drop_drag_suppression",
+                    "                if (!st->in_size_move && !st->opening && st->programmatic_move_depth == 0 && st->dpi_change_depth == 0) {",
+                    "                if (!st->opening && st->programmatic_move_depth == 0 && st->dpi_change_depth == 0) {",
+                ),
+                (
+                    "drop_minimized_state_normalize",
+                    "    out->state = (req->state == IM_WINDOW_MINIMIZED) ? IM_WINDOW_NORMAL : req->state;",
+                    "    out->state = req->state;",
+                ),
+                (
+                    "drop_normal_rect_preserve_when_max",
+                    "    if (cur_state == IM_WINDOW_NORMAL) {",
+                    "    if (true || cur_state == IM_WINDOW_NORMAL) {",
+                ),
+            ]
+            for tag, old, new in mutations:
+                mut = win_orig.replace(old, new, 1)
+                self.assertNotEqual(mut, win_orig, f"mutation anchor not found for {tag}")
+                r_mut = build_and_run(tag, mut)
+                self.assertEqual(r_mut.returncode, 17, f"mutation {tag} must fail rc=17, got {r_mut.returncode}: {r_mut.stdout}{r_mut.stderr}")
 
 
 if __name__ == "__main__":

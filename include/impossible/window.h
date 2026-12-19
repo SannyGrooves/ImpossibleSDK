@@ -87,14 +87,15 @@ typedef enum im_event_kind {
     IM_WINDOW_ACTIVE_CHANGED,
     IM_POINTER_LEAVE, /* client-area mouse exit or pen proximity exit (never cancels held drag capture) */
     IM_WINDOW_MINIMIZED_CHANGED, /* top-level window entered or left minimized state (delivered even when already inactive) */
-    IM_SESSION_LOCK_CHANGED      /* Windows session locked or unlocked (WM_WTSSESSION_CHANGE; top-level windows only) */
+    IM_SESSION_LOCK_CHANGED,     /* Windows session locked or unlocked (WM_WTSSESSION_CHANGE; top-level windows only) */
+    IM_WINDOW_MOVED              /* top-level window completed a move; x and y carry outer frame origin in virtual-screen device pixels */
 } im_event_kind;
 
 /* One thing the user did, where, or with which key or text scalar.
    Existing positional fields (kind, x, y, key) stay first; new fields are appended. */
 typedef struct im_event {
     im_event_kind kind;
-    int x, y;            /* client device pixels */
+    int x, y;            /* client device pixels (outer frame virtual-screen device pixels for IM_WINDOW_MOVED) */
     int key;             /* Windows virtual key, for IM_KEY_DOWN / IM_KEY_UP */
     int dx, dy;          /* signed wheel delta (120 per detent; sub-120 for precision touchpad) for IM_POINTER_WHEEL */
     uint32_t codepoint;  /* Unicode scalar value, for IM_TEXT_INPUT */
@@ -157,6 +158,16 @@ typedef enum im_window_state_kind {
     IM_WINDOW_MAXIMIZED
 } im_window_state_kind;
 
+/* Saved or requested top-level window placement in virtual-screen device pixels plus source DPI. */
+typedef struct im_window_placement {
+    int left;                   /* outer frame left in virtual-screen device pixels */
+    int top;                    /* outer frame top in virtual-screen device pixels */
+    int width;                  /* outer frame width in device pixels (1..32767) */
+    int height;                 /* outer frame height in device pixels (1..32767) */
+    int dpi;                    /* DPI at which placement was recorded (0 = use target DPI; otherwise 96..480) */
+    im_window_state_kind state; /* IM_WINDOW_NORMAL, IM_WINDOW_MINIMIZED, or IM_WINDOW_MAXIMIZED */
+} im_window_placement;
+
 /* Opaque host-owned window state allocated while im_window_run is active and NULL when closed. */
 struct im_window_state;
 
@@ -192,6 +203,8 @@ typedef struct im_window {
     bool active; /* true while this window (or one of its owned pop-ups) is the active window; false when closed */
     bool (*on_close)(struct im_window *window); /* optional user close-request callback (WM_CLOSE from title bar, system menu, or unhandled Alt+F4; false vetoes close, NULL or true closes; does not intercept WM_QUERYENDSESSION logoff/shutdown) */
     im_window_theme_mode theme_mode; /* native title-bar/frame theme override (0 = AUTO follows system dark/light; high contrast always leaves frame to the system) */
+    bool has_initial_placement; /* true when initial_placement was configured via im_window_set_placement before open */
+    im_window_placement initial_placement; /* saved outer placement applied and clamped to surviving monitor work areas on open */
 } im_window;
 
 /* Return true while window is open and either window or one of its owned pop-ups is the active window (false when NULL or closed). */
@@ -264,6 +277,17 @@ bool im_window_set_state(im_window *window, im_window_state_kind state);
 
 /* Read the current native display state (normal, minimized, or maximized) of a window. */
 im_window_state_kind im_window_get_state(const im_window *window);
+
+/* Read the window's normal outer placement (virtual-screen device pixels and DPI) together with its current state.
+   When minimized or maximized, returns the preserved normal rectangle and DPI alongside IM_WINDOW_MINIMIZED / IM_WINDOW_MAXIMIZED.
+   Returns false without modifying out if window or out is NULL, window is not open, or called from a non-UI thread. */
+bool im_window_get_placement(const im_window *window, im_window_placement *out);
+
+/* Configure initial placement before open (retained across open and reopen; pass NULL before open to clear)
+   or apply a clamped placement while open on the UI thread. Scales across DPI changes, clamps all four edges
+   inside the surviving monitor work area, and normalizes IM_WINDOW_MINIMIZED restore requests to IM_WINDOW_NORMAL.
+   Returns false without mutating prior configuration or live state on invalid arguments, wrong thread, or native failure. */
+bool im_window_set_placement(im_window *window, const im_window_placement *placement);
 
 /* Set per-window custom title-bar drag strip height in 96-DPI client DIPs (0 disables and restores default hit testing). */
 bool im_window_set_title_bar_height(im_window *window, int height_dip);

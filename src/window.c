@@ -321,6 +321,186 @@ bool im_win_test_is_wts_registered(const im_window *window) {
     return (window && window->state) ? window->state->wts_registered : false;
 }
 
+static const im_win_popup_monitor_ops *g_placement_monitor_ops = NULL;
+static int g_placement_dpi_override = 0;
+static int g_fail_next_placement_pos = 0;
+
+void im_win_test_set_placement_monitor_ops(const im_win_popup_monitor_ops *ops) {
+    g_placement_monitor_ops = ops;
+}
+
+void im_win_test_set_placement_dpi_override(int dpi) {
+    g_placement_dpi_override = dpi;
+}
+
+void im_win_test_fail_next_placement_pos(int fail_count) {
+    g_fail_next_placement_pos = fail_count;
+}
+
+static bool placement_is_valid(const im_window_placement *p) {
+    if (!p) return false;
+    if (p->width <= 0 || p->width > 32767 || p->height <= 0 || p->height > 32767) return false;
+    if (p->dpi < 0 || (p->dpi > 0 && (p->dpi < 96 || p->dpi > 480))) return false;
+    if (p->state != IM_WINDOW_NORMAL && p->state != IM_WINDOW_MINIMIZED && p->state != IM_WINDOW_MAXIMIZED) {
+        return false;
+    }
+    return true;
+}
+
+bool im_win_clamp_placement_to_work(const im_window_placement *req, const RECT *work, int target_dpi,
+                                    int min_outer_w, int min_outer_h, im_window_placement *out) {
+    if (!placement_is_valid(req) || !work || !out) return false;
+    int64_t work_w = (int64_t)work->right - (int64_t)work->left;
+    int64_t work_h = (int64_t)work->bottom - (int64_t)work->top;
+    if (work_w <= 0 || work_h <= 0) return false;
+    int eff_dpi = target_dpi > 0 ? target_dpi : (req->dpi > 0 ? req->dpi : 96);
+    int64_t w = (int64_t)req->width;
+    int64_t h = (int64_t)req->height;
+    if (req->dpi > 0 && eff_dpi > 0 && req->dpi != eff_dpi) {
+        w = (w * (int64_t)eff_dpi + (int64_t)(req->dpi / 2)) / (int64_t)req->dpi;
+        h = (h * (int64_t)eff_dpi + (int64_t)(req->dpi / 2)) / (int64_t)req->dpi;
+    }
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (min_outer_w > 0 && w < (int64_t)min_outer_w) w = (int64_t)min_outer_w;
+    if (min_outer_h > 0 && h < (int64_t)min_outer_h) h = (int64_t)min_outer_h;
+    /* Work-area size takes precedence over minimum size when a surviving display is smaller. */
+    if (w > work_w) w = work_w;
+    if (h > work_h) h = work_h;
+    if (w > 32767) w = 32767;
+    if (h > 32767) h = 32767;
+    int64_t left = (int64_t)req->left;
+    int64_t top = (int64_t)req->top;
+    if (left + w > (int64_t)work->right) left = (int64_t)work->right - w;
+    if (left < (int64_t)work->left) left = (int64_t)work->left;
+    if (top + h > (int64_t)work->bottom) top = (int64_t)work->bottom - h;
+    if (top < (int64_t)work->top) top = (int64_t)work->top;
+    out->left = (int)left;
+    out->top = (int)top;
+    out->width = (int)w;
+    out->height = (int)h;
+    out->dpi = eff_dpi;
+    out->state = (req->state == IM_WINDOW_MINIMIZED) ? IM_WINDOW_NORMAL : req->state;
+    return true;
+}
+
+static bool placement_set_window_pos(HWND handle, int left, int top, int width, int height, UINT flags) {
+    if (g_fail_next_placement_pos > 0) {
+        g_fail_next_placement_pos--;
+        return false;
+    }
+    return SetWindowPos(handle, NULL, left, top, width, height, flags) != 0;
+}
+
+static bool window_is_live(const im_window *window);
+static int effective_window_dpi(const im_window *window, HWND handle);
+static int dip_to_px(int dip, int dpi);
+static int px_to_dip(int px, int dpi);
+
+static void record_normal_rect_if_normal(im_window *window, HWND handle) {
+    if (!window_is_live(window) || !handle) return;
+    LONG_PTR style = GetWindowLongPtrW(handle, GWL_STYLE);
+    if ((style & (WS_MINIMIZE | WS_MAXIMIZE)) != 0) return;
+    RECT rc = {0};
+    if (!GetWindowRect(handle, &rc)) return;
+    if (rc.right <= rc.left || rc.bottom <= rc.top) return;
+    window->state->normal_rect = rc;
+    window->state->has_normal_rect = true;
+    window->state->normal_dpi = effective_window_dpi(window, handle);
+}
+
+static void sync_logical_size_from_client(im_window *window, HWND handle, int dpi) {
+    if (!window_is_live(window) || !handle) return;
+    RECT cr = {0};
+    if (!GetClientRect(handle, &cr)) return;
+    int cw = cr.right - cr.left;
+    int ch = cr.bottom - cr.top;
+    if (cw > 0 && ch > 0) {
+        window->state->logical_width = px_to_dip(cw, dpi);
+        window->state->logical_height = px_to_dip(ch, dpi);
+        window->width = window->state->logical_width;
+        window->height = window->state->logical_height;
+    }
+}
+
+static int window_min_outer_px(const im_window *window, HWND handle, int dpi, bool horizontal) {
+    if (!window || !handle) return 0;
+    int min_dip = horizontal ? window->min_width : window->min_height;
+    if (min_dip <= 0) return 0;
+    int min_client = dip_to_px(min_dip, dpi);
+    RECT wr = {0}, cr = {0};
+    int frame = 0;
+    if (GetWindowRect(handle, &wr) && GetClientRect(handle, &cr)) {
+        frame = horizontal
+            ? (int)((wr.right - wr.left) - (cr.right - cr.left))
+            : (int)((wr.bottom - wr.top) - (cr.bottom - cr.top));
+        if (frame < 0) frame = 0;
+    }
+    int64_t total = (int64_t)min_client + (int64_t)frame;
+    return total > 32767 ? 32767 : (int)total;
+}
+
+static bool apply_clamped_placement_to_hwnd(im_window *window, HWND handle, const im_window_placement *req,
+                                            bool is_initial, RECT *out_work, im_window_state_kind *out_state) {
+    if (!window_is_live(window) || !handle || !placement_is_valid(req)) return false;
+    im_window_state *st = window->state;
+    uint64_t sid = st->instance_id;
+    int64_t right64 = (int64_t)req->left + (int64_t)req->width;
+    int64_t bottom64 = (int64_t)req->top + (int64_t)req->height;
+    int32_t r32 = right64 > 2147483647LL ? 2147483647 : (right64 < -2147483647LL ? -2147483647 : (int32_t)right64);
+    int32_t b32 = bottom64 > 2147483647LL ? 2147483647 : (bottom64 < -2147483647LL ? -2147483647 : (int32_t)bottom64);
+    HMONITOR target_mon = NULL;
+    RECT work = {0};
+    if (!im_win_popup_select_native_monitor(g_placement_monitor_ops, req->left, req->top, r32, b32, &target_mon, &work)) {
+        return false;
+    }
+    st->programmatic_move_depth++;
+    /* Step 1: move window onto target monitor work area so GetDpiForWindow reflects destination DPI. */
+    bool ok = placement_set_window_pos(handle, (int)work.left, (int)work.top, 0, 0,
+                                       SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
+    if (!ok || window->state != st || st->instance_id != sid || st->closing || st->close_pending) {
+        if (window->state == st && st->instance_id == sid && st->programmatic_move_depth > 0) {
+            st->programmatic_move_depth--;
+        }
+        return false;
+    }
+    int target_dpi = g_placement_dpi_override > 0 ? g_placement_dpi_override : (int)GetDpiForWindow(handle);
+    if (target_dpi <= 0) target_dpi = 96;
+    int min_ow = window_min_outer_px(window, handle, target_dpi, true);
+    int min_oh = window_min_outer_px(window, handle, target_dpi, false);
+    im_window_placement clamped = {0};
+    if (!im_win_clamp_placement_to_work(req, &work, target_dpi, min_ow, min_oh, &clamped)) {
+        st->programmatic_move_depth--;
+        return false;
+    }
+    /* Step 2: apply clamped outer rectangle at destination DPI. */
+    ok = placement_set_window_pos(handle, clamped.left, clamped.top, clamped.width, clamped.height,
+                                  SWP_NOACTIVATE | SWP_NOZORDER);
+    if (!ok || window->state != st || st->instance_id != sid || st->closing || st->close_pending) {
+        if (window->state == st && st->instance_id == sid && st->programmatic_move_depth > 0) {
+            st->programmatic_move_depth--;
+        }
+        return false;
+    }
+    st->current_dpi = target_dpi;
+    RECT actual = {0};
+    if (GetWindowRect(handle, &actual) && actual.right > actual.left && actual.bottom > actual.top) {
+        st->normal_rect = actual;
+        st->has_normal_rect = true;
+        st->normal_dpi = target_dpi;
+        st->has_notified_pos = true;
+        st->last_notified_left = (int)actual.left;
+        st->last_notified_top = (int)actual.top;
+    }
+    sync_logical_size_from_client(window, handle, target_dpi);
+    st->pending_dpi_fit_on_restore = false;
+    if (is_initial) st->skip_initial_dpi_fit = true;
+    st->programmatic_move_depth--;
+    if (out_work) *out_work = work;
+    if (out_state) *out_state = clamped.state;
+    return true;
+}
+
 void im_win_test_set_dwm_dark_fault(int mode, int *out_calls) {
     g_dwm_dark_fault = mode;
     g_dwm_dark_fault_calls = out_calls;
@@ -399,6 +579,10 @@ static bool fit_client_for_dpi(im_window *window, HWND handle, int logical_w, in
                                int dpi, const RECT *anchor_outer, uint32_t expected_gen) {
     if (!window || !handle || !window->state) return false;
     im_window_state *st = window->state;
+    if (st->skip_initial_dpi_fit) {
+        st->skip_initial_dpi_fit = false;
+        return true;
+    }
     uint64_t sid = st->instance_id;
     if (dpi <= 0) dpi = effective_window_dpi(window, handle);
     int target_cw = dip_to_px(logical_w, dpi);
@@ -1113,8 +1297,61 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
     switch (message) {
     case WM_PAINT: paint(window, handle); break;
     case WM_ERASEBKGND: result = 1; break; /* every pixel is painted in WM_PAINT */
+    case WM_ENTERSIZEMOVE:
+        if (window_is_live(window)) {
+            RECT rc = {0};
+            st->in_size_move = true;
+            if (GetWindowRect(handle, &rc)) {
+                st->size_move_start_left = (int)rc.left;
+                st->size_move_start_top = (int)rc.top;
+            }
+        }
+        break;
+    case WM_EXITSIZEMOVE:
+        if (window_is_live(window)) {
+            bool was_in_sm = st->in_size_move;
+            st->in_size_move = false;
+            if ((GetWindowLongPtrW(handle, GWL_STYLE) & (WS_MINIMIZE | WS_MAXIMIZE)) == 0) {
+                RECT rc = {0};
+                if (GetWindowRect(handle, &rc) && rc.right > rc.left && rc.bottom > rc.top) {
+                    st->normal_rect = rc;
+                    st->has_normal_rect = true;
+                    st->normal_dpi = effective_window_dpi(window, handle);
+                    if (was_in_sm && !st->opening && st->programmatic_move_depth == 0 && st->dpi_change_depth == 0 &&
+                        ((int)rc.left != st->size_move_start_left || (int)rc.top != st->size_move_start_top) &&
+                        (!st->has_notified_pos || (int)rc.left != st->last_notified_left || (int)rc.top != st->last_notified_top)) {
+                        st->has_notified_pos = true;
+                        st->last_notified_left = (int)rc.left;
+                        st->last_notified_top = (int)rc.top;
+                        send(window, handle, (im_event){.kind = IM_WINDOW_MOVED, .x = (int)rc.left, .y = (int)rc.top});
+                    }
+                }
+            }
+        }
+        break;
     case WM_MOVE:
         im_win_popup_dismiss_for_owner(window);
+        if (window->state != st || !st || st->instance_id != sid || st->closing || st->close_pending) break;
+        if ((GetWindowLongPtrW(handle, GWL_STYLE) & (WS_MINIMIZE | WS_MAXIMIZE)) == 0) {
+            RECT rc = {0};
+            if (GetWindowRect(handle, &rc) && rc.right > rc.left && rc.bottom > rc.top) {
+                st->normal_rect = rc;
+                st->has_normal_rect = true;
+                st->normal_dpi = effective_window_dpi(window, handle);
+                if (!st->in_size_move && !st->opening && st->programmatic_move_depth == 0 && st->dpi_change_depth == 0) {
+                    if (st->has_notified_pos &&
+                        ((int)rc.left != st->last_notified_left || (int)rc.top != st->last_notified_top)) {
+                        st->last_notified_left = (int)rc.left;
+                        st->last_notified_top = (int)rc.top;
+                        send(window, handle, (im_event){.kind = IM_WINDOW_MOVED, .x = (int)rc.left, .y = (int)rc.top});
+                    } else if (!st->has_notified_pos) {
+                        st->has_notified_pos = true;
+                        st->last_notified_left = (int)rc.left;
+                        st->last_notified_top = (int)rc.top;
+                    }
+                }
+            }
+        }
         break;
     case WM_SIZE:
         if (!window_is_live(window)) break;
@@ -1945,6 +2182,13 @@ bool im_window_open(im_window *window, bool activate) {
     if (window->backdrop != IM_BACKDROP_NONE) {
         (void)im_window_set_backdrop(window, window->backdrop);
     }
+    RECT initial_max_work = {0};
+    im_window_state_kind initial_target_state = IM_WINDOW_NORMAL;
+    bool applied_initial_placement = false;
+    if (window->has_initial_placement && placement_is_valid(&window->initial_placement)) {
+        applied_initial_placement = apply_clamped_placement_to_hwnd(
+            window, handle, &window->initial_placement, true, &initial_max_work, &initial_target_state);
+    }
     sync_window_palette(window, handle, false);
     st->current_dpi = effective_window_dpi(window, handle);
     if (!fit_client_for_dpi(window, handle, st->logical_width, st->logical_height, st->current_dpi, NULL, 0u)) {
@@ -1969,6 +2213,34 @@ bool im_window_open(im_window *window, bool activate) {
         return false;
     }
     ShowWindow(handle, activate ? SW_SHOW : SW_SHOWNOACTIVATE);
+    if (applied_initial_placement && initial_target_state == IM_WINDOW_MAXIMIZED &&
+        window->state == st && st->instance_id == saved_id && !st->closing && !st->close_pending &&
+        (GetWindowLongPtrW(handle, GWL_STYLE) & WS_MINIMIZE) == 0) {
+        st->programmatic_move_depth++;
+        if (activate) {
+            ShowWindow(handle, SW_SHOWMAXIMIZED);
+        } else {
+            LONG_PTR style = GetWindowLongPtrW(handle, GWL_STYLE);
+            SetWindowLongPtrW(handle, GWL_STYLE, style | WS_MAXIMIZE);
+            (void)SetWindowPos(handle, NULL, (int)initial_max_work.left, (int)initial_max_work.top,
+                               (int)(initial_max_work.right - initial_max_work.left),
+                               (int)(initial_max_work.bottom - initial_max_work.top),
+                               SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        }
+        if (window->state == st && st->instance_id == saved_id && st->programmatic_move_depth > 0) {
+            st->programmatic_move_depth--;
+        }
+    }
+    if (window->state == st && st->instance_id == saved_id && !st->closing && !st->close_pending) {
+        if (!st->has_normal_rect) {
+            record_normal_rect_if_normal(window, handle);
+        }
+        if (!st->has_notified_pos && st->has_normal_rect) {
+            st->has_notified_pos = true;
+            st->last_notified_left = (int)st->normal_rect.left;
+            st->last_notified_top = (int)st->normal_rect.top;
+        }
+    }
     if (g_after_show_hook && window->state == st && st->instance_id == saved_id && !st->closing && !st->close_pending) {
         void (*hook)(im_window *, HWND, void *) = g_after_show_hook;
         void *user = g_after_show_user;
@@ -2300,7 +2572,11 @@ bool im_window_set_state(im_window *window, im_window_state_kind state) {
     uint64_t saved_id = st->instance_id;
     uint32_t saved_fail_seq = st->invalidate_fail_seq;
     window->last_error = IM_WINDOW_OK;
+    st->programmatic_move_depth++;
     ShowWindow(st->native, cmd);
+    if (window->state == st && st->instance_id == saved_id && st->programmatic_move_depth > 0) {
+        st->programmatic_move_depth--;
+    }
     if (window->state != st || st->instance_id != saved_id) {
         if (!window->state) {
             window->active = false;
@@ -2327,6 +2603,118 @@ im_window_state_kind im_window_get_state(const im_window *window) {
     if ((style & WS_MINIMIZE) != 0) return IM_WINDOW_MINIMIZED;
     if ((style & WS_MAXIMIZE) != 0) return IM_WINDOW_MAXIMIZED;
     return IM_WINDOW_NORMAL;
+}
+
+bool im_window_get_placement(const im_window *window, im_window_placement *out) {
+    if (!window || !out) return false;
+    if (!window->state || !window->state->native || window->state->closing || window->state->close_pending) {
+        return false;
+    }
+    if (g_ui_thread_id != 0u && GetCurrentThreadId() != g_ui_thread_id) {
+        return false;
+    }
+    im_window_state *st = window->state;
+    HWND handle = st->native;
+    im_window_state_kind cur_state = im_window_get_state(window);
+    if (cur_state == IM_WINDOW_NORMAL) {
+        RECT rc = {0};
+        if (!GetWindowRect(handle, &rc) || rc.right <= rc.left || rc.bottom <= rc.top) {
+            return false;
+        }
+        int dpi = effective_window_dpi(window, handle);
+        st->normal_rect = rc;
+        st->has_normal_rect = true;
+        st->normal_dpi = dpi;
+        out->left = (int)rc.left;
+        out->top = (int)rc.top;
+        out->width = (int)(rc.right - rc.left);
+        out->height = (int)(rc.bottom - rc.top);
+        out->dpi = dpi;
+        out->state = IM_WINDOW_NORMAL;
+        return true;
+    }
+    if (!st->has_normal_rect) return false;
+    out->left = (int)st->normal_rect.left;
+    out->top = (int)st->normal_rect.top;
+    out->width = (int)(st->normal_rect.right - st->normal_rect.left);
+    out->height = (int)(st->normal_rect.bottom - st->normal_rect.top);
+    out->dpi = st->normal_dpi > 0 ? st->normal_dpi : effective_window_dpi(window, handle);
+    out->state = cur_state;
+    return true;
+}
+
+bool im_window_set_placement(im_window *window, const im_window_placement *placement) {
+    if (!window) return false;
+    if (!window->state) {
+        if (!placement) {
+            window->has_initial_placement = false;
+            window->initial_placement = (im_window_placement){0};
+            window->last_error = IM_WINDOW_OK;
+            return true;
+        }
+        if (!placement_is_valid(placement)) {
+            window->last_error = IM_WINDOW_ERR_INVALID_SIZE;
+            return false;
+        }
+        window->has_initial_placement = true;
+        window->initial_placement = *placement;
+        window->last_error = IM_WINDOW_OK;
+        return true;
+    }
+    if (!placement) {
+        window->last_error = IM_WINDOW_ERR_ALREADY_OPEN;
+        return false;
+    }
+    if (!placement_is_valid(placement)) {
+        window->last_error = IM_WINDOW_ERR_INVALID_SIZE;
+        return false;
+    }
+    if (!window_is_live(window) || (g_ui_thread_id != 0u && GetCurrentThreadId() != g_ui_thread_id)) {
+        window->last_error = IM_WINDOW_ERR_NOT_OPEN;
+        return false;
+    }
+    im_window_state *st = window->state;
+    uint64_t sid = st->instance_id;
+    HWND handle = st->native;
+    im_window_placement prev = {0};
+    bool has_prev = im_window_get_placement(window, &prev);
+    im_window_state_kind prev_state = im_window_get_state(window);
+    if (prev_state != IM_WINDOW_NORMAL) {
+        st->programmatic_move_depth++;
+        ShowWindow(handle, SW_RESTORE);
+        if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) {
+            if (window->state == st && st->instance_id == sid && st->programmatic_move_depth > 0) {
+                st->programmatic_move_depth--;
+            }
+            return false;
+        }
+        if (st->programmatic_move_depth > 0) st->programmatic_move_depth--;
+    }
+    RECT work = {0};
+    im_window_state_kind target_state = IM_WINDOW_NORMAL;
+    if (!apply_clamped_placement_to_hwnd(window, handle, placement, false, &work, &target_state)) {
+        if (window->state == st && st->instance_id == sid && !st->closing && !st->close_pending && has_prev) {
+            st->programmatic_move_depth++;
+            (void)SetWindowPos(handle, NULL, prev.left, prev.top, prev.width, prev.height,
+                               SWP_NOACTIVATE | SWP_NOZORDER);
+            if (prev_state == IM_WINDOW_MAXIMIZED) ShowWindow(handle, SW_MAXIMIZE);
+            else if (prev_state == IM_WINDOW_MINIMIZED) ShowWindow(handle, SW_MINIMIZE);
+            if (window->state == st && st->instance_id == sid && st->programmatic_move_depth > 0) {
+                st->programmatic_move_depth--;
+            }
+        }
+        window->last_error = IM_WINDOW_ERR_DRAW_FAILED;
+        return false;
+    }
+    if (target_state == IM_WINDOW_MAXIMIZED && window->state == st && st->instance_id == sid && !st->closing && !st->close_pending) {
+        st->programmatic_move_depth++;
+        ShowWindow(handle, SW_MAXIMIZE);
+        if (window->state == st && st->instance_id == sid && st->programmatic_move_depth > 0) {
+            st->programmatic_move_depth--;
+        }
+    }
+    window->last_error = IM_WINDOW_OK;
+    return true;
 }
 
 bool im_window_set_title_bar_height(im_window *window, int height_dip) {

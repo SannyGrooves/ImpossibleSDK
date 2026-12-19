@@ -5959,6 +5959,325 @@ static int test_minimize_and_session_lock_events(void) {
     return 0;
 }
 
+typedef struct wpl_rec {
+    im_event events[32];
+    int count;
+    int popup_events;
+    bool close_on_moved;
+} wpl_rec;
+
+static bool wpl_on_event(im_window *w, const im_event *ev) {
+    wpl_rec *r = (wpl_rec *)w->user;
+    if (!r || !ev) return false;
+    if (ev->kind == IM_WINDOW_MOVED && r->count < 32) {
+        r->events[r->count++] = *ev;
+    }
+    if (r->close_on_moved && ev->kind == IM_WINDOW_MOVED) {
+        r->close_on_moved = false;
+        im_window_close(w);
+    }
+    return false;
+}
+
+static bool wpl_popup_event(im_popup_handle handle, void *user, const im_event *ev) {
+    (void)handle;
+    wpl_rec *r = (wpl_rec *)user;
+    if (r && ev && ev->kind == IM_WINDOW_MOVED) r->popup_events++;
+    return false;
+}
+
+typedef struct pl_fake_monitors {
+    RECT works[4];
+    int count;
+    bool fail_enum;
+} pl_fake_monitors;
+
+static BOOL pl_fake_enum(void *user, MONITORENUMPROC proc, LPARAM data) {
+    pl_fake_monitors *m = (pl_fake_monitors *)user;
+    if (!m || m->fail_enum) return FALSE;
+    for (int i = 0; i < m->count; i++) {
+        HMONITOR h = (HMONITOR)(uintptr_t)(i + 1);
+        RECT r = m->works[i];
+        if (!proc(h, NULL, &r, data)) break;
+    }
+    return TRUE;
+}
+
+static BOOL pl_fake_info(void *user, HMONITOR mon, LPMONITORINFO info) {
+    pl_fake_monitors *m = (pl_fake_monitors *)user;
+    int idx = (int)(uintptr_t)mon - 1;
+    if (!m || idx < 0 || idx >= m->count || !info) return FALSE;
+    info->rcMonitor = m->works[idx];
+    info->rcWork = m->works[idx];
+    info->dwFlags = (idx == 0) ? MONITORINFOF_PRIMARY : 0u;
+    return TRUE;
+}
+
+static int test_window_placement_and_moved(void) {
+    /* 1. Pure 4-edge clamping, cross-DPI scaling (both directions), small-display min-size precedence,
+       negative virtual-screen coordinates, and IM_WINDOW_MINIMIZED normalization. */
+    RECT work100 = {0, 0, 1280, 720};
+    im_window_placement req_off = {.left = 4000, .top = -500, .width = 600, .height = 450, .dpi = 144, .state = IM_WINDOW_NORMAL};
+    im_window_placement out = {0};
+    if (!im_win_clamp_placement_to_work(&req_off, &work100, 96, 0, 0, &out) ||
+        out.width != 400 || out.height != 300 ||
+        out.left != 880 || out.top != 0 ||
+        out.left < work100.left || out.left + out.width > work100.right ||
+        out.top < work100.top || out.top + out.height > work100.bottom ||
+        out.dpi != 96 || out.state != IM_WINDOW_NORMAL) {
+        write_str("placement: 150->100 DPI off-screen clamp mismatch\n");
+        return 1;
+    }
+    /* 100% -> 150% scale up on negative-origin secondary monitor. */
+    RECT work_neg = {-1920, 40, 0, 1080};
+    im_window_placement req_up = {.left = -2100, .top = 900, .width = 400, .height = 300, .dpi = 96, .state = IM_WINDOW_MINIMIZED};
+    if (!im_win_clamp_placement_to_work(&req_up, &work_neg, 144, 0, 0, &out) ||
+        out.width != 600 || out.height != 450 ||
+        out.left != -1920 || out.top != 630 ||
+        out.state != IM_WINDOW_NORMAL || out.dpi != 144) {
+        write_str("placement: 100->150 negative-origin minimized-normalize clamp mismatch\n");
+        return 1;
+    }
+    /* Small display work area takes precedence over larger min_outer_w/h. */
+    RECT tiny = {100, 50, 420, 290};
+    im_window_placement req_big = {.left = 0, .top = 0, .width = 900, .height = 700, .dpi = 96, .state = IM_WINDOW_MAXIMIZED};
+    if (!im_win_clamp_placement_to_work(&req_big, &tiny, 96, 500, 400, &out) ||
+        out.left != 100 || out.top != 50 || out.width != 320 || out.height != 240 ||
+        out.state != IM_WINDOW_MAXIMIZED) {
+        write_str("placement: small-display work-area precedence mismatch\n");
+        return 1;
+    }
+
+    /* 2. Validation and pre-open configuration/clearing/retention without mutating prior config. */
+    im_window w = {.title = L"Place1", .width = 300, .height = 200, .paint = tm_paint};
+    im_window_placement got = {0};
+    if (im_window_get_placement(NULL, &got) || im_window_get_placement(&w, NULL) || im_window_get_placement(&w, &got)) {
+        write_str("placement: get_placement must fail on NULL or closed window\n");
+        return 1;
+    }
+    im_window_placement bad_w = {.left = 10, .top = 10, .width = 0, .height = 200, .dpi = 96, .state = IM_WINDOW_NORMAL};
+    im_window_placement bad_dpi = {.left = 10, .top = 10, .width = 300, .height = 200, .dpi = 48, .state = IM_WINDOW_NORMAL};
+    im_window_placement bad_st = {.left = 10, .top = 10, .width = 300, .height = 200, .dpi = 96, .state = (im_window_state_kind)9};
+    if (im_window_set_placement(NULL, &bad_w) ||
+        im_window_set_placement(&w, &bad_w) || w.has_initial_placement ||
+        im_window_set_placement(&w, &bad_dpi) || w.has_initial_placement ||
+        im_window_set_placement(&w, &bad_st) || w.has_initial_placement) {
+        write_str("placement: invalid pre-open placement accepted\n");
+        return 1;
+    }
+    /* Off-screen initial placement clamped onto surviving monitor on open. */
+    im_window_placement offscreen = {.left = 99999, .top = 99999, .width = 360, .height = 260, .dpi = 96, .state = IM_WINDOW_NORMAL};
+    if (!im_window_set_placement(&w, &offscreen) || !w.has_initial_placement) {
+        write_str("placement: pre-open set_placement failed\n");
+        return 1;
+    }
+    /* Invalid update preserves prior valid initial_placement. */
+    if (im_window_set_placement(&w, &bad_w) || !w.has_initial_placement || w.initial_placement.left != 99999) {
+        write_str("placement: invalid update clobbered prior initial_placement\n");
+        return 1;
+    }
+    /* NULL clears pre-open placement; re-set offscreen for open test. */
+    if (!im_window_set_placement(&w, NULL) || w.has_initial_placement) {
+        write_str("placement: NULL failed to clear pre-open placement\n");
+        return 1;
+    }
+    if (!im_window_set_placement(&w, &offscreen)) return 1;
+
+    wpl_rec rec = {0};
+    w.event = wpl_on_event;
+    w.user = &rec;
+    if (!im_window_open(&w, false)) {
+        write_str("placement: open with off-screen initial placement failed\n");
+        return 1;
+    }
+    if (rec.count != 0) {
+        write_str("placement: im_window_open emitted spurious IM_WINDOW_MOVED\n");
+        im_window_close(&w);
+        return 1;
+    }
+    RECT live_rc = {0};
+    GetWindowRect(w.state->native, &live_rc);
+    HMONITOR mon = MonitorFromWindow(w.state->native, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi = {.cbSize = sizeof(mi)};
+    GetMonitorInfoW(mon, &mi);
+    if (live_rc.left < mi.rcWork.left || live_rc.right > mi.rcWork.right ||
+        live_rc.top < mi.rcWork.top || live_rc.bottom > mi.rcWork.bottom) {
+        write_str("placement: opened off-screen window was not clamped inside surviving work area\n");
+        im_window_close(&w);
+        return 1;
+    }
+    /* Read normal placement back, maximize and minimize -> preserved normal rect stays intact and zero IM_WINDOW_MOVED fires. */
+    im_window_placement saved = {0};
+    if (!im_window_get_placement(&w, &saved) || saved.state != IM_WINDOW_NORMAL ||
+        saved.left != (int)live_rc.left || saved.top != (int)live_rc.top ||
+        saved.width != (int)(live_rc.right - live_rc.left) || saved.height != (int)(live_rc.bottom - live_rc.top)) {
+        write_str("placement: normal get_placement mismatch\n");
+        im_window_close(&w);
+        return 1;
+    }
+    rec.count = 0;
+    if (!im_window_set_state(&w, IM_WINDOW_MAXIMIZED)) {
+        im_window_close(&w);
+        return 1;
+    }
+    im_window_placement max_p = {0};
+    if (!im_window_get_placement(&w, &max_p) || max_p.state != IM_WINDOW_MAXIMIZED ||
+        max_p.left != saved.left || max_p.top != saved.top ||
+        max_p.width != saved.width || max_p.height != saved.height || rec.count != 0) {
+        write_str("placement: maximized get_placement lost normal rect or emitted move\n");
+        im_window_close(&w);
+        return 1;
+    }
+    if (!im_window_set_state(&w, IM_WINDOW_MINIMIZED)) {
+        im_window_close(&w);
+        return 1;
+    }
+    im_window_placement min_p = {0};
+    if (!im_window_get_placement(&w, &min_p) || min_p.state != IM_WINDOW_MINIMIZED ||
+        min_p.left != saved.left || min_p.top != saved.top ||
+        min_p.width != saved.width || min_p.height != saved.height || rec.count != 0) {
+        write_str("placement: minimized get_placement lost normal rect or emitted move\n");
+        im_window_close(&w);
+        return 1;
+    }
+    if (!im_window_set_state(&w, IM_WINDOW_NORMAL) || rec.count != 0) {
+        write_str("placement: restore from minimized emitted spurious move\n");
+        im_window_close(&w);
+        return 1;
+    }
+
+    /* 3. Live set_placement refuses NULL and rolls back on native failure; succeeds cleanly on valid target. */
+    if (im_window_set_placement(&w, NULL) || w.last_error != IM_WINDOW_ERR_ALREADY_OPEN) {
+        write_str("placement: live NULL set_placement must fail ALREADY_OPEN\n");
+        im_window_close(&w);
+        return 1;
+    }
+    im_window_placement live_target = {
+        .left = (int)mi.rcWork.left + 40,
+        .top = (int)mi.rcWork.top + 35,
+        .width = 340,
+        .height = 240,
+        .dpi = saved.dpi,
+        .state = IM_WINDOW_NORMAL
+    };
+    im_win_test_fail_next_placement_pos(1);
+    if (im_window_set_placement(&w, &live_target)) {
+        write_str("placement: injected SetWindowPos failure should fail live set_placement\n");
+        im_window_close(&w);
+        return 1;
+    }
+    im_win_test_fail_next_placement_pos(0);
+    rec.count = 0;
+    if (!im_window_set_placement(&w, &live_target) || rec.count != 0) {
+        write_str("placement: live set_placement failed or emitted spurious move\n");
+        im_window_close(&w);
+        return 1;
+    }
+    im_window_placement after_live = {0};
+    if (!im_window_get_placement(&w, &after_live) || after_live.left != live_target.left || after_live.top != live_target.top) {
+        write_str("placement: live set_placement did not move window to target\n");
+        im_window_close(&w);
+        return 1;
+    }
+
+    /* 4. Interactive move: WM_ENTERSIZEMOVE -> intermediate moves suppressed -> WM_EXITSIZEMOVE emits ONE IM_WINDOW_MOVED
+       with outer coordinates; unchanged exit emits ZERO; outside-drag move emits ONE; pop-ups isolated. */
+    im_popup_config pcfg = {
+        .anchor = {10, 10, 50, 30},
+        .width_dip = 60,
+        .height_dip = 30,
+        .placement = IM_POPUP_EDGE_BELOW,
+        .anchor_is_client_dip = true,
+        .user = &rec,
+        .event = wpl_popup_event
+    };
+    im_popup_handle pop = im_popup_open(&w, &pcfg);
+    HWND h = w.state->native;
+    rec.count = 0;
+    rec.popup_events = 0;
+    SendMessageW(h, WM_ENTERSIZEMOVE, 0, 0);
+    SetWindowPos(h, NULL, after_live.left + 15, after_live.top + 10, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
+    SetWindowPos(h, NULL, after_live.left + 30, after_live.top + 20, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
+    if (rec.count != 0) {
+        write_str("placement: intermediate WM_MOVE during drag was not suppressed\n");
+        im_window_close(&w);
+        return 1;
+    }
+    SendMessageW(h, WM_EXITSIZEMOVE, 0, 0);
+    if (rec.count != 1 || rec.events[0].kind != IM_WINDOW_MOVED ||
+        rec.events[0].x != after_live.left + 30 || rec.events[0].y != after_live.top + 20 ||
+        rec.popup_events != 0 || (pop != 0u && im_popup_is_open(pop))) {
+        write_str("placement: WM_EXITSIZEMOVE did not emit exact outer-frame IM_WINDOW_MOVED once\n");
+        im_window_close(&w);
+        return 1;
+    }
+    /* Unchanged-position WM_ENTERSIZEMOVE / WM_EXITSIZEMOVE emits zero moves. */
+    rec.count = 0;
+    SendMessageW(h, WM_ENTERSIZEMOVE, 0, 0);
+    SendMessageW(h, WM_EXITSIZEMOVE, 0, 0);
+    if (rec.count != 0) {
+        write_str("placement: unchanged WM_EXITSIZEMOVE emitted spurious move\n");
+        im_window_close(&w);
+        return 1;
+    }
+    /* Outside-drag move (e.g. Aero Snap) emits one IM_WINDOW_MOVED. */
+    rec.count = 0;
+    SetWindowPos(h, NULL, after_live.left + 45, after_live.top + 25, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
+    if (rec.count != 1 || rec.events[0].kind != IM_WINDOW_MOVED ||
+        rec.events[0].x != after_live.left + 45 || rec.events[0].y != after_live.top + 25) {
+        write_str("placement: outside-drag move did not emit IM_WINDOW_MOVED\n");
+        im_window_close(&w);
+        return 1;
+    }
+    /* Re-entrant close inside IM_WINDOW_MOVED tears down cleanly. */
+    rec.close_on_moved = true;
+    SetWindowPos(h, NULL, after_live.left + 55, after_live.top + 35, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
+    if (w.state != NULL) {
+        write_str("placement: re-entrant close in IM_WINDOW_MOVED failed\n");
+        im_window_close(&w);
+        return 1;
+    }
+
+    /* 5. Save-close-reopen round trip with initial IM_WINDOW_MAXIMIZED on non-activating open + missing-monitor seam + DPI override. */
+    pl_fake_monitors fm = {
+        .works = {{ (LONG)mi.rcWork.left + 20, (LONG)mi.rcWork.top + 20, (LONG)mi.rcWork.left + 620, (LONG)mi.rcWork.top + 420 }},
+        .count = 1,
+        .fail_enum = false
+    };
+    im_win_popup_monitor_ops mops = {.enum_monitors = pl_fake_enum, .get_monitor_info = pl_fake_info, .user = &fm};
+    im_win_test_set_placement_monitor_ops(&mops);
+    im_win_test_set_placement_dpi_override(144);
+    im_window w2 = {.title = L"PlaceMax", .width = 200, .height = 150, .paint = tm_paint};
+    im_window_placement req_m = {.left = 5000, .top = 5000, .width = 300, .height = 200, .dpi = 96, .state = IM_WINDOW_MAXIMIZED};
+    if (!im_window_set_placement(&w2, &req_m) || !im_window_open(&w2, false)) {
+        im_win_test_set_placement_monitor_ops(NULL);
+        im_win_test_set_placement_dpi_override(0);
+        write_str("placement: maximized non-activating open failed\n");
+        return 1;
+    }
+    im_win_test_set_placement_monitor_ops(NULL);
+    im_win_test_set_placement_dpi_override(0);
+    im_window_placement max_read = {0};
+    if (!im_window_get_placement(&w2, &max_read) || max_read.state != IM_WINDOW_MAXIMIZED ||
+        max_read.dpi != 144 || max_read.left < fm.works[0].left || max_read.left + max_read.width > fm.works[0].right ||
+        max_read.top < fm.works[0].top || max_read.top + max_read.height > fm.works[0].bottom) {
+        write_str("placement: maximized DPI-override clamped normal rect mismatch\n");
+        im_window_close(&w2);
+        return 1;
+    }
+    im_window_close(&w2);
+
+    /* 6. im_win_event_to_input rejects IM_WINDOW_MOVED. */
+    im_input_event inp = {0};
+    im_event e_mv = {.kind = IM_WINDOW_MOVED, .x = 100, .y = 100};
+    if (im_win_event_to_input(&e_mv, &inp)) {
+        write_str("placement: im_win_event_to_input must reject IM_WINDOW_MOVED\n");
+        return 1;
+    }
+
+    return 0;
+}
+
 int im_main(void) {
     const wchar_t *cmdline = GetCommandLineW();
     if (wcs_contains(cmdline, L"--minimized-startup")) return run_minimized_startup_mode();
@@ -5968,6 +6287,7 @@ int im_main(void) {
     if (wcs_contains(cmdline, L"--only-mouse-buttons")) return test_mouse_buttons_and_double_click() != 0 ? 14 : 0;
     if (wcs_contains(cmdline, L"--only-key-repeat")) return test_key_repeat_delivery() != 0 ? 15 : 0;
     if (wcs_contains(cmdline, L"--only-minimize-session")) return test_minimize_and_session_lock_events() != 0 ? 16 : 0;
+    if (wcs_contains(cmdline, L"--only-placement")) return test_window_placement_and_moved() != 0 ? 17 : 0;
 
     if (test_popup_placement_oracle() != 0) return 1;
     if (test_native_monitor_collection() != 0) return 5;
@@ -5985,6 +6305,7 @@ int im_main(void) {
     if (test_mouse_buttons_and_double_click() != 0) return 14;
     if (test_key_repeat_delivery() != 0) return 15;
     if (test_minimize_and_session_lock_events() != 0) return 16;
+    if (test_window_placement_and_moved() != 0) return 17;
     write_str("test-windows OK\n");
     return 0;
 }

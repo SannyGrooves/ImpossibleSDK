@@ -49,6 +49,17 @@ typedef struct im_window_state {
     bool wts_retry_timer_active;
     uint32_t wts_retry_count;
     uint32_t wts_attempt_count;
+    bool has_normal_rect;
+    RECT normal_rect;
+    int normal_dpi;
+    bool in_size_move;
+    int size_move_start_left;
+    int size_move_start_top;
+    int programmatic_move_depth;
+    bool has_notified_pos;
+    int last_notified_left;
+    int last_notified_top;
+    bool skip_initial_dpi_fit;
     uint32_t painted_epoch;
     bool has_full_paint;
     bool painted_active;
@@ -143,6 +154,13 @@ void im_win_test_set_wts_fault(int mode, int fail_count, uint32_t retry_ms);
 void im_win_test_reset_wts_stats(void);
 void im_win_test_get_wts_stats(im_win_wts_stats *out);
 bool im_win_test_is_wts_registered(const im_window *window);
+
+/* Pure integer placement clamping helper and test seams for monitor/DPI/SetWindowPos simulation. */
+bool im_win_clamp_placement_to_work(const im_window_placement *req, const RECT *work, int target_dpi,
+                                    int min_outer_w, int min_outer_h, im_window_placement *out);
+void im_win_test_set_placement_monitor_ops(const im_win_popup_monitor_ops *ops);
+void im_win_test_set_placement_dpi_override(int dpi);
+void im_win_test_fail_next_placement_pos(int fail_count);
 void im_win_test_reset_closing_invalidates(void);
 int im_win_test_closing_invalidates(void);
 void im_win_test_reset_full_invalidates(im_window *window);
