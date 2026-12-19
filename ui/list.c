@@ -432,16 +432,14 @@ bool im_list_complete_load(im_data_list *list,
     if (list->destroy_pending || list->dispatch_depth > 0u ||
         !list->load_in_flight || request_generation != list->request_generation ||
         (item_count > 0u && !items)) {
-        list_cleanup_rejected(list, items, item_count);
+        /* Stale or invalid completion: caller retains ownership of items. */
         return false;
     }
     if (item_count > UINT32_MAX - list->count) {
-        list_cleanup_rejected(list, items, item_count);
         list->load_in_flight = false;
         return false;
     }
     if (item_count > 0u && !list_ensure_cap(list, list->count + item_count)) {
-        list_cleanup_rejected(list, items, item_count);
         list->load_in_flight = false;
         return false;
     }

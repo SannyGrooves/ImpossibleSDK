@@ -4869,11 +4869,21 @@ public partial class App : Application
                     ["modifiers"] = (int)ka.Modifiers,
                 });
             }
+            double iconW = 0.0, iconH = 0.0;
+            if (cmd.IconSource != null)
+            {
+                var icoEl = new Microsoft.UI.Xaml.Controls.IconSourceElement { IconSource = cmd.IconSource };
+                icoEl.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+                iconW = Math.Round(icoEl.DesiredSize.Width, 2);
+                iconH = Math.Round(icoEl.DesiredSize.Height, 2);
+            }
             list.Add(new Dictionary<string, object?>
             {
                 ["kind"] = (int)kind,
                 ["name"] = kind.ToString(),
                 ["has_icon"] = cmd.IconSource != null,
+                ["icon_w"] = iconW,
+                ["icon_h"] = iconH,
                 ["keys"] = keys,
             });
         }

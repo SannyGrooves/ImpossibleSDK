@@ -9,11 +9,13 @@
 #include <string.h>
 #else
 #include <impossible/base.h>
+#include <windows.h>
 #endif
 
 #include "accelerator.h"
 #include "access_key.h"
 #include "command.h"
+#include "icon.h"
 #include "list.h"
 #include "list_view_model.h"
 #include "selection_model.h"
@@ -833,20 +835,33 @@ static bool test_lists_and_incremental(void) {
     CHECK(im_list_fail_load(&list, gen2) && !im_list_is_loading(&list) && im_list_has_more(&list), "fail load clears in-flight");
     CHECK(im_list_request_more_near_end(&list, 2u), "retry page 2");
     uint64_t gen3 = fc.last_gen;
-    /* Reset invalidates gen3; delayed completion for gen3 is rejected and cleans up items. */
+    /* Reset invalidates gen3; delayed completion for gen3 is rejected and caller retains ownership
+       (never invoking a replaced provider's cleanup callback!). */
     void *fresh[1] = { (void *)500u };
     CHECK(im_list_reset(&list, fresh, 1u), "reset during in-flight load");
-    uint32_t cleaned_before = fc.cleaned_items;
+    inc_fetch_ctx fc2 = {0};
+    im_list_set_incremental_source(&list, inc_fetch_cb, &fc2, 3u, 2u, true, inc_cleanup_cb, &fc2);
     void *stale[2] = { (void *)601u, (void *)602u };
     CHECK(!im_list_complete_load(&list, gen3, stale, 2u, true), "stale generation rejected");
-    CHECK(fc.cleaned_items == cleaned_before + 2u, "stale items cleaned up");
+    CHECK(fc2.cleaned_items == 0u, "new provider cleanup NOT invoked on stale old-provider items");
     CHECK(im_list_count(&list) == 1u, "stale items not appended");
 
-    /* Empty page exhausts has_more. */
-    CHECK(im_list_request_more_near_end(&list, 1u), "request final empty page");
-    CHECK(im_list_complete_load(&list, fc.last_gen, NULL, 0u, true), "empty page completes");
+    /* Partial nonempty final page (2 items < page_size=3 with has_more=false) appends deltas and exhausts. */
+    uint32_t ev_before_partial = m.events;
+    CHECK(im_list_request_more_near_end(&list, 1u), "request partial final page");
+    void *partial[2] = { (void *)701u, (void *)702u };
+    CHECK(im_list_complete_load(&list, fc2.last_gen, partial, 2u, false), "partial final page completes");
+    CHECK(im_list_count(&list) == 3u && m.count == 3u, "partial page appended 2 items");
+    CHECK(m.events == ev_before_partial + 2u && m.last.action == IM_LIST_INSERT, "2 exact insert deltas for partial page");
+    CHECK(!im_list_has_more(&list), "partial final page sets has_more=false");
+    CHECK(!im_list_request_more_near_end(&list, 3u), "no more fetches after partial-page exhaustion");
+
+    /* Empty page also exhausts has_more even if caller passes has_more=true. */
+    im_list_set_incremental_source(&list, inc_fetch_cb, &fc2, 3u, 2u, true, inc_cleanup_cb, &fc2);
+    CHECK(im_list_request_more_near_end(&list, 3u), "request final empty page");
+    CHECK(im_list_complete_load(&list, fc2.last_gen, NULL, 0u, true), "empty page completes");
     CHECK(!im_list_has_more(&list), "empty page sets has_more=false");
-    CHECK(!im_list_request_more_near_end(&list, 1u), "no more fetches after exhaustion");
+    CHECK(!im_list_request_more_near_end(&list, 3u), "no more fetches after empty exhaustion");
 
     im_list_destroy(&list);
     CHECK(tc.live_allocs == 0u, "list zero leaks");
@@ -1496,31 +1511,60 @@ static bool test_round1_regressions(void) {
     return true;
 }
 
-#ifdef IM_HOST_TEST
+static void print_u32(uint32_t v) {
+    char buf[16];
+    uint32_t n = 0u;
+    if (v == 0u) {
+        test_print("0");
+        return;
+    }
+    while (v > 0u && n < 15u) {
+        buf[n++] = (char)('0' + (v % 10u));
+        v /= 10u;
+    }
+    char rev[16];
+    for (uint32_t i = 0u; i < n; i++) rev[i] = buf[n - 1u - i];
+    rev[n] = '\0';
+    test_print(rev);
+}
+
 static void dump_standard_commands(void) {
     track_alloc_ctx tc;
     im_allocator alloc = make_track_alloc(&tc);
     for (int k = 0; k < (int)IM_STD_CMD_COUNT; k++) {
         im_command c;
         if (!im_command_init_standard(&c, alloc, (im_standard_command_kind)k)) continue;
-        printf("STD %d icon=%u keys=", k, (unsigned)c.icon);
+        im_fixed isz = (c.icon != IM_ICON_NONE) ? im_icon_intrinsic_size(c.icon) : 0;
+        test_print("STD ");
+        print_u32((uint32_t)k);
+        test_print(" icon=");
+        print_u32((uint32_t)c.icon);
+        test_print(" size=");
+        print_u32((uint32_t)(isz >> 16));
+        test_print(" keys=");
         for (uint32_t i = 0u; i < c.key_count; i++) {
-            if (i > 0u) putchar(',');
-            printf("%u:%u", (unsigned)c.keys[i].key, (unsigned)c.keys[i].modifiers);
+            if (i > 0u) test_print(",");
+            print_u32(c.keys[i].key);
+            test_print(":");
+            print_u32(c.keys[i].modifiers);
         }
-        putchar('\n');
+        test_print("\n");
         im_command_destroy(&c);
     }
 }
 
-int main(int argc, char **argv) {
-    if (argc > 1 && strcmp(argv[1], "--dump-standard") == 0) {
+static bool has_cli_flag(int argc, char **argv, const char *flag) {
+    for (int i = 1; i < argc; i++) {
+        if (str_eq(argv[i], flag)) return true;
+    }
+    return false;
+}
+
+static int run_entry(int argc, char **argv) {
+    if (has_cli_flag(argc, argv, "--dump-standard")) {
         dump_standard_commands();
         return 0;
     }
-#else
-int im_main(void) {
-#endif
     bool ok = test_commands() &&
               test_accelerators() &&
               test_access_keys() &&
@@ -1535,3 +1579,32 @@ int im_main(void) {
     test_print("TEST_COMMANDS_LISTS OK\n");
     return 0;
 }
+
+#ifdef IM_HOST_TEST
+int main(int argc, char **argv) {
+    return run_entry(argc, argv);
+}
+#else
+int im_main(void) {
+    const wchar_t *cmd = GetCommandLineW();
+    char *argv[16];
+    char buf[1024];
+    int argc = 0;
+    size_t bi = 0u;
+    const wchar_t *p = cmd;
+    while (p && *p && argc < 16) {
+        while (*p == L' ' || *p == L'\t') ++p;
+        if (!*p) break;
+        bool q = (*p == L'"');
+        if (q) ++p;
+        argv[argc++] = &buf[bi];
+        while (*p && (q ? (*p != L'"') : (*p != L' ' && *p != L'\t'))) {
+            wchar_t wc = *p++;
+            if (bi + 1u < sizeof(buf)) buf[bi++] = (wc < 128) ? (char)wc : '?';
+        }
+        if (q && *p == L'"') ++p;
+        if (bi < sizeof(buf)) buf[bi++] = '\0';
+    }
+    return run_entry(argc, argv);
+}
+#endif

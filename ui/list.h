@@ -152,8 +152,9 @@ void im_list_set_incremental_source(im_data_list *list,
 bool im_list_request_more_near_end(im_data_list *list, uint32_t visible_end_index);
 
 /* Complete an in-flight incremental load for request_generation.
-   Returns false (and cleans up items if item_cleanup_fn is set) if request_generation is stale,
-   no load is in flight, list is destroying, or allocation fails. */
+   Returns false (leaving item ownership with the caller so a replaced provider's cleanup
+   callback is never invoked on stale rows) if request_generation is stale, no load is in
+   flight, list is destroying, or allocation fails. */
 bool im_list_complete_load(im_data_list *list,
                            uint64_t request_generation,
                            IM_CONTEXT void *const *items,
