@@ -21,6 +21,9 @@ im_status im_worker_target_create_core(struct im_window *window,
                                        IM_CONTEXT void *wake_ctx,
                                        im_window_target **out_target);
 
+/* Registers an optional UI-thread fallback scheduler (e.g. SetTimer) invoked when continuation wake_fn fails. */
+void im_worker_target_set_retry_wake(im_window_target *target, im_worker_wake_fn retry_wake_fn);
+
 /* Drains at most IM_WORKER_DRAIN_BATCH_MAX FIFO results on the UI thread (outside locks),
    suppressing nested re-entrant drains to preserve strict FIFO order and re-arming wake if more remain. */
 void im_worker_target_drain(IM_CONTEXT void *target_ptr);

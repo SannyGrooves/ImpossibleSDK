@@ -117,8 +117,18 @@ typedef struct fake_ui_loop {
     pthread_cond_t cv;
     int wake_pending;
     int fail_wakes;
+    int retry_armed;
     int stop;
 } fake_ui_loop;
+
+static bool fake_retry_wake(void *ctx) {
+    fake_ui_loop *lp = (fake_ui_loop *)ctx;
+    pthread_mutex_lock(&lp->mu);
+    lp->retry_armed = 1;
+    pthread_cond_signal(&lp->cv);
+    pthread_mutex_unlock(&lp->mu);
+    return true;
+}
 
 static bool fake_wake(void *ctx) {
     fake_ui_loop *lp = (fake_ui_loop *)ctx;
@@ -355,7 +365,9 @@ int main(void) {
     im_worker_target_drain(ctgt);
     CHECK(atomic_load(&g_delivered_total) == 80, "failed continuation wake drained all 80 items without stranding");
 
-    /* Persistent continuation wake failure must bound batches per drain so the UI pump is never starved. */
+    /* Persistent continuation wake failure uses UI-thread retry scheduler (SetTimer -> WM_TIMER):
+       yields bounded after 64 items AND delivers all 700 automatically with zero stranding. */
+    im_worker_target_set_retry_wake(ctgt, fake_retry_wake);
     prod_item pitems[700];
     memset(pitems, 0, sizeof(pitems));
     atomic_store(&g_delivered_total, 0);
@@ -365,14 +377,18 @@ int main(void) {
         CHECK(im_window_target_post(ctgt, deliver_item, drop_item, &pitems[i]) == IM_STATUS_OK, "post persist item");
     }
     clp.fail_wakes = 99;
+    clp.retry_armed = 0;
     im_worker_target_drain(ctgt);
-    int after_first = atomic_load(&g_delivered_total);
-    CHECK(after_first > 64 && after_first < 700, "persistent wake failure bounded UI drain instead of starving pump");
-    clp.fail_wakes = 0;
-    while (atomic_load(&g_delivered_total) < 700) {
+    CHECK(atomic_load(&g_delivered_total) == 64 && clp.retry_armed == 1,
+          "persistent wake failure bounded UI drain to 64 and armed retry scheduler");
+    int timer_ticks = 0;
+    while (clp.retry_armed) {
+        clp.retry_armed = 0;
+        timer_ticks++;
         im_worker_target_drain(ctgt);
     }
-    CHECK(atomic_load(&g_delivered_total) == 700, "subsequent drains completed remaining items");
+    CHECK(atomic_load(&g_delivered_total) == 700 && timer_ticks >= 10,
+          "retry scheduler automatically drained all 700 items with zero stranding");
     im_worker_target_detach(ctgt);
     im_window_target_release(&ctgt);
 
@@ -585,6 +601,7 @@ typedef struct prod_job {
     im_window_target *tgt;
     win_post_ctx *items;
     int count;
+    int *done_counter;
 } prod_job;
 
 static void prod_job_work(void *ctx, const im_cancel_token *cancel) {
@@ -597,16 +614,22 @@ static void prod_job_work(void *ctx, const im_cancel_token *cancel) {
             s = im_window_target_post(pj->tgt, on_win_deliver, on_win_drop, &pj->items[i]);
         }
     }
+    if (pj->done_counter) __atomic_add_fetch(pj->done_counter, 1, __ATOMIC_RELEASE);
 }
 
 extern uint32_t im_appearance_test_probe_resolver(void);
 extern uint32_t im_host_test_probe_resolver(void);
 
 static int g_win_dll_err = 0;
+static int g_win_dll_ready = 0;
+static int g_win_dll_done = 0;
 static void win_dll_probe_work(void *ctx, const im_cancel_token *cancel) {
     (void)ctx; (void)cancel;
+    __atomic_add_fetch(&g_win_dll_ready, 1, __ATOMIC_ACQ_REL);
+    while (__atomic_load_n(&g_win_dll_ready, __ATOMIC_ACQUIRE) < 8) { Sleep(0); }
     if (im_appearance_test_probe_resolver() != 1u) __atomic_store_n(&g_win_dll_err, 1, __ATOMIC_RELAXED);
     if (im_host_test_probe_resolver() != 1u) __atomic_store_n(&g_win_dll_err, 2, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_win_dll_done, 1, __ATOMIC_RELEASE);
 }
 
 static int g_win_cancel_obs = 0;
@@ -641,6 +664,7 @@ int im_main(void) {
     for (int i = 0; i < 8; i++) {
         if (im_worker_submit(pool, NULL, win_dll_probe_work, NULL, NULL) != IM_STATUS_OK) return 15;
     }
+    while (__atomic_load_n(&g_win_dll_done, __ATOMIC_ACQUIRE) < 8) { Sleep(1); }
     if (im_worker_pool_stop(&pool) != IM_STATUS_OK || pool != NULL) return 16;
     if (__atomic_load_n(&g_win_dll_err, __ATOMIC_ACQUIRE) != 0) return 17;
 
@@ -698,7 +722,7 @@ int im_main(void) {
         for (int i = 0; i < per_p; i++) {
             items[p * per_p + i] = (win_post_ctx){p, i + 1, ui_tid, last_seq, &delivered, &dropped, &err, false};
         }
-        jobs[p] = (prod_job){tgt, items + p * per_p, per_p};
+        jobs[p] = (prod_job){tgt, items + p * per_p, per_p, NULL};
         if (im_worker_submit(pool, NULL, prod_job_work, NULL, &jobs[p]) != IM_STATUS_OK) return 7;
     }
     MSG msg;
@@ -714,14 +738,23 @@ int im_main(void) {
 
     /* 3. Close window while 8 producers actively post, immediately HeapFree(w) and reuse address -> 100% delivered+dropped, zero UAF. */
     delivered = 0; dropped = 0; err = 0;
+    int race_done = 0;
     for (int p = 0; p < 8; p++) last_seq[p] = 0;
     const int race_p = 500;
     for (int p = 0; p < 8; p++) {
         for (int i = 0; i < race_p; i++) {
             items[p * race_p + i] = (win_post_ctx){p, i + 1, ui_tid, last_seq, &delivered, &dropped, &err, false};
         }
-        jobs[p] = (prod_job){tgt, items + p * race_p, race_p};
+        jobs[p] = (prod_job){tgt, items + p * race_p, race_p, &race_done};
         if (im_worker_submit(pool, NULL, prod_job_work, NULL, &jobs[p]) != IM_STATUS_OK) return 10;
+    }
+    while (delivered == 0 && __atomic_load_n(&race_done, __ATOMIC_ACQUIRE) == 0) {
+        if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        } else {
+            Sleep(1);
+        }
     }
     im_window_close(w);
     while (w->state != NULL) {
@@ -734,13 +767,15 @@ int im_main(void) {
     }
     HeapFree(GetProcessHeap(), 0, w);
     void *reused_mem = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(im_window));
+    if (!reused_mem) return 27;
+    while (__atomic_load_n(&race_done, __ATOMIC_ACQUIRE) < 8) { Sleep(1); }
     if (im_worker_pool_stop(&pool) != IM_STATUS_OK || pool != NULL) return 9;
     /* Late post after window freed and address reused must invoke drop without touching freed window. */
     win_post_ctx late_item = {0, race_p + 1, ui_tid, last_seq, &delivered, &dropped, &err, false};
     if (im_window_target_post(tgt, on_win_deliver, on_win_drop, &late_item) != IM_STATUS_OK) return 11;
     int total_accounted = delivered + __atomic_load_n(&dropped, __ATOMIC_ACQUIRE);
     if (total_accounted != 8 * race_p + 1 || err != 0) return 12;
-    if (reused_mem) HeapFree(GetProcessHeap(), 0, reused_mem);
+    HeapFree(GetProcessHeap(), 0, reused_mem);
 
     im_window_target_release(&tgt);
     HeapFree(GetProcessHeap(), 0, items);

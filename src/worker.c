@@ -149,6 +149,7 @@ struct im_worker_pool {
 typedef struct wk_pool_slot {
     im_worker_pool *pool;
     uint64_t gen;
+    bool stopping;
 } wk_pool_slot;
 
 static im_mutex g_pool_reg_lock = IM_MUTEX_INIT;
@@ -189,6 +190,7 @@ static im_worker_pool *wk_pool_reg_add(im_worker_pool *p) {
             if (gen == 0u) gen = g_next_pool_gen++;
             g_pool_slots[i].pool = p;
             g_pool_slots[i].gen = gen;
+            g_pool_slots[i].stopping = false;
             handle = wk_pool_encode_handle(i, gen);
             break;
         }
@@ -200,9 +202,18 @@ static im_worker_pool *wk_pool_reg_add(im_worker_pool *p) {
 static void wk_pool_reg_restore(uint32_t slot, uint64_t gen, im_worker_pool *p) {
     if (slot >= IM_WORKER_MAX_POOLS || !p) return;
     if (im_mutex_lock(&g_pool_reg_lock) != IM_STATUS_OK) return;
-    if (g_pool_slots[slot].pool == NULL) {
-        g_pool_slots[slot].pool = p;
-        g_pool_slots[slot].gen = gen;
+    if (g_pool_slots[slot].pool == p && g_pool_slots[slot].gen == gen) {
+        g_pool_slots[slot].stopping = false;
+    }
+    (void)im_mutex_unlock(&g_pool_reg_lock);
+}
+
+static void wk_pool_reg_free_slot(uint32_t slot, uint64_t gen, im_worker_pool *p) {
+    if (slot >= IM_WORKER_MAX_POOLS || !p) return;
+    if (im_mutex_lock(&g_pool_reg_lock) != IM_STATUS_OK) return;
+    if (g_pool_slots[slot].pool == p && g_pool_slots[slot].gen == gen) {
+        g_pool_slots[slot].pool = NULL;
+        g_pool_slots[slot].stopping = false;
     }
     (void)im_mutex_unlock(&g_pool_reg_lock);
 }
@@ -213,7 +224,7 @@ static im_worker_pool *wk_pool_reg_acquire(im_worker_pool *handle) {
     if (!wk_pool_decode_handle(handle, &slot, &gen)) return NULL;
     if (im_mutex_lock(&g_pool_reg_lock) != IM_STATUS_OK) return NULL;
     im_worker_pool *found = NULL;
-    if (g_pool_slots[slot].pool != NULL && g_pool_slots[slot].gen == gen) {
+    if (g_pool_slots[slot].pool != NULL && !g_pool_slots[slot].stopping && g_pool_slots[slot].gen == gen) {
         found = g_pool_slots[slot].pool;
         __atomic_add_fetch(&found->refs, 1u, __ATOMIC_RELAXED);
     }
@@ -221,9 +232,8 @@ static im_worker_pool *wk_pool_reg_acquire(im_worker_pool *handle) {
     return found;
 }
 
-/* Atomically claims stop ownership and removes the slot under g_pool_reg_lock.
-   Identifies pools by (slot, generation) rather than raw heap pointer equality, so
-   a stale handle never matches a replacement pool even if the slot or heap address is reused. */
+/* Atomically claims stop ownership under g_pool_reg_lock while keeping the slot reserved
+   until joins succeed (so a join failure can always restore ownership without slot theft). */
 static im_status wk_pool_reg_claim_stop(im_worker_pool *handle, im_worker_pool **out_pool,
                                         uint32_t *out_slot, uint64_t *out_gen) {
     uint32_t slot = 0u;
@@ -231,7 +241,7 @@ static im_status wk_pool_reg_claim_stop(im_worker_pool *handle, im_worker_pool *
     if (!wk_pool_decode_handle(handle, &slot, &gen)) return IM_ERR_BUSY;
     if (im_mutex_lock(&g_pool_reg_lock) != IM_STATUS_OK) return IM_ERR_NO_MEMORY;
     im_worker_pool *p = g_pool_slots[slot].pool;
-    if (p == NULL || g_pool_slots[slot].gen != gen) {
+    if (p == NULL || g_pool_slots[slot].stopping || g_pool_slots[slot].gen != gen) {
         (void)im_mutex_unlock(&g_pool_reg_lock);
         return IM_ERR_BUSY;
     }
@@ -242,7 +252,7 @@ static im_status wk_pool_reg_claim_stop(im_worker_pool *handle, im_worker_pool *
             return IM_ERR_DEADLOCK;
         }
     }
-    g_pool_slots[slot].pool = NULL;
+    g_pool_slots[slot].stopping = true;
     (void)im_mutex_unlock(&g_pool_reg_lock);
     *out_pool = p;
     *out_slot = slot;
@@ -407,6 +417,7 @@ im_status im_worker_pool_stop(im_worker_pool **pool) {
         return join_err;
     }
 
+    wk_pool_reg_free_slot(slot, gen, p);
     /* Release owner reference; if any in-flight submitter still holds a ref, it destroys p when exiting. */
     wk_pool_release_ref(p);
     *pool = NULL;
@@ -471,6 +482,7 @@ struct im_window_target {
     uint32_t detached_fast;
     struct im_window *window;
     im_worker_wake_fn wake_fn;
+    im_worker_wake_fn retry_wake_fn;
     IM_CONTEXT void *wake_ctx;
     bool detached;
     bool draining;
@@ -514,6 +526,13 @@ im_status im_worker_target_create_core(struct im_window *window,
 #endif
     *out_target = t;
     return IM_STATUS_OK;
+}
+
+void im_worker_target_set_retry_wake(im_window_target *target, im_worker_wake_fn retry_wake_fn) {
+    if (!target) return;
+    (void)im_mutex_lock(&target->lock);
+    target->retry_wake_fn = retry_wake_fn;
+    (void)im_mutex_unlock(&target->lock);
 }
 
 void im_window_target_retain(im_window_target *target) {
@@ -593,8 +612,6 @@ void im_worker_target_drain(IM_CONTEXT void *target_ptr) {
     t->draining = true;
     t->wake_posted = false;
 
-    uint32_t fallback_batches = 0u;
-    const uint32_t max_fallback_batches = 8u;
     for (;;) {
         /* Pop at most IM_WORKER_DRAIN_BATCH_MAX items so floods never starve UI input or paint. */
         wk_result_node *batch_head = t->head;
@@ -636,13 +653,14 @@ void im_worker_target_drain(IM_CONTEXT void *target_ptr) {
                 t->wake_posted = true;
                 break;
             }
-            /* Continuation wake failed: drain up to max_fallback_batches to handle transient wake failure
-               without stranding accepted items, then yield so persistent wake failure never starves the UI pump. */
-            if (fallback_batches < max_fallback_batches) {
-                fallback_batches++;
-                continue;
+            /* Primary wake (PostMessageW) failed: arm UI-thread fallback scheduler (SetTimer -> WM_TIMER)
+               which does not consume a posted-message slot, so drain yields bounded without stranding. */
+            if (t->retry_wake_fn && t->retry_wake_fn(t->wake_ctx)) {
+                t->wake_posted = true;
+                break;
             }
-            break;
+            /* Both primary and fallback scheduler unavailable: drain in-place so accepted items are never stranded. */
+            continue;
         }
         break;
     }

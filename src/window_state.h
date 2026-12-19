@@ -8,6 +8,7 @@
 
 #define IM_WIN_MAX_TRACKED_POINTERS 256u
 #define IM_MSG_WORKER_RESULT (WM_APP + 4)
+#define IM_WORKER_RETRY_TIMER_ID ((UINT_PTR)0x100000002ULL)
 
 typedef struct im_window_state {
     HWND native;

@@ -901,6 +901,7 @@ static void fail(im_window *window) {
 
 static void detach_window_worker(im_window_state *st) {
     if (!st || !st->worker_detach_fn) return;
+    if (st->native) KillTimer(st->native, IM_WORKER_RETRY_TIMER_ID);
     void (*fn)(void *) = st->worker_detach_fn;
     void *ctx = st->worker_ctx;
     st->worker_drain_fn = NULL;
@@ -1603,6 +1604,15 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         im_window_close(window);
         break;
     case WM_TIMER:
+        if (wide == IM_WORKER_RETRY_TIMER_ID) {
+            KillTimer(handle, wide);
+            if (window_is_live(window) && st->worker_drain_fn && st->worker_ctx) {
+                void (*drain)(void *) = st->worker_drain_fn;
+                void *ctx = st->worker_ctx;
+                drain(ctx);
+            }
+            break;
+        }
         if (wide == IM_WTS_RETRY_TIMER_ID) {
             if (window->state == st && st && st->instance_id == sid && st->wts_retry_timer_active) {
                 KillTimer(handle, wide);
