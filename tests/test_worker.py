@@ -889,7 +889,7 @@ class WorkerThreadSanitizerHost(unittest.TestCase):
             rb = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
             self.assertEqual(rb.returncode, 0, rb.stderr + rb.stdout)
             env = dict(os.environ, TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1")
-            rr = subprocess.run([str(exe)], capture_output=True, text=True, timeout=120, env=env)
+            rr = private_desktop.run([str(exe)], capture_output=True, text=True, timeout=120, env=env)
             self.assertEqual(rr.returncode, 0, f"TSan run failed rc={rr.returncode}:\n{rr.stdout}\n{rr.stderr}")
             self.assertIn("WORKER_TSAN_ALL_OK", rr.stdout)
             self.assertNotIn("WARNING: ThreadSanitizer", rr.stderr)
@@ -921,7 +921,7 @@ class WorkerThreadSanitizerHost(unittest.TestCase):
                 "-o", str(racy_exe),
             ], capture_output=True, text=True, timeout=60)
             self.assertEqual(rb2.returncode, 0, rb2.stderr + rb2.stdout)
-            rr2 = subprocess.run([str(racy_exe)], capture_output=True, text=True, timeout=60, env=env)
+            rr2 = private_desktop.run([str(racy_exe)], capture_output=True, text=True, timeout=60, env=env)
             self.assertNotEqual(rr2.returncode, 0, "planted race in worker mailbox must fail under ThreadSanitizer")
             self.assertIn("WARNING: ThreadSanitizer: data race", rr2.stderr,
                           f"expected ThreadSanitizer data race diagnostic, got:\n{rr2.stderr}")
