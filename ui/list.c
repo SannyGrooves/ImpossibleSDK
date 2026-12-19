@@ -1,6 +1,14 @@
 /* Portable observable data list with stable 64-bit item IDs and incremental loading. */
 #include "list.h"
 
+static uint64_t g_list_req_gen = 1u;
+
+static uint64_t list_next_req_gen(void) {
+    uint64_t g = ++g_list_req_gen;
+    if (g == 0u) g = ++g_list_req_gen;
+    return g;
+}
+
 static void list_zero(void *dst, size_t n) {
     uint8_t *p = (uint8_t *)dst;
     for (size_t i = 0; i < n; i++) p[i] = 0u;
@@ -61,7 +69,28 @@ static void list_free_storage(im_data_list *list) {
     if (list->listeners && list->alloc.free) {
         list->alloc.free(list->alloc.ctx, list->listeners, (size_t)list->listener_cap * sizeof(im_list_listener_slot));
     }
+    uint64_t kept_gen = list_next_req_gen();
     list_zero(list, sizeof(*list));
+    list->request_generation = kept_gen;
+}
+
+static void list_notify(im_data_list *list, const im_list_change *change);
+
+static void list_finish_dispatch(im_data_list *list) {
+    if (!list || list->dispatch_depth > 0u) return;
+    if (list->destroy_pending) {
+        if (!list->destroyed_notified) {
+            list->destroyed_notified = true;
+            im_list_change ch;
+            list_zero(&ch, sizeof(ch));
+            ch.action = IM_LIST_DESTROYED;
+            list_notify(list, &ch);
+            return;
+        }
+        list_free_storage(list);
+    } else {
+        list_compact_listeners(list);
+    }
 }
 
 static void list_notify(im_data_list *list, const im_list_change *change) {
@@ -70,6 +99,7 @@ static void list_notify(im_data_list *list, const im_list_change *change) {
     uint32_t limit = list->listener_count;
     for (uint32_t i = 0u; i < limit; i++) {
         if (i >= list->listener_count) break;
+        if (list->destroy_pending && change->action != IM_LIST_DESTROYED) break;
         im_list_listener_slot *s = &list->listeners[i];
         if (s->active && !s->added_during_dispatch && s->fn) {
             im_list_listener_fn fn = s->fn;
@@ -78,13 +108,7 @@ static void list_notify(im_data_list *list, const im_list_change *change) {
         }
     }
     list->dispatch_depth--;
-    if (list->dispatch_depth == 0u) {
-        if (list->destroy_pending) {
-            list_free_storage(list);
-        } else {
-            list_compact_listeners(list);
-        }
-    }
+    list_finish_dispatch(list);
 }
 
 void im_list_init(im_data_list *list, im_allocator alloc) {
@@ -93,23 +117,20 @@ void im_list_init(im_data_list *list, im_allocator alloc) {
     list->alloc = alloc;
     list->next_item_id = 1u;
     list->next_listener_id = 1u;
-    list->request_generation = 1u;
+    list->request_generation = list_next_req_gen();
 }
 
 void im_list_destroy(im_data_list *list) {
     if (!list) return;
-    list->request_generation++;
+    if (list->destroy_pending) return;
+    list->request_generation = list_next_req_gen();
     list->load_in_flight = false;
     list->has_more = false;
+    list->destroy_pending = true;
     if (list->dispatch_depth > 0u) {
-        list->destroy_pending = true;
         return;
     }
-    im_list_change ch;
-    list_zero(&ch, sizeof(ch));
-    ch.action = IM_LIST_DESTROYED;
-    list->destroy_pending = true;
-    list_notify(list, &ch);
+    list_finish_dispatch(list);
 }
 
 uint32_t im_list_count(const im_data_list *list) {
@@ -283,7 +304,7 @@ bool im_list_reset(im_data_list *list, void *const *items, uint32_t count) {
     list->cap = next_cap;
 
     /* Invalidate any in-flight incremental load from before the reset. */
-    list->request_generation++;
+    list->request_generation = list_next_req_gen();
     list->load_in_flight = false;
 
     im_list_change ch;
@@ -366,7 +387,7 @@ void im_list_set_incremental_source(im_data_list *list,
     list->prefetch_threshold = prefetch_threshold;
     list->has_more = (fetch_fn != NULL) && has_more;
     list->load_in_flight = false;
-    list->request_generation++;
+    list->request_generation = list_next_req_gen();
     list->item_cleanup_fn = item_cleanup_fn;
     list->item_cleanup_ctx = item_cleanup_ctx;
 }
@@ -386,7 +407,8 @@ bool im_list_request_more_near_end(im_data_list *list, uint32_t visible_end_inde
     if (!near_end) return false;
 
     list->load_in_flight = true;
-    uint64_t gen = ++list->request_generation;
+    uint64_t gen = list_next_req_gen();
+    list->request_generation = gen;
     im_list_fetch_fn fn = list->fetch_fn;
     void *ctx = list->fetch_ctx;
     uint32_t psize = list->page_size;
@@ -427,7 +449,14 @@ bool im_list_complete_load(im_data_list *list,
     list->load_in_flight = false;
     list->has_more = (item_count == 0u) ? false : has_more;
 
+    /* Hold dispatch_depth across the whole page append loop so re-entrant destroy defers freeing
+       until after the loop and remaining unappended items are cleaned up without NULL dereference. */
+    list->dispatch_depth++;
     for (uint32_t i = 0u; i < item_count; i++) {
+        if (list->destroy_pending) {
+            list_cleanup_rejected(list, &items[i], item_count - i);
+            break;
+        }
         uint32_t idx = list->count;
         im_list_item_id id = list->next_item_id++;
         if (id == 0u) id = list->next_item_id++;
@@ -443,8 +472,9 @@ bool im_list_complete_load(im_data_list *list,
         ch.new_id = id;
         ch.new_item = items[i];
         list_notify(list, &ch);
-        if (list->destroy_pending) return true;
     }
+    list->dispatch_depth--;
+    list_finish_dispatch(list);
     return true;
 }
 

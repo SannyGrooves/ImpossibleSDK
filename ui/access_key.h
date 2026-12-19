@@ -66,6 +66,8 @@ typedef struct im_access_key_entry {
     IM_CONTEXT void *command_param;
     im_access_key_invoked_fn on_invoked;
     IM_CONTEXT void *on_invoked_ctx;
+    uint32_t cmd_observer_id;
+    bool tracks_command_key;
     bool is_scope_owner;
     bool enabled;
     bool active;

@@ -1048,6 +1048,8 @@ static bool test_list_view_model(void) {
 typedef struct sel_oracle {
     im_list_item_id ids[256];
     uint32_t count;
+    im_list_item_id current_id;
+    im_list_item_id anchor_id;
 } sel_oracle;
 
 static bool sel_oracle_contains(const sel_oracle *o, im_list_item_id id) {
@@ -1074,6 +1076,8 @@ static void sel_oracle_remove(sel_oracle *o, im_list_item_id id) {
 
 static bool sel_matches_oracle(const im_selection_model *sm, const sel_oracle *o) {
     if (im_selection_count(sm) != o->count) return false;
+    if (im_selection_current_id(sm) != o->current_id) return false;
+    if (im_selection_anchor_id(sm) != o->anchor_id) return false;
     for (uint32_t i = 0u; i < o->count; i++) {
         if (!im_selection_is_selected_id(sm, o->ids[i])) return false;
     }
@@ -1129,19 +1133,29 @@ static bool test_selection_model(void) {
         sel_oracle ora = {0};
 
         /* Seed non-empty selection for selectable modes. */
-        if (modes[m_idx] == IM_SELECT_SINGLE) {
+        if (modes[m_idx] == IM_SELECT_NONE) {
+            CHECK(im_selection_set_current(&sm, 3u), "seed none current");
+            ora.current_id = im_list_id_at(&list, 3u);
+            ora.anchor_id = 0u;
+        } else if (modes[m_idx] == IM_SELECT_SINGLE) {
             CHECK(im_selection_select(&sm, 5u), "seed single");
-            sel_oracle_add(&ora, im_list_id_at(&list, 5u));
+            im_list_item_id sid = im_list_id_at(&list, 5u);
+            sel_oracle_add(&ora, sid);
+            ora.current_id = sid;
+            ora.anchor_id = sid;
         } else if (modes[m_idx] == IM_SELECT_MULTIPLE || modes[m_idx] == IM_SELECT_EXTENDED) {
             for (uint32_t k = 2u; k < 16u; k += 3u) {
                 CHECK(im_selection_add(&sm, k), "seed multi");
-                sel_oracle_add(&ora, im_list_id_at(&list, k));
+                im_list_item_id sid = im_list_id_at(&list, k);
+                sel_oracle_add(&ora, sid);
+                ora.current_id = sid;
+                ora.anchor_id = sid;
             }
         }
 
         for (uint32_t step = 0u; step < 2500u; step++) {
             uint32_t n = im_list_count(&list);
-            uint32_t op = rng_next() % 12u;
+            uint32_t op = rng_next() % 13u;
             if (op < 3u && n < 60u) {
                 uint32_t idx = rng_next() % (n + 1u);
                 CHECK(im_list_insert(&list, idx, (void *)(uintptr_t)(step + 1u), NULL), "10k insert");
@@ -1150,14 +1164,24 @@ static bool test_selection_model(void) {
                 im_list_item_id gone = im_list_id_at(&list, idx);
                 CHECK(im_list_remove(&list, idx, NULL), "10k remove");
                 sel_oracle_remove(&ora, gone);
+                uint32_t nn = im_list_count(&list);
+                if (ora.current_id == gone) {
+                    ora.current_id = (nn > 0u) ? im_list_id_at(&list, (idx < nn) ? idx : (nn - 1u)) : 0u;
+                }
+                if (ora.anchor_id == gone) {
+                    ora.anchor_id = ora.current_id;
+                }
             } else if (op < 8u && n > 1u) {
                 uint32_t a = rng_next() % n, b = rng_next() % n;
                 CHECK(im_list_move(&list, a, b), "10k move");
             } else if (op < 10u && n > 0u) {
                 uint32_t idx = rng_next() % n;
                 im_list_item_id gone = im_list_id_at(&list, idx);
-                CHECK(im_list_replace(&list, idx, (void *)(uintptr_t)(step + 50000u), NULL, NULL), "10k replace");
+                im_list_item_id fresh_id = 0u;
+                CHECK(im_list_replace(&list, idx, (void *)(uintptr_t)(step + 50000u), NULL, &fresh_id), "10k replace");
                 sel_oracle_remove(&ora, gone);
+                if (ora.current_id == gone) ora.current_id = fresh_id;
+                if (ora.anchor_id == gone) ora.anchor_id = fresh_id;
             } else if (op == 10u && n > 0u && modes[m_idx] != IM_SELECT_NONE) {
                 uint32_t idx = rng_next() % n;
                 im_list_item_id tid = im_list_id_at(&list, idx);
@@ -1168,14 +1192,25 @@ static bool test_selection_model(void) {
                     if (modes[m_idx] == IM_SELECT_SINGLE) ora.count = 0u;
                     sel_oracle_add(&ora, tid);
                 }
+                ora.current_id = tid;
+                ora.anchor_id = tid;
             } else if (op == 11u && n > 0u && modes[m_idx] == IM_SELECT_EXTENDED) {
                 uint32_t a = rng_next() % n, b = rng_next() % n;
                 CHECK(im_selection_select_range(&sm, a, b, false), "10k range");
                 ora.count = 0u;
                 uint32_t lo = a < b ? a : b, hi = a < b ? b : a;
                 for (uint32_t k = lo; k <= hi; k++) sel_oracle_add(&ora, im_list_id_at(&list, k));
+                ora.anchor_id = im_list_id_at(&list, a);
+                ora.current_id = im_list_id_at(&list, b);
+            } else if (op == 12u && (step % 250u) == 0u) {
+                /* Populated reset inside the 10k loop: old IDs are pruned and current/anchor fall back to index 0. */
+                void *rseed[6] = { (void *)11u, (void *)12u, (void *)13u, (void *)14u, (void *)15u, (void *)16u };
+                CHECK(im_list_reset(&list, rseed, 6u), "10k populated reset");
+                ora.count = 0u;
+                if (ora.current_id != 0u) ora.current_id = im_list_id_at(&list, 0u);
+                if (ora.anchor_id != 0u) ora.anchor_id = ora.current_id;
             }
-            CHECK(sel_matches_oracle(&sm, &ora), "10k selection oracle match");
+            CHECK(sel_matches_oracle(&sm, &ora), "10k selection+current+anchor oracle match");
         }
     }
 
@@ -1214,8 +1249,275 @@ static bool test_selection_model(void) {
     return true;
 }
 
+/* -------------------------------------------------------------------------
+ * 7. Round-1 review regressions (P1 #1..#5, P2 #7..#13)
+ * ------------------------------------------------------------------------- */
+
+typedef struct destroy_on_insert_ctx {
+    bool destroyed;
+    uint32_t seen_destroyed_event;
+} destroy_on_insert_ctx;
+
+static void destroy_on_insert_cb(im_data_list *list, const im_list_change *ch, void *ctx) {
+    destroy_on_insert_ctx *dc = (destroy_on_insert_ctx *)ctx;
+    if (ch->action == IM_LIST_INSERT && !dc->destroyed) {
+        dc->destroyed = true;
+        im_list_destroy(list);
+    } else if (ch->action == IM_LIST_DESTROYED) {
+        dc->seen_destroyed_event++;
+    }
+}
+
+typedef struct self_disabling_ctx {
+    uint32_t can_exec_calls;
+    uint32_t exec_calls;
+    bool disable_in_can_exec;
+} self_disabling_ctx;
+
+static bool self_disabling_can_exec(const im_command *cmd, void *param, void *ctx) {
+    (void)param;
+    self_disabling_ctx *sc = (self_disabling_ctx *)ctx;
+    sc->can_exec_calls++;
+    if (sc->disable_in_can_exec) {
+        im_command_set_enabled((im_command *)cmd, false);
+    }
+    return true;
+}
+
+static void self_disabling_exec(im_command *cmd, void *param, void *ctx) {
+    (void)cmd;
+    (void)param;
+    ((self_disabling_ctx *)ctx)->exec_calls++;
+}
+
+typedef struct grow_ak_ctx {
+    im_access_key_manager *mgr;
+    im_node *node;
+    bool grew;
+} grow_ak_ctx;
+
+static bool grow_ak_can_exec(const im_command *cmd, void *param, void *ctx) {
+    (void)cmd;
+    (void)param;
+    grow_ak_ctx *gc = (grow_ak_ctx *)ctx;
+    if (!gc->grew) {
+        gc->grew = true;
+        /* Grow mgr->entries array re-entrantly during can_execute! */
+        for (uint32_t i = 0u; i < 16u; i++) {
+            (void)im_access_key_register(gc->mgr, gc->node, NULL, "ZZ", false, NULL, NULL, NULL, NULL);
+        }
+    }
+    return true;
+}
+
+static bool test_round1_regressions(void) {
+    track_alloc_ctx tc;
+    im_allocator alloc = make_track_alloc(&tc);
+
+    /* P1 #1 & #5: destroying list inside IM_LIST_INSERT during multi-item complete_load
+       must NOT NULL-deref, must clean up remaining unappended items, and must deliver IM_LIST_DESTROYED. */
+    {
+        im_data_list list;
+        im_list_init(&list, alloc);
+        inc_fetch_ctx fc = {0};
+        destroy_on_insert_ctx dc = { false, 0u };
+        im_list_set_incremental_source(&list, inc_fetch_cb, &fc, 3u, 1u, true, inc_cleanup_cb, &fc);
+        CHECK(im_list_add_listener(&list, destroy_on_insert_cb, &dc) != 0u, "add destroy-on-insert listener");
+        CHECK(im_list_request_more_near_end(&list, 0u), "request page for destroy test");
+        uint64_t old_gen = fc.last_gen;
+        void *page[3] = { (void *)1u, (void *)2u, (void *)3u };
+        CHECK(im_list_complete_load(&list, old_gen, page, 3u, true), "complete_load survives re-entrant destroy");
+        CHECK(dc.seen_destroyed_event == 1u, "deferred destroy still delivered IM_LIST_DESTROYED");
+        CHECK(fc.cleaned_items == 3u, "all 3 items (1 appended + 2 remaining) cleaned up");
+
+        /* P2 #8: reinitializing same list storage must NEVER reuse old_gen. */
+        im_list_init(&list, alloc);
+        CHECK(im_list_request_generation(&list) != old_gen, "reinit generation strictly monotonic");
+        im_list_destroy(&list);
+        CHECK(tc.live_allocs == 0u, "P1 #1/#5/#8 zero leaks");
+    }
+
+    /* P1 #2, #3, #4, P2 #10, #13: VK_F1 != 'P', input_router integration, live command key sync & destroy safety,
+       tier precedence (parent target > child ScopeOwner-only), single can_execute evaluation. */
+    {
+        im_tree tree;
+        CHECK(im_tree_init(&tree, alloc), "r1 tree init");
+        im_node *root = im_tree_create_node(&tree, IM_ELEM_STACK_PANEL, "root");
+        im_node *parent = im_tree_create_node(&tree, IM_ELEM_STACK_PANEL, "parent");
+        im_node *child = im_tree_create_node(&tree, IM_ELEM_BUTTON, "child");
+        CHECK(root && parent && child, "r1 nodes");
+        tree.root = root;
+        child->is_tab_stop = true;
+        CHECK(im_tree_append_child(&tree, root, parent), "append parent");
+        CHECK(im_tree_append_child(&tree, parent, child), "append child");
+
+        im_focus_manager fm;
+        CHECK(im_focus_init(&fm, &tree), "focus init");
+        CHECK(im_focus_set(&fm, child, IM_FOCUS_PROGRAMMATIC), "focus child");
+        im_input_router router;
+        CHECK(im_input_router_init(&router, &tree, &fm, IM_ONE), "router init");
+
+        im_accelerator_table tbl;
+        im_accelerator_table_init(&tbl, alloc);
+        CHECK(im_accelerator_table_attach_tree(&tbl, &tree), "accel attach");
+        im_access_key_manager ak;
+        im_access_key_init(&ak, alloc);
+        CHECK(im_access_key_attach_tree(&ak, &tree), "ak attach");
+        im_input_router_set_accelerators(&router, &tbl);
+        im_input_router_set_access_keys(&router, &ak);
+
+        /* P1 #2: 'P' (0x50) must NOT fire on VK_F1 (0x70). */
+        im_command cmd_p;
+        im_command_init(&cmd_p, alloc);
+        self_disabling_ctx sc_p = { 0u, 0u, false };
+        im_command_set_handlers(&cmd_p, self_disabling_exec, &sc_p, self_disabling_can_exec, &sc_p);
+        im_key_chord key_p = { 'P', 0u };
+        CHECK(im_command_set_keys(&cmd_p, &key_p, 1u), "set key P");
+        CHECK(im_accelerator_add_command(&tbl, &cmd_p, NULL, NULL, NULL) == 1u, "add cmd_p");
+
+        im_input_event ev_f1 = {0};
+        ev_f1.kind = IM_INPUT_KEY_DOWN;
+        ev_f1.key = 0x70; /* VK_F1 */
+        im_input_result r_f1 = im_input_route(&router, &ev_f1);
+        CHECK(!r_f1.handled && sc_p.exec_calls == 0u, "VK_F1 (0x70) must not trigger 'P' (0x50)");
+
+        /* P1 #3 & P2 #13: route real 'P' through im_input_route -> executes once, can_execute called once! */
+        im_input_event ev_p = {0};
+        ev_p.kind = IM_INPUT_KEY_DOWN;
+        ev_p.key = 'P';
+        im_input_result r_p = im_input_route(&router, &ev_p);
+        CHECK(r_p.handled && sc_p.exec_calls == 1u && sc_p.can_exec_calls == 1u, "router invokes accel once with 1 can_execute");
+
+        /* P1 #4: changing cmd_p keys dynamically updates accelerator table! */
+        im_key_chord key_q = { 'Q', IM_INPUT_MOD_CTRL };
+        CHECK(im_command_set_keys(&cmd_p, &key_q, 1u), "rebind cmd_p to Ctrl+Q");
+        CHECK(!im_input_route(&router, &ev_p).handled, "old 'P' binding removed after set_keys");
+        im_input_event ev_cq = {0};
+        ev_cq.kind = IM_INPUT_KEY_DOWN;
+        ev_cq.key = 'Q';
+        ev_cq.mods = IM_INPUT_MOD_CTRL;
+        CHECK(im_input_route(&router, &ev_cq).handled && sc_p.exec_calls == 2u, "new Ctrl+Q binding works");
+
+        /* P2 #13: can_exec_fn disabling cmd and returning true must NOT execute exec_fn. */
+        sc_p.disable_in_can_exec = true;
+        CHECK(!im_command_execute(&cmd_p, NULL) && sc_p.exec_calls == 2u, "self-disabling can_exec refuses execute");
+        sc_p.disable_in_can_exec = false;
+        im_command_set_enabled(&cmd_p, true);
+
+        /* P1 #4: destroying cmd_p auto-detaches from accelerator table (zero UAF). */
+        im_command_destroy(&cmd_p);
+        CHECK(!im_input_route(&router, &ev_cq).handled && sc_p.exec_calls == 2u, "destroyed cmd detached from accel");
+
+        /* P2 #10: parent target (tier 0, dist 1) beats ScopeOwner-only (tier 1, dist 0). */
+        im_command cmd_parent, cmd_scope;
+        im_command_init(&cmd_parent, alloc);
+        im_command_init(&cmd_scope, alloc);
+        cmd_exec_state ex_par = { true, 0u, NULL }, ex_scp = { true, 0u, NULL };
+        im_command_set_handlers(&cmd_parent, cmd_exec_cb, &ex_par, cmd_can_exec_cb, &ex_par);
+        im_command_set_handlers(&cmd_scope, cmd_exec_cb, &ex_scp, cmd_can_exec_cb, &ex_scp);
+        im_key_chord ctrl_t = { 'T', IM_INPUT_MOD_CTRL };
+        CHECK(im_accelerator_add(&tbl, ctrl_t, NULL, child, &cmd_scope, NULL, NULL, NULL) != 0u, "add scope-only on child");
+        CHECK(im_accelerator_add(&tbl, ctrl_t, parent, NULL, &cmd_parent, NULL, NULL, NULL) != 0u, "add target on parent");
+        im_accelerator_result ar_t = im_accelerator_resolve(&tbl, child, ctrl_t, false, false);
+        CHECK(ar_t.handled && ar_t.command == &cmd_parent && ex_par.exec_count == 1u, "parent target beats scope-only");
+        im_command_destroy(&cmd_parent);
+        im_command_destroy(&cmd_scope);
+
+        /* P1 #3, P2 #7, #11, #12: access keys via im_input_router + re-entrant growth + >128 keys + Unicode folding. */
+        im_command cmd_ak;
+        im_command_init(&cmd_ak, alloc);
+        CHECK(im_command_set_access_key(&cmd_ak, "\xD0\x81"), "set Cyrillic Yo U+0401");
+        grow_ak_ctx gc = { &ak, child, false };
+        cmd_exec_state ex_ak = { true, 0u, NULL };
+        im_command_set_handlers(&cmd_ak, cmd_exec_cb, &ex_ak, grow_ak_can_exec, &gc);
+        CHECK(im_access_key_register(&ak, child, NULL, NULL, false, &cmd_ak, NULL, NULL, NULL) != 0u, "reg cmd_ak");
+        /* Register 140 extra entries (> 128) to prove dynamic growth without truncation. */
+        for (uint32_t i = 0u; i < 140u; i++) {
+            char kbuf[8];
+            kbuf[0] = 'X';
+            kbuf[1] = (char)('0' + (i / 100u));
+            kbuf[2] = (char)('0' + ((i / 10u) % 10u));
+            kbuf[3] = (char)('0' + (i % 10u));
+            kbuf[4] = '\0';
+            CHECK(im_access_key_register(&ak, child, NULL, kbuf, false, NULL, NULL, NULL, NULL) != 0u, "reg >128 ak");
+        }
+        /* Standalone Alt key down + up enters access-key mode via im_input_route! */
+        im_input_event ev_alt_d = {0};
+        ev_alt_d.kind = IM_INPUT_KEY_DOWN;
+        ev_alt_d.key = IM_VK_MENU;
+        (void)im_input_route(&router, &ev_alt_d);
+        im_input_event ev_alt_u = {0};
+        ev_alt_u.kind = IM_INPUT_KEY_UP;
+        ev_alt_u.key = IM_VK_MENU;
+        CHECK(im_input_route(&router, &ev_alt_u).handled && im_access_key_is_active(&ak), "Alt entered access-key via router");
+        /* Type Cyrillic lowercase 'ё' (U+0451) via IM_INPUT_TEXT -> matches 'Ё' (U+0401)! */
+        im_input_event ev_yo = {0};
+        ev_yo.kind = IM_INPUT_TEXT;
+        ev_yo.codepoint = 0x0451u;
+        CHECK(im_input_route(&router, &ev_yo).handled && ex_ak.exec_count == 1u && !im_access_key_is_active(&ak), "Unicode Cyrillic yo folded via unicode.h");
+
+        im_command_destroy(&cmd_ak);
+        im_input_router_destroy(&router);
+        im_access_key_destroy(&ak);
+        im_accelerator_table_destroy(&tbl);
+        im_focus_destroy(&fm);
+        im_tree_destroy(&tree);
+        CHECK(tc.live_allocs == 0u, "P1 #2/#3/#4/#7/#10/#11/#12/#13 zero leaks");
+    }
+
+    /* P2 #9: view-model OOM during grouped remove notifies dependent selection model (needs_rebuild=true)
+       and im_selection_model_rebuild recovers both! */
+    {
+        im_data_list src;
+        im_list_init(&src, alloc);
+        row_item rows[3] = { { 1, 1u, true }, { 2, 2u, true }, { 3, 3u, true } };
+        for (uint32_t i = 0u; i < 3u; i++) CHECK(im_list_append(&src, &rows[i], NULL), "p2-9 seed");
+        im_list_view_model vm;
+        CHECK(im_list_view_model_init(&vm, alloc, &src), "p2-9 vm init");
+        CHECK(im_list_view_model_set_grouping(&vm, row_group_key, NULL, NULL, NULL), "p2-9 grouping");
+        im_selection_model sm;
+        CHECK(im_selection_model_init_view(&sm, alloc, &vm, IM_SELECT_SINGLE), "p2-9 sm init");
+        CHECK(im_selection_select(&sm, 1u), "p2-9 select row 1");
+        /* Inject OOM so vm_sync_groups fails on remove of row 1. */
+        tc.fail_after = 0;
+        CHECK(im_list_remove(&src, 1u, NULL), "p2-9 remove succeeds in src");
+        tc.fail_after = -1;
+        CHECK(im_list_view_model_needs_rebuild(&vm), "p2-9 vm dirty");
+        CHECK(im_selection_model_needs_rebuild(&sm), "p2-9 dependent sm also marked dirty");
+        CHECK(im_selection_model_rebuild(&sm), "p2-9 sm rebuild recovers both");
+        CHECK(!im_list_view_model_needs_rebuild(&vm) && !im_selection_model_needs_rebuild(&sm), "p2-9 both clean");
+        CHECK(im_selection_count(&sm) == 0u, "p2-9 removed selection pruned after recovery");
+        im_selection_model_destroy(&sm);
+        im_list_view_model_destroy(&vm);
+        im_list_destroy(&src);
+        CHECK(tc.live_allocs == 0u, "P2 #9 zero leaks");
+    }
+
+    return true;
+}
+
 #ifdef IM_HOST_TEST
-int main(void) {
+static void dump_standard_commands(void) {
+    track_alloc_ctx tc;
+    im_allocator alloc = make_track_alloc(&tc);
+    for (int k = 0; k < (int)IM_STD_CMD_COUNT; k++) {
+        im_command c;
+        if (!im_command_init_standard(&c, alloc, (im_standard_command_kind)k)) continue;
+        printf("STD %d icon=%u keys=", k, (unsigned)c.icon);
+        for (uint32_t i = 0u; i < c.key_count; i++) {
+            if (i > 0u) putchar(',');
+            printf("%u:%u", (unsigned)c.keys[i].key, (unsigned)c.keys[i].modifiers);
+        }
+        putchar('\n');
+        im_command_destroy(&c);
+    }
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "--dump-standard") == 0) {
+        dump_standard_commands();
+        return 0;
+    }
 #else
 int im_main(void) {
 #endif
@@ -1224,7 +1526,8 @@ int im_main(void) {
               test_access_keys() &&
               test_lists_and_incremental() &&
               test_list_view_model() &&
-              test_selection_model();
+              test_selection_model() &&
+              test_round1_regressions();
     if (!ok) {
         test_print("TEST_COMMANDS_LISTS FAILED\n");
         return 1;

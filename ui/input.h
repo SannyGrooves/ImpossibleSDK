@@ -90,6 +90,8 @@ typedef struct im_input_router {
     bool (*gesture_hook)(IM_CONTEXT void *gesture_ctx, const im_input_event *ev, im_fixed dpi_scale);
     void (*gesture_cancel_hook)(IM_CONTEXT void *gesture_ctx, uint32_t pointer_id, uint32_t now_ms);
     IM_CONTEXT void *gesture_ctx;
+    struct im_accelerator_table *accelerators;
+    struct im_access_key_manager *access_keys;
     struct im_input_dispatch_frame *active_dispatch;
 } im_input_router;
 
@@ -133,6 +135,12 @@ void im_input_router_destroy(im_input_router *router);
 
 /* Install an optional bubbling event handler on router. */
 void im_input_router_set_handler(im_input_router *router, im_input_handler_fn fn, IM_CONTEXT void *ctx);
+
+/* Attach an optional keyboard accelerator table routed after unhandled key-down events. */
+void im_input_router_set_accelerators(im_input_router *router, struct im_accelerator_table *table);
+
+/* Attach an optional Alt access-key manager routed on standalone Alt, Escape, text, and pointer presses. */
+void im_input_router_set_access_keys(im_input_router *router, struct im_access_key_manager *mgr);
 
 /* Update router's double-click threshold and wheel scroll-lines preference from an im_appearance snapshot. */
 void im_input_router_apply_appearance(im_input_router *router, const im_appearance *app);

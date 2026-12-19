@@ -2238,6 +2238,10 @@ public partial class App : Application
             {
                 entry["caret_live_batch"] = await ProbeCaretBatchAsync(window, innerFrame, spec);
             }
+            if (string.Equals(spec.CaseGroup, "standard_commands_probe", StringComparison.Ordinal))
+            {
+                entry["standard_commands_probe"] = ProbeStandardCommands();
+            }
             if (string.Equals(spec.CaseGroup, "gesture_live_batch", StringComparison.Ordinal))
             {
                 entry["gesture_live_batch"] = await ProbeGestureBatchAsync(window, innerFrame);
@@ -4848,5 +4852,31 @@ public partial class App : Application
             ["focus_moved_in"] = focusMovedIn,
             ["focus_returned"] = focusReturned,
         };
+    }
+
+    private static List<Dictionary<string, object?>> ProbeStandardCommands()
+    {
+        var list = new List<Dictionary<string, object?>>();
+        foreach (Microsoft.UI.Xaml.Input.StandardUICommandKind kind in Enum.GetValues<Microsoft.UI.Xaml.Input.StandardUICommandKind>())
+        {
+            var cmd = new Microsoft.UI.Xaml.Input.StandardUICommand(kind);
+            var keys = new List<Dictionary<string, object?>>();
+            foreach (var ka in cmd.KeyboardAccelerators)
+            {
+                keys.Add(new Dictionary<string, object?>
+                {
+                    ["key"] = (int)ka.Key,
+                    ["modifiers"] = (int)ka.Modifiers,
+                });
+            }
+            list.Add(new Dictionary<string, object?>
+            {
+                ["kind"] = (int)kind,
+                ["name"] = kind.ToString(),
+                ["has_icon"] = cmd.IconSource != null,
+                ["keys"] = keys,
+            });
+        }
+        return list;
     }
 }

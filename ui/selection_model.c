@@ -84,12 +84,29 @@ static void sm_free_storage(im_selection_model *sm) {
     sm_zero(sm, sizeof(*sm));
 }
 
+static void sm_notify(im_selection_model *sm, uint32_t flags);
+
+static void sm_finish_dispatch(im_selection_model *sm) {
+    if (!sm || sm->dispatch_depth > 0u) return;
+    if (sm->destroy_pending) {
+        if (!sm->destroyed_notified) {
+            sm->destroyed_notified = true;
+            sm_notify(sm, IM_SEL_CHANGED_DESTROYED);
+            return;
+        }
+        sm_free_storage(sm);
+    } else {
+        sm_compact_listeners(sm);
+    }
+}
+
 static void sm_notify(im_selection_model *sm, uint32_t flags) {
     if (!sm || flags == 0u) return;
     sm->dispatch_depth++;
     uint32_t limit = sm->listener_count;
     for (uint32_t i = 0u; i < limit; i++) {
         if (i >= sm->listener_count) break;
+        if (sm->destroy_pending && !(flags & IM_SEL_CHANGED_DESTROYED)) break;
         im_selection_listener_slot *s = &sm->listeners[i];
         if (s->active && !s->added_during_dispatch && s->fn) {
             im_selection_listener_fn fn = s->fn;
@@ -98,13 +115,7 @@ static void sm_notify(im_selection_model *sm, uint32_t flags) {
         }
     }
     sm->dispatch_depth--;
-    if (sm->dispatch_depth == 0u) {
-        if (sm->destroy_pending) {
-            sm_free_storage(sm);
-        } else {
-            sm_compact_listeners(sm);
-        }
-    }
+    sm_finish_dispatch(sm);
 }
 
 static bool sm_remove_selected_id(im_selection_model *sm, im_list_item_id id) {
@@ -186,6 +197,11 @@ static void sm_handle_change(im_selection_model *sm, const im_list_change *chang
             break;
         }
 
+        case IM_LIST_INVALIDATED: {
+            sm->needs_rebuild = true;
+            return;
+        }
+
         case IM_LIST_RESET: {
             (void)im_selection_model_rebuild(sm);
             return;
@@ -242,7 +258,7 @@ bool im_selection_model_init_view(im_selection_model *sm, im_allocator alloc, im
 }
 
 void im_selection_model_destroy(im_selection_model *sm) {
-    if (!sm) return;
+    if (!sm || sm->destroy_pending) return;
     if (sm->source_list && sm->source_listener_id != 0u) {
         im_list_remove_listener(sm->source_list, sm->source_listener_id);
         sm->source_list = NULL;
@@ -253,12 +269,11 @@ void im_selection_model_destroy(im_selection_model *sm) {
         sm->source_view = NULL;
         sm->source_listener_id = 0u;
     }
+    sm->destroy_pending = true;
     if (sm->dispatch_depth > 0u) {
-        sm->destroy_pending = true;
         return;
     }
-    sm->destroy_pending = true;
-    sm_notify(sm, IM_SEL_CHANGED_DESTROYED);
+    sm_finish_dispatch(sm);
 }
 
 void im_selection_set_mode(im_selection_model *sm, im_selection_mode mode) {
@@ -412,11 +427,16 @@ bool im_selection_select_range(im_selection_model *sm, uint32_t from_index, uint
 
     if (!keep_existing) {
         sm->selected_count = 0u;
-    }
-    for (uint32_t i = lo; i <= hi; i++) {
-        im_list_item_id id = sm_source_id_at(sm, i);
-        if (id != 0u && sm_find_selected_pos(sm, id) == UINT32_MAX) {
-            sm->selected_ids[sm->selected_count++] = id;
+        for (uint32_t i = lo; i <= hi; i++) {
+            im_list_item_id id = sm_source_id_at(sm, i);
+            if (id != 0u) sm->selected_ids[sm->selected_count++] = id;
+        }
+    } else {
+        for (uint32_t i = lo; i <= hi; i++) {
+            im_list_item_id id = sm_source_id_at(sm, i);
+            if (id != 0u && sm_find_selected_pos(sm, id) == UINT32_MAX) {
+                sm->selected_ids[sm->selected_count++] = id;
+            }
         }
     }
     im_list_item_id from_id = sm_source_id_at(sm, from_index);

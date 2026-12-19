@@ -32,9 +32,16 @@ static bool cmd_copy_str(char *dst, size_t cap, const char *src) {
     return true;
 }
 
+static void cmd_notify(im_command *cmd, uint32_t flags);
+
 static void cmd_compact_and_finish(im_command *cmd) {
     if (!cmd || cmd->dispatch_depth > 0u) return;
     if (cmd->destroy_pending) {
+        if (!cmd->destroyed_notified) {
+            cmd->destroyed_notified = true;
+            cmd_notify(cmd, IM_CMD_CHANGED_DESTROYED);
+            return;
+        }
         if (cmd->observers && cmd->alloc.free) {
             cmd->alloc.free(cmd->alloc.ctx, cmd->observers, (size_t)cmd->observer_cap * sizeof(im_command_observer_slot));
         }
@@ -42,6 +49,7 @@ static void cmd_compact_and_finish(im_command *cmd) {
         cmd->observer_count = 0u;
         cmd->observer_cap = 0u;
         cmd->destroy_pending = false;
+        cmd->destroyed_notified = false;
         return;
     }
     uint32_t w = 0u;
@@ -184,8 +192,11 @@ void im_command_destroy(im_command *cmd) {
     cmd->enabled = false;
     cmd->exec_fn = NULL;
     cmd->can_exec_fn = NULL;
-    cmd_notify(cmd, IM_CMD_CHANGED_DESTROYED);
-    cmd_compact_and_finish(cmd);
+    if (cmd->dispatch_depth == 0u) {
+        cmd->destroyed_notified = true;
+        cmd_notify(cmd, IM_CMD_CHANGED_DESTROYED);
+        cmd_compact_and_finish(cmd);
+    }
 }
 
 bool im_command_set_label(im_command *cmd, const char *utf8) {
@@ -280,11 +291,16 @@ void im_command_notify_can_execute_changed(im_command *cmd) {
 
 bool im_command_execute(im_command *cmd, void *param) {
     if (!cmd || cmd->destroy_pending) return false;
-    if (!im_command_can_execute(cmd, param)) return false;
+    ++cmd->dispatch_depth;
+    bool ok = im_command_can_execute(cmd, param);
+    /* Revalidate enabled/destroy_pending in case can_exec_fn mutated cmd. */
+    if (!ok || !cmd->enabled || cmd->destroy_pending || !cmd->exec_fn) {
+        --cmd->dispatch_depth;
+        cmd_compact_and_finish(cmd);
+        return false;
+    }
     im_command_exec_fn fn = cmd->exec_fn;
     void *ctx = cmd->exec_ctx;
-    if (!fn) return false;
-    ++cmd->dispatch_depth;
     fn(cmd, param, ctx);
     --cmd->dispatch_depth;
     cmd_compact_and_finish(cmd);

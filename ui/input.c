@@ -1,5 +1,7 @@
 /* Impossible UI: shared node-to-device transform mapping and pointer hit-testing. Portable. */
 #include "input.h"
+#include "accelerator.h"
+#include "access_key.h"
 #include "path.h"
 #include "resources.h"
 
@@ -366,6 +368,16 @@ void im_input_router_set_handler(im_input_router *router, im_input_handler_fn fn
     if (!router) return;
     router->handler = fn;
     router->handler_ctx = ctx;
+}
+
+void im_input_router_set_accelerators(im_input_router *router, struct im_accelerator_table *table) {
+    if (!router) return;
+    router->accelerators = table;
+}
+
+void im_input_router_set_access_keys(im_input_router *router, struct im_access_key_manager *mgr) {
+    if (!router) return;
+    router->access_keys = mgr;
 }
 
 void im_input_router_apply_appearance(im_input_router *router, const im_appearance *app) {
@@ -735,6 +747,14 @@ im_input_result im_input_route(im_input_router *r, const im_input_event *ev) {
                 changed = true;
             }
         }
+        if (r->access_keys && im_access_key_is_active(r->access_keys)) {
+            im_access_key_result ar = im_access_key_on_char(r->access_keys, ev->codepoint);
+            res.target = ar.target;
+            res.outcome = IM_INPUT_OUTCOME_ACCESS_KEY;
+            res.handled = ar.handled;
+            res.needs_repaint = ar.handled;
+            return res;
+        }
         if (r->focus && r->focus->access_key_mode) {
             im_focus_set_access_key_mode(r->focus, false);
             changed = true;
@@ -793,6 +813,9 @@ im_input_result im_input_route(im_input_router *r, const im_input_event *ev) {
     }
 
     case IM_INPUT_POINTER_DOWN: {
+        if (r->access_keys && im_access_key_is_active(r->access_keys)) {
+            (void)im_access_key_on_pointer_down(r->access_keys);
+        }
         bool gesture_consumed = r->gesture_hook
                                 ? r->gesture_hook(r->gesture_ctx, ev, r->scale) : false;
         if (gesture_consumed) {
@@ -812,6 +835,14 @@ im_input_result im_input_route(im_input_router *r, const im_input_event *ev) {
         if (!hit || !owner) return res;
 
         /* Exit access-key mode on pointer interaction. */
+        if (r->access_keys && im_access_key_is_active(r->access_keys)) {
+            im_access_key_result ar = im_access_key_on_char(r->access_keys, ev->codepoint);
+            res.target = ar.target;
+            res.outcome = IM_INPUT_OUTCOME_ACCESS_KEY;
+            res.handled = ar.handled;
+            res.needs_repaint = ar.handled;
+            return res;
+        }
         if (r->focus && r->focus->access_key_mode) {
             im_focus_set_access_key_mode(r->focus, false);
         }
@@ -1010,6 +1041,33 @@ im_input_result im_input_route(im_input_router *r, const im_input_event *ev) {
             res.needs_repaint = true;
             return res;
         }
+
+        /* Escape cancels or pops the attached access-key manager before focus fallback. */
+        if (ev->key == IM_VK_ESCAPE && r->access_keys && im_access_key_is_active(r->access_keys)) {
+            im_access_key_result ar = im_access_key_on_escape(r->access_keys);
+            if (ar.handled) {
+                res.outcome = IM_INPUT_OUTCOME_CANCEL;
+                res.handled = true;
+                res.needs_repaint = true;
+                return res;
+            }
+        }
+
+        /* Route unhandled key-down chords through the attached keyboard accelerator table. */
+        if (r->accelerators && ev->key != IM_VK_MENU && ev->key != 0) {
+            im_key_chord chord;
+            chord.key = (uint32_t)ev->key;
+            chord.modifiers = ev->mods & (IM_INPUT_MOD_SHIFT | IM_INPUT_MOD_CTRL | IM_INPUT_MOD_ALT);
+            im_accelerator_result ares = im_accelerator_resolve(r->accelerators, target, chord, ev->key_repeat, false);
+            if (ares.handled) {
+                res.target = ares.target ? ares.target : target;
+                res.outcome = IM_INPUT_OUTCOME_KEY;
+                res.handled = true;
+                res.needs_repaint = true;
+                return res;
+            }
+        }
+
         if (!r->focus) return res;
 
         /* Escape exits Alt access-key mode if active. */
@@ -1101,14 +1159,21 @@ im_input_result im_input_route(im_input_router *r, const im_input_event *ev) {
             return res;
         }
         /* Standalone Alt key release toggles access-key mode only when no Alt+<key> chord occurred. */
-        if (ev->key == IM_VK_MENU && r->focus) {
+        if (ev->key == IM_VK_MENU && (r->access_keys || r->focus)) {
             bool was_chord = r->alt_chord_consumed;
             r->alt_chord_consumed = false;
             if (!was_chord) {
-                im_focus_set_access_key_mode(r->focus, !r->focus->access_key_mode);
-                res.outcome = IM_INPUT_OUTCOME_ACCESS_KEY;
-                res.handled = true;
-                res.needs_repaint = true;
+                if (r->access_keys) {
+                    im_access_key_result ar = im_access_key_on_alt(r->access_keys);
+                    res.outcome = IM_INPUT_OUTCOME_ACCESS_KEY;
+                    res.handled = ar.handled;
+                    res.needs_repaint = ar.handled;
+                } else if (r->focus) {
+                    im_focus_set_access_key_mode(r->focus, !r->focus->access_key_mode);
+                    res.outcome = IM_INPUT_OUTCOME_ACCESS_KEY;
+                    res.handled = true;
+                    res.needs_repaint = true;
+                }
             }
         }
         return res;
@@ -1131,6 +1196,14 @@ im_input_result im_input_route(im_input_router *r, const im_input_event *ev) {
                 res.handled = true;
                 res.needs_repaint = true;
             }
+            return res;
+        }
+        if (r->access_keys && im_access_key_is_active(r->access_keys)) {
+            im_access_key_result ar = im_access_key_on_char(r->access_keys, ev->codepoint);
+            res.target = ar.target;
+            res.outcome = IM_INPUT_OUTCOME_ACCESS_KEY;
+            res.handled = ar.handled;
+            res.needs_repaint = ar.handled;
             return res;
         }
         if (r->focus && r->focus->access_key_mode) {

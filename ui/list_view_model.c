@@ -56,12 +56,45 @@ static void vm_free_storage(im_list_view_model *vm) {
     vm_zero(vm, sizeof(*vm));
 }
 
+static void vm_notify(im_list_view_model *vm, const im_list_change *change);
+
+static void vm_finish_dispatch(im_list_view_model *vm) {
+    if (!vm || vm->dispatch_depth > 0u) return;
+    if (vm->destroy_pending) {
+        if (!vm->destroyed_notified) {
+            vm->destroyed_notified = true;
+            im_list_change ch;
+            vm_zero(&ch, sizeof(ch));
+            ch.action = IM_LIST_DESTROYED;
+            vm_notify(vm, &ch);
+            return;
+        }
+        vm_free_storage(vm);
+    } else {
+        vm_compact_listeners(vm);
+    }
+}
+
+static void vm_mark_dirty(im_list_view_model *vm) {
+    if (!vm || vm->destroy_pending) return;
+    if (!vm->needs_rebuild) {
+        vm->needs_rebuild = true;
+        im_list_change ch;
+        vm_zero(&ch, sizeof(ch));
+        ch.action = IM_LIST_INVALIDATED;
+        ch.old_index = UINT32_MAX;
+        ch.new_index = UINT32_MAX;
+        vm_notify(vm, &ch);
+    }
+}
+
 static void vm_notify(im_list_view_model *vm, const im_list_change *change) {
     if (!vm || !change) return;
     vm->dispatch_depth++;
     uint32_t limit = vm->listener_count;
     for (uint32_t i = 0u; i < limit; i++) {
         if (i >= vm->listener_count) break;
+        if (vm->destroy_pending && change->action != IM_LIST_DESTROYED) break;
         im_list_view_listener_slot *s = &vm->listeners[i];
         if (s->active && !s->added_during_dispatch && s->fn) {
             im_list_view_listener_fn fn = s->fn;
@@ -70,13 +103,7 @@ static void vm_notify(im_list_view_model *vm, const im_list_change *change) {
         }
     }
     vm->dispatch_depth--;
-    if (vm->dispatch_depth == 0u) {
-        if (vm->destroy_pending) {
-            vm_free_storage(vm);
-        } else {
-            vm_compact_listeners(vm);
-        }
-    }
+    vm_finish_dispatch(vm);
 }
 
 static bool vm_ensure_entry_cap(im_list_view_model *vm, uint32_t min_cap) {
@@ -149,7 +176,7 @@ static bool vm_sync_groups(im_list_view_model *vm) {
     uint32_t next_gcount = 0u;
     uint32_t next_gcap = 0u;
     if (!vm_rebuild_groups_from_entries(vm, vm->entries, vm->count, &next_groups, &next_gcount, &next_gcap)) {
-        vm->needs_rebuild = true;
+        vm_mark_dirty(vm);
         return false;
     }
     if (vm->groups && vm->alloc.free) {
@@ -277,7 +304,7 @@ static void vm_on_source_change(im_data_list *list, const im_list_change *change
                 return;
             }
             if (!vm_ensure_entry_cap(vm, vm->count + 1u)) {
-                vm->needs_rebuild = true;
+                vm_mark_dirty(vm);
                 return;
             }
             im_list_view_entry e;
@@ -587,21 +614,17 @@ bool im_list_view_model_init(im_list_view_model *vm, im_allocator alloc, im_data
 }
 
 void im_list_view_model_destroy(im_list_view_model *vm) {
-    if (!vm) return;
+    if (!vm || vm->destroy_pending) return;
     if (vm->source && vm->source_listener_id != 0u) {
         im_list_remove_listener(vm->source, vm->source_listener_id);
         vm->source = NULL;
         vm->source_listener_id = 0u;
     }
+    vm->destroy_pending = true;
     if (vm->dispatch_depth > 0u) {
-        vm->destroy_pending = true;
         return;
     }
-    im_list_change ch;
-    vm_zero(&ch, sizeof(ch));
-    ch.action = IM_LIST_DESTROYED;
-    vm->destroy_pending = true;
-    vm_notify(vm, &ch);
+    vm_finish_dispatch(vm);
 }
 
 bool im_list_view_model_set_filter(im_list_view_model *vm, im_list_filter_fn fn, void *ctx) {

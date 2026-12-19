@@ -13288,9 +13288,9 @@ class CommandsAndListsTests(unittest.TestCase):
             # 1. Fault A: command execution ignores can_execute refusal in ui/command.c.
             cmd_src = (ROOT / "ui" / "command.c").read_text(encoding="utf-8")
             mut_cmd = td / "command_norefuse.c"
-            t_a = "if (!im_command_can_execute(cmd, param)) return false;"
+            t_a = "bool ok = im_command_can_execute(cmd, param);"
             self.assertIn(t_a, cmd_src)
-            mut_cmd.write_text(cmd_src.replace(t_a, "(void)param;", 1), encoding="utf-8")
+            mut_cmd.write_text(cmd_src.replace(t_a, "(void)param; bool ok = true;", 1), encoding="utf-8")
             fa = self._link_and_run(cc, td, "test_cmd_fa", base_objs, {"command.c": mut_cmd})
             self.assertNotEqual(fa.returncode, 0, "planted fault A (command refusal) must fail")
 

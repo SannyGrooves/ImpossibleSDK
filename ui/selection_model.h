@@ -46,6 +46,7 @@ typedef struct im_selection_model {
     uint32_t next_listener_id;
     uint32_t dispatch_depth;
     bool destroy_pending;
+    bool destroyed_notified;
     bool needs_rebuild;
 } im_selection_model;
 

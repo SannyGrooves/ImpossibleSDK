@@ -1,5 +1,6 @@
 /* Portable WinUI-compatible Alt access-key manager and key-tip state machine. */
 #include "access_key.h"
+#include "unicode.h"
 
 static void ak_zero(void *dst, size_t n) {
     uint8_t *p = (uint8_t *)dst;
@@ -13,14 +14,14 @@ static void ak_copy(void *dst, const void *src, size_t n) {
 }
 
 static uint32_t ak_fold_cp(uint32_t cp) {
-    if (cp >= (uint32_t)'a' && cp <= (uint32_t)'z') return cp - 32u;
-    if ((cp >= 0x00E0u && cp <= 0x00F6u) || (cp >= 0x00F8u && cp <= 0x00FEu)) return cp - 32u;
-    if (cp >= 0x03B1u && cp <= 0x03C9u) return cp - 32u; /* Greek lowercase */
-    if (cp >= 0x0430u && cp <= 0x044Fu) return cp - 32u; /* Cyrillic lowercase */
-    return cp;
+    uint32_t out = cp;
+    size_t n = 0u;
+    if (im_unicode_casefold(IM_CASEFOLD_SIMPLE, &cp, 1u, &out, 1u, &n) != IM_UNICODE_OK || n != 1u) {
+        return cp;
+    }
+    return out;
 }
 
-/* Decode one UTF-8 code point from s; returns bytes consumed (0 at NUL). */
 static uint32_t ak_utf8_next(const char *s, uint32_t *out_cp) {
     uint8_t b0 = (uint8_t)s[0];
     if (b0 == 0u) {
@@ -76,8 +77,6 @@ static uint32_t ak_utf8_encode(uint32_t cp, char out[4]) {
     return 4u;
 }
 
-/* Compare case-folded key against prefix:
-   returns 0 if no match, 1 if prefix match (key longer than prefix), 2 if exact match. */
 static int ak_match_folded(const char *key, const char *prefix) {
     const char *kp = key;
     const char *pp = prefix;
@@ -110,33 +109,13 @@ static bool ak_node_is_interactive(const im_node *node) {
     return true;
 }
 
-/* Compute deterministic visual-tree pre-order index of target under root (UINT32_MAX if not found). */
-static bool ak_preorder_walk(const im_node *cur, const im_node *target, uint32_t *counter, uint32_t *out_idx) {
-    if (!cur) return false;
-    if (cur == target) {
-        *out_idx = *counter;
-        return true;
+static void ak_detach_entry_cmd(im_access_key_entry *e) {
+    if (!e) return;
+    if (e->command && e->cmd_observer_id != 0u) {
+        (void)im_command_remove_observer(e->command, e->cmd_observer_id);
+        e->cmd_observer_id = 0u;
     }
-    (*counter)++;
-    for (uint32_t i = 0u; i < cur->child_count; i++) {
-        if (ak_preorder_walk(cur->children[i], target, counter, out_idx)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static uint32_t ak_visual_order(const im_access_key_manager *mgr, const im_node *node) {
-    if (!node) return UINT32_MAX;
-    const im_node *root = (mgr && mgr->tree && mgr->tree->root) ? mgr->tree->root : node;
-    if (!mgr || !mgr->tree || !mgr->tree->root) {
-        uint32_t guard = 0u;
-        while (root->parent && ++guard < 4096u) root = root->parent;
-    }
-    uint32_t counter = 0u;
-    uint32_t idx = UINT32_MAX;
-    if (ak_preorder_walk(root, node, &counter, &idx)) return idx;
-    return UINT32_MAX;
+    e->command = NULL;
 }
 
 static void ak_compact(im_access_key_manager *mgr) {
@@ -157,52 +136,171 @@ static im_node *ak_active_scope(const im_access_key_manager *mgr) {
 }
 
 typedef struct ak_candidate {
-    uint32_t entry_index;
     uint32_t entry_id;
     uint32_t visual_order;
+    uint32_t reg_order;
     int match_kind; /* 1 = prefix, 2 = exact */
 } ak_candidate;
 
 static bool ak_cand_better(const ak_candidate *a, const ak_candidate *b) {
     if (a->visual_order != b->visual_order) return a->visual_order < b->visual_order;
-    return a->entry_index < b->entry_index;
+    return a->reg_order < b->reg_order;
 }
 
-static uint32_t ak_collect_candidates(const im_access_key_manager *mgr,
-                                      const char *prefix,
-                                      ak_candidate *out,
-                                      uint32_t max_out) {
-    im_node *scope = ak_active_scope(mgr);
-    uint32_t n = 0u;
+static im_access_key_entry *ak_find_entry_by_id(im_access_key_manager *mgr, uint32_t id) {
     for (uint32_t i = 0u; i < mgr->count; i++) {
-        const im_access_key_entry *e = &mgr->entries[i];
-        if (!e->active || !e->enabled) continue;
-        if (e->scope_owner != scope) continue;
-        if (!ak_node_is_interactive(e->target)) continue;
-        if (!ak_node_is_interactive(e->scope_owner)) continue;
-        if (e->command && !e->is_scope_owner && !im_command_can_execute(e->command, e->command_param)) {
-            continue;
+        if (mgr->entries[i].active && mgr->entries[i].id == id) {
+            return &mgr->entries[i];
         }
-        int mk = (prefix && prefix[0] != '\0') ? ak_match_folded(e->key, prefix) : 1;
+    }
+    return NULL;
+}
+
+/* Single pre-order tree walk assigning visual_order to all matched candidates at once (P3 #16). */
+static void ak_assign_visual_orders(const im_node *cur,
+                                    im_access_key_manager *mgr,
+                                    ak_candidate *cands,
+                                    uint32_t cand_count,
+                                    uint32_t *counter,
+                                    uint32_t *remaining) {
+    if (!cur || *remaining == 0u) return;
+    uint32_t my_ord = (*counter)++;
+    for (uint32_t i = 0u; i < cand_count; i++) {
+        if (cands[i].visual_order == UINT32_MAX) {
+            im_access_key_entry *e = ak_find_entry_by_id(mgr, cands[i].entry_id);
+            if (e && e->target == cur) {
+                cands[i].visual_order = my_ord;
+                (*remaining)--;
+            }
+        }
+    }
+    for (uint32_t i = 0u; i < cur->child_count && *remaining > 0u; i++) {
+        ak_assign_visual_orders(cur->children[i], mgr, cands, cand_count, counter, remaining);
+    }
+}
+
+/* Collect matching candidates safely (dispatch_depth-guarded, dynamically grown, fail-closed on OOM).
+   Returns true on success (setting *out_cands, *out_count, *out_cap, *out_heap), false on OOM. */
+static bool ak_collect_candidates(im_access_key_manager *mgr,
+                                  const char *prefix,
+                                  ak_candidate *stack_buf,
+                                  uint32_t stack_cap,
+                                  ak_candidate **out_cands,
+                                  uint32_t *out_count,
+                                  uint32_t *out_cap,
+                                  bool *out_heap) {
+    ak_candidate *cands = stack_buf;
+    uint32_t cap = stack_cap;
+    uint32_t n = 0u;
+    bool heap = false;
+    bool oom = false;
+
+    im_node *scope = ak_active_scope(mgr);
+
+    /* Guard against re-entrant entry array growth/compaction during im_command_can_execute (P2 #7). */
+    mgr->dispatch_depth++;
+    uint32_t snap_count = mgr->count;
+    for (uint32_t i = 0u; i < snap_count && i < mgr->count; i++) {
+        if (mgr->destroy_pending) break;
+        if (!mgr->entries[i].active || !mgr->entries[i].enabled) continue;
+        if (mgr->entries[i].scope_owner != scope) continue;
+        if (!ak_node_is_interactive(mgr->entries[i].target)) continue;
+        if (!ak_node_is_interactive(mgr->entries[i].scope_owner)) continue;
+
+        int mk = (prefix && prefix[0] != '\0') ? ak_match_folded(mgr->entries[i].key, prefix) : 1;
         if (mk == 0) continue;
-        if (n < max_out) {
-            out[n].entry_index = i;
-            out[n].entry_id = e->id;
-            out[n].visual_order = ak_visual_order(mgr, e->target);
-            out[n].match_kind = mk;
-            n++;
+
+        uint32_t eid = mgr->entries[i].id;
+        im_command *cmd = mgr->entries[i].command;
+        void *cparam = mgr->entries[i].command_param;
+        bool is_scope = mgr->entries[i].is_scope_owner;
+
+        if (cmd && !is_scope) {
+            if (cmd->destroy_pending || !im_command_can_execute(cmd, cparam)) {
+                continue;
+            }
+            /* Re-verify entry survived can_execute callback without holding stale pointer. */
+            if (!ak_find_entry_by_id(mgr, eid)) continue;
+        }
+
+        if (n == cap) {
+            if (!mgr->alloc.alloc || cap > UINT32_MAX / 2u) {
+                oom = true;
+                break;
+            }
+            uint32_t next_cap = cap * 2u;
+            if ((size_t)next_cap > SIZE_MAX / sizeof(ak_candidate)) {
+                oom = true;
+                break;
+            }
+            ak_candidate *next =
+                (ak_candidate *)mgr->alloc.alloc(mgr->alloc.ctx, (size_t)next_cap * sizeof(ak_candidate));
+            if (!next) {
+                oom = true;
+                break;
+            }
+            ak_copy(next, cands, (size_t)n * sizeof(ak_candidate));
+            if (heap && mgr->alloc.free) {
+                mgr->alloc.free(mgr->alloc.ctx, cands, (size_t)cap * sizeof(ak_candidate));
+            }
+            cands = next;
+            cap = next_cap;
+            heap = true;
+        }
+        cands[n].entry_id = eid;
+        cands[n].visual_order = UINT32_MAX;
+        cands[n].reg_order = i;
+        cands[n].match_kind = mk;
+        n++;
+    }
+    mgr->dispatch_depth--;
+
+    if (oom) {
+        if (heap && mgr->alloc.free) {
+            mgr->alloc.free(mgr->alloc.ctx, cands, (size_t)cap * sizeof(ak_candidate));
+        }
+        *out_cands = NULL;
+        *out_count = 0u;
+        *out_cap = 0u;
+        *out_heap = false;
+        return false;
+    }
+
+    /* Single pre-order walk from tree root to assign visual_order to all candidates. */
+    if (n > 1u) {
+        const im_node *root = (mgr->tree && mgr->tree->root) ? mgr->tree->root : NULL;
+        if (!root) {
+            for (uint32_t i = 0u; i < n; i++) {
+                im_access_key_entry *e = ak_find_entry_by_id(mgr, cands[i].entry_id);
+                if (e && e->target) {
+                    root = e->target;
+                    uint32_t guard = 0u;
+                    while (root->parent && ++guard < 4096u) root = root->parent;
+                    break;
+                }
+            }
+        }
+        if (root) {
+            uint32_t counter = 0u;
+            uint32_t remaining = n;
+            ak_assign_visual_orders(root, mgr, cands, n, &counter, &remaining);
+        }
+        for (uint32_t i = 1u; i < n; i++) {
+            ak_candidate k = cands[i];
+            uint32_t j = i;
+            while (j > 0u && ak_cand_better(&k, &cands[j - 1u])) {
+                cands[j] = cands[j - 1u];
+                j--;
+            }
+            cands[j] = k;
         }
     }
-    for (uint32_t i = 1u; i < n; i++) {
-        ak_candidate k = out[i];
-        uint32_t j = i;
-        while (j > 0u && ak_cand_better(&k, &out[j - 1u])) {
-            out[j] = out[j - 1u];
-            j--;
-        }
-        out[j] = k;
-    }
-    return n;
+
+    *out_cands = cands;
+    *out_count = n;
+    *out_cap = cap;
+    *out_heap = heap;
+    return true;
 }
 
 static uint32_t ak_emit_tips(im_access_key_manager *mgr, im_keytip_event_kind kind) {
@@ -214,22 +312,50 @@ static uint32_t ak_emit_tips(im_access_key_manager *mgr, im_keytip_event_kind ki
         }
         return 0u;
     }
-    ak_candidate cands[128];
-    uint32_t n = ak_collect_candidates(mgr, mgr->typed, cands, 128u);
-    im_keytip_item items[128];
+
+    ak_candidate stack_cands[128];
+    ak_candidate *cands = NULL;
+    uint32_t n = 0u, cap = 0u;
+    bool heap_cands = false;
+    if (!ak_collect_candidates(mgr, mgr->typed, stack_cands, 128u, &cands, &n, &cap, &heap_cands)) {
+        return 0u;
+    }
+
+    im_keytip_item stack_items[128];
+    im_keytip_item *items = stack_items;
+    bool heap_items = false;
+    if (n > 128u) {
+        if (!mgr->alloc.alloc || (size_t)n > SIZE_MAX / sizeof(im_keytip_item)) {
+            if (heap_cands && mgr->alloc.free) mgr->alloc.free(mgr->alloc.ctx, cands, (size_t)cap * sizeof(ak_candidate));
+            return 0u;
+        }
+        items = (im_keytip_item *)mgr->alloc.alloc(mgr->alloc.ctx, (size_t)n * sizeof(im_keytip_item));
+        if (!items) {
+            if (heap_cands && mgr->alloc.free) mgr->alloc.free(mgr->alloc.ctx, cands, (size_t)cap * sizeof(ak_candidate));
+            return 0u;
+        }
+        heap_items = true;
+    }
+
+    uint32_t out_n = 0u;
     for (uint32_t i = 0u; i < n; i++) {
-        const im_access_key_entry *e = &mgr->entries[cands[i].entry_index];
-        items[i].entry_id = e->id;
-        items[i].target = e->target;
-        items[i].access_key = e->key;
-        items[i].matched_prefix_len = mgr->typed_len;
+        im_access_key_entry *e = ak_find_entry_by_id(mgr, cands[i].entry_id);
+        if (!e) continue;
+        items[out_n].entry_id = e->id;
+        items[out_n].target = e->target;
+        items[out_n].access_key = e->key;
+        items[out_n].matched_prefix_len = mgr->typed_len;
+        out_n++;
     }
     if (mgr->tip_fn) {
         mgr->dispatch_depth++;
-        mgr->tip_fn(kind, items, n, mgr->typed, mgr->tip_ctx);
+        mgr->tip_fn(kind, items, out_n, mgr->typed, mgr->tip_ctx);
         mgr->dispatch_depth--;
     }
-    return n;
+
+    if (heap_items && mgr->alloc.free) mgr->alloc.free(mgr->alloc.ctx, items, (size_t)n * sizeof(im_keytip_item));
+    if (heap_cands && mgr->alloc.free) mgr->alloc.free(mgr->alloc.ctx, cands, (size_t)cap * sizeof(ak_candidate));
+    return out_n;
 }
 
 static void ak_finish_dispatch(im_access_key_manager *mgr) {
@@ -238,6 +364,40 @@ static void ak_finish_dispatch(im_access_key_manager *mgr) {
         im_access_key_destroy(mgr);
     } else {
         ak_compact(mgr);
+    }
+}
+
+static void ak_cmd_observer(im_command *cmd, uint32_t flags, void *ctx) {
+    im_access_key_manager *mgr = (im_access_key_manager *)ctx;
+    if (!mgr || !cmd) return;
+    if (flags & IM_CMD_CHANGED_DESTROYED) {
+        bool changed = false;
+        for (uint32_t i = 0u; i < mgr->count; i++) {
+            im_access_key_entry *e = &mgr->entries[i];
+            if (e->active && e->command == cmd) {
+                e->cmd_observer_id = 0u;
+                e->command = NULL;
+                if (!e->on_invoked && !e->is_scope_owner) {
+                    e->active = false;
+                    changed = true;
+                }
+            }
+        }
+        if (changed) ak_compact(mgr);
+        return;
+    }
+    if (flags & IM_CMD_CHANGED_ACCESS_KEY) {
+        for (uint32_t i = 0u; i < mgr->count; i++) {
+            im_access_key_entry *e = &mgr->entries[i];
+            if (e->active && e->command == cmd && e->tracks_command_key) {
+                size_t len = 0u;
+                while (cmd->access_key[len] != '\0' && len + 1u < IM_ACCESS_KEY_MAX_LEN) len++;
+                if (len > 0u) {
+                    ak_copy(e->key, cmd->access_key, len);
+                    e->key[len] = '\0';
+                }
+            }
+        }
     }
 }
 
@@ -284,10 +444,15 @@ void im_access_key_destroy(im_access_key_manager *mgr) {
         im_tree_remove_observer(mgr->tree, ak_tree_observer, mgr);
         mgr->tree = NULL;
     }
+    for (uint32_t i = 0u; i < mgr->count; i++) {
+        if (mgr->entries[i].active) {
+            ak_detach_entry_cmd(&mgr->entries[i]);
+            mgr->entries[i].active = false;
+        }
+    }
     if (mgr->dispatch_depth > 0u) {
         mgr->destroy_pending = true;
         mgr->active = false;
-        for (uint32_t i = 0u; i < mgr->count; i++) mgr->entries[i].active = false;
         return;
     }
     if (mgr->entries && mgr->alloc.free) {
@@ -306,7 +471,9 @@ uint32_t im_access_key_register(im_access_key_manager *mgr,
                                 im_access_key_invoked_fn on_invoked,
                                 void *on_invoked_ctx) {
     if (!mgr || mgr->destroy_pending) return 0u;
-    const char *src_key = (key && key[0] != '\0') ? key : ((command && command->access_key[0] != '\0') ? command->access_key : NULL);
+    if (command && command->destroy_pending) return 0u;
+    bool from_cmd = (!key || key[0] == '\0');
+    const char *src_key = !from_cmd ? key : ((command && command->access_key[0] != '\0') ? command->access_key : NULL);
     if (!src_key || src_key[0] == '\0') return 0u;
 
     size_t len = 0u;
@@ -324,10 +491,18 @@ uint32_t im_access_key_register(im_access_key_manager *mgr,
         if (!next) return 0u;
         if (mgr->entries) {
             ak_copy(next, mgr->entries, (size_t)mgr->count * sizeof(im_access_key_entry));
-            if (mgr->alloc.free) mgr->alloc.free(mgr->alloc.ctx, mgr->entries, (size_t)mgr->cap * sizeof(im_access_key_entry));
+            if (mgr->alloc.free) {
+                mgr->alloc.free(mgr->alloc.ctx, mgr->entries, (size_t)mgr->cap * sizeof(im_access_key_entry));
+            }
         }
         mgr->entries = next;
         mgr->cap = new_cap;
+    }
+
+    uint32_t cmd_obs_id = 0u;
+    if (command) {
+        cmd_obs_id = im_command_add_observer(command, ak_cmd_observer, mgr);
+        if (cmd_obs_id == 0u) return 0u;
     }
 
     uint32_t id = mgr->next_id++;
@@ -342,6 +517,8 @@ uint32_t im_access_key_register(im_access_key_manager *mgr,
     e->command_param = command_param;
     e->on_invoked = on_invoked;
     e->on_invoked_ctx = on_invoked_ctx;
+    e->cmd_observer_id = cmd_obs_id;
+    e->tracks_command_key = from_cmd && (command != NULL);
     e->is_scope_owner = is_scope_owner;
     e->enabled = true;
     e->active = true;
@@ -352,6 +529,7 @@ bool im_access_key_unregister(im_access_key_manager *mgr, uint32_t id) {
     if (!mgr || id == 0u) return false;
     for (uint32_t i = 0u; i < mgr->count; i++) {
         if (mgr->entries[i].active && mgr->entries[i].id == id) {
+            ak_detach_entry_cmd(&mgr->entries[i]);
             mgr->entries[i].active = false;
             ak_compact(mgr);
             return true;
@@ -366,13 +544,13 @@ void im_access_key_unregister_node(im_access_key_manager *mgr, const im_node *no
     for (uint32_t i = 0u; i < mgr->count; i++) {
         if (mgr->entries[i].active &&
             (mgr->entries[i].target == node || mgr->entries[i].scope_owner == node)) {
+            ak_detach_entry_cmd(&mgr->entries[i]);
             mgr->entries[i].active = false;
             changed = true;
         }
     }
     if (changed) ak_compact(mgr);
 
-    /* If an active scope on scope_stack was detached, unwind above it. */
     if (mgr->active) {
         for (uint32_t s = 0u; s < mgr->scope_depth; s++) {
             if (mgr->scope_stack[s] == node) {
@@ -499,26 +677,38 @@ im_access_key_result im_access_key_on_char(im_access_key_manager *mgr, uint32_t 
     ak_copy(next_prefix + mgr->typed_len, encoded, enc_len);
     next_prefix[mgr->typed_len + enc_len] = '\0';
 
-    ak_candidate cands[128];
-    uint32_t n = ak_collect_candidates(mgr, next_prefix, cands, 128u);
-    if (n == 0u) {
+    ak_candidate stack_cands[128];
+    ak_candidate *cands = NULL;
+    uint32_t n = 0u, cap = 0u;
+    bool heap_cands = false;
+    if (!ak_collect_candidates(mgr, next_prefix, stack_cands, 128u, &cands, &n, &cap, &heap_cands) || n == 0u) {
+        if (heap_cands && mgr->alloc.free) mgr->alloc.free(mgr->alloc.ctx, cands, (size_t)cap * sizeof(ak_candidate));
         res.outcome = IM_AK_OUTCOME_NO_MATCH;
         res.handled = true;
+        ak_finish_dispatch(mgr);
         return res;
     }
 
-    /* WinUI rule: an exact match takes immediate priority over longer prefix matches,
-       and duplicates resolve in visual-tree pre-order (cands is already sorted). */
-    const ak_candidate *exact = NULL;
+    uint32_t exact_id = 0u;
     for (uint32_t i = 0u; i < n; i++) {
         if (cands[i].match_kind == 2) {
-            exact = &cands[i];
+            exact_id = cands[i].entry_id;
             break;
         }
     }
+    if (heap_cands && mgr->alloc.free) {
+        mgr->alloc.free(mgr->alloc.ctx, cands, (size_t)cap * sizeof(ak_candidate));
+    }
 
-    if (exact != NULL) {
-        im_access_key_entry snap = mgr->entries[exact->entry_index];
+    if (exact_id != 0u) {
+        im_access_key_entry *ep = ak_find_entry_by_id(mgr, exact_id);
+        if (!ep) {
+            res.outcome = IM_AK_OUTCOME_NO_MATCH;
+            res.handled = true;
+            ak_finish_dispatch(mgr);
+            return res;
+        }
+        im_access_key_entry snap = *ep;
         res.entry_id = snap.id;
         res.target = snap.target;
         res.command = snap.command;
@@ -542,7 +732,6 @@ im_access_key_result im_access_key_on_char(im_access_key_manager *mgr, uint32_t 
             return res;
         }
 
-        /* Leaf invocation exits access-key mode and hides tips before invoking command/callback. */
         mgr->active = false;
         mgr->typed[0] = '\0';
         mgr->typed_len = 0u;
@@ -554,7 +743,7 @@ im_access_key_result im_access_key_on_char(im_access_key_manager *mgr, uint32_t 
         if (snap.on_invoked) {
             snap.on_invoked(snap.target, snap.command, false, snap.on_invoked_ctx);
         }
-        if (snap.command) {
+        if (snap.command && !snap.command->destroy_pending) {
             (void)im_command_execute(snap.command, snap.command_param);
         }
         mgr->dispatch_depth--;
@@ -562,7 +751,6 @@ im_access_key_result im_access_key_on_char(im_access_key_manager *mgr, uint32_t 
         return res;
     }
 
-    /* Prefix-only match: advance typed prefix and update visible key tips. */
     ak_copy(mgr->typed, next_prefix, mgr->typed_len + enc_len + 1u);
     mgr->typed_len += enc_len;
     res.outcome = IM_AK_OUTCOME_FILTERED;

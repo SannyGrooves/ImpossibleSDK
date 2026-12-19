@@ -20,6 +20,7 @@ typedef enum im_list_change_action {
     IM_LIST_REPLACE,
     IM_LIST_RESET,
     IM_LIST_ITEM_CHANGED,
+    IM_LIST_INVALIDATED,
     IM_LIST_DESTROYED
 } im_list_change_action;
 
@@ -57,6 +58,7 @@ typedef struct im_data_list {
     uint32_t next_listener_id;
     uint32_t dispatch_depth;
     bool destroy_pending;
+    bool destroyed_notified;
 
     /* Incremental loading state. */
     void (*fetch_fn)(struct im_data_list *list, uint64_t request_generation, uint32_t page_size, IM_CONTEXT void *ctx);

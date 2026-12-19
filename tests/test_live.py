@@ -5069,3 +5069,56 @@ int main(void) {{
                 # Verify non-blank raster (at least two distinct pixel colors).
                 first_px = bgra[:4]
                 self.assertTrue(any(bgra[i:i + 4] != first_px for i in range(4, len(bgra), 4)), f"{cid} captured blank frame")
+
+    def test_standard_commands_live_parity(self):
+        """D05 T01 s4: verify all 17 StandardUICommandKind key chords and icon presence match real live WinUI 3."""
+        sys.path.insert(0, str(ROOT / "reference"))
+        import run as ref_run
+        exe = _test_binary("test-commands-lists.exe")
+        self.assertTrue(exe.exists(), f"missing {exe}")
+        sdk_res = subprocess.run([str(exe), "--dump-standard"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(sdk_res.returncode, 0, sdk_res.stdout + sdk_res.stderr)
+        sdk_map: dict[int, tuple[int, list[tuple[int, int]]]] = {}
+        for line in sdk_res.stdout.splitlines():
+            if not line.startswith("STD "):
+                continue
+            parts = line.split()
+            kind = int(parts[1])
+            kv = dict(tok.split("=", 1) for tok in parts[2:])
+            icon = int(kv["icon"])
+            keys: list[tuple[int, int]] = []
+            if kv.get("keys"):
+                for item in kv["keys"].split(","):
+                    k_s, m_s = item.split(":")
+                    keys.append((int(k_s), int(m_s)))
+            sdk_map[kind] = (icon, keys)
+        self.assertEqual(len(sdk_map), 17)
+
+        with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="im_live_stdcmd_") as td:
+            cf = Path(td) / "stdcmd.json"
+            cf.write_text(json.dumps({"cases": [{
+                "id": "stdcmd-live-probe",
+                "case_group": "standard_commands_probe",
+                "control": "Button",
+                "theme": "Dark",
+                "scale": 1.0,
+                "frame": {"width": 120, "height": 48},
+                "properties": {"Content": "OK"},
+            }]}), encoding="utf-8")
+            out = Path(td) / "out"
+            ref_run.run_reference(self._ref_exe, out, cases_path=cf, work_dir=td)
+            manifest = json.loads((out / "cases.json").read_text(encoding="utf-8"))
+            winui_cmds = manifest["cases"][0]["standard_commands_probe"]
+            self.assertEqual(len(winui_cmds), 17)
+            for wc in winui_cmds:
+                kind = int(wc["kind"])
+                self.assertIn(kind, sdk_map)
+                sdk_icon, sdk_keys = sdk_map[kind]
+                self.assertEqual(sdk_icon != 0, bool(wc["has_icon"]), f"StandardUICommand({wc['name']}) icon presence mismatch")
+                # Map WinUI VirtualKeyModifiers (Control=1, Menu=2, Shift=4) -> SDK IM_INPUT_MOD_* (Shift=1, Ctrl=2, Alt=4).
+                win_keys = []
+                for kobj in wc["keys"]:
+                    wm = int(kobj["modifiers"])
+                    sm = (1 if (wm & 4) else 0) | (2 if (wm & 1) else 0) | (4 if (wm & 2) else 0)
+                    win_keys.append((int(kobj["key"]), sm))
+                self.assertEqual(sorted(sdk_keys), sorted(win_keys), f"StandardUICommand({wc['name']}) key chord mismatch")

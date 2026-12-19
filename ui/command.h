@@ -83,6 +83,7 @@ typedef struct im_command {
     uint32_t next_observer_id;
     uint32_t dispatch_depth;
     bool destroy_pending;
+    bool destroyed_notified;
 } im_command;
 
 /* Predicate queried before executing a command. */

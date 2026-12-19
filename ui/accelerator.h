@@ -35,6 +35,8 @@ typedef struct im_accelerator_entry {
     IM_CONTEXT void *command_param;
     im_accelerator_invoked_fn on_invoked;
     IM_CONTEXT void *on_invoked_ctx;
+    uint32_t cmd_observer_id;
+    bool tracks_command_keys;
     bool enabled;
     bool allow_repeat;
     bool active;
@@ -107,12 +109,11 @@ void im_accelerator_remove_for_node(im_accelerator_table *table, const im_node *
 
 /* Resolve and invoke the highest-precedence matching accelerator for a key-down chord.
    Precedence (matching WinUI):
-   1. Focused element itself (target == focused or scope_owner == focused), then nearest ancestor
-      of focused up to root.
-   2. At equal ancestor distance, an explicit target/scope match beats a global entry; ties break
-      by registration order.
-   3. Disabled, collapsed, or detached targets/scope_owners are skipped.
-   4. If a candidate does not mark handled=true (and its command cannot execute), resolution falls
+   1. Focused element or nearest ancestor target (tier 0, shortest distance from focused first).
+   2. Explicit ScopeOwner containing focused (tier 1, shortest distance from focused first).
+   3. Window/global accelerators (tier 2, registration order).
+   4. Disabled, collapsed, or detached targets/scope_owners are skipped.
+   5. If a candidate does not mark handled=true (and its command cannot execute), resolution falls
       through to the next matching candidate.
    If ev_already_handled is true, returns immediately with matched=false, handled=true. */
 im_accelerator_result im_accelerator_resolve(im_accelerator_table *table,
