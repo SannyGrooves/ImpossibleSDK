@@ -545,7 +545,7 @@ typedef struct sel_fast_span {
 typedef struct sel_fast_ctx {
     uint32_t a;
     uint32_t b;
-    sel_fast_span spans[64];
+    sel_fast_span spans[256];
     uint32_t count;
     bool overflow;
 } sel_fast_ctx;
@@ -554,21 +554,60 @@ static bool sel_fast_cb(const caret_cluster *cl, void *vctx) {
     sel_fast_ctx *c = (sel_fast_ctx *)vctx;
     if (cl->is_invisible || cl->x1 <= cl->x0) return true;
     if (!(cl->byte_start < c->b && cl->byte_end > c->a)) return true;
-    /* Coalesce immediately with the most recent span (O(1) for both LTR and contiguous RTL runs!). */
+    /* Maintain spans[0..count) sorted by x0 and mutually disjoint so contiguous selections
+       coalesce in O(1) amortized time even across alternating RTL/LTR runs. */
     if (c->count > 0u) {
-        sel_fast_span *prev = &c->spans[c->count - 1u];
-        if (cl->x0 <= prev->x1 && cl->x1 >= prev->x0) {
-            if (cl->x0 < prev->x0) prev->x0 = cl->x0;
-            if (cl->x1 > prev->x1) prev->x1 = cl->x1;
-            return true;
+        sel_fast_span *last = &c->spans[c->count - 1u];
+        if (cl->x0 >= last->x0) {
+            if (cl->x0 <= last->x1) {
+                if (cl->x1 > last->x1) last->x1 = cl->x1;
+                return true;
+            }
+            if (c->count < 256u) {
+                c->spans[c->count].x0 = cl->x0;
+                c->spans[c->count].x1 = cl->x1;
+                ++c->count;
+                return true;
+            }
+            c->overflow = true;
+            return false;
         }
     }
-    if (c->count >= 64u) {
+    uint32_t lo = 0u, hi = c->count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2u;
+        if (c->spans[mid].x1 < cl->x0) lo = mid + 1u;
+        else hi = mid;
+    }
+    uint32_t idx = lo;
+    if (idx < c->count && c->spans[idx].x0 <= cl->x1) {
+        int64_t nx0 = (cl->x0 < c->spans[idx].x0) ? cl->x0 : c->spans[idx].x0;
+        int64_t nx1 = (cl->x1 > c->spans[idx].x1) ? cl->x1 : c->spans[idx].x1;
+        uint32_t end = idx + 1u;
+        while (end < c->count && c->spans[end].x0 <= nx1) {
+            if (c->spans[end].x1 > nx1) nx1 = c->spans[end].x1;
+            ++end;
+        }
+        c->spans[idx].x0 = nx0;
+        c->spans[idx].x1 = nx1;
+        uint32_t remove_n = end - (idx + 1u);
+        if (remove_n > 0u) {
+            for (uint32_t k = end; k < c->count; ++k) {
+                c->spans[k - remove_n] = c->spans[k];
+            }
+            c->count -= remove_n;
+        }
+        return true;
+    }
+    if (c->count >= 256u) {
         c->overflow = true;
         return false;
     }
-    c->spans[c->count].x0 = cl->x0;
-    c->spans[c->count].x1 = cl->x1;
+    for (uint32_t k = c->count; k > idx; --k) {
+        c->spans[k] = c->spans[k - 1u];
+    }
+    c->spans[idx].x0 = cl->x0;
+    c->spans[idx].x1 = cl->x1;
     ++c->count;
     return true;
 }
@@ -607,25 +646,9 @@ static bool enumerate_line_selection_rects(const im_paragraph *para, uint32_t li
     fctx.overflow = false;
     enumerate_line_clusters(para, li, sel_fast_cb, &fctx);
     if (!fctx.overflow) {
-        /* Sort <= 64 spans left-to-right by x0 (insertion sort) and merge overlapping/touching spans. */
-        for (uint32_t i = 1u; i < fctx.count; ++i) {
-            sel_fast_span key = fctx.spans[i];
-            uint32_t j = i;
-            while (j > 0u && fctx.spans[j - 1u].x0 > key.x0) {
-                fctx.spans[j] = fctx.spans[j - 1u];
-                --j;
-            }
-            fctx.spans[j] = key;
-        }
-        uint32_t i = 0u;
-        while (i < fctx.count) {
+        for (uint32_t i = 0u; i < fctx.count; ++i) {
             int64_t sx0 = fctx.spans[i].x0;
             int64_t sx1 = fctx.spans[i].x1;
-            ++i;
-            while (i < fctx.count && fctx.spans[i].x0 <= sx1) {
-                if (fctx.spans[i].x1 > sx1) sx1 = fctx.spans[i].x1;
-                ++i;
-            }
             if (sx1 > sx0) {
                 im_caret_sel_rect sr = { sx0, ln->y, sx1 - sx0, ln->height, li };
                 if (!emit_fn(&sr, ctx)) return false;
@@ -658,7 +681,7 @@ static bool enumerate_line_selection_rects(const im_paragraph *para, uint32_t li
     }
 
     if (emitted == 0u && hard_break_selected) {
-        int64_t stub_x = (ln->base_level != 0u) ? (ln->x + ln->width) : ln->x;
+        int64_t stub_x = x_for_pos_on_line(para, li, (im_caret_pos){ ln->byte_end, IM_CARET_LEADING });
         im_caret_sel_rect sr = { stub_x, ln->y, (int64_t)IM_ONE, ln->height, li };
         if (!emit_fn(&sr, ctx)) return false;
     }
@@ -1224,13 +1247,74 @@ static bool visual_step_cb(const caret_cluster *cl, void *vctx) {
     return true;
 }
 
-/* Visual Left/Right step on a mixed or RTL line, wrapping across lines in paragraph base direction. */
+static bool para_doc_is_rtl(const im_paragraph *para) {
+    if (para->style.base_dir == IM_BIDI_BASE_RTL) return true;
+    if (para->style.base_dir == IM_BIDI_BASE_LTR) return false;
+    return (para->line_count > 0u && para->lines[0].base_level != 0u);
+}
+
+typedef struct line_edge_ctx {
+    bool left_edge;
+    bool found;
+    caret_cluster edge_cl;
+} line_edge_ctx;
+
+static bool line_edge_cb(const caret_cluster *cl, void *vctx) {
+    line_edge_ctx *c = (line_edge_ctx *)vctx;
+    if (cl->is_invisible || cl->x1 <= cl->x0) return true;
+    if (!c->found) {
+        c->found = true;
+        c->edge_cl = *cl;
+    } else if (c->left_edge) {
+        if (cl->x0 < c->edge_cl.x0 || (cl->x0 == c->edge_cl.x0 && cl->x1 < c->edge_cl.x1)) {
+            c->edge_cl = *cl;
+        }
+    } else {
+        if (cl->x1 > c->edge_cl.x1 || (cl->x1 == c->edge_cl.x1 && cl->x0 > c->edge_cl.x0)) {
+            c->edge_cl = *cl;
+        }
+    }
+    return true;
+}
+
+/* Return the caret position at the visual left (left_edge=true) or visual right edge of line li. */
+static im_caret_pos line_visual_edge_pos(const im_paragraph *para, uint32_t li, bool left_edge) {
+    const im_para_line *ln = &para->lines[li];
+    line_edge_ctx ectx = { left_edge, false, { 0, 0, 0, 0, false, false } };
+    enumerate_line_clusters(para, li, line_edge_cb, &ectx);
+    if (!ectx.found) {
+        im_caret_pos out = { ln->byte_start, IM_CARET_LEADING };
+        return out;
+    }
+    bool at_trailing = left_edge ? ectx.edge_cl.is_rtl : (!ectx.edge_cl.is_rtl);
+    im_caret_pos out;
+    if (!at_trailing) {
+        out.byte_offset = ectx.edge_cl.byte_start;
+        out.affinity = IM_CARET_LEADING;
+    } else {
+        out.byte_offset = ectx.edge_cl.byte_end;
+        bool soft_end = (!ln->hard_break_after && li + 1u < para->line_count &&
+                         para->lines[li + 1u].byte_start == out.byte_offset);
+        bool end_opposite_base = (ectx.edge_cl.is_rtl != (ln->base_level != 0u));
+        out.affinity = (soft_end || end_opposite_base) ? IM_CARET_TRAILING : IM_CARET_LEADING;
+    }
+    return out;
+}
+
+/* Visual Left/Right step on a mixed or RTL line, wrapping across lines in document reading direction. */
 static im_caret_pos move_visual_horiz(const im_paragraph *para, im_caret_pos pos, bool step_right) {
     im_caret_pos cur = im_caret_normalize_pos(para, pos);
     uint32_t li = find_line_for_pos(para, cur);
     const im_para_line *ln = &para->lines[li];
-    if (line_is_pure_ltr(para, ln)) {
-        return step_right ? move_grapheme_right(para, cur) : move_grapheme_left(para, cur);
+    bool doc_rtl = para_doc_is_rtl(para);
+    if (line_is_pure_ltr(para, ln) && !doc_rtl) {
+        bool stays_on_line = step_right ? (cur.byte_offset < ln->byte_end) : (cur.byte_offset > ln->byte_start);
+        bool adj_pure_ltr = step_right
+            ? (li + 1u >= para->line_count || line_is_pure_ltr(para, &para->lines[li + 1u]))
+            : (li == 0u || line_is_pure_ltr(para, &para->lines[li - 1u]));
+        if (stays_on_line || adj_pure_ltr) {
+            return step_right ? move_grapheme_right(para, cur) : move_grapheme_left(para, cur);
+        }
     }
 
     int64_t cur_x = x_for_pos_on_line(para, li, cur);
@@ -1252,20 +1336,17 @@ static im_caret_pos move_visual_horiz(const im_paragraph *para, im_caret_pos pos
         return out;
     }
 
-    /* At visual boundary of line li: wrap to adjacent line in logical reading order. */
-    bool logical_forward = (ln->base_level != 0u) ? (!step_right) : step_right;
+    /* At visual boundary of line li: wrap to adjacent line in document reading order,
+       entering its opposite visual edge so traversal is strictly acyclic across AUTO direction changes. */
+    bool logical_forward = doc_rtl ? (!step_right) : step_right;
     if (logical_forward) {
         if (li + 1u < para->line_count) {
-            im_caret_pos out = { para->lines[li + 1u].byte_start, IM_CARET_LEADING };
-            return out;
+            return line_visual_edge_pos(para, li + 1u, step_right);
         }
         return cur;
     } else {
         if (li > 0u) {
-            const im_para_line *prev_ln = &para->lines[li - 1u];
-            bool soft = (!prev_ln->hard_break_after && para->lines[li].byte_start == prev_ln->byte_end);
-            im_caret_pos out = { prev_ln->byte_end, soft ? IM_CARET_TRAILING : IM_CARET_LEADING };
-            return out;
+            return line_visual_edge_pos(para, li - 1u, step_right);
         }
         return cur;
     }
@@ -1334,16 +1415,14 @@ bool im_caret_move(const im_paragraph *para, im_caret_nav *nav, im_caret_move_ki
             break;
 
         case IM_CARET_MOVE_WORD_LEFT: {
-            uint32_t li = find_line_for_pos(para, nav->active);
-            next = (para->lines[li].base_level != 0u)
+            next = para_doc_is_rtl(para)
                 ? move_word_right(para, nav->active)
                 : move_word_left(para, nav->active);
             break;
         }
 
         case IM_CARET_MOVE_WORD_RIGHT: {
-            uint32_t li = find_line_for_pos(para, nav->active);
-            next = (para->lines[li].base_level != 0u)
+            next = para_doc_is_rtl(para)
                 ? move_word_left(para, nav->active)
                 : move_word_right(para, nav->active);
             break;

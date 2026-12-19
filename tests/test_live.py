@@ -4831,13 +4831,14 @@ int main(void) {{
             for (flow, mw, a_b, b_b, txt) in sel_cases
         )
         caret_cases = [
-            (0, 0, "ab \u05e9\u05dc\u05d5\u05dd cd"),
-            (1, 0, "\u05e9\u05dc\u05d5\u05dd ab \u05e2\u05d5\u05dc\u05dd"),
-            (0, 0, "hi \u0633\u0644\u0627\u0645 ok"),
+            (0, 0, "ab \u05e9\u05dc\u05d5\u05dd cd", "R,R,R,R,R,R,R,R,R,R,L,L,H,E"),
+            (1, 0, "\u05e9\u05dc\u05d5\u05dd ab \u05e2\u05d5\u05dc\u05dd", "L,L,L,L,L,L,L,L,L,L,R,R,H,E"),
+            (0, 0, "hi \u0633\u0644\u0627\u0645 ok", "R,R,R,R,R,R,R,R,R,L,L,H,E"),
+            (0, 140, "ab \u05e9\u05dc\u05d5\u05dd cd \u05e2\u05d5\u05dc\u05dd ef", "R,R,R,R,R,R,D,R,R,U,H,E"),
         ]
         batch_lines.extend(
-            f"BIDI_CARET {flow} {mw} 20 {txt.encode('utf-8').hex()}"
-            for (flow, mw, txt) in caret_cases
+            f"BIDI_CARET {flow} {mw} 20 {txt.encode('utf-8').hex()} {acts}"
+            for (flow, mw, txt, acts) in caret_cases
         )
 
         with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="im_live_bidi_") as td:
@@ -4897,14 +4898,21 @@ int main(void) {{
                         rects.append((int(li_s), int(x_s), int(w_s)))
                     sdk_sels.append(rects)
                 elif sp[0] == "CARET":
-                    hx = int(sp[1].split("=")[1])
-                    ex = int(sp[2].split("=")[1])
+                    kv = dict(tok.split("=", 1) for tok in sp[1:])
+                    hx = int(kv["home"])
+                    ex = int(kv["end"])
                     walk = []
-                    for tok in sp[3].split("=")[1].split(","):
+                    for tok in kv.get("walk", "").split(","):
                         if tok:
                             b_s, a_s = tok.split(":")
                             walk.append((int(b_s), int(a_s)))
-                    sdk_carets.append((hx, ex, walk))
+                    start_x = int(kv.get("start_x", "0"))
+                    steps = []
+                    for tok in kv.get("steps", "").split(","):
+                        if tok:
+                            b_s, a_s, li_s, x_s = tok.split(":")
+                            steps.append((int(b_s), int(a_s), int(li_s), int(x_s)))
+                    sdk_carets.append((hx, ex, walk, start_x, steps))
 
             self.assertEqual(len(sdk_cases), 200)
             self.assertEqual(len(sdk_sels), len(sel_cases))
@@ -4965,18 +4973,53 @@ int main(void) {{
                     if r0[0] == r1[0]:
                         self.assertLess(r0[1] + r0[2], r1[1], f"sel case {sidx} same-line rects not disjoint left-to-right")
 
-            # Verify mixed-direction caret logical Home/End visual placement vs WinUI and acyclic visual Right traversal.
-            for cidx, (flow, mw, txt) in enumerate(caret_cases):
-                hx, ex, walk = sdk_carets[cidx]
+            # Verify mixed-direction caret logical Home/End and full WinUI RichEditBox key-script parity.
+            for cidx, (flow, mw, txt, acts_s) in enumerate(caret_cases):
+                hx, ex, walk, sdk_start_x, sdk_steps = sdk_carets[cidx]
                 wc = winui_caret[cidx]
-                if flow == 0:
-                    self.assertLess(hx, ex, f"LTR caret case {cidx}: Home must be visually left of End")
-                    self.assertLess(wc["home_x"], wc["end_x"], f"WinUI LTR caret case {cidx} inverted")
-                else:
-                    self.assertGreater(hx, ex, f"RTL caret case {cidx}: Home must be visually right of End")
-                    self.assertGreater(wc["home_x"], wc["end_x"], f"WinUI RTL caret case {cidx} inverted")
-                self.assertAlmostEqual(hx / 65536.0, wc["home_x"], delta=6.0, msg=f"caret case {cidx} home_x vs WinUI")
-                self.assertAlmostEqual(ex / 65536.0, wc["end_x"], delta=6.0, msg=f"caret case {cidx} end_x vs WinUI")
+                acts = acts_s.split(",")
+                if mw == 0:
+                    if flow == 0:
+                        self.assertLess(hx, ex, f"LTR caret case {cidx}: Home must be visually left of End")
+                        self.assertLess(wc["home_x"], wc["end_x"], f"WinUI LTR caret case {cidx} inverted")
+                    else:
+                        self.assertGreater(hx, ex, f"RTL caret case {cidx}: Home must be visually right of End")
+                        self.assertGreater(wc["home_x"], wc["end_x"], f"WinUI RTL caret case {cidx} inverted")
+                    self.assertAlmostEqual(hx / 65536.0, wc["home_x"], delta=6.0, msg=f"caret case {cidx} home_x vs WinUI")
+                    self.assertAlmostEqual(ex / 65536.0, wc["end_x"], delta=6.0, msg=f"caret case {cidx} end_x vs WinUI")
                 self.assertLess(len(walk), 100, f"caret case {cidx} hit ceiling (possible cycle): {len(walk)}")
                 self.assertEqual(len(walk), len(set(walk)), f"caret case {cidx} revisited offset (cycle): {walk}")
                 self.assertGreaterEqual(len(walk), 6, f"caret case {cidx} visual walk too short: {walk}")
+                win_steps = wc["steps"]
+                win_start_x = float(wc["start_x"])
+                win_start_y = int(wc["start_y"])
+                self.assertEqual(len(sdk_steps), len(win_steps), f"caret case {cidx} key step count mismatch")
+                prev_sli, prev_sx = 0, sdk_start_x / 65536.0
+                prev_wy, prev_wx = win_start_y, win_start_x
+                for sti, (act, (sb, _sa, sli, sx_fx), ws) in enumerate(zip(acts, sdk_steps, win_steps)):
+                    sx = sx_fx / 65536.0
+                    wx = float(ws["x"])
+                    wy = int(ws["y"])
+                    wb = int(ws["active"])
+                    sdk_ldir = 1 if sli > prev_sli else (-1 if sli < prev_sli else 0)
+                    win_ldir = 1 if wy > prev_wy + 2 else (-1 if wy < prev_wy - 2 else 0)
+                    self.assertEqual(
+                        sdk_ldir, win_ldir,
+                        f"caret case {cidx} step {sti} ({act}) line direction mismatch sdk={prev_sli}->{sli} win_y={prev_wy}->{wy}",
+                    )
+                    if sdk_ldir == 0:
+                        sdk_xdir = 1 if sx > prev_sx + 0.5 else (-1 if sx < prev_sx - 0.5 else 0)
+                        win_xdir = 1 if wx > prev_wx + 0.5 else (-1 if wx < prev_wx - 0.5 else 0)
+                        self.assertEqual(
+                            sdk_xdir, win_xdir,
+                            f"caret case {cidx} step {sti} ({act}) visual X direction mismatch sdk={prev_sx:.1f}->{sx:.1f} win={prev_wx:.1f}->{wx:.1f}",
+                        )
+                        if mw == 0:
+                            self.assertAlmostEqual(
+                                sx - (sdk_start_x / 65536.0), wx - win_start_x, delta=8.0,
+                                msg=f"caret case {cidx} step {sti} ({act}) visual X vs WinUI",
+                            )
+                    if act in ("H", "E") and mw == 0:
+                        self.assertEqual(sb, wb, f"caret case {cidx} step {sti} ({act}) byte mismatch sdk={sb} win={wb}")
+                    prev_sli, prev_sx = sli, sx
+                    prev_wy, prev_wx = wy, wx

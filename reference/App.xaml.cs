@@ -2232,7 +2232,7 @@ public partial class App : Application
             }
             if (string.Equals(spec.CaseGroup, "paragraph_live_batch", StringComparison.Ordinal))
             {
-                entry["paragraph_live_batch"] = await ProbeParagraphBatchAsync(innerFrame, spec);
+                entry["paragraph_live_batch"] = await ProbeParagraphBatchAsync(window, innerFrame, spec);
             }
             if (string.Equals(spec.CaseGroup, "caret_live_batch", StringComparison.Ordinal))
             {
@@ -3106,7 +3106,7 @@ public partial class App : Application
         };
     }
 
-    private static async Task<Dictionary<string, object?>> ProbeParagraphBatchAsync(Grid innerFrame, CaseSpec spec)
+    private static async Task<Dictionary<string, object?>> ProbeParagraphBatchAsync(Window window, Grid innerFrame, CaseSpec spec)
     {
         var mixed = new List<Dictionary<string, object?>>();
         var align = new List<Dictionary<string, object?>>();
@@ -3114,6 +3114,13 @@ public partial class App : Application
         var bidi = new List<Dictionary<string, object?>>();
         var bidiSel = new List<Dictionary<string, object?>>();
         var bidiCaret = new List<Dictionary<string, object?>>();
+        var bidiCaretKeyLines = new List<(int idx, string[] sp)>();
+        static int ParaUtf16ToUtf8(string s, int u16)
+        {
+            if (u16 <= 0) return 0;
+            if (u16 >= s.Length) return System.Text.Encoding.UTF8.GetByteCount(s);
+            return System.Text.Encoding.UTF8.GetByteCount(s.AsSpan(0, u16));
+        }
         string? paraPath = spec.ParaFile;
         if (!string.IsNullOrEmpty(paraPath) && File.Exists(paraPath))
         {
@@ -3441,14 +3448,91 @@ public partial class App : Application
                             endX = flow == 1 ? re.Left : (re.Left + re.Width);
                         }
                     }
+                    int bcIdx = bidiCaret.Count;
                     bidiCaret.Add(new Dictionary<string, object?>
                     {
                         ["home_x"] = Math.Round(homeX, 3),
                         ["end_x"] = Math.Round(endX, 3),
                     });
+                    if (sp.Length >= 6 && !string.IsNullOrWhiteSpace(sp[5]))
+                    {
+                        bidiCaretKeyLines.Add((bcIdx, sp));
+                    }
                 }
             }
             await Task.Yield();
+        }
+        if (bidiCaretKeyLines.Count > 0)
+        {
+            var reb = new RichEditBox
+            {
+                FontFamily = new FontFamily("Segoe UI"),
+                AcceptsReturn = true,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
+            };
+            innerFrame.Children.Clear();
+            innerFrame.Children.Add(reb);
+            await Task.Delay(25);
+            IntPtr hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+            foreach (var (bcIdx, sp) in bidiCaretKeyLines)
+            {
+                int flow = int.Parse(sp[1]);
+                double w = double.Parse(sp[2]);
+                double sz = double.Parse(sp[3]);
+                string text = HexToUtf8(sp[4]);
+                string[] acts = sp[5].Split(',');
+                reb.FlowDirection = flow == 1 ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+                reb.TextWrapping = w > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
+                reb.Width = w > 0 ? w : 420;
+                reb.Height = 160;
+                reb.FontSize = sz;
+                reb.Document.SetText(Microsoft.UI.Text.TextSetOptions.None, text);
+                reb.Document.Selection.SetRange(0, 0);
+                bool focused = reb.Focus(FocusState.Programmatic);
+                await Task.Delay(25);
+                if (!focused || reb.FocusState == FocusState.Unfocused)
+                {
+                    throw new InvalidOperationException("RichEditBox failed to acquire focus for BIDI_CARET key probe");
+                }
+                reb.Document.Selection.GetRect(Microsoft.UI.Text.PointOptions.ClientCoordinates, out var initRect, out _);
+                var steps = new List<Dictionary<string, object?>>();
+                foreach (string rawAct in acts)
+                {
+                    bool shift = rawAct.StartsWith("S+", StringComparison.Ordinal);
+                    string mv = shift ? rawAct.Substring(2) : rawAct;
+                    bool ctrl = false;
+                    ushort vk = 0;
+                    if (mv == "L") vk = 0x25;
+                    else if (mv == "R") vk = 0x27;
+                    else if (mv == "WL") { vk = 0x25; ctrl = true; }
+                    else if (mv == "WR") { vk = 0x27; ctrl = true; }
+                    else if (mv == "U") vk = 0x26;
+                    else if (mv == "D") vk = 0x28;
+                    else if (mv == "H") vk = 0x24;
+                    else if (mv == "E") vk = 0x23;
+                    if (vk != 0)
+                    {
+                        Script.SendKeyChord(hwnd, vk, ctrl, $"bidi-{rawAct}", shift);
+                        await Task.Delay(35);
+                    }
+                    int stPos = reb.Document.Selection.StartPosition;
+                    int enPos = reb.Document.Selection.EndPosition;
+                    bool startActive = (reb.Document.Selection.Options & Microsoft.UI.Text.SelectionOptions.StartActive) != 0;
+                    int activePos = startActive ? stPos : enPos;
+                    int maxLen = text.Length;
+                    reb.Document.Selection.GetRect(Microsoft.UI.Text.PointOptions.ClientCoordinates, out var srect, out _);
+                    steps.Add(new Dictionary<string, object?>
+                    {
+                        ["active"] = ParaUtf16ToUtf8(text, Math.Min(activePos, maxLen)),
+                        ["x"] = Math.Round(srect.X, 1),
+                        ["y"] = (int)Math.Round(srect.Y),
+                    });
+                }
+                bidiCaret[bcIdx]["start_x"] = Math.Round(initRect.X, 1);
+                bidiCaret[bcIdx]["start_y"] = (int)Math.Round(initRect.Y);
+                bidiCaret[bcIdx]["steps"] = steps;
+            }
         }
         return new Dictionary<string, object?>
         {

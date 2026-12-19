@@ -765,6 +765,168 @@ static bool test_caret_and_selection_bidi(const im_font *f) {
     }
     im_paragraph_destroy(&pl);
 
+    /* Regression (Finding 1): Visual Right/Left and Ctrl+Right/Ctrl+Left across opposite-direction
+       AUTO hard paragraphs ("a\n\xD7\x90\xD7\x91" and "\xD7\x90\xD7\x91\na") must be acyclic and reach the far end. */
+    const char *auto_cases[2] = { "a\n\xD7\x90\xD7\x91", "\xD7\x90\xD7\x91\na" };
+    for (int ac = 0; ac < 2; ++ac) {
+        const char *as = auto_cases[ac];
+        size_t alen = s_len(as);
+        im_para_run ra = { 0u, (uint32_t)alen, f, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_NONE, false, 0, NULL, 0, 0, 0, NULL };
+        im_para_style sta = { 0 };
+        sta.base_dir = IM_BIDI_BASE_AUTO;
+        im_paragraph pa;
+        if (!im_paragraph_build(&pa, alloc, as, alen, &ra, 1u, &sta)) return fail("auto hard-break build");
+        if (pa.line_count != 2u || pa.lines[0].base_level == pa.lines[1].base_level) {
+            im_paragraph_destroy(&pa);
+            return fail("auto hard-break expected opposite base levels");
+        }
+        bool doc_rtl = (pa.lines[0].base_level != 0u);
+        im_caret_move_kind fwd_k = doc_rtl ? IM_CARET_MOVE_LEFT : IM_CARET_MOVE_RIGHT;
+        im_caret_move_kind bwd_k = doc_rtl ? IM_CARET_MOVE_RIGHT : IM_CARET_MOVE_LEFT;
+        im_caret_nav na;
+        im_caret_nav_init(&na, (im_caret_pos){ 0u, IM_CARET_LEADING });
+        uint32_t seen_b[16];
+        uint8_t seen_a[16];
+        int seen_n = 0;
+        seen_b[seen_n] = na.active.byte_offset;
+        seen_a[seen_n] = (uint8_t)na.active.affinity;
+        ++seen_n;
+        bool reached_line1 = false;
+        for (int s = 0; s < 16; ++s) {
+            im_caret_pos prev = na.active;
+            im_caret_move(&pa, &na, fwd_k, false, 0);
+            if (na.active.byte_offset == prev.byte_offset && na.active.affinity == prev.affinity) break;
+            for (int k = 0; k < seen_n; ++k) {
+                if (seen_b[k] == na.active.byte_offset && seen_a[k] == (uint8_t)na.active.affinity) {
+                    im_paragraph_destroy(&pa);
+                    return fail("visual walk cycled across opposite-direction AUTO hard break");
+                }
+            }
+            if (seen_n < 16) {
+                seen_b[seen_n] = na.active.byte_offset;
+                seen_a[seen_n] = (uint8_t)na.active.affinity;
+                ++seen_n;
+            }
+            im_caret_rect cr;
+            if (im_caret_rect_for_pos(&pa, na.active, IM_ONE, &cr) && cr.line_index == 1u) reached_line1 = true;
+        }
+        if (!reached_line1) {
+            im_paragraph_destroy(&pa);
+            return fail("visual forward walk did not cross opposite-direction AUTO hard break");
+        }
+        /* Walk back in reverse direction without cycling and reach line 0. */
+        seen_n = 0;
+        bool reached_line0 = false;
+        for (int s = 0; s < 16; ++s) {
+            im_caret_pos prev = na.active;
+            im_caret_move(&pa, &na, bwd_k, false, 0);
+            if (na.active.byte_offset == prev.byte_offset && na.active.affinity == prev.affinity) break;
+            for (int k = 0; k < seen_n; ++k) {
+                if (seen_b[k] == na.active.byte_offset && seen_a[k] == (uint8_t)na.active.affinity) {
+                    im_paragraph_destroy(&pa);
+                    return fail("reverse visual walk cycled across opposite-direction AUTO hard break");
+                }
+            }
+            if (seen_n < 16) {
+                seen_b[seen_n] = na.active.byte_offset;
+                seen_a[seen_n] = (uint8_t)na.active.affinity;
+                ++seen_n;
+            }
+            im_caret_rect cr;
+            if (im_caret_rect_for_pos(&pa, na.active, IM_ONE, &cr) && cr.line_index == 0u) reached_line0 = true;
+        }
+        if (!reached_line0) {
+            im_paragraph_destroy(&pa);
+            return fail("reverse visual walk did not return to line 0 across AUTO hard break");
+        }
+        /* Ctrl+Forward across opposite-direction AUTO hard break must reach text_len monotonically. */
+        im_caret_move_kind wfwd_k = doc_rtl ? IM_CARET_MOVE_WORD_LEFT : IM_CARET_MOVE_WORD_RIGHT;
+        im_caret_nav_init(&na, (im_caret_pos){ 0u, IM_CARET_LEADING });
+        uint32_t prev_b = 0u;
+        for (int s = 0; s < 8; ++s) {
+            im_caret_move(&pa, &na, wfwd_k, false, 0);
+            if (na.active.byte_offset < prev_b) {
+                im_paragraph_destroy(&pa);
+                return fail("Ctrl+Right/Left reversed across opposite-direction AUTO hard break");
+            }
+            prev_b = na.active.byte_offset;
+            if (prev_b == (uint32_t)alen) break;
+        }
+        if (na.active.byte_offset != (uint32_t)alen) {
+            im_paragraph_destroy(&pa);
+            return fail("Ctrl+Right/Left did not reach end across AUTO hard break");
+        }
+        im_paragraph_destroy(&pa);
+    }
+
+    /* Regression (Finding 2): Selecting only the hard break on a nonempty RTL line or mixed LTR line
+       must paint the 1px stub at the line's logical end caret X, not its visual start. */
+    {
+        const char *rtl_nl = "\xD7\x90\xD7\x91\n\xD7\x92\xD7\x93"; /* "אב\nגד", '\n' at byte 4..5 */
+        im_para_run rrn = { 0u, (uint32_t)s_len(rtl_nl), f, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_NONE, false, 0, NULL, 0, 0, 0, NULL };
+        im_para_style strn = { 0 };
+        strn.base_dir = IM_BIDI_BASE_RTL;
+        im_paragraph prn;
+        if (!im_paragraph_build(&prn, alloc, rtl_nl, s_len(rtl_nl), &rrn, 1u, &strn)) return fail("rtl_nl build");
+        im_caret_rect end_r;
+        im_caret_rect_for_pos(&prn, (im_caret_pos){ 4u, IM_CARET_LEADING }, IM_ONE, &end_r);
+        im_caret_sel_rect srs[4];
+        uint32_t scnt = 0u;
+        im_caret_selection_rects(&prn, (im_caret_pos){ 4u, IM_CARET_LEADING },
+                                 (im_caret_pos){ 5u, IM_CARET_LEADING }, srs, 4u, &scnt);
+        if (scnt != 1u || srs[0].line_index != 0u || srs[0].x != end_r.x) {
+            im_paragraph_destroy(&prn);
+            return fail("RTL newline-only selection stub not placed at logical end caret X");
+        }
+        im_paragraph_destroy(&prn);
+
+        const char *mix_nl = "a \xD7\x90\xD7\x91\nc"; /* "a אב\nc", '\n' at byte 6..7 */
+        im_para_run rmn = { 0u, (uint32_t)s_len(mix_nl), f, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_NONE, false, 0, NULL, 0, 0, 0, NULL };
+        im_para_style stmn = { 0 };
+        stmn.base_dir = IM_BIDI_BASE_LTR;
+        im_paragraph pmn;
+        if (!im_paragraph_build(&pmn, alloc, mix_nl, s_len(mix_nl), &rmn, 1u, &stmn)) return fail("mix_nl build");
+        im_caret_rect_for_pos(&pmn, (im_caret_pos){ 6u, IM_CARET_LEADING }, IM_ONE, &end_r);
+        scnt = 0u;
+        im_caret_selection_rects(&pmn, (im_caret_pos){ 6u, IM_CARET_LEADING },
+                                 (im_caret_pos){ 7u, IM_CARET_LEADING }, srs, 4u, &scnt);
+        if (scnt != 1u || srs[0].line_index != 0u || srs[0].x != end_r.x) {
+            im_paragraph_destroy(&pmn);
+            return fail("mixed LTR newline-only selection stub not placed at logical end caret X");
+        }
+        im_paragraph_destroy(&pmn);
+    }
+
+    /* Regression (Finding 4): Selecting an entire long mixed line with >64 alternating RTL/LTR groups
+       followed by a long Hebrew tail must coalesce in one pass into 1 selection rect. */
+    {
+        char long_buf[1600];
+        size_t lp = 0u;
+        for (int g = 0; g < 70 && lp + 6u < sizeof(long_buf); ++g) {
+            long_buf[lp++] = '\xD7'; long_buf[lp++] = '\x90';
+            long_buf[lp++] = '\xD7'; long_buf[lp++] = '\x91';
+            long_buf[lp++] = 'a';
+        }
+        for (int h = 0; h < 200 && lp + 3u < sizeof(long_buf); ++h) {
+            long_buf[lp++] = '\xD7'; long_buf[lp++] = '\x90';
+        }
+        long_buf[lp] = '\0';
+        im_para_run rlong = { 0u, (uint32_t)lp, f, 20 * IM_ONE, 0xFFFFFFFFu, 0, IM_PARA_DEC_NONE, false, 0, NULL, 0, 0, 0, NULL };
+        im_para_style stlong = { 0 };
+        stlong.base_dir = IM_BIDI_BASE_LTR;
+        im_paragraph plong;
+        if (!im_paragraph_build(&plong, alloc, long_buf, lp, &rlong, 1u, &stlong)) return fail("long mixed sel build");
+        im_caret_sel_rect srs[4];
+        uint32_t scnt = 0u;
+        im_caret_selection_rects(&plong, (im_caret_pos){ 0u, IM_CARET_LEADING },
+                                 (im_caret_pos){ (uint32_t)lp, IM_CARET_LEADING }, srs, 4u, &scnt);
+        if (scnt != 1u || srs[0].width <= 0) {
+            im_paragraph_destroy(&plong);
+            return fail("long alternating mixed full-line selection did not coalesce to 1 rect");
+        }
+        im_paragraph_destroy(&plong);
+    }
+
     if (ta.live_blocks != 0) return fail("leak in caret bidi test");
     return true;
 }
@@ -1147,6 +1309,45 @@ static int run_bidi_batch(const char *font_path, const char *batch_path) {
                     if (cur_r.x == prev_r.x && cur_r.line_index == prev_r.line_index) break;
                     put_s(","); put_i64((int64_t)nav.active.byte_offset); put_s(":"); put_i64((int64_t)nav.active.affinity);
                     prev_r = cur_r;
+                }
+                if (nt >= 6 && toks[5][0]) {
+                    im_caret_nav knav;
+                    im_caret_nav_init(&knav, (im_caret_pos){ 0u, IM_CARET_LEADING });
+                    im_caret_rect sr0;
+                    (void)im_caret_rect_for_pos(&p, knav.active, IM_ONE, &sr0);
+                    put_s(" start_x="); put_i64(sr0.x);
+                    put_s(" steps=");
+                    const char *ap = toks[5];
+                    bool first_st = true;
+                    while (*ap) {
+                        const char *ae = ap;
+                        while (*ae && *ae != ',') ++ae;
+                        size_t alen = (size_t)(ae - ap);
+                        bool shift = (alen > 2u && ap[0] == 'S' && ap[1] == '+');
+                        const char *mv = shift ? (ap + 2) : ap;
+                        size_t mlen = shift ? (alen - 2u) : alen;
+                        im_caret_move_kind mk = IM_CARET_MOVE_RIGHT;
+                        bool valid_mk = true;
+                        if (mlen == 1u && mv[0] == 'L') mk = IM_CARET_MOVE_LEFT;
+                        else if (mlen == 1u && mv[0] == 'R') mk = IM_CARET_MOVE_RIGHT;
+                        else if (mlen == 2u && mv[0] == 'W' && mv[1] == 'L') mk = IM_CARET_MOVE_WORD_LEFT;
+                        else if (mlen == 2u && mv[0] == 'W' && mv[1] == 'R') mk = IM_CARET_MOVE_WORD_RIGHT;
+                        else if (mlen == 1u && mv[0] == 'U') mk = IM_CARET_MOVE_UP;
+                        else if (mlen == 1u && mv[0] == 'D') mk = IM_CARET_MOVE_DOWN;
+                        else if (mlen == 1u && mv[0] == 'H') mk = IM_CARET_MOVE_LINE_HOME;
+                        else if (mlen == 1u && mv[0] == 'E') mk = IM_CARET_MOVE_LINE_END;
+                        else valid_mk = false;
+                        if (valid_mk) (void)im_caret_move(&p, &knav, mk, shift, 0);
+                        im_caret_rect sr;
+                        (void)im_caret_rect_for_pos(&p, knav.active, IM_ONE, &sr);
+                        if (!first_st) put_s(",");
+                        first_st = false;
+                        put_i64((int64_t)knav.active.byte_offset); put_s(":");
+                        put_i64((int64_t)knav.active.affinity); put_s(":");
+                        put_i64((int64_t)sr.line_index); put_s(":");
+                        put_i64(sr.x);
+                        ap = (*ae == ',') ? (ae + 1) : ae;
+                    }
                 }
                 put_s("\n");
                 im_paragraph_destroy(&p);
