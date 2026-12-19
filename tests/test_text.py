@@ -1478,20 +1478,44 @@ class GposPositioningTest(unittest.TestCase):
                 upem = struct.unpack_from(">H", font_bytes, off + 18)[0]
                 break
 
-        # Build a kern-only copy of selawk.ttf (strip GPOS, inject legacy kern Format 0 for AV/VA/To/We/Ya).
-        def make_kern_only_font(src: bytes) -> bytes:
+        # Build a valid SFNT binary removing GPOS/GSUB and injecting a legacy kern Format 0 table.
+        def build_kern_only_sfnt(src: bytes, pairs: list[tuple[int, int, int]]) -> bytes:
             n = struct.unpack_from(">H", src, 4)[0]
             tables = {}
             for i in range(n):
                 tag, _, off, length = struct.unpack_from(">4sIII", src, 12 + i * 16)
-                if tag != b"GPOS" and tag != b"kern":
+                if tag not in (b"GPOS", b"GSUB", b"kern"):
                     tables[tag] = src[off:off + length]
-            # Find glyph IDs for A, V, T, o, W, e via cmap/test driver? Use standard selawk pairs after querying.
-            # Actually compute glyph IDs via DirectWrite or C helper; here build synthetic kern table after we know gids!
-            return tables
+            spairs = sorted(set((l, r, v) for l, r, v in pairs), key=lambda x: (x[0] << 16) | x[1])
+            np = len(spairs)
+            es = np.bit_length() - 1
+            sr = (1 << es) * 6
+            rs = np * 6 - sr
+            sub_len = 6 + 8 + np * 6
+            kern_tbl = bytearray(struct.pack(">HH", 0, 1))
+            kern_tbl += struct.pack(">HHHHHHH", 0, sub_len, 0x0001, np, sr, es, rs)
+            for l, r, v in spairs:
+                kern_tbl += struct.pack(">HHh", l, r, v)
+            tables[b"kern"] = bytes(kern_tbl)
+            tags = sorted(tables.keys())
+            nt_out = len(tags)
+            t_es = nt_out.bit_length() - 1
+            t_sr = (1 << t_es) * 16
+            t_rs = nt_out * 16 - t_sr
+            out = bytearray(struct.pack(">IHHHH", 0x00010000, nt_out, t_sr, t_es, t_rs))
+            dir_pos = len(out)
+            out += b"\x00" * (nt_out * 16)
+            for idx_t, tag in enumerate(tags):
+                while len(out) & 3:
+                    out.append(0)
+                t_off = len(out)
+                t_data = tables[tag]
+                out += t_data
+                struct.pack_into(">4sIII", out, dir_pos + idx_t * 16, tag, 0, t_off, len(t_data))
+            return bytes(out)
 
         dw_ps = r'''
-param([string]$FontPath, [string]$BatchPath, [float]$EmSize)
+param([string]$FontPath, [string]$BatchPath, [float]$EmSize, [switch]$LegacyKern)
 $code = @"
 using System;
 using System.IO;
@@ -1504,6 +1528,10 @@ public static class DwGposProbe {
     public struct DWRITE_SCRIPT_ANALYSIS { public ushort script; public uint shapes; }
     [StructLayout(LayoutKind.Sequential)]
     public struct DWRITE_GLYPH_OFFSET { public float advanceOffset; public float ascenderOffset; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DWRITE_FONT_FEATURE { public uint nameTag; public uint parameter; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DWRITE_TYPOGRAPHIC_FEATURES { public IntPtr features; public uint featureCount; }
 
     [ComImport, Guid("b859ee5a-d838-4b5b-a2e8-1adc7d93db48"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     public interface IDWriteFactory {
@@ -1578,7 +1606,9 @@ public static class DwGposProbe {
             [MarshalAs(UnmanagedType.Bool)] bool isRightToLeft,
             ref DWRITE_SCRIPT_ANALYSIS scriptAnalysis,
             [MarshalAs(UnmanagedType.LPWStr)] string localeName,
-            IntPtr features, IntPtr featureRangeLengths, uint featureRanges,
+            [In, MarshalAs(UnmanagedType.LPArray)] IntPtr[] features,
+            [In, MarshalAs(UnmanagedType.LPArray)] uint[] featureRangeLengths,
+            uint featureRanges,
             [Out, MarshalAs(UnmanagedType.LPArray)] float[] glyphAdvances,
             [Out, MarshalAs(UnmanagedType.LPArray)] DWRITE_GLYPH_OFFSET[] glyphOffsets);
     }
@@ -1609,10 +1639,22 @@ public static class DwGposProbe {
         public int SetNumberSubstitution(uint p, uint l, IntPtr ns) { return 0; }
     }
 
+    [ComImport, Guid("a71efdb4-9fdb-4838-ad90-cfc3be8c3daf"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IDWriteFontFace1 {
+        // IDWriteFontFace (15 methods: vtable slots 3..17)
+        void _f0(); void _f1(); void _f2(); void _f3(); void _f4();
+        void _f5(); void _f6(); void _f7(); void _f8(); void _f9();
+        void _f10(); void _f11(); void _f12(); void _f13(); void _f14();
+        // IDWriteFontFace1 (7 methods before GetKerningPairAdjustments)
+        void _g0(); void _g1(); void _g2(); void _g3(); void _g4(); void _g5(); void _g6();
+        [PreserveSig] int GetKerningPairAdjustments(uint glyphCount, [In, MarshalAs(UnmanagedType.LPArray)] ushort[] glyphIndices, [Out, MarshalAs(UnmanagedType.LPArray)] int[] glyphAdvanceAdjustments);
+        [PreserveSig] [return: MarshalAs(UnmanagedType.Bool)] bool HasKerningPairs();
+    }
+
     [DllImport("dwrite.dll")]
     private static extern int DWriteCreateFactory(int factoryType, ref Guid iid, out IDWriteFactory factory);
 
-    public static void Run(string fontPath, string batchPath, float emSize) {
+    public static void Run(string fontPath, string batchPath, float emSize, bool legacyKern) {
         string localFont = Path.Combine(Path.GetTempPath(), "im_dw_gpos_" + Guid.NewGuid().ToString("N") + ".ttf");
         File.Copy(fontPath, localFont, true);
         IntPtr fontFile = IntPtr.Zero, fontFace = IntPtr.Zero;
@@ -1645,13 +1687,33 @@ public static class DwGposProbe {
                     IntPtr.Zero, IntPtr.Zero, 0, maxG, cmap, tprops, gids, gprops, out actual));
                 var advs = new float[actual];
                 var offs = new DWRITE_GLYPH_OFFSET[actual];
-                Marshal.ThrowExceptionForHR(analyzer.GetGlyphPlacements(
-                    raw, cmap, tprops, (uint)raw.Length, gids, gprops, actual, fontFace, emSize,
-                    false, false, ref sa, "en-US", IntPtr.Zero, IntPtr.Zero, 0, advs, offs));
+                var kf = new DWRITE_FONT_FEATURE { nameTag = 0x6E72656Bu, parameter = 1 }; // 'kern' little-endian
+                IntPtr kfPtr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(DWRITE_FONT_FEATURE)));
+                IntPtr tfPtr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(DWRITE_TYPOGRAPHIC_FEATURES)));
+                try {
+                    Marshal.StructureToPtr(kf, kfPtr, false);
+                    var tf = new DWRITE_TYPOGRAPHIC_FEATURES { features = kfPtr, featureCount = 1 };
+                    Marshal.StructureToPtr(tf, tfPtr, false);
+                    Marshal.ThrowExceptionForHR(analyzer.GetGlyphPlacements(
+                        raw, cmap, tprops, (uint)raw.Length, gids, gprops, actual, fontFace, emSize,
+                        false, false, ref sa, "en-US", new IntPtr[] { tfPtr }, new uint[] { (uint)raw.Length }, 1, advs, offs));
+                } finally {
+                    Marshal.FreeHGlobal(tfPtr);
+                    Marshal.FreeHGlobal(kfPtr);
+                }
+                int[] kAdj = null;
+                if (legacyKern) {
+                    var ff1 = (IDWriteFontFace1)Marshal.GetObjectForIUnknown(fontFace);
+                    if (ff1.HasKerningPairs()) {
+                        kAdj = new int[actual];
+                        Marshal.ThrowExceptionForHR(ff1.GetKerningPairAdjustments(actual, gids, kAdj));
+                    }
+                }
                 for (uint i = 0; i < actual; i++) {
                     if (i > 0) sb.Append(";");
+                    int adv = (int)Math.Round(advs[i]) + (kAdj != null ? kAdj[i] : 0);
                     sb.Append(gids[i]).Append(",")
-                      .Append((int)Math.Round(advs[i])).Append(",")
+                      .Append(adv).Append(",")
                       .Append((int)Math.Round(offs[i].advanceOffset)).Append(",")
                       .Append((int)Math.Round(offs[i].ascenderOffset));
                 }
@@ -1669,7 +1731,7 @@ public static class DwGposProbe {
 }
 "@
 Add-Type -TypeDefinition $code -Language CSharp
-[DwGposProbe]::Run($FontPath, $BatchPath, $EmSize)
+[DwGposProbe]::Run($FontPath, $BatchPath, $EmSize, $LegacyKern.IsPresent)
 '''
         with tempfile.TemporaryDirectory(prefix="gpos-dw-") as td:
             td_p = Path(td)
@@ -1729,7 +1791,7 @@ int main(int argc, char **argv) {
             im_glyph_metrics gm;
             int32_t nom = im_font_glyph_metrics(&font, gs[i].glyph_id, &gm) ? (int32_t)gm.advance_width : 0;
             if (i > 0) putchar(';');
-            printf("%u,%d,%d,%d", (unsigned)gs[i].glyph_id, nom + pos[i].x_advance, pos[i].x_placement, pos[i].y_placement);
+            printf("%u,%d,%d,%d,%d", (unsigned)gs[i].glyph_id, nom + pos[i].x_advance, pos[i].x_placement, pos[i].y_placement, nom);
         }
         putchar('\n');
     }
@@ -1775,33 +1837,110 @@ int main(int argc, char **argv) {
                 for gi, (dw_t, sdk_t) in enumerate(zip(dw_items, sdk_items)):
                     if dw_t[2] != 0 or dw_t[3] != 0:
                         nonzero_mark += 1
-                    if idx < len(kern_words) and gi + 1 < len(dw_items) and dw_t[1] != sdk_t[1]:
-                        pass
-                    if abs(dw_t[1] - sdk_t[1]) > 1 or abs(dw_t[2] - sdk_t[2]) > 1 or abs(dw_t[3] - sdk_t[3]) > 1:
-                        mismatches.append((idx, s, gi, dw_t, sdk_t))
-                if idx < len(kern_words):
-                    # Check at least one glyph had non-zero kern (compare total adv vs unkerned if needed).
-                    nonzero_kern += 1
+                    if dw_t[1] != sdk_t[4]:
+                        nonzero_kern += 1
+                    if dw_t[1] != sdk_t[1] or dw_t[2] != sdk_t[2] or dw_t[3] != sdk_t[3]:
+                        mismatches.append((idx, s, gi, dw_t, sdk_t[:4]))
             self.assertEqual(mismatches, [], f"DirectWrite GPOS mismatches (first 10): {mismatches[:10]}")
             self.assertGreaterEqual(nonzero_mark, 50, f"expected >=50 non-zero mark attachments, got {nonzero_mark}")
 
-            # Independent planted-fault mutation: disabling apply_mark_to_base in ui/gpos.c must diverge from DirectWrite!
-            orig_gpos = (ROOT / "ui" / "gpos.c").read_text(encoding="utf-8")
-            anchor = "case 4u: return apply_mark_to_base(ctx, sub_off, pos, out_adv);"
-            self.assertIn(anchor, orig_gpos)
-            mut_gpos = td_p / "gpos_no_mark.c"
-            mut_gpos.write_text(orig_gpos.replace(anchor, "case 4u: return false;", 1), encoding="utf-8")
-            mut_exe = td_p / ("sdk_gpos_mut.exe" if os.name == "nt" else "sdk_gpos_mut")
-            ui_mut = [str(mut_gpos) if Path(p).name == "gpos.c" else p for p in ui_c]
-            mc = subprocess.run(
-                [cc, "-O1", f"-I{ROOT / 'ui'}", f"-I{ROOT / 'parts' / 'unicode'}",
-                 str(c_src), *ui_mut, *ctrl_c, *uni_c, "-o", str(mut_exe)],
+            # Verify GPOS kerning against DirectWrite 1:1 on bundled Lato-Regular.ttf (which has real GPOS PairPos kern)!
+            lato_path = ROOT / "fonts" / "Lato-Regular.ttf"
+            self.assertTrue(lato_path.is_file(), f"missing {lato_path}")
+            lato_bytes = lato_path.read_bytes()
+            l_nt = struct.unpack_from(">H", lato_bytes, 4)[0]
+            l_upem = 2000
+            for i in range(l_nt):
+                tag, _, off, length = struct.unpack_from(">4sIII", lato_bytes, 12 + i * 16)
+                if tag == b"head":
+                    l_upem = struct.unpack_from(">H", lato_bytes, off + 18)[0]
+                    break
+            lbatch = td_p / "lato_kern.txt"
+            lbatch.write_text("\n".join(kern_words) + "\n", encoding="utf-8")
+            ldw_res = private_desktop.run(
+                [ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", _win_path(ps1),
+                 "-FontPath", _win_path(lato_path), "-BatchPath", _win_path(lbatch), "-EmSize", str(l_upem)],
                 capture_output=True, text=True, timeout=120,
             )
-            self.assertEqual(mc.returncode, 0, mc.stderr)
-            mr = private_desktop.run([str(mut_exe), str(font_path), str(gid_file)], capture_output=True, text=True, timeout=60)
-            self.assertEqual(mr.returncode, 0, mr.stderr)
-            self.assertNotEqual(mr.stdout, sdk_res.stdout, "disabling MarkToBase must change positioning output")
+            self.assertEqual(ldw_res.returncode, 0, f"DirectWrite Lato GPOS kern probe failed:\n{ldw_res.stderr}")
+            ldw_parsed = [[tuple(int(x) for x in tok.split(",")) for tok in ln.strip().split(";")]
+                          for ln in ldw_res.stdout.splitlines() if ln.strip()]
+            lgid_file = td_p / "lgids.txt"
+            lgid_file.write_text("\n".join(",".join(str(it[0]) for it in items) for items in ldw_parsed) + "\n", encoding="utf-8")
+            lsdk_res = private_desktop.run(
+                [str(probe_exe), str(lato_path), str(lgid_file)],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(lsdk_res.returncode, 0, lsdk_res.stderr)
+            lsdk_lines = [ln.strip() for ln in lsdk_res.stdout.splitlines() if ln.strip()]
+            for idx, (dw_items, sdk_ln) in enumerate(zip(ldw_parsed, lsdk_lines)):
+                sdk_items = [tuple(int(x) for x in tok.split(",")) for tok in sdk_ln.split(";")]
+                for dw_t, sdk_t in zip(dw_items, sdk_items):
+                    self.assertEqual(dw_t[:4], sdk_t[:4], f"Lato GPOS kern mismatch on {kern_words[idx]!r}: dw={dw_t} sdk={sdk_t}")
+                    if dw_t[1] != sdk_t[4]:
+                        nonzero_kern += 1
+            self.assertGreaterEqual(nonzero_kern, 20, f"expected >=20 non-zero GPOS kerned glyphs on Lato, got {nonzero_kern}")
+
+            # Exercise a real kern-only font (GPOS stripped, legacy kern Format 0 injected) against DirectWrite 1:1!
+            # Collect real selawk glyph IDs for the first 6 two-letter kerning words (AV, VA, To, Te, Ta, Tr).
+            kern_pairs = []
+            kern_test_words = kern_words[:10]
+            for ki in range(len(kern_test_words)):
+                if len(dw_parsed[ki]) == 2:
+                    g0, g1 = dw_parsed[ki][0][0], dw_parsed[ki][1][0]
+                    kern_pairs.append((g0, g1, -120 - ki * 10))
+            self.assertGreaterEqual(len(kern_pairs), 6)
+            kern_font_path = td_p / "selawk_kern_only.ttf"
+            kern_font_path.write_bytes(build_kern_only_sfnt(font_bytes, kern_pairs))
+            kbatch = td_p / "kbatch.txt"
+            kbatch.write_text("\n".join(kern_test_words) + "\n", encoding="utf-8")
+            kdw_res = private_desktop.run(
+                [ps_exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", _win_path(ps1),
+                 "-FontPath", _win_path(kern_font_path), "-BatchPath", _win_path(kbatch), "-EmSize", str(upem), "-LegacyKern"],
+                capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(kdw_res.returncode, 0, f"DirectWrite kern-only probe failed:\n{kdw_res.stderr}")
+            kdw_lines = [ln.strip() for ln in kdw_res.stdout.splitlines() if ln.strip()]
+            kdw_parsed = [[tuple(int(x) for x in tok.split(",")) for tok in ln.split(";")] for ln in kdw_lines]
+            kgid_file = td_p / "kgids.txt"
+            kgid_file.write_text("\n".join(",".join(str(it[0]) for it in items) for items in kdw_parsed) + "\n", encoding="utf-8")
+            ksdk_res = private_desktop.run(
+                [str(probe_exe), str(kern_font_path), str(kgid_file)],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(ksdk_res.returncode, 0, ksdk_res.stderr)
+            ksdk_lines = [ln.strip() for ln in ksdk_res.stdout.splitlines() if ln.strip()]
+            k_nonzero = 0
+            for idx, (dw_items, sdk_ln) in enumerate(zip(kdw_parsed, ksdk_lines)):
+                sdk_items = [tuple(int(x) for x in tok.split(",")) for tok in sdk_ln.split(";")]
+                for dw_t, sdk_t in zip(dw_items, sdk_items):
+                    self.assertEqual(dw_t[:4], sdk_t[:4], f"kern-only mismatch on {kern_test_words[idx]!r}: dw={dw_t} sdk={sdk_t}")
+                    if dw_t[1] != sdk_t[4]:
+                        k_nonzero += 1
+            self.assertGreaterEqual(k_nonzero, 6, f"expected >=6 non-zero legacy kern pairs, got {k_nonzero}")
+
+            # Independent planted-fault mutations:
+            # (1) disabling apply_mark_to_base must diverge on selawk.ttf;
+            # (2) disabling apply_legacy_kern must diverge on selawk_kern_only.ttf.
+            orig_gpos = (ROOT / "ui" / "gpos.c").read_text(encoding="utf-8")
+            for label, anchor, repl, fpath, gfile, orig_out in (
+                ("no_mark", "case 4u: return apply_mark_to_base(ctx, sub_off, pos, out_adv);", "case 4u: return false;", font_path, gid_file, sdk_res.stdout),
+                ("no_legacy_kern", "apply_legacy_kern(&ctx);", "(void)0;", kern_font_path, kgid_file, ksdk_res.stdout),
+            ):
+                self.assertIn(anchor, orig_gpos, f"missing mutation anchor {label}")
+                mut_gpos = td_p / f"gpos_{label}.c"
+                mut_gpos.write_text(orig_gpos.replace(anchor, repl, 1), encoding="utf-8")
+                mut_exe = td_p / (f"sdk_gpos_{label}.exe" if os.name == "nt" else f"sdk_gpos_{label}")
+                ui_mut = [str(mut_gpos) if Path(p).name == "gpos.c" else p for p in ui_c]
+                mc = subprocess.run(
+                    [cc, "-O1", f"-I{ROOT / 'ui'}", f"-I{ROOT / 'parts' / 'unicode'}",
+                     str(c_src), *ui_mut, *ctrl_c, *uni_c, "-o", str(mut_exe)],
+                    capture_output=True, text=True, timeout=120,
+                )
+                self.assertEqual(mc.returncode, 0, mc.stderr)
+                mr = private_desktop.run([str(mut_exe), str(fpath), str(gfile)], capture_output=True, text=True, timeout=60)
+                self.assertEqual(mr.returncode, 0, mr.stderr)
+                self.assertNotEqual(mr.stdout, orig_out, f"planted fault {label} must change positioning output")
 
     def test_gpos_hostile_corpus_and_sanitizer_proof(self):
         """D01 T02 s11: deterministic hostile GPOS/GDEF/kern corpus + native ASan/UBSan sanitizer proof."""
@@ -1844,6 +1983,18 @@ int main(int argc, char **argv) {
             )
             self.assertEqual(comp.returncode, 0, comp.stderr)
             blobs = [str(ROOT / "fonts" / fn) for fn in ("CascadiaCode-Regular.ttf", "Lato-Regular.ttf", "selawk.ttf", "LiberationSans-Bold.ttf")]
+            # Structured GPOS v1.0 seeds targeting LookupTypes 1..9 + Format 0/2 legacy kern.
+            import struct
+            for ltype in range(1, 10):
+                seed = bytearray()
+                seed += struct.pack(">IHHH", 0x00010000, 10, 30, 44)
+                seed += struct.pack(">HIHHHHHHH", 1, 0x44464C54, 8, 4, 0, 0, 0xFFFF, 1, 0)  # DFLT
+                seed += struct.pack(">HIHHHH", 1, 0x64697374, 8, 0, 1, 0)  # dist
+                seed += struct.pack(">HHHHHH", 1, 4, ltype, 0, 1, 8)
+                seed += bytes(rng.getrandbits(8) for _ in range(64))
+                sp = td_p / f"seed_gpos_type{ltype}.bin"
+                sp.write_bytes(bytes(seed))
+                blobs.append(str(sp))
             for i in range(24):
                 bp = td_p / f"hostile_{i}.bin"
                 bp.write_bytes(bytes(rng.getrandbits(8) for _ in range(rng.randint(8, 256))))

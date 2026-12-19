@@ -178,8 +178,12 @@ static bool gdef_mark_glyph_set_contains(const im_font *font, uint16_t set_index
     return coverage_index(font->data, end, cov_off, glyph_id) >= 0;
 }
 
+/* Forward declaration of GPOS execution context for budgeted GDEF IVS evaluation. */
+typedef struct gpos_ctx gpos_ctx;
+static bool consume_op(gpos_ctx *ctx);
+
 /* Evaluate a GDEF v1.3 ItemVariationStore delta for (outer_idx, inner_idx) at font->var_coords. */
-static int32_t gdef_eval_ivs_delta(const im_font *font, uint16_t outer_idx, uint16_t inner_idx) {
+static int32_t gdef_eval_ivs_delta(gpos_ctx *ctx, const im_font *font, uint16_t outer_idx, uint16_t inner_idx) {
     if (!font || font->var_axis_count == 0u) return 0;
     size_t base = 0u, end = 0u;
     uint16_t minor = 0u;
@@ -222,6 +226,7 @@ static int32_t gdef_eval_ivs_delta(const im_font *font, uint16_t outer_idx, uint
     int64_t total_scaled = 0; /* 14-bit fractional fixed-point */
     size_t cur = row_off;
     for (uint16_t r = 0u; r < reg_idx_cnt; r++) {
+        if (!consume_op(ctx)) return 0;
         int32_t delta = 0;
         if (long_words) {
             if (r < wcnt) {
@@ -255,6 +260,7 @@ static int32_t gdef_eval_ivs_delta(const im_font *font, uint16_t outer_idx, uint
 
         int64_t scalar = 16384; /* 1.0 in F2Dot14 */
         for (uint16_t a = 0u; a < reg_axis_cnt && scalar != 0; a++) {
+            if (!consume_op(ctx)) return 0;
             int16_t start_c = 0, peak_c = 0, end_c = 0;
             if (!rd_i16(d, end, reg_entry + (size_t)a * 6u, &start_c) ||
                 !rd_i16(d, end, reg_entry + (size_t)a * 6u + 2u, &peak_c) ||
@@ -307,7 +313,7 @@ typedef struct gpos_work {
     bool is_attached_mark;
 } gpos_work;
 
-typedef struct gpos_ctx {
+struct gpos_ctx {
     const im_font *font;
     const uint8_t *d;
     size_t gpos_base;
@@ -315,13 +321,15 @@ typedef struct gpos_ctx {
     size_t lookup_list_off;
     uint16_t lookup_count;
     im_fixed font_size_px;
+    im_allocator alloc;
     const im_gsub_glyph *glyphs;
     gpos_work *work;
     size_t count;
     uint32_t op_budget;
     uint32_t ops_executed;
     bool budget_exhausted;
-} gpos_ctx;
+    bool oom;
+};
 
 static bool consume_ops(gpos_ctx *ctx, size_t n) {
     if (n == 0u) return true;
@@ -386,7 +394,7 @@ static bool prev_non_ignored(gpos_ctx *ctx, size_t before, uint16_t flag,
 
 /* ---- Device / VariationIndex / ValueRecord / AnchorTable ---- */
 
-static int32_t eval_device_or_var(const gpos_ctx *ctx, size_t table_base, uint16_t rel) {
+static int32_t eval_device_or_var(gpos_ctx *ctx, size_t table_base, uint16_t rel) {
     if (rel == 0u) return 0;
     size_t off = 0u;
     if (!add_off16(table_base, rel, ctx->gpos_end, &off)) return 0;
@@ -396,12 +404,12 @@ static int32_t eval_device_or_var(const gpos_ctx *ctx, size_t table_base, uint16
         !rd_u16(ctx->d, ctx->gpos_end, off + 4u, &fmt)) return 0;
     if (fmt == 0x8000u) {
         /* VariationIndex table: a = deltaSetOuterIndex, b = deltaSetInnerIndex. */
-        return gdef_eval_ivs_delta(ctx->font, a, b);
+        return gdef_eval_ivs_delta(ctx, ctx->font, a, b);
     }
     if (fmt < 1u || fmt > 3u || ctx->font_size_px <= 0 || ctx->font->metrics.units_per_em == 0u) return 0;
     if (b < a) return 0;
     int64_t ppem_i64 = ((int64_t)ctx->font_size_px + 32768) >> 16;
-    if (ppem_i64 < (int64_t)a || ppem_i64 > (int64_t)b) return 0;
+    if (ppem_i64 <= 0 || ppem_i64 < (int64_t)a || ppem_i64 > (int64_t)b) return 0;
     uint32_t idx = (uint32_t)(ppem_i64 - (int64_t)a);
     uint32_t bits = 1u << fmt; /* 2, 4, or 8 bits */
     uint32_t per_word = 16u / bits;
@@ -477,7 +485,7 @@ static bool apply_value_record(gpos_ctx *ctx, size_t subtable_base, size_t rec_o
     return true;
 }
 
-static bool read_anchor(const gpos_ctx *ctx, size_t anchor_off, int64_t *out_x, int64_t *out_y) {
+static bool read_anchor(gpos_ctx *ctx, size_t anchor_off, int64_t *out_x, int64_t *out_y) {
     uint16_t fmt = 0u;
     int16_t ax = 0, ay = 0;
     if (!rd_u16(ctx->d, ctx->gpos_end, anchor_off, &fmt) ||
@@ -583,8 +591,9 @@ static bool apply_pair_pos(gpos_ctx *ctx, size_t sub_off, size_t pos,
             uint16_t sec = 0u;
             if (!rd_u16(ctx->d, ctx->gpos_end, roff, &sec)) return false;
             if (sec == g2) {
-                if (!apply_value_record(ctx, sub_off, roff + 2u, vf1, pos)) return false;
-                if (!apply_value_record(ctx, sub_off, roff + 2u + sz1, vf2, pos2)) return false;
+                /* Per OpenType GPOS ValueRecord spec, PairPosFormat1 Device/VariationIndex offsets are relative to PairSet. */
+                if (!apply_value_record(ctx, pset_off, roff + 2u, vf1, pos)) return false;
+                if (!apply_value_record(ctx, pset_off, roff + 2u + sz1, vf2, pos2)) return false;
                 *out_adv = ((vf2 & 0x00FFu) != 0u) ? (pos2 - pos + 1u) : 1u;
                 return true;
             }
@@ -658,8 +667,8 @@ static bool apply_cursive_pos(gpos_ctx *ctx, size_t sub_off, size_t pos,
         !read_anchor(ctx, entry_off, &nx, &ny)) return false;
     if (!consume_op(ctx)) return false;
 
-    /* Adjust horizontal advances so exit of pos meets entry of pos2, and chain Y offset. */
-    ctx->work[pos].x_adv = sat_sub_i64(ex, ctx->work[pos].nominal_adv);
+    /* Adjust horizontal advances so shifted exit of pos meets entry of pos2, and chain Y offset. */
+    ctx->work[pos].x_adv = sat_sub_i64(sat_add_i64(ex, ctx->work[pos].x_place), ctx->work[pos].nominal_adv);
     ctx->work[pos2].x_place = sat_sub_i64(ctx->work[pos2].x_place, nx);
     ctx->work[pos2].x_adv = sat_sub_i64(ctx->work[pos2].x_adv, nx);
     if (flag & 0x0001u) {
@@ -680,7 +689,7 @@ static bool apply_cursive_pos(gpos_ctx *ctx, size_t sub_off, size_t pos,
 }
 
 /* Helper to read MarkArray entry for mark_idx -> (mark_class, mark_ax, mark_ay). */
-static bool read_mark_record(const gpos_ctx *ctx, size_t mark_arr_off, uint32_t mark_idx,
+static bool read_mark_record(gpos_ctx *ctx, size_t mark_arr_off, uint32_t mark_idx,
                              uint16_t *out_class, int64_t *out_ax, int64_t *out_ay) {
     uint16_t mcnt = 0u;
     if (!rd_u16(ctx->d, ctx->gpos_end, mark_arr_off, &mcnt) || mark_idx >= mcnt) return false;
@@ -1355,7 +1364,10 @@ static bool find_feature_variation_table(gpos_ctx *ctx, size_t fv_off, uint16_t 
     if (!rd_u16(ctx->d, ctx->gpos_end, fv_off, &major) || major != 1u ||
         !rd_u16(ctx->d, ctx->gpos_end, fv_off + 2u, &minor) ||
         !rd_u32(ctx->d, ctx->gpos_end, fv_off + 4u, &rec_cnt)) return false;
-    if (rec_cnt > 256u) rec_cnt = 256u;
+    if (rec_cnt > 256u) {
+        ctx->budget_exhausted = true;
+        return false;
+    }
     for (uint32_t i = 0u; i < rec_cnt; i++) {
         if (!consume_op(ctx)) return false;
         uint32_t cset_rel = 0u, fsub_rel = 0u;
@@ -1434,62 +1446,83 @@ static bool feature_enabled(uint32_t tag, bool enable_kerning,
     return on;
 }
 
-static void insert_lookup_sorted(uint16_t *arr, uint32_t *cnt, uint16_t lkp) {
+static bool insert_lookup_sorted(gpos_ctx *ctx, uint16_t *arr, uint32_t *cnt, uint16_t lkp) {
     for (uint32_t i = 0u; i < *cnt; i++) {
-        if (arr[i] == lkp) return;
+        if (!consume_op(ctx)) return false;
+        if (arr[i] == lkp) return true;
         if (arr[i] > lkp) {
-            if (*cnt >= IM_GPOS_MAX_ACTIVE_LOOKUPS) return;
-            for (uint32_t j = *cnt; j > i; j--) arr[j] = arr[j - 1u];
+            if (*cnt >= IM_GPOS_MAX_ACTIVE_LOOKUPS) {
+                ctx->budget_exhausted = true;
+                return false;
+            }
+            for (uint32_t j = *cnt; j > i; j--) {
+                if (!consume_op(ctx)) return false;
+                arr[j] = arr[j - 1u];
+            }
             arr[i] = lkp;
             (*cnt)++;
-            return;
+            return true;
         }
     }
-    if (*cnt < IM_GPOS_MAX_ACTIVE_LOOKUPS) {
-        arr[(*cnt)++] = lkp;
+    if (*cnt >= IM_GPOS_MAX_ACTIVE_LOOKUPS) {
+        ctx->budget_exhausted = true;
+        return false;
     }
+    arr[(*cnt)++] = lkp;
+    return true;
 }
 
 /* ---- Attachment resolution (mark + cursive chains with cycle detection & depth cap) ---- */
 
-static bool resolve_attachment(gpos_ctx *ctx, size_t idx, uint8_t *state,
+static bool resolve_attachment(gpos_ctx *ctx, size_t idx, uint8_t *state, uint32_t *chain_depth,
                                int64_t *res_x, int64_t *res_y, uint32_t depth) {
     if (state[idx] == 2u) return true;
-    if (state[idx] == 1u || depth >= IM_GPOS_MAX_ATTACH_DEPTH) return false; /* cycle or excessive chain */
+    if (state[idx] == 1u || depth >= IM_GPOS_MAX_ATTACH_DEPTH) {
+        ctx->budget_exhausted = true;
+        return false;
+    }
     if (!consume_op(ctx)) return false;
 
     state[idx] = 1u;
     const gpos_work *w = &ctx->work[idx];
     int64_t x = w->x_place;
     int64_t y = w->y_place;
+    uint32_t cdepth = 0u;
 
     if (w->attach_kind != GPOS_ATTACH_NONE && w->attach_parent >= 0 && (size_t)w->attach_parent < ctx->count) {
         size_t p = (size_t)w->attach_parent;
-        if (resolve_attachment(ctx, p, state, res_x, res_y, depth + 1u)) {
-            if (w->attach_kind == GPOS_ATTACH_MARK) {
-                int64_t dx_pen = 0;
-                if (p < idx) {
-                    for (size_t k = p; k < idx; k++) {
-                        if (!consume_op(ctx)) return false;
-                        dx_pen = sat_add_i64(dx_pen, sat_add_i64(ctx->work[k].nominal_adv, ctx->work[k].x_adv));
-                    }
-                } else if (idx < p) {
-                    for (size_t k = idx; k < p; k++) {
-                        if (!consume_op(ctx)) return false;
-                        dx_pen = sat_sub_i64(dx_pen, sat_add_i64(ctx->work[k].nominal_adv, ctx->work[k].x_adv));
-                    }
+        if (!resolve_attachment(ctx, p, state, chain_depth, res_x, res_y, depth + 1u)) {
+            return false;
+        }
+        if (chain_depth[p] + 1u >= IM_GPOS_MAX_ATTACH_DEPTH) {
+            ctx->budget_exhausted = true;
+            return false;
+        }
+        cdepth = chain_depth[p] + 1u;
+        if (w->attach_kind == GPOS_ATTACH_MARK) {
+            int64_t dx_pen = 0;
+            if (p < idx) {
+                for (size_t k = p; k < idx; k++) {
+                    if (!consume_op(ctx)) return false;
+                    dx_pen = sat_add_i64(dx_pen, sat_add_i64(ctx->work[k].nominal_adv, ctx->work[k].x_adv));
                 }
-                x = sat_add_i64(sat_sub_i64(sat_add_i64(res_x[p], w->attach_dx), dx_pen), w->x_place);
-                y = sat_add_i64(sat_add_i64(res_y[p], w->attach_dy), w->y_place);
-            } else {
-                /* Cursive attachment chains Y only (X was already applied via advances/placement). */
-                y = sat_add_i64(sat_add_i64(res_y[p], w->attach_dy), w->y_place);
+            } else if (idx < p) {
+                for (size_t k = idx; k < p; k++) {
+                    if (!consume_op(ctx)) return false;
+                    dx_pen = sat_sub_i64(dx_pen, sat_add_i64(ctx->work[k].nominal_adv, ctx->work[k].x_adv));
+                }
             }
+            x = sat_add_i64(sat_sub_i64(sat_add_i64(res_x[p], w->attach_dx), dx_pen), w->x_place);
+            y = sat_add_i64(sat_add_i64(res_y[p], w->attach_dy), w->y_place);
+        } else {
+            /* Cursive attachment chains Y only (X was already applied via advances/placement). */
+            y = sat_add_i64(sat_add_i64(res_y[p], w->attach_dy), w->y_place);
         }
     }
 
     res_x[idx] = x;
     res_y[idx] = y;
+    chain_depth[idx] = cdepth;
     state[idx] = 2u;
     return !ctx->budget_exhausted;
 }
@@ -1588,10 +1621,20 @@ static void apply_legacy_kern(gpos_ctx *ctx) {
     } else {
         return;
     }
-    if (ntables > 64u) ntables = 64u;
+    if (ntables > 64u) {
+        ctx->budget_exhausted = true;
+        return;
+    }
+
+    int64_t *kern_acc = (int64_t *)ctx->alloc.alloc(ctx->alloc.ctx, ctx->count * sizeof(int64_t));
+    if (!kern_acc) {
+        ctx->oom = true;
+        return;
+    }
+    zero_mem(kern_acc, ctx->count * sizeof(int64_t));
 
     for (uint32_t t = 0u; t < ntables && pos < end; t++) {
-        if (!consume_op(ctx)) return;
+        if (!consume_op(ctx)) break;
         size_t sub_start = pos;
         size_t sub_len = 0u;
         size_t sub_body = 0u;
@@ -1636,16 +1679,26 @@ static void apply_legacy_kern(gpos_ctx *ctx) {
                 found = kern_fmt2_lookup(ctx, d, sub_start, sub_body, sub_end,
                                          ctx->glyphs[i].glyph_id, ctx->glyphs[i + 1u].glyph_id, &kv);
             }
-            if (ctx->budget_exhausted) return;
+            if (ctx->budget_exhausted) break;
             if (found) {
                 if (is_override) {
-                    ctx->work[i].x_adv = (int64_t)kv;
+                    kern_acc[i] = (int64_t)kv;
                 } else {
-                    ctx->work[i].x_adv = sat_add_i64(ctx->work[i].x_adv, (int64_t)kv);
+                    kern_acc[i] = sat_add_i64(kern_acc[i], (int64_t)kv);
                 }
             }
         }
+        if (ctx->budget_exhausted) break;
     }
+
+    if (!ctx->budget_exhausted) {
+        for (size_t i = 0u; i + 1u < ctx->count; i++) {
+            if (kern_acc[i] != 0) {
+                ctx->work[i].x_adv = sat_add_i64(ctx->work[i].x_adv, kern_acc[i]);
+            }
+        }
+    }
+    ctx->alloc.free(ctx->alloc.ctx, kern_acc, ctx->count * sizeof(int64_t));
 }
 
 /* ---- Public entry point ---- */
@@ -1685,6 +1738,7 @@ bool im_gpos_shape(const im_font *font, uint32_t script_tag, uint32_t lang_tag,
     ctx.font = font;
     ctx.d = font->data;
     ctx.font_size_px = font_size_px;
+    ctx.alloc = alloc;
     ctx.glyphs = glyphs;
     ctx.work = work;
     ctx.count = count;
@@ -1765,15 +1819,18 @@ bool im_gpos_shape(const im_font *font, uint32_t script_tag, uint32_t lang_tag,
                             }
                             uint16_t fl_cnt = 0u;
                             if (!rd_u16(ctx.d, end, foff + 2u, &fl_cnt)) continue;
-                            if (ftag == IM_OT_TAG('k', 'e', 'r', 'n') && fl_cnt > 0u) {
-                                has_active_gpos_kern = true;
-                            }
                             for (uint16_t li = 0u; li < fl_cnt; li++) {
                                 if (!consume_op(&ctx)) break;
                                 uint16_t lkp = 0u;
                                 if (!rd_u16(ctx.d, end, foff + 4u + (size_t)li * 2u, &lkp)) break;
-                                if (lkp < ctx.lookup_count) {
-                                    insert_lookup_sorted(active, &active_cnt, lkp);
+                                uint16_t lt = 0u, lf = 0u, ls = 0u, lmf = 0u;
+                                size_t llo = 0u;
+                                bool lhmf = false;
+                                if (load_lookup_header(&ctx, lkp, &lt, &lf, &ls, &llo, &lhmf, &lmf)) {
+                                    if (!insert_lookup_sorted(&ctx, active, &active_cnt, lkp)) break;
+                                    if (ftag == IM_OT_TAG('k', 'e', 'r', 'n')) {
+                                        has_active_gpos_kern = true;
+                                    }
                                 }
                             }
                         }
@@ -1799,25 +1856,32 @@ bool im_gpos_shape(const im_font *font, uint32_t script_tag, uint32_t lang_tag,
     if (!ctx.budget_exhausted && !has_active_gpos_kern &&
         feature_enabled(IM_OT_TAG('k', 'e', 'r', 'n'), enable_kerning, features, feature_count)) {
         apply_legacy_kern(&ctx);
+        if (ctx.oom) {
+            alloc.free(alloc.ctx, work, count * sizeof(gpos_work));
+            return false;
+        }
     }
 
     /* Resolve mark and cursive attachment chains into final glyph-local placements. */
     if (!ctx.budget_exhausted) {
         uint8_t *state = (uint8_t *)alloc.alloc(alloc.ctx, count);
+        uint32_t *chain_depth = (uint32_t *)alloc.alloc(alloc.ctx, count * sizeof(uint32_t));
         int64_t *res_x = (int64_t *)alloc.alloc(alloc.ctx, count * sizeof(int64_t));
         int64_t *res_y = (int64_t *)alloc.alloc(alloc.ctx, count * sizeof(int64_t));
-        if (!state || !res_x || !res_y) {
+        if (!state || !chain_depth || !res_x || !res_y) {
             if (state) alloc.free(alloc.ctx, state, count);
+            if (chain_depth) alloc.free(alloc.ctx, chain_depth, count * sizeof(uint32_t));
             if (res_x) alloc.free(alloc.ctx, res_x, count * sizeof(int64_t));
             if (res_y) alloc.free(alloc.ctx, res_y, count * sizeof(int64_t));
             alloc.free(alloc.ctx, work, count * sizeof(gpos_work));
             return false;
         }
         zero_mem(state, count);
+        zero_mem(chain_depth, count * sizeof(uint32_t));
         zero_mem(res_x, count * sizeof(int64_t));
         zero_mem(res_y, count * sizeof(int64_t));
         for (size_t i = 0u; i < count && !ctx.budget_exhausted; i++) {
-            (void)resolve_attachment(&ctx, i, state, res_x, res_y, 0u);
+            (void)resolve_attachment(&ctx, i, state, chain_depth, res_x, res_y, 0u);
         }
         if (!ctx.budget_exhausted) {
             for (size_t i = 0u; i < count; i++) {
@@ -1829,6 +1893,7 @@ bool im_gpos_shape(const im_font *font, uint32_t script_tag, uint32_t lang_tag,
             }
         }
         alloc.free(alloc.ctx, state, count);
+        alloc.free(alloc.ctx, chain_depth, count * sizeof(uint32_t));
         alloc.free(alloc.ctx, res_x, count * sizeof(int64_t));
         alloc.free(alloc.ctx, res_y, count * sizeof(int64_t));
     }

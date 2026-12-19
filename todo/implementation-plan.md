@@ -61,7 +61,7 @@ Sections: 13 | Checklist items: 68
 
 ### Phase 3: All controls
 
-Sections: 113 | Checklist items: 1116
+Sections: 114 | Checklist items: 1118
 
 | Status | Reference   | Deliverable                                         | Needs                         | Items |
 | ------ | ----------- | --------------------------------------------------- | ----------------------------- | ----- |
@@ -178,6 +178,7 @@ Sections: 113 | Checklist items: 1116
 | [ ]    | D07 T01 §33 | Local private visual test page                      | windows-host                  | 3     |
 | [x]    | D07 T01 §34 | Mouse buttons, held mask and double-click           | windows-host, display-session | 3     |
 | [ ]    | D07 T01 §35 | CI-only real keyboard and mouse input tests         | windows-host, display-session | 3     |
+| [ ]    | D07 T01 §36 | Window minimize and session lock events             | windows-host, display-session | 2     |
 
 ### Phase 4: Formats and services
 
@@ -329,6 +330,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 84/267 verified sections, 36 ready to run now.
+Progress: 84/268 verified sections, 37 ready to run now.
 
-Checklist: 451/1933 items completed (includes Commit items).
+Checklist: 451/1935 items completed (includes Commit items).

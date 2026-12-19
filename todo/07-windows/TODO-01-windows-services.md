@@ -67,6 +67,7 @@ title: "TODO-01 -- Windows Services"
 | 33 | §33 | Local private visual test page | §32, §31, D05 T01 §14 | [ ] |
 | 34 | §34 | Mouse buttons, held mask and double-click | §1, §29 | [x] |
 | 35 | §35 | CI-only real keyboard and mouse input tests | §32, §33 | [ ] |
+| 36 | §36 | Window minimize and session lock events | §1, §22 | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -1010,6 +1011,25 @@ Add a small suite of real `SendInput` keyboard and mouse tests that run strictly
 - [ ] Commit: `test: add CI-only real keyboard and mouse input tests`
 
 **Test checkpoint:** Local run reports skipped (hosted-CI-only reason) and hosted `build.yml` Windows CI passes.
+
+## 36. Window minimize and session lock events
+
+Notify applications reliably when a window is minimized (including while already inactive) or when the Windows session locks, without conflating either transition with ordinary deactivation.
+
+**Requested-by:** impossible/minesweeper 1797675071877873-5a64db
+**Phase:** 3
+**Needs:** windows-host, display-session
+**Surface:** no
+
+**Build order:**
+
+1. Add distinct window minimize/restore and session lock/unlock events in `include/impossible/window.h` and `src/window.c` (delivering minimize even when the window is already inactive, and registering for `WM_WTSSESSION_CHANGE` via `WTSRegisterSessionNotification` if allowed in Tier 1 or the documented Tier 1 notification mechanism). Done when: native delivery tests prove both transitions without conflating ordinary deactivation.
+2. Add native delivery tests in `tests/fixtures/test_windows.c` and `tests/test_ui.py` covering active minimize, inactive minimize, restore, session lock/unlock, and ordinary deactivation. Done when: targeted tests and CI `build.yml` pass.
+
+- [ ] Add distinct window minimize and session lock events in `include/impossible/window.h` and `src/window.c`, delivering minimize even from inactive windows. Done when: native tests prove active minimize, inactive minimize, session lock, and ordinary deactivation are distinct. Cheaper substitute: overloading active=false.
+- [ ] Commit: `windows: add window minimize and session lock events`
+
+**Test checkpoint:** Targeted window tests and `build.yml` exit 0.
 
 ## Verification
 

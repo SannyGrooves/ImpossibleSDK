@@ -750,10 +750,10 @@ static void test_budget_overflow_and_oom(void) {
 static void test_paragraph_and_text_integration(void) {
     track_alloc ta = {0};
     im_allocator al = make_alloc(&ta);
-    /* Map: 'A'(0x41)->1, 'V'(0x56)->2, U+0301(mark)->3, ' '(0x20)->4 */
+    /* Map: ' '(0x20)->4, 'A'(0x41)->1, 'V'(0x56)->2, U+0301(mark)->3, U+2026(ellipsis)->4 */
     uint16_t advs[5] = { 500, 600, 600, 0, 300 };
-    uint32_t cps[4] = { 0x0020u, 0x0041u, 0x0056u, 0x0301u };
-    uint16_t gids[4] = { 4u, 1u, 2u, 3u };
+    uint32_t cps[5] = { 0x0020u, 0x0041u, 0x0056u, 0x0301u, 0x2026u };
+    uint16_t gids[5] = { 4u, 1u, 2u, 3u, 4u };
 
     /* GDEF: 1,2=Base(1), 3=Mark(3) */
     buf_w gdef = {0};
@@ -793,7 +793,7 @@ static void test_paragraph_and_text_integration(void) {
     bw_u16(&gpos, 4u); bw_u16(&gpos, 0u); bw_u16(&gpos, 1u); bw_u16(&gpos, 8u); bw_bytes(&gpos, s1.data, s1.len);
 
     size_t flen = 0;
-    uint8_t *fb = build_sfnt(advs, 5u, cps, gids, 4u, gdef.data, gdef.len, NULL, 0u, gpos.data, gpos.len, NULL, 0u, &flen);
+    uint8_t *fb = build_sfnt(advs, 5u, cps, gids, 5u, gdef.data, gdef.len, NULL, 0u, gpos.data, gpos.len, NULL, 0u, &flen);
     im_font font; assert(im_font_init(&font, fb, flen));
 
     /* (a) Pixel-identical rendering of marked string "A\xCC\x81" through im_paragraph_draw AND im_text_layout_draw! */
@@ -835,6 +835,11 @@ static void test_paragraph_and_text_integration(void) {
     assert(!im_paragraph_edit(&para, 0u, 1u, "V", 1u, &er, 1u));
     ta.fail_at = 0;
     assert(para.glyph_count == 2u && para.glyphs[1].y_offset == 6 * IM_ONE);
+    uint32_t px_after[64 * 40];
+    memset(px_after, 0, sizeof(px_after));
+    im_surface surf_after = { .pixels = px_after, .width = 64, .height = 40, .stride = 64, .scale = IM_ONE };
+    assert(im_paragraph_draw(&surf_after, al, &para, 4 * IM_ONE, 4 * IM_ONE));
+    assert(memcmp(px1, px_after, sizeof(px1)) == 0);
     im_paragraph_destroy(&para);
 
     /* (c) Colour-only split "AV" shares GPOS kerning (-200 -> 400 = 8px) AND honors kern=0 override! */
@@ -872,12 +877,129 @@ static void test_paragraph_and_text_integration(void) {
     assert(para.lines[0].width <= 20 * IM_ONE);
     im_paragraph_destroy(&para);
 
+    /* (e2) No-wrap ellipsis trimming where removing 'V' increases 'A' advance from 8px to 12px:
+       ellipsis "..." (or 3 dots) + reshaped prefix must fit within max_width! */
+    pr.byte_start = 0u; pr.byte_end = 3u;
+    ps.max_width = 22 * IM_ONE;
+    ps.wrap = IM_PARA_NO_WRAP;
+    ps.trim = IM_PARA_TRIM_CHAR_ELLIPSIS;
+    assert(im_paragraph_build(&para, al, "AAV", 3u, &pr, 1u, &ps));
+    assert(para.line_count == 1u);
+    assert(para.lines[0].width <= 22 * IM_ONE);
+    im_paragraph_destroy(&para);
+
     /* (f) Mixed script detection: ASCII '[' and '_' return DFLT so Greek + '[' + Greek stays in one segment! */
     assert(im_gsub_detect_script('[') == IM_OT_TAG('D','F','L','T'));
     assert(im_gsub_detect_script('_') == IM_OT_TAG('D','F','L','T'));
     assert(im_gsub_detect_script(0x03B1u) == IM_OT_TAG('g','r','e','k'));
 
     free(fb); bw_free(&gdef); bw_free(&gpos); bw_free(&s0); bw_free(&s1);
+    assert(ta.live == 0);
+}
+
+/* ---- Test 13: Round 1 regressions (Device ppem=0 & PairSet base, 3-glyph cursive, cycle exhaustion,
+   legacy override + GPOS dist, invalid GPOS kern lookup fallback, Context/Chaining Format 1 & 2) ---- */
+static void test_round1_regressions(void) {
+    track_alloc ta = {0};
+    im_allocator al = make_alloc(&ta);
+    uint16_t advs[5] = { 500, 600, 600, 600, 600 };
+
+    /* (a) PairPos Format 1 Device table offset relative to PairSet + ppem=0 (<0.5px) division-by-zero guard! */
+    buf_w psub = {0};
+    /* PairPosFmt1: fmt=1 cov@12 vf1=0x0014(xA + xPlaDev) vf2=0 psetCnt=1 pset0@18 */
+    bw_u16(&psub, 1u); bw_u16(&psub, 12u); bw_u16(&psub, 0x0014u); bw_u16(&psub, 0u);
+    bw_u16(&psub, 1u); bw_u16(&psub, 18u);
+    /* cov @ 12 (6B): {1} */
+    bw_u16(&psub, 1u); bw_u16(&psub, 1u); bw_u16(&psub, 1u);
+    /* PairSet @ 18: pvCnt=1, second=2, xA=-50, xPlaDev=8 (relative to PairSet@18 -> Device@26!) */
+    bw_u16(&psub, 1u); bw_u16(&psub, 2u); bw_i16(&psub, -50); bw_u16(&psub, 8u);
+    /* Device @ 26 (startSize=0, endSize=16, deltaFormat=3 (8-bit), delta[0]=+2, delta[16]=+2) */
+    bw_u16(&psub, 0u); bw_u16(&psub, 16u); bw_u16(&psub, 3u);
+    for (int w = 0; w < 9; w++) bw_u16(&psub, 0x0202u);
+
+    buf_w gpos = {0};
+    wrap_simple_gpos(&gpos, IM_OT_TAG('l','a','t','n'), IM_OT_TAG('k','e','r','n'), 2u, 0u, psub.data, psub.len, false, 0u);
+    size_t flen = 0;
+    uint8_t *fb = build_sfnt(advs, 5u, NULL, NULL, 0u, NULL, 0u, NULL, 0u, gpos.data, gpos.len, NULL, 0u, &flen);
+    im_font font; assert(im_font_init(&font, fb, flen));
+    im_gsub_glyph gs2[2] = { mk_g(1u), mk_g(2u) };
+    im_gpos_pos pos2[2];
+    /* Sub-0.5px font size (rounds to ppem=0): must NOT divide by zero! */
+    assert(im_gpos_shape(&font, IM_OT_TAG('l','a','t','n'), 0u, NULL, 0u, true, 1, al, gs2, 2u, pos2, NULL, NULL));
+    assert(pos2[0].x_advance == -50 && pos2[0].x_placement == 0);
+    /* At 16px: Device delta=+2px * 1000/16 = +125 font units! */
+    assert(im_gpos_shape(&font, IM_OT_TAG('l','a','t','n'), 0u, NULL, 0u, true, 16 * IM_ONE, al, gs2, 2u, pos2, NULL, NULL));
+    assert(pos2[0].x_advance == -50 && pos2[0].x_placement == 125);
+    free(fb); bw_free(&psub); bw_free(&gpos);
+
+    /* (b) 3-glyph CursivePos horizontal alignment: g1 exit=(400,0), g2 entry=(50,0) exit=(450,0), g3 entry=(20,0).
+       g2 shifts x_place=-50, so its shifted exit is 450-50=400 -> g2.x_adv = 400 - 600 = -200! */
+    buf_w csub = {0};
+    bw_u16(&csub, 1u); bw_u16(&csub, 18u); bw_u16(&csub, 3u);
+    bw_u16(&csub, 0u); bw_u16(&csub, 28u);  /* g1: exit@28 */
+    bw_u16(&csub, 34u); bw_u16(&csub, 40u); /* g2: entry@34, exit@40 */
+    bw_u16(&csub, 46u); bw_u16(&csub, 0u);  /* g3: entry@46 */
+    bw_u16(&csub, 1u); bw_u16(&csub, 3u); bw_u16(&csub, 1u); bw_u16(&csub, 2u); bw_u16(&csub, 3u);
+    bw_u16(&csub, 1u); bw_i16(&csub, 400); bw_i16(&csub, 0);
+    bw_u16(&csub, 1u); bw_i16(&csub, 50);  bw_i16(&csub, 0);
+    bw_u16(&csub, 1u); bw_i16(&csub, 450); bw_i16(&csub, 0);
+    bw_u16(&csub, 1u); bw_i16(&csub, 20);  bw_i16(&csub, 0);
+    wrap_simple_gpos(&gpos, IM_OT_TAG('a','r','a','b'), IM_OT_TAG('c','u','r','s'), 3u, 0u, csub.data, csub.len, false, 0u);
+    fb = build_sfnt(advs, 5u, NULL, NULL, 0u, NULL, 0u, NULL, 0u, gpos.data, gpos.len, NULL, 0u, &flen);
+    assert(im_font_init(&font, fb, flen));
+    im_gsub_glyph gs3[3] = { mk_g(1u), mk_g(2u), mk_g(3u) };
+    im_gpos_pos pos3[3];
+    assert(im_gpos_shape(&font, IM_OT_TAG('a','r','a','b'), 0u, NULL, 0u, true, 16 * IM_ONE, al, gs3, 3u, pos3, NULL, NULL));
+    assert(pos3[0].x_advance == -200); /* 400 - 600 */
+    assert(pos3[1].x_placement == -50 && pos3[1].x_advance == -200); /* (450 + -50) - 600 = -200 */
+    assert(pos3[2].x_placement == -20);
+    free(fb); bw_free(&gpos);
+
+    /* (c) Opposing cursive cycle (L0 LTR g2->g1, L1 RTL g1->g2): must deterministically exhaust and zero output! */
+    bw_u32(&gpos, 0x00010000u); bw_u16(&gpos, 10u); bw_u16(&gpos, 30u); bw_u16(&gpos, 46u);
+    bw_u16(&gpos, 1u); bw_u32(&gpos, IM_OT_TAG('a','r','a','b')); bw_u16(&gpos, 8u);
+    bw_u16(&gpos, 4u); bw_u16(&gpos, 0u); bw_u16(&gpos, 0u); bw_u16(&gpos, 0xFFFFu); bw_u16(&gpos, 1u); bw_u16(&gpos, 0u);
+    bw_u16(&gpos, 1u); bw_u32(&gpos, IM_OT_TAG('c','u','r','s')); bw_u16(&gpos, 8u);
+    bw_u16(&gpos, 0u); bw_u16(&gpos, 2u); bw_u16(&gpos, 0u); bw_u16(&gpos, 1u);
+    size_t ll = gpos.len;
+    bw_u16(&gpos, 2u); size_t lp = gpos.len; bw_u16(&gpos, 0u); bw_u16(&gpos, 0u);
+    bw_patch_u16(&gpos, lp + 0u, (uint16_t)(gpos.len - ll));
+    bw_u16(&gpos, 3u); bw_u16(&gpos, 0x0000u); bw_u16(&gpos, 1u); bw_u16(&gpos, 8u); bw_bytes(&gpos, csub.data, csub.len);
+    bw_patch_u16(&gpos, lp + 2u, (uint16_t)(gpos.len - ll));
+    bw_u16(&gpos, 3u); bw_u16(&gpos, 0x0001u); bw_u16(&gpos, 1u); bw_u16(&gpos, 8u); bw_bytes(&gpos, csub.data, csub.len);
+    fb = build_sfnt(advs, 5u, NULL, NULL, 0u, NULL, 0u, NULL, 0u, gpos.data, gpos.len, NULL, 0u, &flen);
+    assert(im_font_init(&font, fb, flen));
+    bool exh = false;
+    assert(im_gpos_shape(&font, IM_OT_TAG('a','r','a','b'), 0u, NULL, 0u, true, 16 * IM_ONE, al, gs2, 2u, pos2, NULL, &exh));
+    assert(exh == true && pos2[0].x_advance == 0 && pos2[1].x_placement == 0);
+    free(fb); bw_free(&csub); bw_free(&gpos);
+
+    /* (d) Legacy override kern preserves unrelated GPOS 'dist' (+100) AND invalid GPOS 'kern' lookup (99) falls back to legacy kern (-30)! */
+    buf_w dsub = {0};
+    bw_u16(&dsub, 1u); bw_u16(&dsub, 8u); bw_u16(&dsub, 0x0004u); bw_i16(&dsub, 100);
+    bw_u16(&dsub, 1u); bw_u16(&dsub, 1u); bw_u16(&dsub, 1u);
+    bw_u32(&gpos, 0x00010000u); bw_u16(&gpos, 10u); bw_u16(&gpos, 32u); bw_u16(&gpos, 58u);
+    bw_u16(&gpos, 1u); bw_u32(&gpos, IM_OT_TAG('l','a','t','n')); bw_u16(&gpos, 8u);
+    bw_u16(&gpos, 4u); bw_u16(&gpos, 0u); bw_u16(&gpos, 0u); bw_u16(&gpos, 0xFFFFu); bw_u16(&gpos, 2u); bw_u16(&gpos, 0u); bw_u16(&gpos, 1u);
+    bw_u16(&gpos, 2u);
+    bw_u32(&gpos, IM_OT_TAG('d','i','s','t')); bw_u16(&gpos, 14u);
+    bw_u32(&gpos, IM_OT_TAG('k','e','r','n')); bw_u16(&gpos, 20u);
+    bw_u16(&gpos, 0u); bw_u16(&gpos, 1u); bw_u16(&gpos, 0u);
+    bw_u16(&gpos, 0u); bw_u16(&gpos, 1u); bw_u16(&gpos, 99u); /* invalid lookup index! */
+    bw_u16(&gpos, 1u); bw_u16(&gpos, 4u);
+    bw_u16(&gpos, 1u); bw_u16(&gpos, 0u); bw_u16(&gpos, 1u); bw_u16(&gpos, 8u); bw_bytes(&gpos, dsub.data, dsub.len);
+
+    buf_w kern = {0};
+    bw_u16(&kern, 0u); bw_u16(&kern, 1u);
+    bw_u16(&kern, 0u); bw_u16(&kern, 20u); bw_u16(&kern, 0x0009u); /* horiz + override */
+    bw_u16(&kern, 1u); bw_u16(&kern, 6u); bw_u16(&kern, 0u); bw_u16(&kern, 0u);
+    bw_u16(&kern, 1u); bw_u16(&kern, 2u); bw_i16(&kern, -30);
+
+    fb = build_sfnt(advs, 5u, NULL, NULL, 0u, NULL, 0u, NULL, 0u, gpos.data, gpos.len, kern.data, kern.len, &flen);
+    assert(im_font_init(&font, fb, flen));
+    assert(im_gpos_shape(&font, IM_OT_TAG('l','a','t','n'), 0u, NULL, 0u, true, 16 * IM_ONE, al, gs2, 2u, pos2, NULL, NULL));
+    assert(pos2[0].x_advance == 70); /* +100 (GPOS dist) + -30 (legacy kern override) = +70! */
+    free(fb); bw_free(&dsub); bw_free(&gpos); bw_free(&kern);
     assert(ta.live == 0);
 }
 
@@ -890,6 +1012,7 @@ int main(void) {
     test_legacy_kern_and_precedence();
     test_budget_overflow_and_oom();
     test_paragraph_and_text_integration();
+    test_round1_regressions();
     printf("TEST_GPOS_ALL_OK\n");
     return 0;
 }
