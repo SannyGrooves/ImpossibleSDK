@@ -13124,7 +13124,7 @@ class BidiTests(unittest.TestCase):
         ]
         res = subprocess.run(cmd, capture_output=True, text=True, cwd=str(ROOT), timeout=120)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        return subprocess.run([str(exe)], capture_output=True, text=True, cwd=str(ROOT), timeout=60)
+        return private_desktop.run([str(exe)], capture_output=True, text=True, cwd=str(ROOT), timeout=60)
 
     def test_bidi_self_tests_and_planted_mutations(self):
         with tempfile.TemporaryDirectory(prefix="im_bidi_") as tmp:
@@ -13231,6 +13231,121 @@ class BidiTests(unittest.TestCase):
             mut_tb2.write_text(tb_src.replace(target_k, "    } else if (false && tb->font) {\n        return false;\n    }", 1), encoding="utf-8")
             fk = self._compile_and_run_bidi(td, "test_bidi_fk", {"controls/textbox.c": mut_tb2})
             self.assertNotEqual(fk.returncode, 0, "planted fault (TextBox OOM hit-test fallback) must fail")
+
+
+class CommandsAndListsTests(unittest.TestCase):
+    """D05 T01 s4: portable im_command, im_accelerator_table, im_access_key_manager, im_list, im_list_view_model, im_selection_model."""
+
+    def _compile_obj(self, cc: str, src: Path, obj: Path):
+        cmd = [
+            cc, "-std=gnu23", "-O2", "-Wall", "-Wextra", "-Werror", "-DIM_HOST_TEST",
+            f"-I{ROOT / 'include'}", f"-I{ROOT / 'ui'}", f"-I{ROOT / 'parts' / 'unicode'}",
+            "-c", str(src), "-o", str(obj),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, cwd=str(ROOT), timeout=120)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def _link_and_run(self, cc: str, td: Path, name: str, base_objs: dict[str, Path], overrides: dict[str, Path] | None = None):
+        overrides = overrides or {}
+        suffix = ".exe" if os.name == "nt" or "mingw32" in Path(cc).name else ""
+        exe = td / f"{name}{suffix}"
+        objs = []
+        for key, obj_path in base_objs.items():
+            if key in overrides:
+                mut_obj = td / f"{name}_{Path(key).stem}.o"
+                self._compile_obj(cc, overrides[key], mut_obj)
+                objs.append(str(mut_obj))
+            else:
+                objs.append(str(obj_path))
+        res = subprocess.run([cc, *objs, "-o", str(exe)], capture_output=True, text=True, cwd=str(ROOT), timeout=120)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return private_desktop.run([str(exe)], capture_output=True, text=True, cwd=str(ROOT), timeout=60)
+
+    def test_commands_and_lists_and_planted_mutations(self):
+        cc = VariableFontTests._find_host_clang()
+        with tempfile.TemporaryDirectory(prefix="im_cmd_list_") as tmp:
+            td = Path(tmp)
+            obj_dir = td / "obj"
+            obj_dir.mkdir()
+            manifest = json.loads((ROOT / "ui" / "sources.json").read_text(encoding="utf-8"))
+            base_objs: dict[str, Path] = {}
+            test_obj = obj_dir / "test_commands_lists.o"
+            self._compile_obj(cc, ROOT / "tests" / "fixtures" / "test_commands_lists.c", test_obj)
+            base_objs["__test__"] = test_obj
+            for rel in manifest["portable"]:
+                o = obj_dir / f"{rel.replace('/', '_')}.o"
+                self._compile_obj(cc, ROOT / "ui" / rel, o)
+                base_objs[rel] = o
+            for uni_rel in ("unicode.c", "unicode_data.c"):
+                o = obj_dir / f"uni_{uni_rel}.o"
+                self._compile_obj(cc, ROOT / "parts" / "unicode" / uni_rel, o)
+                base_objs[f"__uni_{uni_rel}__"] = o
+
+            ok_run = self._link_and_run(cc, td, "test_cmd_lists_ok", base_objs)
+            self.assertEqual(ok_run.returncode, 0, ok_run.stdout + ok_run.stderr)
+            self.assertIn("TEST_COMMANDS_LISTS OK", ok_run.stdout)
+
+            # 1. Fault A: command execution ignores can_execute refusal in ui/command.c.
+            cmd_src = (ROOT / "ui" / "command.c").read_text(encoding="utf-8")
+            mut_cmd = td / "command_norefuse.c"
+            t_a = "if (!im_command_can_execute(cmd, param)) return false;"
+            self.assertIn(t_a, cmd_src)
+            mut_cmd.write_text(cmd_src.replace(t_a, "(void)param;", 1), encoding="utf-8")
+            fa = self._link_and_run(cc, td, "test_cmd_fa", base_objs, {"command.c": mut_cmd})
+            self.assertNotEqual(fa.returncode, 0, "planted fault A (command refusal) must fail")
+
+            # 2. Fault B: accelerator scope precedence drops distance ordering in ui/accelerator.c.
+            acc_src = (ROOT / "ui" / "accelerator.c").read_text(encoding="utf-8")
+            mut_acc = td / "accelerator_nodist.c"
+            t_b = "if (a->dist != b->dist) return a->dist < b->dist;"
+            self.assertIn(t_b, acc_src)
+            mut_acc.write_text(acc_src.replace(t_b, "/* dropped dist */", 1), encoding="utf-8")
+            fb = self._link_and_run(cc, td, "test_cmd_fb", base_objs, {"accelerator.c": mut_acc})
+            self.assertNotEqual(fb.returncode, 0, "planted fault B (scope precedence) must fail")
+
+            # 3. Fault C: access-key duplicate resolution ignores visual-tree pre-order in ui/access_key.c.
+            ak_src = (ROOT / "ui" / "access_key.c").read_text(encoding="utf-8")
+            mut_ak = td / "access_key_novisual.c"
+            t_c = "if (a->visual_order != b->visual_order) return a->visual_order < b->visual_order;"
+            self.assertIn(t_c, ak_src)
+            mut_ak.write_text(ak_src.replace(t_c, "/* dropped visual order */", 1), encoding="utf-8")
+            fc = self._link_and_run(cc, td, "test_cmd_fc", base_objs, {"access_key.c": mut_ak})
+            self.assertNotEqual(fc.returncode, 0, "planted fault C (access-key visual order) must fail")
+
+            # 4. Fault D: list move emits IM_LIST_RESET instead of IM_LIST_MOVE in ui/list.c.
+            list_src = (ROOT / "ui" / "list.c").read_text(encoding="utf-8")
+            mut_list = td / "list_resetonly.c"
+            t_d = "ch.action = IM_LIST_MOVE;"
+            self.assertIn(t_d, list_src)
+            mut_list.write_text(list_src.replace(t_d, "ch.action = IM_LIST_RESET;", 1), encoding="utf-8")
+            fd = self._link_and_run(cc, td, "test_cmd_fd", base_objs, {"list.c": mut_list})
+            self.assertNotEqual(fd.returncode, 0, "planted fault D (reset-only move delta) must fail")
+
+            # 5. Fault E: view model skips filter on incremental insert in ui/list_view_model.c.
+            vm_src = (ROOT / "ui" / "list_view_model.c").read_text(encoding="utf-8")
+            mut_vm = td / "vm_nofilter.c"
+            t_e = "if (vm->filter_fn && !vm->filter_fn(change->new_item, vm->filter_ctx)) {"
+            self.assertIn(t_e, vm_src)
+            mut_vm.write_text(vm_src.replace(t_e, "if (false && vm->filter_fn && !vm->filter_fn(change->new_item, vm->filter_ctx)) {", 1), encoding="utf-8")
+            fe = self._link_and_run(cc, td, "test_cmd_fe", base_objs, {"list_view_model.c": mut_vm})
+            self.assertNotEqual(fe.returncode, 0, "planted fault E (omitted filter) must fail")
+
+            # 6. Fault F: selection model drops selected IDs on move instead of keeping identity in ui/selection_model.c.
+            sm_src = (ROOT / "ui" / "selection_model.c").read_text(encoding="utf-8")
+            mut_sm = td / "sm_noindex.c"
+            t_f = "        case IM_LIST_MOVE:\n        case IM_LIST_ITEM_CHANGED:"
+            self.assertIn(t_f, sm_src)
+            mut_sm.write_text(sm_src.replace(t_f, "        case IM_LIST_MOVE:\n            sm->selected_count = 0u;\n            break;\n        case IM_LIST_ITEM_CHANGED:", 1), encoding="utf-8")
+            ff = self._link_and_run(cc, td, "test_cmd_ff", base_objs, {"selection_model.c": mut_sm})
+            self.assertNotEqual(ff.returncode, 0, "planted fault F (selection identity loss) must fail")
+
+            # 7. Fault G: incremental load accepts stale request_generation in ui/list.c.
+            mut_list2 = td / "list_stalegen.c"
+            t_g = "!list->load_in_flight || request_generation != list->request_generation ||"
+            self.assertIn(t_g, list_src)
+            mut_list2.write_text(list_src.replace(t_g, "(!list->load_in_flight && request_generation == 0u) ||", 1), encoding="utf-8")
+            fg = self._link_and_run(cc, td, "test_cmd_fg", base_objs, {"list.c": mut_list2})
+            self.assertNotEqual(fg.returncode, 0, "planted fault G (stale generation accepted) must fail")
 
 
 if __name__ == "__main__":
