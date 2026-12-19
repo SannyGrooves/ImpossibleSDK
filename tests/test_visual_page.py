@@ -77,6 +77,18 @@ def _write_fake_visual_dump(staging_dir, run_id, expected_cases, *, fail_case=No
 
 
 class VisualPageTests(unittest.TestCase):
+    def setUp(self):
+        self._ptr_tmp = tempfile.TemporaryDirectory(prefix="vp_ptr_")
+        self.addCleanup(self._ptr_tmp.cleanup)
+        ptr_dir = Path(self._ptr_tmp.name)
+        patcher = mock.patch.object(
+            visual_page,
+            "_store_pointer_path",
+            side_effect=lambda repo_root=ROOT: ptr_dir / f"{visual_page.repo_key(repo_root)}.store-path",
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_ci_workflows_never_publish_or_cache_visual_store(self):
         """Zero CI uploads, zero Pages visual publishing, and default store is outside all CI caches."""
         wf_dir = ROOT / ".github" / "workflows"
