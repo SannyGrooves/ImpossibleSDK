@@ -71,8 +71,10 @@ class LivePass(unittest.TestCase):
             @unittest.skip("not here")
             def test_it(self):
                 pass
-        with mock.patch.object(live_job, "differences", return_value=[]), mock.patch.dict(os.environ), \
-                mock.patch.dict(sys.modules, {"test_live": mock.Mock()}), mock.patch("sys.stdout"):
+        with mock.patch.object(live_job, "differences", return_value=[]), \
+                mock.patch.dict(os.environ, {"CI": "true", "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}), \
+                mock.patch.dict(sys.modules, {"test_live": mock.Mock(), "test_ci_input": mock.Mock()}), \
+                mock.patch("sys.stdout"):
             for case, want in ((Passes, 0), (Skips, 1)):
                 suite = unittest.TestSuite([case("test_it")])
                 with mock.patch.object(unittest.defaultTestLoader, "loadTestsFromModule", return_value=suite):

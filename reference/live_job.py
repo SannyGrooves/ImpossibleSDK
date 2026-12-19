@@ -118,10 +118,12 @@ def live_pass(run, exe):
         print(f"capture: {line}")
     print(f"capture: {len(found)} differences")
     import test_live
-    tests = unittest.defaultTestLoader.loadTestsFromModule(test_live)
-    if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
+    tests = unittest.TestSuite([unittest.defaultTestLoader.loadTestsFromModule(test_live)])
+    if (os.name == "nt" and os.environ.get("CI") == "true" and
+            os.environ.get("GITHUB_ACTIONS") == "true" and
+            os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"):
         import test_ci_input
-        tests.addTests(unittest.defaultTestLoader.loadTestsFromModule(test_ci_input))
+        tests.addTest(unittest.defaultTestLoader.loadTestsFromModule(test_ci_input))
     result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(tests)
     ran = result.testsRun > 0 and not result.skipped
     return 0 if not found and ran and result.wasSuccessful() else 1
