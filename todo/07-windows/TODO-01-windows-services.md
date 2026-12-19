@@ -1144,6 +1144,8 @@ Expand the local private visual test page (`tools/visual_page.py`, `build/linux/
 
 ## 40. System regional number settings on the Windows host
 
+> **Started:** 2026-12-19T20:10Z
+
 **Requested-by:** `impossible/calculator` `1797705576117847-b4e369` (Calculator `D01 T02 §11`: live user decimal mark, grouping separator and grouping sizes, digit set, and change notifications via `im_host`, without waiting for CLDR formatting)
 
 Expose Windows live user regional number settings (including Control Panel user overrides and `WM_SETTINGCHANGE` updates) through `im_host` so applications can format and parse numbers according to the user's system settings without waiting for `D06 T01 §13` CLDR formatting.
@@ -1151,6 +1153,8 @@ Expose Windows live user regional number settings (including Control Panel user 
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** no
+
+**Threat model:** Platforms: portable C11/C++23 (`ui/host.h`, `ui/host.c`) compiled on Linux, Windows (llvm-mingw), and freestanding x86_64-elf (zero OS/float/libc), plus Windows Tier 1 (`include/impossible/settings.h`, `src/settings.c`, `src/host.c`, `src/window.c`, `src/window_state.h`, `abi/tiers.json`, `parts.json`). ABI and tier boundary: `GetLocaleInfoEx` is added to Tier 1 `resolved["kernel32.dll"]` in `abi/tiers.json` and resolved once atomically via `GetModuleHandleW(L"kernel32.dll")` and `GetProcAddress` (zero new static imports on Tier 0/1 binaries; graceful fallback to deterministic defaults when absent). `im_host` advances additively to v6 (`IM_HOST_V6_SIZE`) while keeping v1..v5 hosts accepted and returning `IM_HOST_UNSUPPORTED` plus deterministic defaults from `im_host_number_format`. Hostile or malformed inputs: NULL output pointers, empty or oversized `LOCALE_SDECIMAL`/`LOCALE_STHOUSAND`/`LOCALE_SNEGATIVESIGN` (UTF-8 boundary-safe copy with NUL termination and fallback on invalid/empty decimal or negative sign), malformed `LOCALE_SGROUPING` (`""`, `"0"`, `"3;0"`, `"3;2;0"`, `"3"`, `"99;0"`, non-digits), truncated or invalid UTF-16 surrogates in `LOCALE_SNATIVEDIGITS` (requires 10 valid Unicode scalars or falls back to ASCII `"0".."9"`), out-of-range `LOCALE_IDIGITSUBSTITUTION` (anything outside `0..2` falls back to `IM_DIGIT_SUB_NONE`), and `WM_SETTINGCHANGE` (`intl` case-insensitive or `lParam == 0`) delivery during window lifecycle (atomic one-time resolver, published per-window snapshot updated before dispatching `IM_NUMBER_FORMAT_CHANGED`, and safe fallback to live read when `window` is NULL or closed).
 
 **Build order:**
 
