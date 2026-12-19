@@ -291,6 +291,16 @@ class PosixRunTreeTests(unittest.TestCase):
         self.assertEqual(r_241.returncode, 241)
         with self.assertRaises(FileNotFoundError):
             windows_capture.run_tree(["/no/such/impossible/command"], check=False, capture_output=True)
+        # Missing cwd must not leak status_r file descriptors across repeated failed launches.
+        if Path("/proc/self/fd").is_dir():
+            fd_before = len(os.listdir("/proc/self/fd"))
+            for _ in range(4):
+                with self.assertRaises(FileNotFoundError):
+                    windows_capture.run_tree(["/bin/true"], cwd="/no/such/impossible/cwd", check=False, capture_output=True)
+            self.assertEqual(len(os.listdir("/proc/self/fd")), fd_before, "failed run_tree leaked file descriptors")
+        # Oversized invalid path must raise OSError cleanly without deadlocking the status pipe.
+        with self.assertRaises(OSError):
+            windows_capture.run_tree(["/" + "a" * 100000], timeout=3.0, check=False, capture_output=True)
 
 
 @unittest.skipUnless(os.name == "nt" or windows_capture.is_wsl(), "Windows execution tests run on Windows and WSL")

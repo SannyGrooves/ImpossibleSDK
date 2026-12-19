@@ -986,7 +986,13 @@ def _run_linux_pgid_exec(parent_pid: int, status_fd: int, cmd: list[str]) -> int
         try:
             child = subprocess.Popen(cmd, **child_kw)
         except OSError as exc:
-            _write_status({"errno": exc.errno, "strerror": exc.strerror or str(exc), "filename": exc.filename})
+            fname = exc.filename
+            if isinstance(fname, str) and len(fname) > 512:
+                fname = fname[:512] + "..."
+            elif isinstance(fname, bytes) and len(fname) > 512:
+                fname = fname[:512].decode("utf-8", errors="replace") + "..."
+            smsg = (exc.strerror or str(exc))[:512]
+            _write_status({"errno": exc.errno, "strerror": smsg, "filename": fname})
             return 126
         child_pgid[0] = child.pid
     finally:
@@ -1048,6 +1054,9 @@ def _run_direct_kill_tree_linux(
 
     try:
         proc = subprocess.Popen(sup_cmd, **kw)
+    except BaseException:
+        os.close(status_r)
+        raise
     finally:
         os.close(status_w)
     out_chunks: list = []
