@@ -12550,8 +12550,8 @@ int main(int argc, char **argv) {
                         sdk_samples_by_inst[(wght, opsz, g)] = spts
                     sdk_adv_by_inst[(wght, opsz)] = sdk_adv
 
-                # Prove non-zero advance AND curve-geometry outline deltas vs default so default-instance substitutes fail.
-                def_key = (400, 14) if has_opsz else (400, 0)
+                # Prove non-zero weight-only advance AND curve-geometry outline deltas at fixed opsz so default-instance substitutes fail.
+                def_key = (400, 40) if has_opsz else (400, 0)
                 bold_key = (700, 40) if has_opsz else (700, 0)
                 changed_adv = sum(
                     1 for g in range(1000)
