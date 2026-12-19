@@ -309,12 +309,16 @@ Reading, moving and selecting in text by screen reader.
 
 ## 10. Worker threads
 
+> **Started:** 2026-12-19T11:40Z
+
 Work off the window thread, with results posted back and a clean stop.
 
 **Phase:** 3
 **Needs:** windows-host
 **Surface:** no
 **Requested-by:** `impossible/isotone` (`1796044187853684-d1e898`, UI message post to the window's thread; threads and locks shipped in `D07 T01 §17` `bc7940b`)
+**Corrected 2026-12-19:** `resolve_reg_get_value` now lives in `src/appearance.c:20` (moved from `src/host.c`), while `win_thread_uses_turkic_casing` remains in `src/host.c:297`; both are guarded with single-run atomic spin-once initializers so concurrent first-use calls load each DLL once without adding new static imports to `hello-window.exe`. All required Windows APIs (`CreateThread`, `AcquireSRWLockExclusive`, `SleepConditionVariableSRW`, `PostMessageW`) are already in `abi/tiers.json` Tiers 0 and 1, so `src/worker.c` requires zero new tier entries while refusing Tier 0 linkage for UI result posting (`PostMessageW` is Tier 1).
+**Threat model:** Windows 10/11 x64 (`user32.dll` Tier 1 `PostMessageW` plus Tier 0 `include/impossible/thread.h` primitives, zero new `abi/tiers.json` entries) and Linux/POSIX host build under Clang ThreadSanitizer (`-fsanitize=thread`, `-Wall -Wextra -Werror`) with C11/C23/C++23 callers; adds `include/impossible/worker.h` and `src/worker.c` providing opaque `im_worker_pool` (`im_worker_pool_start` for 1..64 worker threads, `im_worker_pool_stop` draining/joining all threads and freeing all queued work via `on_cleanup`), ref-counted atomic `im_cancel_token` (`im_cancel_token_create`, `im_cancel_token_cancel`, `im_cancel_token_is_cancelled`, `im_cancel_token_release`), `im_worker_submit`, and `im_window_post_result(im_window *, deliver, drop, result)` backed by a mutex-protected FIFO mailbox attached to `im_window_state` via an opaque generation-counted mailbox token (`im_win_worker_attach` on open, `im_win_worker_detach` atomically invalidating and invoking `drop` on all undelivered results BEFORE `finish_window_teardown` frees `im_window_state` and before `DestroyWindow`), posting a single coalesced `IM_MSG_WORKER_RESULT` wake message on empty->non-empty transition and draining in strict FIFO order on the UI thread while re-checking window liveness between callbacks; `tests/test_worker.py` verifies Tier 0 refusal / Tier 1 pass, 1,000 start/stop cycles with zero leaked threads, 100,000 ordered posts from 8 concurrent threads arriving once each in FIFO order per producer, random mid-flight cancellations with zero leaked locks/memory/threads, closing windows during active posting with zero use-after-free and 100% `drop` accounting, concurrent first-use single-load DLL guards in `src/appearance.c` and `src/host.c`, and a native Linux Clang ThreadSanitizer (`-fsanitize=thread`) run with zero data races.
 
 **Build order:**
 
