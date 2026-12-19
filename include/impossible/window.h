@@ -112,6 +112,7 @@ typedef struct im_event {
     im_mouse_button mouse_button; /* changed button on mouse IM_POINTER_DOWN / IM_POINTER_UP; IM_MOUSE_BUTTON_NONE otherwise */
     uint32_t mouse_buttons;       /* IM_MOUSE_BUTTON_MASK_* bitmask of mouse buttons held after this transition */
     bool is_double_click;         /* true only on system double-click IM_POINTER_DOWN (CS_DBLCLKS / WM_*BUTTONDBLCLK) */
+    bool key_repeat;              /* true on IM_KEY_DOWN when the key was already down before the message (Windows lParam bit 30) */
 } im_event;
 
 /* System backdrop material requested for a top-level window (Windows 11 DWMWA_SYSTEMBACKDROP_TYPE). */

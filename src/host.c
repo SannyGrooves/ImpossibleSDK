@@ -392,6 +392,7 @@ bool im_win_event_to_input(const im_event *wev, im_input_event *out) {
         return true;
     case IM_KEY_DOWN:
         out->kind = IM_INPUT_KEY_DOWN;
+        out->key_repeat = wev->key_repeat;
         return true;
     case IM_KEY_UP:
         out->kind = IM_INPUT_KEY_UP;

@@ -1393,7 +1393,8 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
     case WM_SYSKEYDOWN: {
         uint32_t mods = current_mods();
         if ((longer & (1L << 29)) != 0) mods |= IM_MOD_ALT;
-        bool handled = send(window, handle, (im_event){.kind = IM_KEY_DOWN, .key = (int)wide, .mods = mods});
+        bool key_repeat = (((uint64_t)(uintptr_t)longer) & (1ULL << 30)) != 0u;
+        bool handled = send(window, handle, (im_event){.kind = IM_KEY_DOWN, .key = (int)wide, .mods = mods, .key_repeat = key_repeat});
         if (message == WM_SYSKEYDOWN && !handled) use_default = true;
         break;
     }

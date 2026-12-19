@@ -164,6 +164,7 @@ typedef struct im_input_event {
     int32_t tilt_y;              /* -90..90 degrees Y tilt when IM_POINTER_HAS_TILT_Y is set */
     uint32_t pen_flags;          /* IM_PEN_FLAG_* bitmask when IM_POINTER_HAS_PEN_FLAGS is set */
     bool wheel_is_precise;       /* true for high-resolution wheel or precision touchpad sub-detent deltas */
+    bool key_repeat;             /* true on IM_INPUT_KEY_DOWN when the key was already down before the message */
 } im_input_event;
 
 /* Validate that an opaque state buffer of storage_bytes with storage_align satisfies the active engine. */

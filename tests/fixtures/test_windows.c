@@ -5291,6 +5291,89 @@ static int test_mouse_buttons_and_double_click(void) {
     return 0;
 }
 
+typedef struct kr_rec {
+    int count;
+    im_event events[32];
+} kr_rec;
+
+static bool kr_on_event(im_window *w, const im_event *ev) {
+    kr_rec *r = (kr_rec *)w->user;
+    if (r && ev && (ev->kind == IM_KEY_DOWN || ev->kind == IM_KEY_UP) && r->count < 32) {
+        r->events[r->count++] = *ev;
+        return true;
+    }
+    return false;
+}
+
+static int test_key_repeat_delivery(void) {
+    kr_rec rec = {0};
+    im_window w = {.title = L"KeyRepeat", .width = 200, .height = 120, .paint = tm_paint, .event = kr_on_event, .user = &rec};
+    if (!im_window_open(&w, false)) {
+        write_str("key_repeat: open failed\n");
+        return 1;
+    }
+    HWND h = w.state->native;
+    const WPARAM keys[4] = { (WPARAM)'F', VK_F2, VK_SPACE, VK_RETURN };
+    const LPARAM l_fresh = (LPARAM)0x00000001L;
+    const LPARAM l_repeat = (LPARAM)(0x00000001L | (1L << 30));
+    const LPARAM l_sys_fresh = (LPARAM)(0x00000001L | (1L << 29));
+    const LPARAM l_sys_repeat = (LPARAM)(0x00000001L | (1L << 29) | (1L << 30));
+    const LPARAM l_up = (LPARAM)(0x00000001L | (1L << 30) | (1L << 31));
+
+    for (int i = 0; i < 4; i++) {
+        rec.count = 0;
+        SendMessageW(h, WM_KEYDOWN, keys[i], l_fresh);
+        SendMessageW(h, WM_KEYDOWN, keys[i], l_repeat);
+        /* Focus loss and regain while key stays held -> next message has bit 30 set. */
+        SendMessageW(h, WM_KILLFOCUS, 0, 0);
+        SendMessageW(h, WM_SETFOCUS, 0, 0);
+        SendMessageW(h, WM_KEYDOWN, keys[i], l_repeat);
+        /* Focus loss, key released elsewhere, regain -> fresh press has bit 30 clear. */
+        SendMessageW(h, WM_KILLFOCUS, 0, 0);
+        SendMessageW(h, WM_SETFOCUS, 0, 0);
+        SendMessageW(h, WM_KEYDOWN, keys[i], l_fresh);
+        SendMessageW(h, WM_KEYUP, keys[i], l_up);
+        if (rec.count != 5 ||
+            rec.events[0].kind != IM_KEY_DOWN || rec.events[0].key != (int)keys[i] || rec.events[0].key_repeat != false ||
+            rec.events[1].kind != IM_KEY_DOWN || rec.events[1].key != (int)keys[i] || rec.events[1].key_repeat != true ||
+            rec.events[2].kind != IM_KEY_DOWN || rec.events[2].key != (int)keys[i] || rec.events[2].key_repeat != true ||
+            rec.events[3].kind != IM_KEY_DOWN || rec.events[3].key != (int)keys[i] || rec.events[3].key_repeat != false ||
+            rec.events[4].kind != IM_KEY_UP   || rec.events[4].key != (int)keys[i] || rec.events[4].key_repeat != false) {
+            write_str("key_repeat: WM_KEYDOWN/WM_KEYUP focus-change repeat mismatch\n");
+            im_window_close(&w);
+            return 1;
+        }
+    }
+
+    rec.count = 0;
+    SendMessageW(h, WM_SYSKEYDOWN, VK_F2, l_sys_fresh);
+    SendMessageW(h, WM_SYSKEYDOWN, VK_F2, l_sys_repeat);
+    SendMessageW(h, WM_SYSKEYUP, VK_F2, l_up | (1L << 29));
+    if (rec.count != 3 ||
+        rec.events[0].kind != IM_KEY_DOWN || rec.events[0].key_repeat != false || (rec.events[0].mods & IM_MOD_ALT) == 0 ||
+        rec.events[1].kind != IM_KEY_DOWN || rec.events[1].key_repeat != true  || (rec.events[1].mods & IM_MOD_ALT) == 0 ||
+        rec.events[2].kind != IM_KEY_UP   || rec.events[2].key_repeat != false || (rec.events[2].mods & IM_MOD_ALT) == 0) {
+        write_str("key_repeat: WM_SYSKEYDOWN/WM_SYSKEYUP repeat mismatch\n");
+        im_window_close(&w);
+        return 1;
+    }
+
+    im_input_event inp;
+    im_event e_fresh = {.kind = IM_KEY_DOWN, .key = (int)'F', .key_repeat = false};
+    im_event e_rep = {.kind = IM_KEY_DOWN, .key = (int)'F', .key_repeat = true};
+    im_event e_up = {.kind = IM_KEY_UP, .key = (int)'F', .key_repeat = true};
+    if (!im_win_event_to_input(&e_fresh, &inp) || inp.kind != IM_INPUT_KEY_DOWN || inp.key_repeat != false ||
+        !im_win_event_to_input(&e_rep, &inp)   || inp.kind != IM_INPUT_KEY_DOWN || inp.key_repeat != true ||
+        !im_win_event_to_input(&e_up, &inp)    || inp.kind != IM_INPUT_KEY_UP   || inp.key_repeat != false) {
+        write_str("key_repeat: im_win_event_to_input translation mismatch\n");
+        im_window_close(&w);
+        return 1;
+    }
+
+    im_window_close(&w);
+    return 0;
+}
+
 int im_main(void) {
     const wchar_t *cmdline = GetCommandLineW();
     if (wcs_contains(cmdline, L"--minimized-startup")) return run_minimized_startup_mode();
@@ -5298,6 +5381,7 @@ int im_main(void) {
     if (wcs_contains(cmdline, L"--hidden-one-frame")) return run_one_frame_startup_mode(1, "test-windows hidden-one-frame OK\n");
     if (wcs_contains(cmdline, L"--only-theme-mode")) return test_native_frame_theme_mode() != 0 ? 13 : 0;
     if (wcs_contains(cmdline, L"--only-mouse-buttons")) return test_mouse_buttons_and_double_click() != 0 ? 14 : 0;
+    if (wcs_contains(cmdline, L"--only-key-repeat")) return test_key_repeat_delivery() != 0 ? 15 : 0;
 
     if (test_popup_placement_oracle() != 0) return 1;
     if (test_native_monitor_collection() != 0) return 5;
@@ -5313,6 +5397,7 @@ int im_main(void) {
     if (test_cancel_capture() != 0) return 12;
     if (test_native_frame_theme_mode() != 0) return 13;
     if (test_mouse_buttons_and_double_click() != 0) return 14;
+    if (test_key_repeat_delivery() != 0) return 15;
     write_str("test-windows OK\n");
     return 0;
 }
