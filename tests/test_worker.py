@@ -239,6 +239,34 @@ static void *dll_race_thread(void *arg) {
     return NULL;
 }
 
+typedef struct race_submit_args {
+    im_worker_pool *pool;
+    _Atomic int *accepted;
+    _Atomic int *cleanups;
+    _Atomic int *busy;
+} race_submit_args;
+
+static void race_sub_cleanup(void *ctx) {
+    race_submit_args *a = (race_submit_args *)ctx;
+    atomic_fetch_add(a->cleanups, 1);
+}
+
+static void *race_submit_thread(void *arg) {
+    race_submit_args *a = (race_submit_args *)arg;
+    for (int i = 0; i < 400; i++) {
+        im_status s = im_worker_submit(a->pool, NULL, noop_work, race_sub_cleanup, a);
+        if (s == IM_STATUS_OK) atomic_fetch_add(a->accepted, 1);
+        else if (s == IM_ERR_BUSY) atomic_fetch_add(a->busy, 1);
+    }
+    return NULL;
+}
+
+static void *race_stop_thread(void *arg) {
+    im_worker_pool *p = (im_worker_pool *)arg;
+    (void)im_worker_pool_stop(&p);
+    return NULL;
+}
+
 int main(void) {
     /* Boundary counts: 0 and 65 rejected; 1 and 64 accepted. */
     im_worker_pool *pool = NULL;
@@ -273,6 +301,25 @@ int main(void) {
     CHECK(im_worker_submit(pool, NULL, noop_work, reentrant_stop_cleanup, NULL) == IM_STATUS_OK, "submit queued reentrant");
     CHECK(im_worker_pool_stop(&pool) == IM_STATUS_OK && pool == NULL, "outer stop ok");
     CHECK(atomic_load(&g_reentrant_stop_status) == (int)IM_ERR_BUSY, "reentrant stop returned IM_ERR_BUSY");
+
+    /* Concurrent submit-vs-stop and concurrent dual-stop on separate pointer copies: zero UAF under TSan! */
+    for (int round = 0; round < 10; round++) {
+        CHECK(im_worker_pool_start(&pool, 2u) == IM_STATUS_OK, "start race pool");
+        _Atomic int acc = 0, cln = 0, bsy = 0;
+        race_submit_args rsa = {.pool = pool, .accepted = &acc, .cleanups = &cln, .busy = &bsy};
+        pthread_t st1, st2, sp1;
+        im_worker_pool *alias = pool;
+        CHECK(pthread_create(&st1, NULL, race_submit_thread, &rsa) == 0, "spawn submitter 1");
+        CHECK(pthread_create(&st2, NULL, race_submit_thread, &rsa) == 0, "spawn submitter 2");
+        CHECK(pthread_create(&sp1, NULL, race_stop_thread, alias) == 0, "spawn concurrent stopper");
+        im_status main_stop = im_worker_pool_stop(&pool);
+        CHECK(main_stop == IM_STATUS_OK || main_stop == IM_ERR_BUSY, "concurrent dual stop returned OK or BUSY");
+        pthread_join(sp1, NULL);
+        pthread_join(st1, NULL);
+        pthread_join(st2, NULL);
+        CHECK(atomic_load(&acc) == atomic_load(&cln), "every accepted task cleaned up once across concurrent stop");
+        pool = NULL;
+    }
 
     /* Continuation wake failure with > 64 items never strands accepted items. */
     fake_ui_loop clp = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER, .wake_pending = 0, .fail_wakes = 0, .stop = 0};
