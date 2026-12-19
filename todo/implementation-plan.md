@@ -61,7 +61,7 @@ Sections: 13 | Checklist items: 68
 
 ### Phase 3: All controls
 
-Sections: 113 | Checklist items: 1115
+Sections: 113 | Checklist items: 1116
 
 | Status | Reference   | Deliverable                                         | Needs                         | Items |
 | ------ | ----------- | --------------------------------------------------- | ----------------------------- | ----- |
@@ -175,7 +175,7 @@ Sections: 113 | Checklist items: 1115
 | [x]    | D07 T01 §30 | Atomic multi-file and directory publication         | windows-host                  | 3     |
 | [x]    | D07 T01 §31 | Dark-mode native title bar                          | windows-host, display-session | 3     |
 | [x]    | D07 T01 §32 | Private desktop test launcher                       | windows-host                  | 3     |
-| [ ]    | D07 T01 §33 | Local private visual test page                      | windows-host                  | 2     |
+| [ ]    | D07 T01 §33 | Local private visual test page                      | windows-host                  | 3     |
 | [x]    | D07 T01 §34 | Mouse buttons, held mask and double-click           | windows-host, display-session | 3     |
 | [ ]    | D07 T01 §35 | CI-only real keyboard and mouse input tests         | windows-host, display-session | 3     |
 
@@ -331,4 +331,4 @@ Sections: 4 | Checklist items: 12
 
 Progress: 84/267 verified sections, 36 ready to run now.
 
-Checklist: 443/1932 items completed (includes Commit items).
+Checklist: 443/1933 items completed (includes Commit items).
