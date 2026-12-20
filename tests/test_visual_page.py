@@ -1020,6 +1020,96 @@ class VisualPageTests(unittest.TestCase):
                 self.assertNotIn("pending_store_capture", json.loads(pending.read_text(encoding="utf-8")))
                 ref.validate_store_dir(store, ref.load_case_specs(cases, include_pending=False))
 
+    def test_update_store_transaction_retries(self):
+        with mock.patch.object(sys, "path", [str(ROOT / "reference"), *sys.path]):
+            import run as ref
+        case = dict(control="WrapPanel", expected_elements=2, expected_states=0, expected_setters=3)
+        for fault in ("second-spec", "first-store", "between-renames", "manifest-read", "journal-read"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                cases = root / "cases"
+                cases.mkdir()
+                store = root / "store"
+                index = store / "cases.json"
+                backup = root / ".store.backup"
+                journal = ref._pending_journal_path(store)
+                args = ["--update-store", "--out", str(root / "out")]
+                # The compiled-template store intentionally lacks legacy raster frames.
+                # Only the explicit skip should allow a replacement of this baseline.
+                publish = [*args, "--skip-baseline"]
+                with mock.patch.object(ref, "STORE", store), mock.patch.object(ref, "CASES_DIR", cases), \
+                     mock.patch.object(ref, "host_temp_root", return_value=root), \
+                     mock.patch.object(ref, "build_reference", return_value="unused"):
+                    if fault != "first-store":
+                        (cases / "old.json").write_text(json.dumps({"cases": [dict(case, id="old")]}), encoding="utf-8")
+                        self.assertEqual(ref.main(args), 0)
+                        previous = index.read_bytes()
+                    specs = {}
+                    for name in ("a", "b"):
+                        path = cases / f"{name}.json"
+                        specs[path] = json.dumps({"pending_store_capture": True, "cases": [dict(case, id=name)]})
+                        path.write_text(specs[path], encoding="utf-8")
+                    a, b = specs
+                    replace, rename = os.replace, Path.rename
+
+                    def interrupt_rename(src, dst):
+                        if dst == store:
+                            self.assertTrue(backup.is_dir())
+                            raise KeyboardInterrupt
+                        return rename(src, dst)
+
+                    def interrupt_replace(src, dst):
+                        if dst == b:
+                            self.assertNotIn("pending_store_capture", json.loads(a.read_bytes()))
+                            self.assertEqual(len(json.loads(index.read_bytes())["cases"]), len(specs) + int(backup.exists()))
+                            if fault in ("second-spec", "first-store"):
+                                raise PermissionError("second pending file busy")
+                            raise KeyboardInterrupt
+                        return replace(src, dst)
+
+                    if fault == "between-renames":
+                        with mock.patch.object(Path, "rename", interrupt_rename), self.assertRaises(KeyboardInterrupt):
+                            ref.main(publish)
+                        self.assertFalse(store.exists())
+                        with self.assertRaisesRegex(ValueError, "baseline store missing"):
+                            ref.main(args)
+                        self.assertEqual(index.read_bytes(), previous)
+                    elif fault in ("second-spec", "first-store"):
+                        with mock.patch.object(os, "replace", interrupt_replace), self.assertRaisesRegex(PermissionError, "busy"):
+                            ref.main(publish)
+                        if fault == "first-store":
+                            self.assertFalse(store.exists())
+                        else:
+                            self.assertEqual(index.read_bytes(), previous)
+                    else:
+                        with mock.patch.object(os, "replace", interrupt_replace), self.assertRaises(KeyboardInterrupt):
+                            ref.main(publish)
+                        before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+                        blocked = index if fault == "manifest-read" else journal
+                        original_open = Path.open
+
+                        def busy(path, *args, **kwargs):
+                            if path == blocked:
+                                raise PermissionError("temporarily denied")
+                            return original_open(path, *args, **kwargs)
+
+                        with mock.patch.object(Path, "open", busy), self.assertRaisesRegex(PermissionError, "temporarily denied"):
+                            ref.main(args)
+                        self.assertEqual({p: p.read_bytes() for p in root.rglob("*") if p.is_file()}, before)
+                        with self.assertRaisesRegex(ValueError, "baseline store missing"):
+                            ref.main(args)
+                    if fault in ("between-renames", "second-spec", "first-store"):
+                        self.assertEqual({p: p.read_text(encoding="utf-8") for p in specs}, specs)
+                    else:
+                        ref.validate_store_dir(store, ref.load_case_specs(cases, include_pending=False))
+                    self.assertFalse(journal.exists())
+                    self.assertFalse(backup.exists())
+                    self.assertFalse(list(cases.glob(".*.pending-*")))
+                    self.assertEqual(ref.main(publish), 0)
+                    for path in specs:
+                        self.assertNotIn("pending_store_capture", json.loads(path.read_bytes()))
+                    ref.validate_store_dir(store, ref.load_case_specs(cases, include_pending=False))
+
     def test_s39_full_inventory_png_integrity_pending_recovery_and_run_id_refresh(self):
         """D07 T01 s39: 100% stored inventory, non-raster fallback handling, full PNG decode & dim check, pending recovery, and ci_run_id refresh."""
         # 1. Every stored raster case in tests/reference/cases.json + 3 rounded clips appears in expected_visual_cases(ROOT).
@@ -1105,23 +1195,7 @@ class VisualPageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ref_run._stage_pending_spec_clears(cdir, expected_specs, sdir, expected_pending_ids={"c-pend-a", "c-pend-b", "c-pend-removed"})
 
-            # 4c. Failure on 2nd of 2 os.replace calls rolls back the 1st file too:
-            entries = ref_run._stage_pending_spec_clears(cdir, expected_specs, sdir, expected_pending_ids={"c-pend-a", "c-pend-b"})
-            self.assertEqual(len(entries), 2)
-            ref_run._write_pending_journal(entries, sdir, store_manifest_sha256=new_msha)
-            orig_replace = ref_run.os.replace
-            call_n = {"n": 0}
-            def fail_second_replace(src, dst):
-                call_n["n"] += 1
-                if call_n["n"] == 2:
-                    raise OSError("sharing violation on 2nd pending spec")
-                return orig_replace(src, dst)
-            with mock.patch.object(ref_run.os, "replace", side_effect=fail_second_replace):
-                with self.assertRaises(OSError):
-                    ref_run._commit_pending_spec_clears(entries, sdir)
-            self.assertTrue(json.loads(pa.read_text(encoding="utf-8")).get("pending_store_capture"))
-            self.assertTrue(json.loads(pb.read_text(encoding="utf-8")).get("pending_store_capture"))
-            self.assertFalse(ref_run._pending_journal_path(sdir).exists())
+            # 4c. test_update_store_transaction_retries exercises the second-file failure through main.
 
             # 4d. Interruption BEFORE store swap (old cases.json still in place): recovery MUST NOT clear pending flags!
             entries_pre = ref_run._stage_pending_spec_clears(cdir, expected_specs, sdir, expected_pending_ids={"c-pend-a", "c-pend-b"})

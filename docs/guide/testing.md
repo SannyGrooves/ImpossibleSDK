@@ -36,6 +36,8 @@ IMPOSSIBLE_DISPLAY=desktop python3 reference/run.py               # fresh WinUI 
 IMPOSSIBLE_DISPLAY=desktop python3 reference/run.py --update-store # refresh tests/reference/ atomically
 ```
 
+After an interrupted update, run the same command again. The publisher recovers the store and pending specifications before choosing the baseline. If access to the journal or manifest fails, leave the files in place and retry once they are readable.
+
 Today the 16 100-percent button cases and 10 corner-radius probes have a matching SDK pixel test (`control-shots.exe`), and the element-tree layout engine (`ui/tree.c`, `ui/layout.c`) is verified offline against `tests/fixtures/layout_reference.json` at five scales (100, 125, 150, 200, and 300 percent) while the `live` job verifies both the stored frames and the five-scale panel layout oracle directly against real WinUI 3.
 
 ## How does the local visual page refresh?
