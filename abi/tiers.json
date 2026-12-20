@@ -39,7 +39,7 @@
           "GetSystemInfo",
           "GetSystemTimeAsFileTime",
           "FileTimeToSystemTime",
-          "SystemTimeToTzSpecificLocalTime",
+          "SystemTimeToTzSpecificLocalTimeEx",
           "HeapAlloc",
           "HeapFree",
           "HeapReAlloc",

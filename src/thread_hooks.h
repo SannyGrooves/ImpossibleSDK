@@ -21,8 +21,8 @@ typedef struct im_thread_hooks {
     bool fail_date_read;
     bool fail_date_conversion;
     bool invalid_date;
-    bool override_zone;
-    int zone_minutes;         /* Fixed minutes east of UTC for the local date query. */
+    bool sync_dates;
+    const uint16_t *zone_key; /* Windows dynamic time zone key for this sample. */
     bool override_unix_ns;    /* Wall and calendar clocks sample fake_unix_ns. */
     int64_t fake_unix_ns;
     bool override_mono_ns;    /* im_clock_monotonic_ns returns fake_mono_ns. */

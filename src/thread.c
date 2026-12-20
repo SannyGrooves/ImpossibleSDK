@@ -33,6 +33,18 @@
 #define IM_OS_INFINITE  0xFFFFFFFFu
 
 #ifdef IM_THREADING_TEST_HOOKS
+static int64_t im_date_floor(int64_t unit) {
+    int64_t ns = g_im_thread_hooks.fake_unix_ns;
+    return ns / unit - (ns % unit < 0);
+}
+
+static void im_date_sample(void) {
+    __atomic_fetch_add(&g_im_thread_hooks.date_samples, 1u, __ATOMIC_RELAXED);
+    /* The first reader cannot return until the second reaches the same clock. */
+    while (g_im_thread_hooks.sync_dates && __atomic_load_n(&g_im_thread_hooks.date_samples, __ATOMIC_RELAXED) < 2u)
+        im_thread_yield();
+}
+
 static void *im_thr_alloc(size_t n) {
     if (g_im_thread_hooks.fail_alloc) return NULL;
     void *p = im_alloc(n);
@@ -106,6 +118,8 @@ typedef struct {
     uint16_t daylight_name[32];
     im_win_systemtime daylight_date;
     long daylight_bias;
+    uint16_t key[128];
+    im_win_boolean daylight_disabled;
 } im_win_zone;
 typedef struct { long long quad; } im_win_large_int;
 
@@ -130,7 +144,7 @@ __declspec(dllimport) im_win_bool SwitchToThread(void);
 __declspec(dllimport) void Sleep(im_win_dword ms);
 __declspec(dllimport) im_win_dword GetLastError(void);
 __declspec(dllimport) im_win_bool FileTimeToSystemTime(const im_win_filetime *ft, im_win_systemtime *utc);
-__declspec(dllimport) im_win_bool SystemTimeToTzSpecificLocalTime(const im_win_zone *zone, const im_win_systemtime *utc, im_win_systemtime *local);
+__declspec(dllimport) im_win_bool SystemTimeToTzSpecificLocalTimeEx(const im_win_zone *zone, const im_win_systemtime *utc, im_win_systemtime *local);
 __declspec(dllimport) void GetSystemTimeAsFileTime(im_win_filetime *ft);
 __declspec(dllimport) im_win_bool QueryPerformanceCounter(im_win_large_int *cnt);
 __declspec(dllimport) im_win_bool QueryPerformanceFrequency(im_win_large_int *freq);
@@ -370,31 +384,51 @@ static bool im_os_thread_close(uintptr_t h) {
 static void im_os_yield(void) { (void)SwitchToThread(); }
 static void im_os_sleep_ms(uint32_t ms) { Sleep((im_win_dword)ms); }
 
+#ifdef IM_THREADING_TEST_HOOKS
+static void im_test_filetime(im_win_filetime *ft) {
+    im_date_sample();
+    if (g_im_thread_hooks.fail_date_read) {
+        *ft = (im_win_filetime){0xffffffffu, 0xffffffffu};
+    } else if (g_im_thread_hooks.override_unix_ns) {
+        uint64_t ticks = (uint64_t)(im_date_floor(100) + 116444736000000000LL);
+        ft->lo = (im_win_dword)ticks;
+        ft->hi = (im_win_dword)(ticks >> 32);
+    } else {
+        GetSystemTimeAsFileTime(ft);
+    }
+}
+
+static im_win_bool im_test_local_time(const im_win_zone *zone, const im_win_systemtime *utc, im_win_systemtime *local) {
+    im_win_zone selected = {0};
+    const uint16_t *key = g_im_thread_hooks.zone_key;
+    if (key) {
+        for (size_t i = 0; i < 127 && key[i]; ++i) selected.key[i] = key[i];
+        zone = &selected;
+    }
+    im_win_bool ok = SystemTimeToTzSpecificLocalTimeEx(zone, utc, local);
+    return ok && !g_im_thread_hooks.fail_date_conversion;
+}
+
+/* Intercept each call at the host boundary, preserving the private import names elsewhere. */
+#pragma push_macro("GetSystemTimeAsFileTime")
+#pragma push_macro("SystemTimeToTzSpecificLocalTimeEx")
+#undef GetSystemTimeAsFileTime
+#undef SystemTimeToTzSpecificLocalTimeEx
+#define GetSystemTimeAsFileTime im_test_filetime
+#define SystemTimeToTzSpecificLocalTimeEx im_test_local_time
+#endif
 static bool im_os_local_date(im_local_date *date) {
     im_win_filetime ft;
-    const im_win_zone *zone = NULL;
-#ifdef IM_THREADING_TEST_HOOKS
-    im_win_zone fixed = {0};
-    if (g_im_thread_hooks.override_zone) {
-        fixed.bias = -g_im_thread_hooks.zone_minutes;
-        zone = &fixed;
-    }
-    __atomic_fetch_add(&g_im_thread_hooks.date_samples, 1u, __ATOMIC_RELAXED);
-    if (g_im_thread_hooks.fail_date_read) return false;
-    if (g_im_thread_hooks.override_unix_ns) {
-        uint64_t ticks = (uint64_t)(g_im_thread_hooks.fake_unix_ns / 100 + 116444736000000000LL);
-        ft.lo = (im_win_dword)ticks;
-        ft.hi = (im_win_dword)(ticks >> 32);
-    } else
-#endif
-    {
-        GetSystemTimeAsFileTime(&ft);
-    }
     im_win_systemtime utc, local;
-    if (!FileTimeToSystemTime(&ft, &utc) || !SystemTimeToTzSpecificLocalTime(zone, &utc, &local)) return false;
+    GetSystemTimeAsFileTime(&ft);
+    if (!FileTimeToSystemTime(&ft, &utc) || !SystemTimeToTzSpecificLocalTimeEx(NULL, &utc, &local)) return false;
     *date = (im_local_date){local.year, local.month, local.day};
     return true;
 }
+#ifdef IM_THREADING_TEST_HOOKS
+#pragma pop_macro("SystemTimeToTzSpecificLocalTimeEx")
+#pragma pop_macro("GetSystemTimeAsFileTime")
+#endif
 
 static int64_t im_os_now_unix_ns(void) {
     im_win_filetime ft;
@@ -575,22 +609,37 @@ static void im_os_cond_destroy(uintptr_t *cv) {
     }
 }
 
+#ifdef IM_THREADING_TEST_HOOKS
+static int im_test_realtime(clockid_t clock, struct timespec *now) {
+    im_date_sample();
+    if (g_im_thread_hooks.fail_date_read) return -1;
+    if (!g_im_thread_hooks.override_unix_ns) return clock_gettime(clock, now);
+    now->tv_sec = (time_t)im_date_floor(1000000000LL);
+    now->tv_nsec = 0;
+    return 0;
+}
+
+static struct tm *im_test_localtime(const time_t *sample, struct tm *local) {
+    struct tm *result = localtime_r(sample, local);
+    return g_im_thread_hooks.fail_date_conversion ? NULL : result;
+}
+
+#define clock_gettime im_test_realtime
+#define localtime_r im_test_localtime
+#endif
 static bool im_os_local_date(im_local_date *date) {
     struct timespec now;
     struct tm local;
-#ifdef IM_THREADING_TEST_HOOKS
-    __atomic_fetch_add(&g_im_thread_hooks.date_samples, 1u, __ATOMIC_RELAXED);
-    if (g_im_thread_hooks.fail_date_read) return false;
-    if (g_im_thread_hooks.override_unix_ns) {
-        now.tv_sec = (time_t)(g_im_thread_hooks.fake_unix_ns / 1000000000LL);
-    } else
-#endif
     if (clock_gettime(CLOCK_REALTIME, &now) != 0) return false;
     if (!localtime_r(&now.tv_sec, &local)) return false;
     if (local.tm_year < -1899 || local.tm_year > 8099) return false;
     *date = (im_local_date){local.tm_year + 1900, local.tm_mon + 1, local.tm_mday};
     return true;
 }
+#ifdef IM_THREADING_TEST_HOOKS
+#undef localtime_r
+#undef clock_gettime
+#endif
 
 static int64_t im_os_now_unix_ns(void) {
     struct timespec ts;
@@ -853,7 +902,6 @@ im_status im_clock_local_date(im_local_date *out) {
     im_local_date date;
     if (!im_os_local_date(&date)) return IM_ERR_CLOCK;
 #ifdef IM_THREADING_TEST_HOOKS
-    if (g_im_thread_hooks.fail_date_conversion) return IM_ERR_CLOCK;
     if (g_im_thread_hooks.invalid_date) date = (im_local_date){2100, 2, 29};
 #endif
     static const int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};

@@ -123,6 +123,22 @@ class ThreadSanitizerHost(unittest.TestCase):
         src = (ROOT / "src/thread.c").read_text(encoding="utf-8")
         mutations = [
             (
+                "duplicate_date_sample",
+                "    if (clock_gettime(CLOCK_REALTIME, &now) != 0) return false;",
+                "    clock_gettime(CLOCK_REALTIME, &now); if (clock_gettime(CLOCK_REALTIME, &now) != 0) return false;",
+                30,
+                ("local-date",),
+                ("FAIL: one sample per call",),
+            ),
+            (
+                "ignored_conversion_error",
+                "if (!localtime_r(&now.tv_sec, &local)) return false;",
+                "(void)localtime_r(&now.tv_sec, &local);",
+                30,
+                ("local-date",),
+                ("FAIL: date failure preserves output",),
+            ),
+            (
                 "utc_only",
                 "if (!localtime_r(&now.tv_sec, &local))",
                 "if (!gmtime_r(&now.tv_sec, &local))",
@@ -332,6 +348,11 @@ target_include_directories(Calendar PRIVATE "${IMPOSSIBLE_SDK_DIR}/src")
 #include "thread_hooks.h"
 im_thread_hooks g_im_thread_hooks;
 void fail_conversion(int fail) { g_im_thread_hooks.fail_date_conversion = fail != 0; }
+void set_midnight(int after) {
+    g_im_thread_hooks.override_unix_ns = true;
+    g_im_thread_hooks.zone_key = L"South Africa Standard Time";
+    g_im_thread_hooks.fake_unix_ns = (1709157599LL + after) * 1000000000LL;
+}
 """, encoding="utf-8")
             (project / "main.c").write_text("""
 #include <impossible/thread.h>
@@ -339,6 +360,7 @@ void fail_conversion(int fail) { g_im_thread_hooks.fail_date_conversion = fail !
 #error Expected C11
 #endif
 void fail_conversion(int fail);
+void set_midnight(int after);
 int im_main(void) {
     im_local_date date = {2001, 2, 3};
     fail_conversion(1);
@@ -347,6 +369,10 @@ int im_main(void) {
     fail_conversion(0);
     if (im_clock_local_date(&date) != IM_STATUS_OK) return 3;
     if (date.year < 1970 || date.month < 1 || date.month > 12 || date.day < 1 || date.day > 31) return 4;
+    set_midnight(0);
+    if (im_clock_local_date(&date) != IM_STATUS_OK || date.year != 2024 || date.month != 2 || date.day != 28) return 5;
+    set_midnight(1);
+    if (im_clock_local_date(&date) != IM_STATUS_OK || date.year != 2024 || date.month != 2 || date.day != 29) return 6;
     return 0;
 }
 """, encoding="utf-8")
