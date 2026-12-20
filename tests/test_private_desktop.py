@@ -178,6 +178,13 @@ class PrivateDesktopPrecedenceTests(unittest.TestCase):
                 self.assertEqual(m_wsl.call_args.kwargs["use_private"], want_private, f"env={env} force={force}")
                 m_lin.assert_not_called()
 
+    def test_raw_child_refuses_unverified_driver(self):
+        with mock.patch.dict(os.environ, {"IMPOSSIBLE_PRIVATE_DESKTOP_ACTIVE": "0"}), \
+                mock.patch.object(subprocess, "Popen") as start:
+            with self.assertRaisesRegex(RuntimeError, "verified private"):
+                private_desktop.popen_private_child("unused.exe", " a")
+            start.assert_not_called()
+
     def test_no_unisolated_standalone_exe_launches_in_tests(self):
         skip_toks = (
             "sys.executable", "cmake", "ninja", "clang", "cc", "git", "taskkill", "wslpath",

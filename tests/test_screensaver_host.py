@@ -23,7 +23,7 @@ class HostProcess(unittest.TestCase):
             subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Iinclude",
                             "tests/fixtures/host_public.c", "tests/fixtures/host_fake.c", "-o", str(exe)],
                            cwd=ROOT, check=True)
-            subprocess.run([str(exe)], check=True)
+            private_desktop.run([str(exe)], check=True, timeout=30)
 
     @unittest.skipUnless(os.name == "nt" or private_desktop._is_wsl(), "requires Windows")
     def test_window(self):
@@ -68,8 +68,7 @@ def check_process(exe, windows):
     case = unittest.TestCase()
 
     def launch(tail):
-        return subprocess.Popen(f'"{exe}" \t  {tail}', executable=exe, stdout=subprocess.PIPE,
-                                creationflags=subprocess.CREATE_NO_WINDOW)
+        return private_desktop.popen_private_child(exe, " \t  " + tail)
 
     def stop(child):
         if child.poll() is None:
