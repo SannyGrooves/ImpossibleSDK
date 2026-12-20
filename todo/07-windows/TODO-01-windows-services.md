@@ -72,6 +72,7 @@ title: "TODO-01 -- Windows Services"
 | 38 | §38 | Visual page cron publish polish | §33 | [ ] |
 | 39 | §39 | All stored-reference controls on the visual test page | §33 | [ ] |
 | 40 | §40 | System regional number settings on the Windows host | §3 | [x] |
+| 41 | §41 | Host local calendar date | -- | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -1173,6 +1174,29 @@ Expose Windows live user regional number settings (including Control Panel user 
 
 > **Verified:** 2026-12-20 | §40 | 5a8610a441b8c42ca5f989b8698baa6b1de6359f
 > **Review:** `docs/reviews/d07-t01-s40.json`
+
+## 41. Host local calendar date
+
+**Requested-by:** impossible/sudoku 1797732372338422-2e2855
+
+Sudoku selects a daily puzzle and credits a win in src/store_file.c save_edit using the current local day, including games restored after midnight. The UTC wall clock alone cannot supply that date.
+
+**Phase:** 3
+**Needs:** windows-host
+**Surface:** no
+
+**Build order:**
+
+1. Define the fallible date query and implement the Windows reader. Done when: the caller receives one local year, month and day together or an explicit error.
+2. Verify the import boundary and day changes. Done when: Windows and imported consumers pass rollover and failure tests at Tier 1 or below.
+
+- [ ] Specify the date result and failure contract beside `im_clock_wall_ns` in `include/impossible/thread.h`. Done when: C and C++ callers can distinguish unavailable time from success. Cheaper substitute: a UTC day count.
+- [ ] Implement the Windows local calendar read in `src/`. Done when: every call samples the current host date and a failed conversion publishes no partial result. Cheaper substitute: a cached launch date.
+- [ ] Expose the query across the SDK import boundary in `parts.json` and verify `abi/tiers.json`. Done when: an imported consumer works at Tier 1 or below. Cheaper substitute: a Windows-only helper.
+- [ ] Exercise midnight, leap day, local dates on both sides of UTC and failure recovery in `tests/test_thread.py`. Done when: a simulated restored game receives the new day and a failed read can be retried. Cheaper substitute: testing only the current date.
+- [ ] Commit: `thread: expose the host local calendar date`
+
+**Test checkpoint:** `python3 -m unittest tests.test_thread tests.test_boundary -v` passes. Send Sudoku the green commit for adoption.
 
 ## Verification
 
