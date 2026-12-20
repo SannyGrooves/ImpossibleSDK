@@ -327,6 +327,7 @@ Formatting, collation and plural rules come from Unicode CLDR, pinned and genera
 Format and parse numbers, percentages, units and dates the way CLDR defines them for a locale. Requested by Isotone (`D01 T20 §1`, Heliograph `1796044187968693-0c71c9`), which replaces `icu.dll` in its shipping builds with these parts and checks `en`, `pl` and `ar`.
 
 **Requested-by:** impossible/screensavers 1797790756146068-28cea2
+**Requested-by:** impossible/screensavers 1797791344210107-c10a2c
 
 Screensavers D01 T03 §11 needs the Clock to follow the current system language and regional calendar order. The app owns its English override `THU 17 DEC`. Send Screensavers the green SDK commit and public API to pin.
 
@@ -344,7 +345,7 @@ Screensavers D01 T03 §11 needs the Clock to follow the current system language 
 - [ ] Parse a formatted number back, refusing an ambiguous or malformed text with an error code in `parts/locale/number.c`. Done when: every formatted case round-trips and 50 malformed texts are refused. Cheaper substitute: accepting ASCII only.
 - [ ] Format dates and times by skeleton (`yMMMd`, `Hm`, `EEEE`) in `parts/locale/date.c` on `§6`'s civil dates. Done when: a table of 200 cases equals CLDR's expected strings. Cheaper substitute: ISO 8601 only.
 - [ ] Declare the API in `parts/locale/locale.h` with no Windows type and caller-owned output buffers that report the size needed. Done when: `tools/header_check.py` passes and a too-small buffer returns the size without writing past it. Cheaper substitute: allocating inside.
-- [ ] Expose Tier 0 `im_short_date` in `include/impossible/base.h` with a system-default culture for production and an explicit culture for tests. Done when: an imported Clock consumer receives an uppercase Unicode UTF-16 abbreviated weekday first, followed by day and abbreviated month in regional order without a year. Verify both orders and non-ASCII casing against pinned locale examples. Cheaper substitute: English abbreviations only.
+- [ ] Expose Tier 0 `im_short_date` in `include/impossible/base.h` with a system-default culture for production and an explicit culture for tests. Done when: an imported Clock consumer receives uppercase Unicode UTF-16 with the abbreviated weekday, day and abbreviated month in regional order, retaining local weekday placement and punctuation and omitting the year. Verify both orders, non-ASCII casing and the requested Windows `hu-HU` case `DEC. 17., CS` for 2026-12-17. Cheaper substitute: English abbreviations only.
 - [ ] Check caller-owned UTF-16 storage and length reporting for `im_short_date`. Done when: exact capacity, insufficient space, unsupported culture and invalid date cases report a bounded result or explicit error, preserve buffer guards and allow retry. Cheaper substitute: a fixed-size static buffer.
 - [ ] Commit: `parts: numbers, units and dates by locale`
 
