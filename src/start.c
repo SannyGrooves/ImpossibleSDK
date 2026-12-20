@@ -99,8 +99,13 @@ const wchar_t *im_command_line(void) {
 
 im_instance_result im_instance_acquire(const wchar_t *name, im_instance **out) {
     if (!out || !name || !*name) return IM_INSTANCE_ERROR;
-    wchar_t path[260] = L"Local\\Impossible.";
-    size_t n = sizeof L"Local\\Impossible." / sizeof(wchar_t) - 1;
+    static const wchar_t prefix[] = L"Local\\Impossible.";
+    wchar_t path[260];
+    size_t n = 0;
+    while (prefix[n]) {
+        path[n] = prefix[n];
+        ++n;
+    }
     for (size_t i = 0; name[i]; ++i) {
         if (i >= 239 || name[i] == L'\\') return IM_INSTANCE_ERROR;
         path[n++] = name[i];

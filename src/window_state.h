@@ -15,6 +15,7 @@ typedef struct im_window_state {
     HWND native;
     HCURSOR cursor;
     HWND host_parent;
+    const struct im_window_host_ops *host_ops;
     bool preview, fullscreen, hide_cursor;
     HICON icon;
     bool mouse_captured;

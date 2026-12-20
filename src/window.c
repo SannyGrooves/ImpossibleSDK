@@ -13,6 +13,14 @@
 #define IM_MAX_REDRAW_RETRIES 4u
 #define IM_PARENT_TIMER_ID ((UINT_PTR)0x100000003ULL)
 
+/* Only the specialized open functions link these operations. A framed window
+   uses neither foreign handles nor foreground and pointer control. */
+typedef struct im_window_host_ops {
+    bool (*parent_valid)(HWND parent, HWND handle, bool preview);
+    bool (*activate)(im_window_state *st, HWND handle);
+    void (*cursor)(im_window_state *st);
+} im_window_host_ops;
+
 /* Single-UI-thread window bookkeeping (plain statics avoid emitting a native TLS directory). */
 static int g_open_windows = 0;
 static DWORD g_ui_thread_id = 0u;
@@ -754,7 +762,7 @@ bool im_window_hide_cursor(im_window *window, bool hide) {
     if (!window_is_live(window) || !window->state->fullscreen || GetCurrentThreadId() != g_ui_thread_id)
         return false;
     window->state->hide_cursor = hide;
-    apply_fullscreen_cursor(window->state);
+    window->state->host_ops->cursor(window->state);
     return true;
 }
 
@@ -1023,7 +1031,7 @@ static void finish_window_teardown(im_window *window) {
         if (native) {
             if (st->hide_cursor) {
                 st->hide_cursor = false;
-                apply_fullscreen_cursor(st);
+                st->host_ops->cursor(st);
             }
             if (st->host_parent) KillTimer(native, IM_PARENT_TIMER_ID);
             wts_unregister_window(window, native);
@@ -1468,8 +1476,7 @@ static void publish_activation_change(im_window *window, HWND handle, bool now_a
 
 static void track_host_parent(im_window *window, HWND handle, im_window_state *st) {
     RECT parent, client;
-    if (!IsWindow(st->host_parent) ||
-        (!st->preview && GetWindow(handle, GW_OWNER) != st->host_parent)) {
+    if (!st->host_ops->parent_valid(st->host_parent, handle, st->preview)) {
         im_window_close(window);
     } else if (!st->preview) {
         return;
@@ -2431,7 +2438,25 @@ bool im_window_set_backdrop(im_window *window, im_backdrop_kind backdrop) {
     return true;
 }
 
-static bool open_native(im_window *window, bool activate, HWND parent, bool preview, const im_monitor *monitor) {
+static bool parent_valid(HWND parent, HWND handle, bool preview) {
+    if (!IsWindow(parent)) return false;
+    if (preview) return true;
+    if (GetWindowLongPtrW(parent, GWL_STYLE) & WS_CHILD) return false;
+    return !handle || GetWindow(handle, GW_OWNER) == parent;
+}
+
+static bool activate_fullscreen(im_window_state *st, HWND handle) {
+    bool activated = SetForegroundWindow(handle) != 0;
+    if (g_activation_result >= 0) activated = g_activation_result != 0;
+    if (!st->close_pending) SetFocus(handle);
+    return activated && !st->close_pending && GetFocus() == handle;
+}
+
+static const im_window_host_ops parent_ops = {.parent_valid = parent_valid};
+static const im_window_host_ops fullscreen_ops = {.activate = activate_fullscreen, .cursor = apply_fullscreen_cursor};
+
+static bool open_native(im_window *window, bool activate, HWND parent, bool preview,
+                        const im_monitor *monitor, const im_window_host_ops *ops) {
     if (!window) return false;
     window->last_error = IM_WINDOW_OK;
     if (g_open_windows > 0 && GetCurrentThreadId() != g_ui_thread_id) {
@@ -2445,7 +2470,7 @@ static bool open_native(im_window *window, bool activate, HWND parent, bool prev
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
     int width = window->width, height = window->height;
     DWORD style = WS_OVERLAPPEDWINDOW, extended = 0;
-    if (parent && (!IsWindow(parent) || (!preview && (GetWindowLongPtrW(parent, GWL_STYLE) & WS_CHILD)))) {
+    if (parent && !ops->parent_valid(parent, NULL, preview)) {
         window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
         return false;
     }
@@ -2509,6 +2534,7 @@ static bool open_native(im_window *window, bool activate, HWND parent, bool prev
     st->preview = preview;
     st->fullscreen = monitor != NULL;
     st->host_parent = parent;
+    st->host_ops = ops;
     st->logical_width = window->width;
     st->logical_height = window->height;
     st->cursor = im_win_cursor_for_kind(window->cursor_kind);
@@ -2522,7 +2548,7 @@ static bool open_native(im_window *window, bool activate, HWND parent, bool prev
                                  parent, NULL, self, window);
         st->dispatch_depth--;
     }
-    if (!handle || st->close_pending || (parent && !IsWindow(parent))) {
+    if (!handle || st->close_pending || (parent && !ops->parent_valid(parent, handle, preview))) {
         finish_window_teardown(window);
         window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
         return false;
@@ -2546,8 +2572,7 @@ static bool open_native(im_window *window, bool activate, HWND parent, bool prev
     sync_window_palette(window, handle, false);
     st->current_dpi = effective_window_dpi(window, handle);
     /* A cross-process owner can disappear without destroying our owned window. */
-    if (parent && ((!preview && GetWindow(handle, GW_OWNER) != parent) ||
-                   !SetTimer(handle, IM_PARENT_TIMER_ID, 50, NULL))) {
+    if (parent && !SetTimer(handle, IM_PARENT_TIMER_ID, 50, NULL)) {
         finish_window_teardown(window);
         window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
         return false;
@@ -2558,9 +2583,9 @@ static bool open_native(im_window *window, bool activate, HWND parent, bool prev
                         SetWindowPos(handle, monitor ? HWND_TOPMOST : NULL, x, y, width, height,
                                      SWP_NOACTIVATE | (preview ? SWP_NOZORDER : 0)) &&
                         !st->close_pending && window_invalidate_full(window, handle);
-        if (prepared) SendMessageW(handle, WM_PAINT, 0, 0);
+        if (prepared) paint(window, handle);
         st->dispatch_depth--;
-        if (!prepared || !window->painted || st->close_pending || (preview && !IsWindow(parent))) {
+        if (!prepared || !window->painted || st->close_pending || (preview && !ops->parent_valid(parent, handle, preview))) {
             finish_window_teardown(window);
             if (!window->failed) window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
             return false;
@@ -2587,7 +2612,7 @@ static bool open_native(im_window *window, bool activate, HWND parent, bool prev
         return false;
     }
     if ((monitor && (GetWindowLongPtrW(handle, GWL_STYLE) & WS_DISABLED)) ||
-        (parent && (!IsWindow(parent) || (!preview && GetWindow(handle, GW_OWNER) != parent)))) {
+        (parent && !ops->parent_valid(parent, handle, preview))) {
         finish_window_teardown(window);
         window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
         return false;
@@ -2595,11 +2620,9 @@ static bool open_native(im_window *window, bool activate, HWND parent, bool prev
     ShowWindow(handle, activate ? SW_SHOW : SW_SHOWNOACTIVATE);
     if (monitor && window->state == st && st->instance_id == saved_id) {
         st->dispatch_depth++;
-        bool activated = SetForegroundWindow(handle) != 0;
-        if (g_activation_result >= 0) activated = g_activation_result != 0;
-        if (!st->close_pending) SetFocus(handle);
+        bool activated = ops->activate(st, handle);
         st->dispatch_depth--;
-        if (!activated || st->close_pending || GetFocus() != handle) {
+        if (!activated) {
             finish_window_teardown(window);
             if (!window->failed) window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
             return false;
@@ -2669,7 +2692,7 @@ static bool open_native(im_window *window, bool activate, HWND parent, bool prev
 }
 
 bool im_window_open(im_window *window, bool activate) {
-    return open_native(window, activate, NULL, false, NULL);
+    return open_native(window, activate, NULL, false, NULL, NULL);
 }
 
 bool im_window_open_owned(im_window *window, uintptr_t owner) {
@@ -2677,11 +2700,11 @@ bool im_window_open_owned(im_window *window, uintptr_t owner) {
         if (window) window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
         return false;
     }
-    return open_native(window, true, (HWND)owner, false, NULL);
+    return open_native(window, true, (HWND)owner, false, NULL, &parent_ops);
 }
 
 bool im_window_open_child(im_window *window, uintptr_t parent) {
-    return open_native(window, false, (HWND)parent, true, NULL);
+    return open_native(window, false, (HWND)parent, true, NULL, &parent_ops);
 }
 
 bool im_window_open_fullscreen(im_window *window, unsigned index) {
@@ -2690,7 +2713,7 @@ bool im_window_open_fullscreen(im_window *window, unsigned index) {
         if (window) window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
         return false;
     }
-    return open_native(window, true, NULL, false, &monitor);
+    return open_native(window, true, NULL, false, &monitor, &fullscreen_ops);
 }
 
 bool im_window_close(im_window *window) {
