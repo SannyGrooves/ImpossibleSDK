@@ -190,7 +190,7 @@ Sections: 122 | Checklist items: 1151
 
 ### Phase 4: Formats and services
 
-Sections: 41 | Checklist items: 217
+Sections: 41 | Checklist items: 219
 
 | Status | Reference   | Deliverable                            | Needs                         | Items |
 | ------ | ----------- | -------------------------------------- | ----------------------------- | ----- |
@@ -225,7 +225,7 @@ Sections: 41 | Checklist items: 217
 | [x]    | D02 T01 §11 | ICO and CUR, both ways                 | windows-host                  | 6     |
 | [ ]    | D06 T01 §11 | Picture scaler                         | none                          | 5     |
 | [ ]    | D06 T01 §12 | Pinned locale data                     | none                          | 5     |
-| [ ]    | D06 T01 §13 | Numbers, units and dates by locale     | none                          | 6     |
+| [ ]    | D06 T01 §13 | Numbers, units and dates by locale     | none                          | 8     |
 | [ ]    | D06 T01 §14 | Collation by locale                    | none                          | 5     |
 | [ ]    | D06 T01 §15 | Plural and gender message selection    | none                          | 4     |
 | [ ]    | D07 T01 §12 | Sound playback                         | windows-host                  | 8     |
@@ -341,4 +341,4 @@ Sections: 4 | Checklist items: 12
 
 Progress: 97/277 verified sections, 54 ready to run now.
 
-Checklist: 525/1970 items completed (includes Commit items).
+Checklist: 525/1972 items completed (includes Commit items).
