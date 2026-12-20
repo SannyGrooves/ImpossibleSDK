@@ -14,6 +14,7 @@
         "Width": 120,
         "Height": 32,
         "IsOn": false,
+        "FontFamily": "Inter",
         "OnContent": "On",
         "OffContent": "Off",
         "HorizontalAlignment": "Center",
@@ -33,6 +34,7 @@
         "Width": 120,
         "Height": 32,
         "IsOn": true,
+        "FontFamily": "Inter",
         "OnContent": "On",
         "OffContent": "Off",
         "HorizontalAlignment": "Center",
@@ -52,6 +54,7 @@
         "Width": 120,
         "Height": 32,
         "IsOn": true,
+        "FontFamily": "Inter",
         "OnContent": "On",
         "OffContent": "Off",
         "HorizontalAlignment": "Center",
@@ -70,7 +73,7 @@
       "properties": {
         "Width": 200,
         "Height": 32,
-        "FontFamily": "Segoe UI",
+        "FontFamily": "Inter",
         "PlaceholderText": "Type here",
         "HorizontalAlignment": "Center",
         "VerticalAlignment": "Center"
@@ -88,7 +91,7 @@
       "properties": {
         "Width": 200,
         "Height": 32,
-        "FontFamily": "Segoe UI",
+        "FontFamily": "Inter",
         "PlaceholderText": "Type here",
         "HorizontalAlignment": "Center",
         "VerticalAlignment": "Center"
@@ -106,7 +109,7 @@
       "properties": {
         "Width": 200,
         "Height": 120,
-        "FontFamily": "Segoe UI",
+        "FontFamily": "Inter",
         "HorizontalAlignment": "Center",
         "VerticalAlignment": "Center"
       }

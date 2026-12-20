@@ -596,6 +596,17 @@ class VisualPageTests(unittest.TestCase):
             _, failed_cases = visual_page.validate_staged_visual_dump(dump_dir, run_id, expected)
             self.assertEqual(len(failed_cases), 3)
 
+    def test_late_worker_failure_does_not_publish_even_with_manifest(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            def interrupted(cmd, **kwargs):
+                (root / "stage" / "manifest.json").write_text("{}", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 1, "", "TimeoutExpired")
+            with mock.patch.object(visual_page, "resolve_bosun", return_value="bosun"), \
+                 mock.patch.object(visual_page, "_run_tree_kill", side_effect=interrupted):
+                with self.assertRaisesRegex(visual_page.InfraFailureError, "TimeoutExpired"):
+                    visual_page.run_visual_build_and_tests(root, root / "out", root / "stage", "timeout")
+
     def test_queue_wait_exceeds_job_limit_in_one_slot(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -635,8 +646,9 @@ class VisualPageTests(unittest.TestCase):
         with mock.patch.object(ref_run.os, "name", "posix"), \
              mock.patch.object(ref_run, "Path", return_value=mock.Mock(resolve=lambda: "/mnt/c/font.ttf")), \
              mock.patch.object(shutil, "which", side_effect=lambda name: name if name == "wslpath" else None), \
-             mock.patch.object(ref_run, "run_cmd", return_value=mock.Mock(stdout="C:/font.ttf")):
+             mock.patch.object(ref_run, "run_cmd", return_value=mock.Mock(stdout="C:/font.ttf")) as convert:
             self.assertEqual(ref_run.to_win_path("/mnt/c/font.ttf"), "C:/font.ttf")
+            convert.assert_called_once_with("wslpath", "-w", "/mnt/c/font.ttf", capture_output=True, text=True)
 
     def test_round1_regressions_creds_ownership_markers_rollback_bosun_and_pagination(self):
         """Regression proofs for Round 1 findings: URL redaction, repo ownership, published marker, rollback, Bosun wrapping, exact inventory, --strict-exit, pagination."""
@@ -973,6 +985,40 @@ class VisualPageTests(unittest.TestCase):
                 )
                 self.assertEqual(cp.returncode, 0, f"Windows interop failed on {win_index}: {cp.stdout}\n{cp.stderr}")
                 self.assertIn("OK ", cp.stdout)
+
+    def test_pending_control_assets_are_eligible_for_publication(self):
+        with mock.patch.object(sys, "path", [str(ROOT / "reference"), *sys.path]):
+            import run as ref
+        for cid, spec in ref.load_case_specs(ref.CASES_DIR / "controls.json").items():
+            with self.subTest(case=cid):
+                ref.check_no_prohibited_assets(spec)
+
+    def test_update_store_refuses_removed_pending_spec_and_recovers(self):
+        with mock.patch.object(sys, "path", [str(ROOT / "reference"), *sys.path]):
+            import run as ref
+        # A compiled-template case follows the full publish path without needing a desktop.
+        case = dict(id="mc-wrap", control="WrapPanel", expected_elements=2, expected_states=0, expected_setters=3)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cases = root / "cases"
+            cases.mkdir()
+            pending = cases / "pending.json"
+            original = json.dumps({"pending_store_capture": True, "cases": [case]})
+            pending.write_text(original, encoding="utf-8")
+            store = root / "store"
+            args = ["--update-store", "--out", str(root / "out")]
+            with mock.patch.object(ref, "STORE", store), mock.patch.object(ref, "CASES_DIR", cases), \
+                 mock.patch.object(ref, "host_temp_root", return_value=root), \
+                 mock.patch.object(ref, "build_reference", return_value="unused") as build:
+                build.side_effect = lambda _: pending.unlink()
+                with self.assertRaisesRegex(ValueError, "pending inventory changed"):
+                    ref.main(args)
+                self.assertFalse((store / "cases.json").exists())
+                pending.write_text(original, encoding="utf-8")
+                build.side_effect = None
+                self.assertEqual(ref.main(args), 0)
+                self.assertNotIn("pending_store_capture", json.loads(pending.read_text(encoding="utf-8")))
+                ref.validate_store_dir(store, ref.load_case_specs(cases, include_pending=False))
 
     def test_s39_full_inventory_png_integrity_pending_recovery_and_run_id_refresh(self):
         """D07 T01 s39: 100% stored inventory, non-raster fallback handling, full PNG decode & dim check, pending recovery, and ci_run_id refresh."""

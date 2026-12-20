@@ -156,7 +156,7 @@ def _reject_duplicate_json_keys(pairs):
     return out
 
 
-def load_case_specs(cases_path, include_pending=True):
+def load_case_specs(cases_path, include_pending=True, *, pending_ids=None):
     path = Path(cases_path)
     files = sorted(path.glob("*.json")) if path.is_dir() else [path]
     specs = {}
@@ -190,6 +190,8 @@ def load_case_specs(cases_path, include_pending=True):
             if cid_l in seen_lower:
                 raise ValueError(f"{fp}: duplicate case id {cid!r}")
             seen_lower[cid_l] = cid
+            if pending and pending_ids is not None:
+                pending_ids.add(cid)
             if include_pending or not pending:
                 specs[cid] = norm
     return specs
@@ -353,6 +355,8 @@ def check_no_prohibited_assets(
         isinstance(k, str)
         and v is not None
         and v != ""
+        # App.xaml.cs accepts only ThemeShadow here. It never draws text.
+        and not (ctrl_l == "border" and k.lower() == "shadow" and v == "ThemeShadow")
         and (
             _is_displayable_content_property(k)
             or (k.lower() not in SAFE_NON_TEXT_PROPERTIES and not isinstance(v, (int, float, bool)))
@@ -1441,7 +1445,7 @@ def _load_missing_control_checker():
 
 
 def run_reference(program, out_dir, cases_path=None, work_dir=None, snapshotted_specs=None,
-                  store_dir=None, pkg_manifest_path=None, compare_baseline=None):
+                  store_dir=None, pkg_manifest_path=None, compare_baseline=None, expected_pending_ids=None):
     out = Path(out_dir)
     _ensure_safe_capture_dir(out)
     pkg_path = Path(pkg_manifest_path) if pkg_manifest_path is not None else PACKAGE_MANIFEST
@@ -1549,6 +1553,7 @@ def run_reference(program, out_dir, cases_path=None, work_dir=None, snapshotted_
         if store_dir is not None:
             publish_counts = publish_store(
                 rt_out, store_dir, snapshotted_specs,
+                expected_pending_ids=expected_pending_ids,
                 cases_dir=(CASES_DIR if (cases_path is None and Path(store_dir).resolve() == STORE.resolve()) else None),
             )
         _publish_capture_output(rt_out, out)
@@ -1557,14 +1562,14 @@ def run_reference(program, out_dir, cases_path=None, work_dir=None, snapshotted_
     return out
 
 
-def capture(out_dir, cases_path=None, snapshotted_specs=None, store_dir=None, pkg_manifest_path=None, compare_baseline=None):
+def capture(out_dir, cases_path=None, snapshotted_specs=None, store_dir=None, pkg_manifest_path=None, compare_baseline=None, expected_pending_ids=None):
     with tempfile.TemporaryDirectory(dir=host_temp_root(), prefix="impossible-reference-") as folder:
         program = build_reference(folder)
         return run_reference(
             program, out_dir, cases_path=cases_path, work_dir=folder,
             snapshotted_specs=snapshotted_specs, store_dir=store_dir,
             pkg_manifest_path=pkg_manifest_path,
-            compare_baseline=compare_baseline,
+            compare_baseline=compare_baseline, expected_pending_ids=expected_pending_ids,
         )
 
 
@@ -1589,13 +1594,14 @@ def main(argv=None):
         with _store_lock(STORE):
             recover_pending_spec_commit(STORE)
     # Snapshot case specifications BEFORE capture so publication hashes the exact private capture rendered by Reference.exe.
-    specs = load_case_specs(CASES_DIR) if args.update_store else None
+    pending_ids = set()
+    specs = load_case_specs(CASES_DIR, pending_ids=pending_ids) if args.update_store else None
     result = capture(
         args.out,
         args.cases,
         snapshotted_specs=specs,
         store_dir=STORE if args.update_store else None,
-        compare_baseline=baseline,
+        compare_baseline=baseline, expected_pending_ids=pending_ids if args.update_store else None,
     )
     if baseline is not None:
         print(f"baseline comparison passed ({len(LEGACY_BASELINE_IDS)} legacy frames matched {baseline})")

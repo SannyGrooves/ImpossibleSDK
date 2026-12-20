@@ -651,14 +651,15 @@ def run_visual_build_and_tests(
             "rc, output = _visual_job(Path.cwd(), Path(os.environ['IMPOSSIBLE_BUILD']), "
             "Path(os.environ['IMPOSSIBLE_VISUAL_DIR']), os.environ, float(sys.argv[2]))\n"
             "print(output)\n"
-            "sys.exit(rc)\n"
+            # Reserve a distinct exit for a completed comparison with failed assertions.
+            "sys.exit(42 if rc == 1 else rc)\n"
         )
         cmd = [bosun_bin, "run", "--", sys.executable, "-B", "-c", worker, str(TOOLS_DIR), str(timeout)]
         result = _run_tree_kill(cmd, cwd=checkout, env=child_env, timeout=None)
         output = "\n".join(part for part in (result.stdout, result.stderr) if part)
-        if result.returncode and not (staging_dir / "manifest.json").is_file():
+        if result.returncode not in (0, 42):
             raise InfraFailureError(f"visual job failed ({result.returncode}): {output[-2000:]}")
-        return result.returncode, output
+        return (1 if result.returncode == 42 else 0), output
 
     return _visual_job(checkout, iso_build, staging_dir, child_env, timeout)
 

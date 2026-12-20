@@ -4780,6 +4780,11 @@ int main(void) {{
             out = Path(td) / "out"
             ref_run.run_reference(self._ref_exe, out, cases_path=ctrl_spec, work_dir=td)
             manifest = json.loads((out / "cases.json").read_text(encoding="utf-8"))
+            # Exercise the same asset, font coverage and compressed-frame checks
+            # as --update-store without changing the checked-in reference store.
+            store = Path(td) / "published"
+            self.assertEqual(ref_run.publish_store(out, store, specs), (len(specs), 0))
+            ref_run.validate_store_dir(store, specs)
             captured = {c["id"]: c for c in manifest.get("cases", [])}
             for cid, sp in specs.items():
                 self.assertIn(cid, captured, f"pending control spec {cid} missing from live WinUI capture")

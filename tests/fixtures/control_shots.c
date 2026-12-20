@@ -780,8 +780,7 @@ static int emit_control_file(HANDLE out) {
         im_tooltip_set_allocator(&tt, alloc);
         im_tooltip_set_rtl(&tt, rtl);
         im_tooltip_set_reduced_motion(&tt, true);
-        const char *tip_txt = content[0] ? content : "Tip";
-        im_tooltip_set_text(&tt, font_ptr, tip_txt, str_len_c(tip_txt));
+        im_tooltip_set_text(&tt, font_ptr, content, str_len_c(content));
         tt.owner_rect = bounds_dip;
         tt.work_area = (im_rect){0, 0, log_fw * IM_ONE, log_fh * IM_ONE};
         if (str_eq_c(state_s, "Opened")) {

@@ -3631,8 +3631,9 @@ class Drawing(unittest.TestCase):
             else:
                 raster_cases.append(c)
 
-        segoe = Path("/mnt/c/Windows/Fonts/segoeui.ttf") if os.name != "nt" else Path(r"C:\Windows\Fonts\segoeui.ttf")
-        font_kv = [f"font={ref_run.to_win_path(segoe) if os.name != 'nt' else str(segoe)}"] if segoe.is_file() else []
+        fixture_font = ROOT / "fonts" / "Lato-Regular.ttf"
+        self.assertTrue(fixture_font.is_file(), str(fixture_font))
+        font_kv = [f"font={ref_run.to_win_path(fixture_font)}"]
 
         # Render all 10 non-legacy stored Button cases via control-shots.exe --stored-extra.
         extra_btn_order = [
@@ -3767,8 +3768,7 @@ class Drawing(unittest.TestCase):
         tg_on_a = _run_spec({**tg_base, "properties": {**tg_base["properties"], "IsOn": True, "OnContent": "Yes", "OffContent": "No"}})
         tg_on_b = _run_spec({**tg_base, "properties": {**tg_base["properties"], "IsOn": True, "OnContent": "Zap", "OffContent": "No"}})
         self.assertNotEqual(tg_off, tg_on_a, "ToggleSwitch Off and On must differ")
-        if font_kv:
-            self.assertNotEqual(tg_on_a, tg_on_b, "ToggleSwitch distinct OnContent labels must differ")
+        self.assertNotEqual(tg_on_a, tg_on_b, "ToggleSwitch distinct OnContent labels must differ")
 
         # CheckBox: Unchecked vs Checked, all 4 visual states (Normal/PointerOver/Pressed/Disabled), and LTR vs RTL.
         cb_base = {"control": "CheckBox", "theme": "Dark", "scale": 1.0, "flow_direction": "LeftToRight", "state": "Normal", "frame": {"width": 160, "height": 64}, "properties": {"Width": 120, "Height": 32, "IsChecked": False}}
@@ -3796,6 +3796,10 @@ class Drawing(unittest.TestCase):
         tt_open = _run_spec({**tt_base, "state": "Opened"})
         self.assertNotEqual(tt_closed, tt_open, "ToolTip 300% Closed vs Opened must differ")
 
+        tt_empty = _run_spec({**tt_base, "state": "Opened", "properties": {"Width": 120, "Height": 32}})
+        tt_tip = _run_spec({**tt_base, "state": "Opened", "properties": {**tt_base["properties"], "Content": "Tip"}})
+        self.assertTrue(tt_empty != tt_tip, "an empty tooltip must not acquire placeholder text")
+
         # Popup: different shadow elevations must produce distinct frames.
         pop_base = {"case_group": "popup", "control": "Border", "theme": "Dark", "scale": 1.0, "flow_direction": "LeftToRight", "state": "Normal", "frame": {"width": 200, "height": 100}, "properties": {"Width": 140, "Height": 56, "TranslationZ": 8}}
         pop_low = _run_spec(pop_base)
@@ -3806,15 +3810,13 @@ class Drawing(unittest.TestCase):
         tb_base = {"control": "TextBox", "theme": "Dark", "scale": 1.0, "flow_direction": "LeftToRight", "state": "Normal", "frame": {"width": 240, "height": 64}, "properties": {"Width": 200, "Height": 32, "PlaceholderText": "Hint"}}
         tb_ph = _run_spec(tb_base)
         tb_tx = _run_spec({**tb_base, "properties": {"Width": 200, "Height": 32, "Text": "Typed\n#not-a-comment\nkind=Bogus"}})
-        if font_kv:
-            self.assertNotEqual(tb_ph, tb_tx, "TextBox placeholder vs multiline text must differ")
+        self.assertNotEqual(tb_ph, tb_tx, "TextBox placeholder vs multiline text must differ")
 
         # ListView: equal-length item lists with different strings must differ.
         lv_base = {"control": "ListView", "theme": "Dark", "scale": 1.0, "flow_direction": "LeftToRight", "state": "Normal", "frame": {"width": 240, "height": 160}, "properties": {"Width": 200, "Height": 120}}
         lv_a = _run_spec({**lv_base, "items": ["Alpha", "Beta"]})
         lv_b = _run_spec({**lv_base, "items": ["Gamma", "Delta"]})
-        if font_kv:
-            self.assertNotEqual(lv_a, lv_b, "ListView equal-length different item strings must differ")
+        self.assertNotEqual(lv_a, lv_b, "ListView equal-length different item strings must differ")
 
         # Invalid/unsupported/truncating --control-file args must fail non-zero.
         self.assertNotEqual(_render_via_control_file(["kind=NoSuchControl"], expect_ok=False).returncode, 0)
