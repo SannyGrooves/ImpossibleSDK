@@ -28,6 +28,7 @@ static long handle_count(void) {
 }
 #else
 #include <pthread.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 void *im_alloc(size_t bytes) { return calloc(1, bytes); }
@@ -834,7 +835,75 @@ static void test_posix_cleanup_and_cancel(void) {
 }
 #endif
 
+static void date_worker(void *ctx) {
+    (void)ctx;
+    for (int i = 0; i < 32; ++i) {
+        im_local_date date;
+        CHECK(210, im_clock_local_date(&date) == IM_STATUS_OK && date.year >= 1970 &&
+                   date.month >= 1 && date.month <= 12 && date.day >= 1 && date.day <= 31, "host local date");
+    }
+}
+
+static void test_date(void) {
+    step("local-date");
+    CHECK(211, im_clock_local_date(NULL) == IM_ERR_INVALID, "null date");
+    im_thread *worker = NULL;
+    CHECK(212, im_thread_start(&worker, date_worker, NULL) == IM_STATUS_OK, "start date worker");
+    date_worker(NULL);
+    join_ok(&worker);
+#ifdef IM_THREADING_TEST_HOOKS
+    CHECK(213, g_im_thread_hooks.date_samples == 64, "one sample per call");
+    g_im_thread_hooks.override_unix_ns = true;
+    /* The date worker has joined. Only this thread changes the fixture process zone. */
+#ifdef _WIN32
+    g_im_thread_hooks.override_zone = true;
+    g_im_thread_hooks.zone_minutes = 120;
+#else
+    CHECK(220, setenv("TZ", "TST-2", 1) == 0, "set eastern time zone");
+    tzset();
+#endif
+    g_im_thread_hooks.fake_unix_ns = (1709164800LL - 7201) * 1000000000LL;
+    im_local_date d;
+    CHECK(214, im_clock_local_date(&d) == IM_STATUS_OK && d.year == 2024 && d.month == 2 && d.day == 28,
+          "before local midnight");
+    g_im_thread_hooks.fake_unix_ns += 1000000000LL;
+    CHECK(215, im_clock_local_date(&d) == IM_STATUS_OK && d.year == 2024 && d.month == 2 && d.day == 29,
+          "restored on leap day");
+    g_im_thread_hooks.fake_unix_ns = 1704067200LL * 1000000000LL;
+#ifdef _WIN32
+    g_im_thread_hooks.zone_minutes = -60;
+#else
+    CHECK(221, setenv("TZ", "TST1", 1) == 0, "change host time zone");
+    tzset();
+#endif
+    CHECK(216, im_clock_local_date(&d) == IM_STATUS_OK && d.year == 2023 && d.month == 12 && d.day == 31,
+          "west of UTC");
+#ifdef _WIN32
+    g_im_thread_hooks.zone_minutes = 60;
+#else
+    CHECK(221, setenv("TZ", "TST-1", 1) == 0, "change host time zone");
+    tzset();
+#endif
+    for (int i = 0; i < 3; ++i) {
+        d = (im_local_date){1999, 12, 25};
+        g_im_thread_hooks.fail_date_read = i == 0;
+        g_im_thread_hooks.fail_date_conversion = i == 1;
+        g_im_thread_hooks.invalid_date = i == 2;
+        CHECK(217, im_clock_local_date(&d) == IM_ERR_CLOCK && d.year == 1999 && d.month == 12 && d.day == 25,
+              "date failure preserves output");
+        g_im_thread_hooks.fail_date_read = false;
+        g_im_thread_hooks.fail_date_conversion = false;
+        g_im_thread_hooks.invalid_date = false;
+        CHECK(218, im_clock_local_date(&d) == IM_STATUS_OK && d.year == 2024 && d.month == 1 && d.day == 1,
+              "retry east of UTC at same instant");
+    }
+    CHECK(219, g_im_thread_hooks.date_samples == 73, "no duplicate reads or cached results");
+    g_im_thread_hooks = (im_thread_hooks){0};
+#endif
+}
+
 static int run_all(void) {
+    test_date();
     CHECK(130, im_thread_id() != 0u && im_thread_id() == im_thread_id(), "main thread number");
     test_mutex();
     test_cond();

@@ -1114,7 +1114,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
                     *pair, *base_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(mut_exe),
                 ], timeout=60)
                 self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
-                rr = _run_kill_tree([str(mut_exe)], timeout=30)
+                rr = _run_kill_tree([str(mut_exe), "--only-pointer-leave"], timeout=30)
                 self.assertEqual(rr.returncode, 8, f"mutation {label} must fail test_pointer_leave (exit 8), got {rr.returncode}: {rr.stdout}{rr.stderr}")
 
             dpi_mutations = [
@@ -1145,7 +1145,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
                     str(mut_o), str(ok_ptr_obj), *base_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(mut_exe),
                 ], timeout=60)
                 self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
-                rr = _run_kill_tree([str(mut_exe)], timeout=30)
+                rr = _run_kill_tree([str(mut_exe), "--only-dpi-logical-client-size"], timeout=30)
                 self.assertEqual(rr.returncode, 9, f"mutation {label} must fail test_dpi_logical_client_size (exit 9), got {rr.returncode}: {rr.stdout}{rr.stderr}")
 
             resize_mutations = [
@@ -1176,7 +1176,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
                     str(mut_o), str(ok_ptr_obj), *base_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(mut_exe),
                 ], timeout=60)
                 self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
-                rr = _run_kill_tree([str(mut_exe)], timeout=30)
+                rr = _run_kill_tree([str(mut_exe), "--only-live-client-resize"], timeout=30)
                 self.assertEqual(rr.returncode, 10, f"mutation {label} must fail test_live_client_resize (exit 10), got {rr.returncode}: {rr.stdout}{rr.stderr}")
 
             close_mutations = [
@@ -1201,7 +1201,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
                     str(mut_o), str(ok_ptr_obj), *base_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(mut_exe),
                 ], timeout=60)
                 self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
-                rr = _run_kill_tree([str(mut_exe)], timeout=30)
+                rr = _run_kill_tree([str(mut_exe), "--only-on-close-callback"], timeout=30)
                 self.assertEqual(rr.returncode, 11, f"mutation {label} must fail test_on_close_callback (exit 11), got {rr.returncode}: {rr.stdout}{rr.stderr}")
 
             cancel_capture_mutations = [
@@ -1244,7 +1244,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
                     str(mut_o), str(ok_ptr_obj), *base_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(mut_exe),
                 ], timeout=60)
                 self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
-                rr = _run_kill_tree([str(mut_exe)], timeout=90)
+                rr = _run_kill_tree([str(mut_exe), "--only-cancel-capture"], timeout=90)
                 self.assertEqual(rr.returncode, 12, f"mutation {label} must fail test_cancel_capture (exit 12), got {rr.returncode}: {rr.stdout}{rr.stderr}")
 
     def test_native_frame_theme_mode_planted_faults(self):

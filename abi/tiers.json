@@ -38,6 +38,8 @@
           "GetStdHandle",
           "GetSystemInfo",
           "GetSystemTimeAsFileTime",
+          "FileTimeToSystemTime",
+          "SystemTimeToTzSpecificLocalTime",
           "HeapAlloc",
           "HeapFree",
           "HeapReAlloc",

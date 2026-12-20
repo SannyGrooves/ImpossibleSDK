@@ -6421,6 +6421,11 @@ int im_main(void) {
     if (wcs_contains(cmdline, L"--minimized-startup")) return run_minimized_startup_mode();
     if (wcs_contains(cmdline, L"--minimized-one-frame")) return run_one_frame_startup_mode(0, "test-windows minimized-one-frame OK\n");
     if (wcs_contains(cmdline, L"--hidden-one-frame")) return run_one_frame_startup_mode(1, "test-windows hidden-one-frame OK\n");
+    if (wcs_contains(cmdline, L"--only-pointer-leave")) return test_pointer_leave() != 0 ? 8 : 0;
+    if (wcs_contains(cmdline, L"--only-dpi-logical-client-size")) return test_dpi_logical_client_size() != 0 ? 9 : 0;
+    if (wcs_contains(cmdline, L"--only-live-client-resize")) return test_live_client_resize() != 0 ? 10 : 0;
+    if (wcs_contains(cmdline, L"--only-on-close-callback")) return test_on_close_callback() != 0 ? 11 : 0;
+    if (wcs_contains(cmdline, L"--only-cancel-capture")) return test_cancel_capture() != 0 ? 12 : 0;
     if (wcs_contains(cmdline, L"--only-theme-mode")) return test_native_frame_theme_mode() != 0 ? 13 : 0;
     if (wcs_contains(cmdline, L"--only-mouse-buttons")) return test_mouse_buttons_and_double_click() != 0 ? 14 : 0;
     if (wcs_contains(cmdline, L"--only-key-repeat")) return test_key_repeat_delivery() != 0 ? 15 : 0;
