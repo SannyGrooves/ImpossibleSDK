@@ -123,6 +123,33 @@ jobs:
                   dll.unlink(missing_ok=True)
                   raise SystemExit(f"generic.xaml sha256 mismatch: {got_gx_sha256} != {want_gx_sha256}")
           EOF
+      - name: Read decoder archive pins on the parts shard
+        id: archives
+        shell: python
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, "tools")
+          import build
+          if "test_parts" in build._shard_modules("tests", os.environ["SHARD"]):
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                  for suite in ("bmpsuite", "pngsuite"):
+                      pin = json.loads(Path(f"tests/data/{suite}_ref.json").read_text(encoding="utf-8"))
+                      print(f"{suite}={pin['archive_sha256']}", file=out)
+      - name: Cache pinned bmpsuite archive
+        if: steps.archives.outputs.bmpsuite
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/impossible-sdk-archives/${{ steps.archives.outputs.bmpsuite }}
+          key: bmpsuite-${{ steps.archives.outputs.bmpsuite }}
+      - name: Cache pinned PngSuite archive
+        if: steps.archives.outputs.pngsuite
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/impossible-sdk-archives/${{ steps.archives.outputs.pngsuite }}
+          key: pngsuite-${{ steps.archives.outputs.pngsuite }}
       - name: Build and test
         env:
           IMPOSSIBLE_LIVE_CLIPBOARD: ${{ runner.os == 'Windows' && '1' || '0' }}

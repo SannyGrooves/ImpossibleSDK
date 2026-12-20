@@ -26,7 +26,7 @@ When `git status` at your start shows changes under `docs/phase-runs/` only, a r
 
 ## Your rows
 
-**One row being built at a time, and nothing unshipped under a new one.** Keep the active row in `$(git rev-parse --git-dir)/codex-runner-row` until its stamp is pushed and green or you withdraw the claim. Resume that row before any new implementation, including after a candidate push or a restart. Check ownership as in step 4. If the claim lost, withdraw it, clear the active row marker and take the next ready row. A row that waits on something outside this repository is parked (see Park a row, never the run). The only overlap is the read-only preparation below.
+**One row being built at a time, and nothing unshipped under a new one.** Keep the active row in `$(git rev-parse --git-dir)/codex-runner-row` until its stamp is pushed and green or you withdraw the claim. Resume that row before any new implementation, including after a candidate push or a restart. Check ownership as in step 4. If the claim lost, withdraw it, clear the active row marker and take the next ready row. A row that waits on something outside this repository is parked (see Park a row, never the run). Overlap follows the rules in While CI runs below.
 
 Before every section, run `helio --as impossible/apps`. Handle every open request and handoff addressed to `impossible/apps` oldest first, regardless of subject, following AGENTS.md through `landed`, `answer` with the commit and `done`. Then resume any unfinished section before choosing fresh work.
 
@@ -49,7 +49,9 @@ A row that waits on another repository, a person, a date or a host you cannot re
 
 ## While CI runs
 
-After each push, start the current row's owed review and use the CI time to claim the next ready row under steps 1 to 4, excluding the active row. Keep just one such claim across candidate, reconciliation and stamp pushes. Record the pending reference and reviewed SHA separately in session scratch. Never replace the active marker with a pending claim. Check the Heliograph log on resume so a pending claim is recovered or explicitly withdrawn.
+After a planning commit or small request fix, build and test the next work locally while CI runs. Only its push waits for green. A red run still takes priority immediately. For section candidates, reconciliation repairs and stamps, keep the read-only rule below.
+
+After a section candidate, reconciliation or stamp push, start the current row's owed review and use the CI time to claim the next ready row under steps 1 to 4, excluding the active row. Keep just one such claim across candidate, reconciliation and stamp pushes. Record the pending reference and reviewed SHA separately in session scratch. Never replace the active marker with a pending claim. Check the Heliograph log on resume so a pending claim is recovered or explicitly withdrawn.
 
 - Read the next section, dependencies, governing documents and code. Write the plan and prompt in scratch. Run its Astra plan review with `scripts/review-prompt.py --kind plan` and `scripts/review-dispatch.py --kind plan --writer codex` against the pushed SHA, using the section's paths and a fresh scratch `--record` file. Run the one advisory look alongside it. Keep the plan, prompt and review in scratch. The advisory script caches its result in Git metadata. Defer `Started:`, edits, builds, commits and pushes for that row until the active row has shipped green.
 - A red run takes priority immediately. Suspend preparation, diagnose and fix the failed job first, then push and verify the repair. Keep the active row and its review evidence separate. Never poll CI in an idle loop. When useful read-only work runs out, use a single blocking `gh run watch <id> --exit-status` and inspect the finished jobs.

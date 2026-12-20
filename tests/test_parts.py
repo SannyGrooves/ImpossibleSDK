@@ -1287,11 +1287,73 @@ class InflateAndChecksum(unittest.TestCase):
 
 
 @unittest.skipUnless(os.name == "nt" or "microsoft" in platform.release().lower(), "needs Windows, directly or through WSL")
+def _ensure_archive(manifest: dict, archive: Path) -> None:
+    """Keep only complete, pinned decoder archives across jobs."""
+    import hashlib
+    import time
+    import urllib.error
+    import urllib.request
+
+    expected = manifest["archive_sha256"]
+    if archive.is_file() and hashlib.sha256(archive.read_bytes()).hexdigest() == expected:
+        return
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(manifest["archive_url"], timeout=60) as response:
+                data = response.read()
+            break
+        except (TimeoutError, urllib.error.URLError) as exc:
+            if attempt == 4 or isinstance(exc, urllib.error.HTTPError):
+                raise
+            time.sleep(2 ** (attempt + 1))
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError(f"{archive.name} archive SHA-256 mismatch")
+    with tempfile.TemporaryDirectory(dir=archive.parent) as tmp:
+        staged = Path(tmp) / "download"
+        staged.write_bytes(data)
+        os.replace(staged, archive)
+
+
+def _decoder_archive(manifest: dict) -> Path:
+    archive = Path.home() / ".cache" / "impossible-sdk-archives" / manifest["archive_sha256"]
+    _ensure_archive(manifest, archive)
+    return archive
+
+
+class DecoderArchives(unittest.TestCase):
+    def test_timeout_retries_and_only_verified_bytes_enter_cache(self):
+        import hashlib
+        import io
+        import urllib.error
+        from unittest import mock
+
+        data = b"test archive"
+        manifest = {"archive_url": "https://example.invalid/fixture", "archive_sha256": hashlib.sha256(data).hexdigest()}
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "suite.zip"
+            timeout = urllib.error.URLError(TimeoutError(10060, "connection timed out"))
+            with mock.patch("urllib.request.urlopen", side_effect=[timeout, io.BytesIO(data)]) as fetch, \
+                 mock.patch("time.sleep"):
+                _ensure_archive(manifest, archive)
+                _ensure_archive(manifest, archive)
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(archive.read_bytes(), data)
+            archive.unlink()
+            with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b"wrong")):
+                with self.assertRaisesRegex(ValueError, "SHA-256"):
+                    _ensure_archive(manifest, archive)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            with mock.patch("urllib.request.urlopen", side_effect=timeout) as fetch, mock.patch("time.sleep"):
+                with self.assertRaises(urllib.error.URLError):
+                    _ensure_archive(manifest, archive)
+            self.assertEqual(fetch.call_count, 5)
+
+
 class PngDecoder(unittest.TestCase):
     def _ensure_pngsuite(self, manifest: dict) -> Path:
         import hashlib
         import tarfile
-        import urllib.request
 
         cache_dir = Path.home() / ".cache" / "impossible-sdk" / "pngsuite"
         files = manifest["files"]
@@ -1309,10 +1371,7 @@ class PngDecoder(unittest.TestCase):
 
         if not cache_valid():
             cache_dir.mkdir(parents=True, exist_ok=True)
-            tgz_path = cache_dir / "PngSuite-2017jul19.tgz"
-            urllib.request.urlretrieve(manifest["archive_url"], tgz_path)
-            got_sha = hashlib.sha256(tgz_path.read_bytes()).hexdigest()
-            self.assertEqual(got_sha, manifest["archive_sha256"], "PngSuite archive SHA-256 mismatch")
+            tgz_path = _decoder_archive(manifest)
             with tarfile.open(tgz_path, "r:gz") as tf:
                 tf.extractall(cache_dir, filter="data")
             self.assertTrue(cache_valid(), "PngSuite extracted file SHA-256 verification failed")
@@ -1586,8 +1645,6 @@ class PngDecoder(unittest.TestCase):
 class BmpDecoder(unittest.TestCase):
     def _ensure_bmpsuite(self, manifest: dict) -> Path:
         import hashlib
-        import time
-        import urllib.request
         import zipfile
 
         cache_root = bootstrap.tools_root() / "bmpsuite"
@@ -1613,26 +1670,7 @@ class BmpDecoder(unittest.TestCase):
 
         if not cache_valid():
             cache_root.mkdir(parents=True, exist_ok=True)
-            zip_path = cache_root / "bmpsuite-2.7.zip"
-            if not zip_path.is_file() or hashlib.sha256(zip_path.read_bytes()).hexdigest() != manifest["archive_sha256"]:
-                tmp_zip = cache_root / f"bmpsuite-2.7.{os.getpid()}.part"
-                last_err = None
-                for attempt in range(4):
-                    try:
-                        with urllib.request.urlopen(manifest["archive_url"], timeout=30) as resp:
-                            tmp_zip.write_bytes(resp.read())
-                        os.replace(tmp_zip, zip_path)
-                        last_err = None
-                        break
-                    except OSError as exc:
-                        last_err = exc
-                        tmp_zip.unlink(missing_ok=True)
-                        if attempt < 3:
-                            time.sleep(1 << attempt)
-                if last_err is not None:
-                    raise last_err
-            got_sha = hashlib.sha256(zip_path.read_bytes()).hexdigest()
-            self.assertEqual(got_sha, manifest["archive_sha256"], "bmpsuite archive SHA-256 mismatch")
+            zip_path = _decoder_archive(manifest)
             with zipfile.ZipFile(zip_path, "r") as zf:
                 zf.extractall(cache_root)
             self.assertTrue(cache_valid(), "bmpsuite extracted file SHA-256 verification failed")
