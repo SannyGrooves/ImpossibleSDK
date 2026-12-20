@@ -1188,6 +1188,8 @@ Sudoku selects a daily puzzle and credits a win in src/store_file.c save_edit us
 **Needs:** windows-host
 **Surface:** no
 
+**Threat model:** Windows C11, C23 and C++ consumers at Tier 1 or below, POSIX test backend, and the SDK import boundary. Sample host time once per call in `src/thread.c`, convert using the host zone for that instant, and return a calendar date without caching an offset or sharing writable state. Reject null output, failed host reads, conversion failure and impossible dates without publishing partial fields. Test concurrent calls, midnight, leap day, zone boundaries and retry via `tests/fixtures/thread_test.c` and the existing clock hooks. Verify the existing `parts.json` source registration, public headers, ABI imports and an imported caller. No directory, link, file, credential or network input is accepted and no persistent state is written.
+
 **Build order:**
 
 1. Define the fallible date query and implement the Windows reader. Done when: the caller receives one local year, month and day together or an explicit error.
