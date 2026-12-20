@@ -74,6 +74,7 @@ title: "TODO-01 -- Windows Services"
 | 40 | §40 | System regional number settings on the Windows host | §3 | [x] |
 | 41 | §41 | Host local calendar date | -- | [x] |
 | 42 | §42 | Windows host services for screensavers | §1, §4, §34, §36, §41 | [ ] |
+| 43 | §43 | Physical keypad digits and held Shift | §1, §35 | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -1242,6 +1243,30 @@ Screensavers D01 T01 §4 needs reusable host services through the SDK import bou
 - [ ] Commit: `win: expose host services for screensavers`
 
 **Test checkpoint:** Run the Windows host integration tests on a private desktop and `python3 -m unittest tests.test_thread tests.test_boundary -v`. Verify the imported consumer and all Build jobs on the adoption commit.
+
+## 43. Physical keypad digits and held Shift
+
+**Requested-by:** impossible/sudoku 1797796229640266-fb5c6d
+
+Sudoku §14 needs Shift plus keypad digits 1 to 9 in `src/keys.c:175`. Windows can translate a digit to a navigation key and synthesize a Shift release with Num Lock on. Application shortcuts must still distinguish the physical key and modifier.
+
+**Phase:** 3
+**Needs:** windows-host, display-session
+**Surface:** no
+
+**Threat model:** Windows 11 x64, C11, C23, C++23 and Python 3 on Windows and WSL. Window input can be injected, malformed or reordered. Multiple windows share a UI thread and may lose focus or close between transitions. No shared files, filesystem objects or persistent writes. Use the guarded hosted Windows runner for real input.
+
+**Build order:**
+
+1. Define the event contract and test Windows translation. Done when: tests distinguish each physical keypad digit from its navigation counterpart.
+2. Deliver the metadata across the SDK import boundary. Done when: a public consumer reads the digit and physical Shift on press and release.
+
+- [ ] Expose physical keypad identity in `include/impossible/window.h` and `src/window.c`. Done when: keypad digits 1 to 9 retain identity on key down, repeat and key up under both Num Lock settings, even with navigation virtual keys. Dedicated navigation keys, number row and unknown scans never acquire a false keypad digit. Cheaper substitute: checking only VK_NUMPAD1 through VK_NUMPAD9.
+- [ ] Report actual held Shift at both transitions. Done when: left and right Shift, overlap, synthetic release and restoration, genuine release, focus changes and retry do not leave stale state. Preserve logical modifiers, virtual keys, text and shortcut handling. Cheaper substitute: trusting the translated modifier bits alone.
+- [ ] Verify Windows input and compatibility. Done when: the hosted fixture checks both Num Lock states, restores keyboard state on exit and exercises dedicated navigation controls. The imported consumer and ABI tests pass, the guide describes the fields and Sudoku receives the exact green commit for adoption. Cheaper substitute: synthetic event structs alone.
+- [ ] Commit: `win: preserve physical keypad digits and held Shift`
+
+**Test checkpoint:** Rebuild the archives and run `python3 -m unittest tests.test_boundary tests.test_ci_input -v`. Verify real Windows translation on hosted CI for the commit offered to Sudoku.
 
 ## Verification
 
