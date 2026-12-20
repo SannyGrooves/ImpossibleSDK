@@ -2,6 +2,7 @@
 #include <impossible/settings.h>
 #include <impossible/window.h>
 #include "window_state.h"
+#include "monitor_lookup.h"
 #include <windows.h>
 #include <windowsx.h>
 
@@ -10,6 +11,7 @@
 #define IM_MSG_REDRAW_RETRY (WM_APP + 2)
 #define IM_MSG_LOOP_WAKE (WM_APP + 3)
 #define IM_MAX_REDRAW_RETRIES 4u
+#define IM_PARENT_TIMER_ID ((UINT_PTR)0x100000003ULL)
 
 /* Single-UI-thread window bookkeeping (plain statics avoid emitting a native TLS directory). */
 static int g_open_windows = 0;
@@ -24,7 +26,12 @@ static bool g_run_one_frame = false;
 static bool *g_run_orig_painted = NULL;
 static bool *g_run_orig_failed = NULL;
 static int g_fail_next_create = 0;
+static int g_activation_result = -1;
+void im_win_test_activation_result(int result) {
+    g_activation_result = result;
+}
 static int g_fail_next_draw = 0;
+static bool g_fail_next_present;
 static int g_closing_invalidates = 0;
 static int g_fail_next_invalidate = 0;
 static int g_fail_next_post = 0;
@@ -69,18 +76,21 @@ static uint32_t win_mouse_mask_from_wparam(WPARAM wide) {
     if ((wide & MK_LBUTTON) != 0) mask |= IM_MOUSE_BUTTON_MASK_PRIMARY;
     if ((wide & MK_RBUTTON) != 0) mask |= IM_MOUSE_BUTTON_MASK_SECONDARY;
     if ((wide & MK_MBUTTON) != 0) mask |= IM_MOUSE_BUTTON_MASK_MIDDLE;
+    if ((wide & MK_XBUTTON1) != 0) mask |= IM_MOUSE_BUTTON_MASK_X1;
+    if ((wide & MK_XBUTTON2) != 0) mask |= IM_MOUSE_BUTTON_MASK_X2;
     return mask;
 }
 
-/* Drain only leading stale button-up messages across primary, secondary, and middle buttons
+/* Drain only leading stale button-up messages across all five buttons
    ahead of any subsequent click's button-down or double-click, preserving WM_QUIT and click ordering. */
 static void drain_leading_stale_mouse_ups(im_window *window, HWND handle, im_window_state *st, uint64_t sid) {
     for (;;) {
         MSG peek;
-        if (!PeekMessageW(&peek, handle, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK, PM_NOREMOVE)) break;
+        if (!PeekMessageW(&peek, handle, WM_LBUTTONDOWN, WM_XBUTTONDBLCLK, PM_NOREMOVE)) break;
         if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
         if (peek.message == WM_QUIT) break;
-        if (peek.message != WM_LBUTTONUP && peek.message != WM_RBUTTONUP && peek.message != WM_MBUTTONUP) break;
+        if (peek.message != WM_LBUTTONUP && peek.message != WM_RBUTTONUP && peek.message != WM_MBUTTONUP &&
+            peek.message != WM_XBUTTONUP) break;
         MSG drop;
         if (!PeekMessageW(&drop, handle, peek.message, peek.message, PM_REMOVE)) break;
         if (drop.message == WM_QUIT) {
@@ -131,6 +141,10 @@ static bool pointer_id_list_remove(uint32_t *ids, uint16_t *count, uint32_t id) 
 
 void im_win_test_fail_next_create(int fail_flag) {
     g_fail_next_create = fail_flag;
+}
+
+void im_win_test_fail_next_present(void) {
+    g_fail_next_present = true;
 }
 
 void im_win_test_fail_next_draw(int fail_flag) {
@@ -687,6 +701,63 @@ static bool window_is_live(const im_window *window) {
            !window->state->closing && !window->state->close_pending;
 }
 
+static BOOL CALLBACK find_monitor(HMONITOR monitor, HDC dc, LPRECT bounds, LPARAM context) {
+    (void)dc;
+    (void)bounds;
+    monitor_lookup *query = (monitor_lookup *)context;
+    MONITORINFOEXW info = {.cbSize = sizeof info};
+    if (!GetMonitorInfoW(monitor, (MONITORINFO *)&info)) return FALSE;
+    bool primary = (info.dwFlags & MONITORINFOF_PRIMARY) != 0;
+    if (!im_monitor_select(query, primary)) return TRUE;
+    RECT r = info.rcMonitor;
+    DEVMODEW mode = {.dmSize = sizeof mode};
+    unsigned hz = 0;
+    if (EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode))
+        hz = mode.dmDisplayFrequency;
+    im_monitor_bounds(query, r.left, r.top, r.right, r.bottom, hz);
+    return FALSE;
+}
+
+bool im_window_monitor(unsigned index, im_monitor *out) {
+    if (!out) return false;
+    monitor_lookup query = {.index = index};
+    EnumDisplayMonitors(NULL, NULL, find_monitor, (LPARAM)&query);
+    if (query.result.width <= 0 || query.result.height <= 0) return false;
+    *out = query.result;
+    return true;
+}
+
+static POINT g_pointer_sample;
+static bool g_have_pointer_sample;
+void im_win_test_pointer_sample(const POINT *point) {
+    g_have_pointer_sample = point != NULL;
+    if (point) g_pointer_sample = *point;
+}
+
+bool im_window_pointer_position(int *x, int *y) {
+    POINT pt;
+    if (!x || !y || g_test_fail_cursor_pos) return false;
+    if (g_have_pointer_sample) pt = g_pointer_sample;
+    else if (!GetCursorPos(&pt)) return false;
+    *x = pt.x;
+    *y = pt.y;
+    return true;
+}
+
+static void apply_fullscreen_cursor(im_window_state *st) {
+    POINT pt;
+    if (GetCursorPos(&pt) && WindowFromPoint(pt) == st->native)
+        SetCursor(st->hide_cursor ? NULL : st->cursor);
+}
+
+bool im_window_hide_cursor(im_window *window, bool hide) {
+    if (!window_is_live(window) || !window->state->fullscreen || GetCurrentThreadId() != g_ui_thread_id)
+        return false;
+    window->state->hide_cursor = hide;
+    apply_fullscreen_cursor(window->state);
+    return true;
+}
+
 static BOOL call_track_mouse_event(LPTRACKMOUSEEVENT tme) {
     if (g_track_mouse_event_hook) return g_track_mouse_event_hook(tme, g_track_mouse_event_user);
     return TrackMouseEvent(tme);
@@ -938,6 +1009,11 @@ static void finish_window_teardown(im_window *window) {
         if (g_capture_owner == st) g_capture_owner = NULL;
         st->closing = true;
         window->active = false;
+        if (window->failed && !st->opening && window->event) {
+            st->dispatch_depth++;
+            window->event(window, &(im_event){.kind = IM_WINDOW_FAILED});
+            st->dispatch_depth--;
+        }
         detach_window_worker(st);
         detach_window_uia(st);
         st->dispatch_depth++;
@@ -945,6 +1021,11 @@ static void finish_window_teardown(im_window *window) {
         st->dispatch_depth--;
         HWND native = st->native;
         if (native) {
+            if (st->hide_cursor) {
+                st->hide_cursor = false;
+                apply_fullscreen_cursor(st);
+            }
+            if (st->host_parent) KillTimer(native, IM_PARENT_TIMER_ID);
             wts_unregister_window(window, native);
             st->native = NULL;
             SetWindowLongPtrW(native, GWLP_USERDATA, 0);
@@ -992,6 +1073,10 @@ static bool blit_rect(HDC screen, const im_canvas *canvas, im_dirty_rect r) {
     BITMAPINFO format = {.bmiHeader = {.biSize = sizeof(BITMAPINFOHEADER), .biWidth = canvas->width,
                                        .biHeight = -rh, .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB}};
     const uint32_t *band = canvas->pixels + (size_t)r.top * (size_t)canvas->width;
+    if (g_fail_next_present) {
+        g_fail_next_present = false;
+        return false;
+    }
     int rows = SetDIBitsToDevice(screen, r.left, r.top, (DWORD)rw, (DWORD)rh,
                                  r.left, 0, 0, (UINT)rh, band, &format, DIB_RGB_COLORS);
     return rows == rh;
@@ -1381,6 +1466,21 @@ static void publish_activation_change(im_window *window, HWND handle, bool now_a
     }
 }
 
+static void track_host_parent(im_window *window, HWND handle, im_window_state *st) {
+    RECT parent, client;
+    if (!IsWindow(st->host_parent) ||
+        (!st->preview && GetWindow(handle, GW_OWNER) != st->host_parent)) {
+        im_window_close(window);
+    } else if (!st->preview) {
+        return;
+    } else if (!GetClientRect(st->host_parent, &parent) || !GetClientRect(handle, &client) ||
+               ((client.right != parent.right || client.bottom != parent.bottom) &&
+                !SetWindowPos(handle, NULL, 0, 0, parent.right, parent.bottom,
+                              SWP_NOACTIVATE | SWP_NOZORDER))) {
+        fail(window);
+    }
+}
+
 static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM longer) {
     if (message == WM_NCCREATE) {
         im_window *created = ((CREATESTRUCTW *)longer)->lpCreateParams;
@@ -1403,8 +1503,28 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
     LRESULT result = 0;
     bool use_default = false;
     im_event event = {.x = GET_X_LPARAM(longer), .y = GET_Y_LPARAM(longer)};
+    if (st && st->preview) {
+        if (message == WM_MOUSEACTIVATE) result = MA_NOACTIVATEANDEAT;
+        else if (message == WM_NCHITTEST) result = HTTRANSPARENT;
+        else if (message == WM_SETCURSOR || (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) ||
+                 (message >= WM_KEYFIRST && message <= WM_KEYLAST) ||
+                 (message >= WM_POINTERUPDATE && message <= WM_POINTERLEAVE)) result = 0;
+        else goto dispatch;
+        goto done;
+    }
+dispatch:
     switch (message) {
     case WM_PAINT: paint(window, handle); break;
+    case WM_DISPLAYCHANGE:
+        send(window, handle, (im_event){.kind = IM_DISPLAYS_CHANGED});
+        break;
+    case WM_QUERYENDSESSION:
+        send(window, handle, (im_event){.kind = IM_SESSION_END_QUERY});
+        result = TRUE;
+        break;
+    case WM_ENDSESSION:
+        send(window, handle, (im_event){.kind = wide ? IM_SESSION_ENDED : IM_SESSION_END_CANCELLED});
+        break;
     case WM_ERASEBKGND: result = 1; break; /* every pixel is painted in WM_PAINT */
     case WM_ENTERSIZEMOVE:
         if (window_is_live(window)) {
@@ -1669,6 +1789,10 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         im_window_close(window);
         break;
     case WM_TIMER:
+        if (wide == IM_PARENT_TIMER_ID && st && st->host_parent) {
+            track_host_parent(window, handle, st);
+            break;
+        }
         if (wide == IM_WORKER_RETRY_TIMER_ID) {
             KillTimer(handle, wide);
             if (window_is_live(window) && st->worker_drain_fn && st->worker_ctx) {
@@ -1717,6 +1841,8 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         }
         break;
     case IM_MSG_FRAME_WAKE:
+        /* A continuous stream of posted frames can starve WM_TIMER. */
+        if (window_is_live(window) && st->host_parent) track_host_parent(window, handle, st);
         if (window_is_live(window) && window->frame_timer_active && window->frame_timer_is_posted &&
             wide == (WPARAM)window->frame_token) {
             window->frame_timer_active = false;
@@ -1763,11 +1889,12 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         }
         break;
     case WM_SETCURSOR:
+        if (st && st->fullscreen && (HWND)wide != handle) break;
         if (LOWORD(longer) == HTCLIENT) {
             HCURSOR active = (window->state && window->state->cursor)
                 ? window->state->cursor
                 : LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
-            SetCursor(active);
+            SetCursor(st && st->hide_cursor ? NULL : active);
             result = TRUE;
         } else {
             use_default = true;
@@ -1823,12 +1950,20 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
     case WM_RBUTTONDOWN:
     case WM_RBUTTONDBLCLK:
     case WM_MBUTTONDOWN:
+    case WM_XBUTTONDOWN:
+    case WM_XBUTTONDBLCLK:
     case WM_MBUTTONDBLCLK: {
         if (is_synthesized_mouse_message()) break;
         im_mouse_button btn = IM_MOUSE_BUTTON_PRIMARY;
         uint32_t btn_mask = IM_MOUSE_BUTTON_MASK_PRIMARY;
         bool is_dbl = (message == WM_LBUTTONDBLCLK || message == WM_RBUTTONDBLCLK || message == WM_MBUTTONDBLCLK);
-        if (message == WM_RBUTTONDOWN || message == WM_RBUTTONDBLCLK) {
+        if (message == WM_XBUTTONDOWN || message == WM_XBUTTONDBLCLK) {
+            bool first = GET_XBUTTON_WPARAM(wide) == XBUTTON1;
+            btn = first ? IM_MOUSE_BUTTON_X1 : IM_MOUSE_BUTTON_X2;
+            btn_mask = first ? IM_MOUSE_BUTTON_MASK_X1 : IM_MOUSE_BUTTON_MASK_X2;
+            is_dbl = message == WM_XBUTTONDBLCLK;
+            result = TRUE;
+        } else if (message == WM_RBUTTONDOWN || message == WM_RBUTTONDBLCLK) {
             btn = IM_MOUSE_BUTTON_SECONDARY;
             btn_mask = IM_MOUSE_BUTTON_MASK_SECONDARY;
         } else if (message == WM_MBUTTONDOWN || message == WM_MBUTTONDBLCLK) {
@@ -1863,11 +1998,17 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
     }
     case WM_LBUTTONUP:
     case WM_RBUTTONUP:
+    case WM_XBUTTONUP:
     case WM_MBUTTONUP: {
         if (is_synthesized_mouse_message()) break;
         im_mouse_button btn = IM_MOUSE_BUTTON_PRIMARY;
         uint32_t btn_mask = IM_MOUSE_BUTTON_MASK_PRIMARY;
-        if (message == WM_RBUTTONUP) {
+        if (message == WM_XBUTTONUP) {
+            bool first = GET_XBUTTON_WPARAM(wide) == XBUTTON1;
+            btn = first ? IM_MOUSE_BUTTON_X1 : IM_MOUSE_BUTTON_X2;
+            btn_mask = first ? IM_MOUSE_BUTTON_MASK_X1 : IM_MOUSE_BUTTON_MASK_X2;
+            result = TRUE;
+        } else if (message == WM_RBUTTONUP) {
             btn = IM_MOUSE_BUTTON_SECONDARY;
             btn_mask = IM_MOUSE_BUTTON_MASK_SECONDARY;
         } else if (message == WM_MBUTTONUP) {
@@ -2061,6 +2202,11 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         send(window, handle, (im_event){.kind = IM_WINDOW_FOCUS_LOST});
         break;
     case WM_DPICHANGED: {
+        if (st && (st->preview || st->fullscreen)) {
+            st->current_dpi = (int)LOWORD(wide);
+            window_invalidate_full(window, handle);
+            break;
+        }
         const RECT *best = (const RECT *)longer;
         int dpi = (int)LOWORD(wide);
         if (dpi <= 0) dpi = (int)GetDpiForWindow(handle);
@@ -2150,6 +2296,7 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         break;
     }
 
+done:
     if (use_default) {
         result = DefWindowProcW(handle, message, wide, longer);
     }
@@ -2284,7 +2431,7 @@ bool im_window_set_backdrop(im_window *window, im_backdrop_kind backdrop) {
     return true;
 }
 
-bool im_window_open(im_window *window, bool activate) {
+static bool open_native(im_window *window, bool activate, HWND parent, bool preview, const im_monitor *monitor) {
     if (!window) return false;
     window->last_error = IM_WINDOW_OK;
     if (g_open_windows > 0 && GetCurrentThreadId() != g_ui_thread_id) {
@@ -2295,7 +2442,33 @@ bool im_window_open(im_window *window, bool activate) {
         window->last_error = IM_WINDOW_ERR_ALREADY_OPEN;
         return false;
     }
-    if (window->width < 1 || window->height < 1 || window->width > 32767 || window->height > 32767) {
+    int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
+    int width = window->width, height = window->height;
+    DWORD style = WS_OVERLAPPEDWINDOW, extended = 0;
+    if (parent && (!IsWindow(parent) || (!preview && (GetWindowLongPtrW(parent, GWL_STYLE) & WS_CHILD)))) {
+        window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
+        return false;
+    }
+    if (preview) {
+        RECT client;
+        if (!parent || !GetClientRect(parent, &client)) {
+            window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
+            return false;
+        }
+        x = y = 0;
+        width = client.right;
+        height = client.bottom;
+        style = WS_CHILD | WS_DISABLED;
+        extended = WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY;
+    } else if (monitor) {
+        x = monitor->x;
+        y = monitor->y;
+        width = monitor->width;
+        height = monitor->height;
+        style = WS_POPUP;
+        extended = WS_EX_TOPMOST;
+    }
+    if (width < 1 || height < 1 || width > 32767 || height > 32767) {
         window->last_error = IM_WINDOW_ERR_INVALID_SIZE;
         return false;
     }
@@ -2333,6 +2506,9 @@ bool im_window_open(im_window *window, bool activate) {
     if (saved_id == 0u) saved_id = g_next_instance_id++;
     st->instance_id = saved_id;
     st->opening = true;
+    st->preview = preview;
+    st->fullscreen = monitor != NULL;
+    st->host_parent = parent;
     st->logical_width = window->width;
     st->logical_height = window->height;
     st->cursor = im_win_cursor_for_kind(window->cursor_kind);
@@ -2341,12 +2517,13 @@ bool im_window_open(im_window *window, bool activate) {
     if (g_fail_next_create > 0) {
         g_fail_next_create--;
     } else {
-        handle = CreateWindowExW(0, IM_CLASS, window->title, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                                 window->width, window->height, NULL, NULL, self, window);
+        st->dispatch_depth++;
+        handle = CreateWindowExW(extended, IM_CLASS, window->title, style, x, y, width, height,
+                                 parent, NULL, self, window);
+        st->dispatch_depth--;
     }
-    if (!handle) {
-        HeapFree(heap, 0, window->state);
-        window->state = NULL;
+    if (!handle || st->close_pending || (parent && !IsWindow(parent))) {
+        finish_window_teardown(window);
         window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
         return false;
     }
@@ -2354,21 +2531,41 @@ bool im_window_open(im_window *window, bool activate) {
     st->registered_open = true;
     if (g_open_windows == 0) g_ui_thread_id = GetCurrentThreadId();
     g_open_windows++;
-    wts_register_window(window, handle);
-    if (window->backdrop != IM_BACKDROP_NONE) {
+    if (!preview) wts_register_window(window, handle);
+    if (!preview && !monitor && window->backdrop != IM_BACKDROP_NONE) {
         (void)im_window_set_backdrop(window, window->backdrop);
     }
     RECT initial_max_work = {0};
     im_window_state_kind initial_target_state = IM_WINDOW_NORMAL;
     bool applied_initial_placement = false;
-    if (window->has_initial_placement && placement_is_valid(&window->initial_placement)) {
+    if (!monitor && !preview && window->has_initial_placement && placement_is_valid(&window->initial_placement)) {
         applied_initial_placement = apply_clamped_placement_to_hwnd(
             window, handle, &window->initial_placement, true, &initial_max_work, &initial_target_state);
     }
     sync_window_number_format(window, handle, false);
     sync_window_palette(window, handle, false);
     st->current_dpi = effective_window_dpi(window, handle);
-    if (!fit_client_for_dpi(window, handle, st->logical_width, st->logical_height, st->current_dpi, NULL, 0u)) {
+    /* A cross-process owner can disappear without destroying our owned window. */
+    if (parent && ((!preview && GetWindow(handle, GW_OWNER) != parent) ||
+                   !SetTimer(handle, IM_PARENT_TIMER_ID, 50, NULL))) {
+        finish_window_teardown(window);
+        window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
+        return false;
+    }
+    if (monitor || preview) {
+        st->dispatch_depth++;
+        bool prepared = !consume_dpi_fit_fault(&g_dpi_fit_fail_set_window_pos) &&
+                        SetWindowPos(handle, monitor ? HWND_TOPMOST : NULL, x, y, width, height,
+                                     SWP_NOACTIVATE | (preview ? SWP_NOZORDER : 0)) &&
+                        !st->close_pending && window_invalidate_full(window, handle);
+        if (prepared) SendMessageW(handle, WM_PAINT, 0, 0);
+        st->dispatch_depth--;
+        if (!prepared || !window->painted || st->close_pending || (preview && !IsWindow(parent))) {
+            finish_window_teardown(window);
+            if (!window->failed) window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
+            return false;
+        }
+    } else if (!fit_client_for_dpi(window, handle, st->logical_width, st->logical_height, st->current_dpi, NULL, 0u)) {
         if (window->state == st && st->instance_id == saved_id) {
             finish_window_teardown(window);
         }
@@ -2389,7 +2586,25 @@ bool im_window_open(im_window *window, bool activate) {
         }
         return false;
     }
+    if ((monitor && (GetWindowLongPtrW(handle, GWL_STYLE) & WS_DISABLED)) ||
+        (parent && (!IsWindow(parent) || (!preview && GetWindow(handle, GW_OWNER) != parent)))) {
+        finish_window_teardown(window);
+        window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
+        return false;
+    }
     ShowWindow(handle, activate ? SW_SHOW : SW_SHOWNOACTIVATE);
+    if (monitor && window->state == st && st->instance_id == saved_id) {
+        st->dispatch_depth++;
+        bool activated = SetForegroundWindow(handle) != 0;
+        if (g_activation_result >= 0) activated = g_activation_result != 0;
+        if (!st->close_pending) SetFocus(handle);
+        st->dispatch_depth--;
+        if (!activated || st->close_pending || GetFocus() != handle) {
+            finish_window_teardown(window);
+            if (!window->failed) window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
+            return false;
+        }
+    }
     if (applied_initial_placement && initial_target_state == IM_WINDOW_MAXIMIZED &&
         window->state == st && st->instance_id == saved_id && !st->closing && !st->close_pending &&
         (GetWindowLongPtrW(handle, GWL_STYLE) & WS_MINIMIZE) == 0) {
@@ -2451,6 +2666,31 @@ bool im_window_open(im_window *window, bool activate) {
         (void)window_invalidate_full(window, handle);
     }
     return true;
+}
+
+bool im_window_open(im_window *window, bool activate) {
+    return open_native(window, activate, NULL, false, NULL);
+}
+
+bool im_window_open_owned(im_window *window, uintptr_t owner) {
+    if (!owner) {
+        if (window) window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
+        return false;
+    }
+    return open_native(window, true, (HWND)owner, false, NULL);
+}
+
+bool im_window_open_child(im_window *window, uintptr_t parent) {
+    return open_native(window, false, (HWND)parent, true, NULL);
+}
+
+bool im_window_open_fullscreen(im_window *window, unsigned index) {
+    im_monitor monitor;
+    if (!im_window_monitor(index, &monitor)) {
+        if (window) window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
+        return false;
+    }
+    return open_native(window, true, NULL, false, &monitor);
 }
 
 bool im_window_close(im_window *window) {

@@ -27,6 +27,35 @@ IM_MEMORY void *im_alloc(size_t bytes);
 /* Gives memory of im_alloc back. im_free(NULL) does nothing. */
 void im_free(IM_MEMORY void *memory);
 
+/* Local calendar and time of day, with a one-based month and a 24-hour clock. */
+typedef struct im_calendar_time {
+    int year, month, day, hour, minute, second, millisecond;
+} im_calendar_time;
+
+/* Read one host clock sample in the current zone. On failure return false and leave out untouched. */
+bool im_local_time(im_calendar_time *out);
+
+/* Borrow the UTF-16 command tail until process exit. Skip the executable and its separating spaces
+   and tabs only. Quotes, backslashes and trailing whitespace are preserved. Empty if absent. */
+const wchar_t *im_command_line(void);
+
+/* An owned claim to one name in the current Windows session. */
+typedef struct im_instance im_instance;
+
+/* A host error, contention with an existing claim, or successful acquisition. */
+typedef enum im_instance_result {
+    IM_INSTANCE_ERROR,
+    IM_INSTANCE_BUSY,
+    IM_INSTANCE_ACQUIRED
+} im_instance_result;
+
+/* Claim a case-sensitive name in this session without waiting. Use 1 to 239 UTF-16 units without
+   backslashes. Only ACQUIRED publishes an owned handle. Process exit releases outstanding claims. */
+im_instance_result im_instance_acquire(const wchar_t *name, im_instance **out);
+
+/* Release a successful claim once. A failed release leaves ownership with the caller. */
+bool im_instance_release(im_instance *claim);
+
 /* True when the command line has this exact argument, unquoted. */
 bool im_has_argument(const wchar_t *argument);
 

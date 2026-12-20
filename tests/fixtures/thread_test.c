@@ -923,6 +923,22 @@ static void test_date(void) {
               "retry east of UTC at same instant");
     }
     CHECK(219, g_im_thread_hooks.date_samples == 74 + 2 * windows_dates, "no duplicate reads or cached results");
+    im_calendar_time clock = {0};
+    CHECK(226, !im_local_time(NULL), "null local time");
+    g_im_thread_hooks.fake_unix_ns = 1704063599987654321LL;
+    CHECK(227, im_local_time(&clock) && clock.year == 2023 && clock.month == 12 && clock.day == 31 &&
+          clock.hour == 23 && clock.minute == 59 && clock.second == 59 && clock.millisecond == 987,
+          "local time before rollover");
+    g_im_thread_hooks.fake_unix_ns = 1704063600000000000LL;
+    g_im_thread_hooks.fail_date_conversion = true;
+    CHECK(228, !im_local_time(&clock) && clock.year == 2023 && clock.month == 12 && clock.day == 31 &&
+          clock.hour == 23 && clock.minute == 59 && clock.second == 59 && clock.millisecond == 987,
+          "time failure preserves all fields");
+    g_im_thread_hooks.fail_date_conversion = false;
+    CHECK(229, im_local_time(&clock) && clock.year == 2024 && clock.month == 1 && clock.day == 1 &&
+          clock.hour == 0 && clock.minute == 0 && clock.second == 0 && clock.millisecond == 0,
+          "time retry after midnight");
+    CHECK(230, g_im_thread_hooks.date_samples == 77 + 2 * windows_dates, "one sample per time query");
     g_im_thread_hooks = (im_thread_hooks){0};
 #endif
 }

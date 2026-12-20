@@ -50,7 +50,7 @@ title: "TODO-01 -- Windows Services"
 | 16 | §16 | Pictures on the clipboard and in drags | §2, §6, §7, D02 T01 §3, D02 T01 §5, D06 T01 §10 | [ ] |
 | 17 | §17 | Threads and locks for C programs | -- | [x] |
 | 18 | §18 | Durable document saving | D06 T01 §3 | [ ] |
-| 19 | §19 | Services sample program | §18 | [ ] |
+| 19 | §19 | Services sample program | §18, §42 | [ ] |
 | 20 | §20 | Streaming file reader with sharing-violation status | -- | [x] |
 | 21 | §21 | Clipboard fixture P3 polish | §2 | [ ] |
 | 22 | §22 | Window activation state and redraw on changes | §1 | [x] |
@@ -585,7 +585,7 @@ Filed from `D07 T01 §17` completion review (`docs/reviews/07-windows/D07-T01-s1
 1. Build `samples/services/` exercising each Windows service through public SDK headers at its documented tier. Done when: `tools/check_imports.py` passes and the sample compiles cleanly.
 2. Run `samples/services/` on Windows and on the Linux POSIX fakes in `python3 tools/build.py`. Done when: both host runs exit 0.
 
-- [ ] Build a runnable services sample program in `samples/services/` exercising each Windows service (`§1` through `§18` and the local date query in `§41`) through the public SDK headers with no Windows import outside `src/`. Done when: `samples/services/` compiles and links at the documented tier and passes `tools/check_imports.py`. Cheaper substitute: header-only compile check.
+- [ ] Build a runnable services sample program in `samples/services/` exercising each Windows service (`§1` through `§18`, the local date query in `§41` and the host services in `§42`) through the public SDK headers with no Windows import outside `src/`. Done when: `samples/services/` compiles and links at the documented tier and passes `tools/check_imports.py`. Cheaper substitute: header-only compile check.
 - [ ] Run `samples/services/` on Windows and run the same service tests against the POSIX fakes on Linux. Done when: both Windows and fake-host runs pass in `python3 tools/build.py`. Cheaper substitute: fake-only run.
 - [ ] Commit: `samples: runnable Windows services sample`
 
@@ -1216,6 +1216,8 @@ Sudoku selects a daily puzzle and credits a win in src/store_file.c save_edit us
 
 ## 42. Windows host services for screensavers
 
+> **Started:** 2026-12-20T17:41Z
+
 **Requested-by:** impossible/screensavers 1797778456328014-c069fd
 
 Screensavers D01 T01 §4 needs reusable host services through the SDK import boundary. The app owns mode selection, argument parsing, exit policy and painting. Programs cannot add private Windows imports.
@@ -1224,25 +1226,32 @@ Screensavers D01 T01 §4 needs reusable host services through the SDK import bou
 **Needs:** windows-host, display-session
 **Surface:** no
 
+**Corrected 2026-12-20 (Astra plan review):** The earlier private-desktop checkpoint alone could not observe a real cursor. Use the isolated CI input desktop as well. Preserve the §41 dependency for promotion and verify its stamp before merging. The linked tree contains its reviewed implementation. Section 19 owns sample integration.
+
 **Threat model:** Keep Windows calls in `src/`. Cover invalid and disappearing foreign handles, simultaneous launches, abnormal process exit, multiple displays with different scales, failed clock reads and incomplete window setup. Protect the real desktop by exercising window and cursor behaviour on a private desktop.
+
+**Test environment and inputs:** Windows 11 x64, C11, C23, C++23, Python 3 on Windows and WSL. Treat command text, instance names, cross-process handles, geometry and events as untrusted. No persistent writes, links or filesystem inputs.
 
 **Build order:**
 
 1. Define the public contracts and tier declarations. Done when: an imported consumer compiles without private imports.
 2. Implement and test process, clock and window services. Done when: real Windows tests exercise acquisition, teardown, ownership and input.
 
-- [ ] Expose `im_command_line` through `include/impossible/base.h`. Done when: the complete UTF-16 tail after the executable survives quoted paths, empty input and non-ASCII arguments. Cheaper substitute: individual argument flags.
-- [ ] Provide `im_local_time` sharing §41's conversion. Done when: Clock gets local date and time through milliseconds from one sample or an explicit error. Cheaper substitute: UTC.
-- [ ] Add `im_instance_acquire` and `im_instance_release`. Done when: racing processes in one session have a single winner for each name and release or process death permits reacquisition. Cheaper substitute: a process-local flag.
-- [ ] Add `im_window_open_fullscreen` in `include/impossible/window.h` and `src/window.c`. Done when: a focused topmost borderless window covers the entire chosen monitor, paints before show and reports physical size and refresh rate. Cheaper substitute: maximising a framed window.
-- [ ] Implement `im_window_open_child` with a validated foreign `uintptr_t` parent. Done when: the nonactivating child fits the parent client, follows resize and destruction within 200 ms and rejects invalid parents without leaking resources. Cheaper substitute: a floating preview.
-- [ ] Support an owner for settings windows. Done when: the settings window stays above its owner and closes with it. Cheaper substitute: an unowned dialog.
-- [ ] Implement retained `im_window_hide_cursor`. Done when: suppression survives cursor updates only over fullscreen content and normal shutdown or a crash restores the cursor. Cheaper substitute: hiding it once.
-- [ ] Deliver physical pointer baseline, motion, key, every mouse button, touch, external close, session end and failure notifications. Done when: Windows tests observe each event without imposing exit policy. Cheaper substitute: pointer polling.
-- [ ] Declare imports in `abi/tiers.json`, export through `parts.json` and document the API. Done when: the imported consumer passes link checks and Screensavers receives the API names and exact green commit to pin. Cheaper substitute: internal-only tests.
+- [x] Expose `im_command_line` through `include/impossible/base.h`. Done when: a real imported process compares the borrowed UTF-16 tail through process exit after stripping executable and separator spaces and tabs only. Include quoted paths, empty and malformed operands, tabs, embedded quotes, backslashes, Unicode and long tails. Cheaper substitute: individual argument flags.
+- [x] Provide `im_local_time` in `include/impossible/base.h` sharing §41's conversion in `src/thread.c`. Done when: Clock gets local date and time through milliseconds from one sample or an explicit error with unchanged output. Check every field across midnight and offset changes, injected failure and retry. Cheaper substitute: UTC.
+- [x] Add `im_instance_acquire` and `im_instance_release`. Done when: racing processes in one session have a single winner for each name and release or forced death permits reacquisition. Distinguish nonblocking contention from OS failure, close losing handles, isolate names and sessions and retry after errors. Cheaper substitute: a process-local flag.
+- [x] Expose monitor discovery and selection via `include/impossible/window.h`. Done when: callers can identify the primary, signed physical bounds and refresh, receive display-change notification and requery after rotation or removal across mixed DPI. Cheaper substitute: primary size only.
+- [x] Add `im_window_open_fullscreen` in `include/impossible/window.h` and `src/window.c`. Done when: a focused topmost borderless window covers the entire chosen monitor, paints before show and reports physical size and refresh rate. Cheaper substitute: maximising a framed window.
+- [x] Implement `im_window_open_child` with a validated foreign `uintptr_t` parent. Done when: the nonactivating child fits the parent client, follows resize and destruction within 200 ms and rejects invalid parents without leaking resources. Paint before show and on exposure. Refuse capture, focus transfer and cursor suppression throughout preview. Cheaper substitute: a floating preview.
+- [x] Support an owner for settings windows in `src/window.c`. Done when: the settings window stays above its owner and closes with it. Reject inaccessible, invalid and disappearing parents and owners during creation and paint. Never mutate a foreign window or expose an unintended standalone window. Check bounded cleanup and retry. Cheaper substitute: an unowned dialog.
+- [ ] Implement retained `im_window_hide_cursor`. Done when: suppression survives cursor updates only over fullscreen content and explicit restoration, failed setup, normal shutdown or a crash restores the cursor on an isolated input desktop. Cheaper substitute: hiding it once.
+- [ ] Deliver through `include/impossible/window.h` the physical pointer baseline, motion, key, every mouse button, touch, external close, session end and failure notifications. Done when: Windows tests observe each event without imposing exit policy. Verify signed virtual-screen coordinates at launch and on motion across monitors, baseline errors, synthesized input, external close veto, session query, cancellation and confirmed end. Cheaper substitute: pointer polling.
+- [x] Check lifecycle failures in `tests/test_screensaver_host.py`. Done when: injected create, positioning, focus, initial paint, presentation and repaint failures report errors and unwind cleanly before immediate reopen. Verify no premature show or white erase and correct resize and exposure repaint. Cheaper substitute: a successful open only.
+- [x] Provide portable fakes under `tests/fixtures/`. Done when: shared behaviour tests exercise refusal and recovery on Windows and Linux without needing a display on Linux. Cheaper substitute: native testing only.
+- [ ] Declare imports in `abi/tiers.json`, verify the existing Windows source registrations in `parts.json` and document the API. Done when: a rebuilt imported executable calls every new service, passes at its declared tier, fails below each applicable tier and preserves existing lower-tier consumers and Screensavers receives the API names and exact green commit to pin. Cheaper substitute: internal-only tests.
 - [ ] Commit: `win: expose host services for screensavers`
 
-**Test checkpoint:** Run the Windows host integration tests on a private desktop and `python3 -m unittest tests.test_thread tests.test_boundary -v`. Verify the imported consumer and all Build jobs on the adoption commit.
+**Test checkpoint:** Rebuild the SDK archives. Run `python3 -m unittest tests.test_screensaver_host tests.test_thread tests.test_boundary -v` with private desktop lifecycle tests, plus real pointer and cursor tests in the hosted Windows CI input fixture `tests/fixtures/test_ci_input.c`. Verify the imported consumer and all Build jobs on the adoption commit.
 
 ## 43. Physical keypad digits and held Shift
 

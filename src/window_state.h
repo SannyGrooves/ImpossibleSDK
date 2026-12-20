@@ -14,6 +14,8 @@
 typedef struct im_window_state {
     HWND native;
     HCURSOR cursor;
+    HWND host_parent;
+    bool preview, fullscreen, hide_cursor;
     HICON icon;
     bool mouse_captured;
     bool releasing_capture;
@@ -163,8 +165,11 @@ void im_win_maybe_wake_loop(void);
 bool im_win_is_ui_thread(void);
 
 /* Test-only fault-injection and observation hooks for window lifecycle, activation, and invalidation. */
+void im_win_test_pointer_sample(const POINT *point);
+void im_win_test_activation_result(int result);
 void im_win_test_fail_next_create(int fail_flag);
 void im_win_test_fail_next_draw(int fail_flag);
+void im_win_test_fail_next_present(void);
 
 typedef struct im_win_wts_stats {
     int register_calls;

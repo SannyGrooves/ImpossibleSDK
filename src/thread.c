@@ -417,12 +417,13 @@ static im_win_bool im_test_local_time(const im_win_zone *zone, const im_win_syst
 #define GetSystemTimeAsFileTime im_test_filetime
 #define SystemTimeToTzSpecificLocalTimeEx im_test_local_time
 #endif
-static bool im_os_local_date(im_local_date *date) {
+static bool im_os_local_time(im_calendar_time *date) {
     im_win_filetime ft;
     im_win_systemtime utc, local;
     GetSystemTimeAsFileTime(&ft);
     if (!FileTimeToSystemTime(&ft, &utc) || !SystemTimeToTzSpecificLocalTimeEx(NULL, &utc, &local)) return false;
-    *date = (im_local_date){local.year, local.month, local.day};
+    *date = (im_calendar_time){local.year, local.month, local.day, local.hour, local.minute, local.second,
+                               local.milliseconds};
     return true;
 }
 #ifdef IM_THREADING_TEST_HOOKS
@@ -615,7 +616,8 @@ static int im_test_realtime(clockid_t clock, struct timespec *now) {
     if (g_im_thread_hooks.fail_date_read) return -1;
     if (!g_im_thread_hooks.override_unix_ns) return clock_gettime(clock, now);
     now->tv_sec = (time_t)im_date_floor(1000000000LL);
-    now->tv_nsec = 0;
+    int64_t fraction = g_im_thread_hooks.fake_unix_ns % 1000000000LL;
+    now->tv_nsec = (long)(fraction < 0 ? fraction + 1000000000LL : fraction);
     return 0;
 }
 
@@ -627,13 +629,14 @@ static struct tm *im_test_localtime(const time_t *sample, struct tm *local) {
 #define clock_gettime im_test_realtime
 #define localtime_r im_test_localtime
 #endif
-static bool im_os_local_date(im_local_date *date) {
+static bool im_os_local_time(im_calendar_time *date) {
     struct timespec now;
     struct tm local;
     if (clock_gettime(CLOCK_REALTIME, &now) != 0) return false;
     if (!localtime_r(&now.tv_sec, &local)) return false;
     if (local.tm_year < -1899 || local.tm_year > 8099) return false;
-    *date = (im_local_date){local.tm_year + 1900, local.tm_mon + 1, local.tm_mday};
+    *date = (im_calendar_time){local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour,
+                               local.tm_min, local.tm_sec, (int)(now.tv_nsec / 1000000L)};
     return true;
 }
 #ifdef IM_THREADING_TEST_HOOKS
@@ -897,19 +900,28 @@ bool __im_test_thread_has_exited(const struct im_thread *t) {
 /* Clocks                                                                     */
 /* -------------------------------------------------------------------------- */
 
-im_status im_clock_local_date(im_local_date *out) {
-    if (!out) return IM_ERR_INVALID;
-    im_local_date date;
-    if (!im_os_local_date(&date)) return IM_ERR_CLOCK;
+bool im_local_time(im_calendar_time *out) {
+    im_calendar_time date;
+    if (!out || !im_os_local_time(&date)) return false;
 #ifdef IM_THREADING_TEST_HOOKS
-    if (g_im_thread_hooks.invalid_date) date = (im_local_date){2100, 2, 29};
+    if (g_im_thread_hooks.invalid_date) date = (im_calendar_time){2100, 2, 29, 0, 0, 0, 0};
 #endif
     static const int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     int y = date.year;
-    if (y < 1 || y > 9999 || date.month < 1 || date.month > 12) return IM_ERR_CLOCK;
+    if (y < 1 || y > 9999 || date.month < 1 || date.month > 12) return false;
     bool leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-    if (date.day < 1 || date.day > days[date.month - 1] + (date.month == 2 && leap)) return IM_ERR_CLOCK;
+    if (date.day < 1 || date.day > days[date.month - 1] + (date.month == 2 && leap)) return false;
+    if (date.hour < 0 || date.hour > 23 || date.minute < 0 || date.minute > 59 ||
+        date.second < 0 || date.second > 60 || date.millisecond < 0 || date.millisecond > 999) return false;
     *out = date;
+    return true;
+}
+
+im_status im_clock_local_date(im_local_date *out) {
+    if (!out) return IM_ERR_INVALID;
+    im_calendar_time local;
+    if (!im_local_time(&local)) return IM_ERR_CLOCK;
+    *out = (im_local_date){local.year, local.month, local.day};
     return IM_STATUS_OK;
 }
 

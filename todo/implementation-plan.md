@@ -61,7 +61,7 @@ Sections: 13 | Checklist items: 68
 
 ### Phase 3: All controls
 
-Sections: 123 | Checklist items: 1155
+Sections: 123 | Checklist items: 1158
 
 | Status | Reference   | Deliverable                                           | Needs                         | Items |
 | ------ | ----------- | ----------------------------------------------------- | ----------------------------- | ----- |
@@ -186,7 +186,7 @@ Sections: 123 | Checklist items: 1155
 | [ ]    | D07 T01 §39 | All stored-reference controls on the visual test page | third-party                   | 3     |
 | [x]    | D07 T01 §40 | System regional number settings on the Windows host   | windows-host, display-session | 3     |
 | [x]    | D07 T01 §41 | Host local calendar date                              | windows-host                  | 5     |
-| [ ]    | D07 T01 §42 | Windows host services for screensavers                | windows-host, display-session | 10    |
+| [ ]    | D07 T01 §42 | Windows host services for screensavers                | windows-host, display-session | 13    |
 | [ ]    | D07 T01 §43 | Physical keypad digits and held Shift                 | windows-host, display-session | 4     |
 
 ### Phase 4: Formats and services
@@ -342,4 +342,4 @@ Sections: 4 | Checklist items: 12
 
 Progress: 98/278 verified sections, 55 ready to run now.
 
-Checklist: 526/1976 items completed (includes Commit items).
+Checklist: 535/1979 items completed (includes Commit items).
