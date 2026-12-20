@@ -730,6 +730,49 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
     return failures
 
 
+def check_deferred_refs(valid_refs: set[str]) -> list[str]:
+    errors: list[str] = []
+    for ctrl, defer_map in sorted(PHASE1_DEFERRED_OBLIGATIONS.items()):
+        for pt, sec in sorted(defer_map.items()):
+            if sec not in valid_refs:
+                errors.append(f"PHASE1_DEFERRED_OBLIGATIONS[{ctrl}][{pt}]: unknown TODO section ref {sec!r}")
+    return errors
+
+
+def check_coverage_refs(valid_refs: set[str], dev_map: dict, tpl_map: dict) -> list[str]:
+    errors: list[str] = []
+    for name, entry in sorted(dev_map.items()):
+        if not isinstance(entry, dict):
+            errors.append(f"controls_dev:{name}: expected object")
+            continue
+        sec = entry.get("section")
+        if sec is not None:
+            if sec not in valid_refs:
+                errors.append(f"controls_dev:{name}: unknown TODO section ref {sec!r}")
+        else:
+            cat = entry.get("exclusion_category")
+            reason = entry.get("reason", "")
+            expected = EXACT_ALLOWED_EXCLUSIONS.get(name)
+            if expected is None or cat != expected[0]:
+                errors.append(
+                    f"controls_dev:{name}: exclusion_category {cat!r} not permitted for {name!r} (expected {expected[0] if expected else None!r})"
+                )
+            elif reason != expected[1]:
+                errors.append(
+                    f"controls_dev:{name}: exclusion reason {reason!r} != approved {expected[1]!r}"
+                )
+
+    for tid, entry in sorted(tpl_map.items()):
+        if not isinstance(entry, dict):
+            errors.append(f"generic_xaml_templates:{tid}: expected object")
+            continue
+        sec = entry.get("section")
+        if not isinstance(sec, str) or sec not in valid_refs:
+            errors.append(f"generic_xaml_templates:{tid}: unknown or missing TODO section ref {sec!r}")
+
+    return errors
+
+
 def audit_all_controls(root: pathlib.Path, strict: bool = False) -> list[str]:
     """Audit all controls under ui/controls/*.{c,h} and ensure shipped Phase-1 controls are present."""
     ctrl_dir = root / "ui" / "controls"
@@ -738,11 +781,7 @@ def audit_all_controls(root: pathlib.Path, strict: bool = False) -> list[str]:
     valid_refs = load_valid_todo_refs(root)
     if not valid_refs:
         return ["no valid TODO section refs discovered under todo/"]
-    errors: list[str] = []
-    for ctrl, defer_map in sorted(PHASE1_DEFERRED_OBLIGATIONS.items()):
-        for pt, sec in sorted(defer_map.items()):
-            if sec not in valid_refs:
-                errors.append(f"PHASE1_DEFERRED_OBLIGATIONS[{ctrl}][{pt}]: unknown TODO section ref {sec!r}")
+    errors = check_deferred_refs(valid_refs)
     discovered = sorted({p.stem for p in ctrl_dir.glob("*.c")} | {p.stem for p in ctrl_dir.glob("*.h")})
     missing_shipped = sorted(set(PHASE1_DEFERRED_OBLIGATIONS.keys()) - set(discovered))
     for ms in missing_shipped:
@@ -900,34 +939,7 @@ def check_winui_coverage(root: pathlib.Path, winui_root: pathlib.Path | None = N
     dev_map: dict = cov.get("controls_dev", {})
     tpl_map: dict = cov.get("generic_xaml_templates", {})
 
-    for name, entry in sorted(dev_map.items()):
-        if not isinstance(entry, dict):
-            errors.append(f"controls_dev:{name}: expected object")
-            continue
-        sec = entry.get("section")
-        if sec is not None:
-            if sec not in valid_refs:
-                errors.append(f"controls_dev:{name}: unknown TODO section ref {sec!r}")
-        else:
-            cat = entry.get("exclusion_category")
-            reason = entry.get("reason", "")
-            expected = EXACT_ALLOWED_EXCLUSIONS.get(name)
-            if expected is None or cat != expected[0]:
-                errors.append(
-                    f"controls_dev:{name}: exclusion_category {cat!r} not permitted for {name!r} (expected {expected[0] if expected else None!r})"
-                )
-            elif reason != expected[1]:
-                errors.append(
-                    f"controls_dev:{name}: exclusion reason {reason!r} != approved {expected[1]!r}"
-                )
-
-    for tid, entry in sorted(tpl_map.items()):
-        if not isinstance(entry, dict):
-            errors.append(f"generic_xaml_templates:{tid}: expected object")
-            continue
-        sec = entry.get("section")
-        if not isinstance(sec, str) or sec not in valid_refs:
-            errors.append(f"generic_xaml_templates:{tid}: unknown or missing TODO section ref {sec!r}")
+    errors.extend(check_coverage_refs(valid_refs, dev_map, tpl_map))
 
     try:
         wroot = resolve_winui_checkout(winui_root)
@@ -963,8 +975,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--strict", action="store_true", help="Fail on deferred Phase-1 obligations too (with --all)")
     parser.add_argument("--root", type=pathlib.Path, default=ROOT, help="Repository root")
     parser.add_argument("--winui-coverage", action="store_true", help="Check docs/winui-coverage.json")
+    parser.add_argument("--todo-refs", action="store_true", help="Check control and coverage references without fetching WinUI")
     parser.add_argument("--winui-root", type=pathlib.Path, help="Override WinUI checkout directory")
     args = parser.parse_args(argv)
+
+    if args.todo_refs:
+        refs = load_valid_todo_refs(args.root)
+        cov = json.loads((args.root / "docs" / "winui-coverage.json").read_text(encoding="utf-8"))
+        errors = check_deferred_refs(refs) + check_coverage_refs(refs, cov["controls_dev"], cov["generic_xaml_templates"])
+        for error in errors:
+            print(f"FAIL: {error}", file=sys.stderr)
+        return int(bool(errors))
 
     if args.winui_coverage:
         errs = check_winui_coverage(args.root, args.winui_root)

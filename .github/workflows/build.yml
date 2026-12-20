@@ -3,6 +3,9 @@ name: Build
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'todo/**'
+      - 'docs/reviews/**'
   pull_request:
 
 permissions:
@@ -154,7 +157,8 @@ jobs:
         env:
           IMPOSSIBLE_LIVE_CLIPBOARD: ${{ runner.os == 'Windows' && '1' || '0' }}
         run: python tools/build.py --shard ${{ matrix.shard }}
-      - name: Work list
+      - name: Work list on pull requests
+        if: github.event_name == 'pull_request'
         run: |
           python scripts/todo-graph.py validate --all
           python scripts/todo-graph.py plan --check

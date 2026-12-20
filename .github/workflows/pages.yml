@@ -17,6 +17,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  work-list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Check the plan, review receipts and references
+        run: |
+          python scripts/todo-graph.py validate --all
+          python scripts/todo-graph.py plan --check
+          python tools/inventory.py --check
+          python tools/check_roadmap.py
+          python tools/check_control.py --todo-refs
+          python -m unittest tests.test_windows_host.Plan tests.test_ui.GuideDocs.test_guide_documents_verified_limits -v
+
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: windows-latest   # the tests that prove what works start Windows programs
@@ -67,7 +86,7 @@ jobs:
           node tools/site/a11y/audit.mjs _site
 
   deploy:
-    needs: audit
+    needs: [audit, work-list]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
