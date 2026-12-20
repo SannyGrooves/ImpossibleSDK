@@ -58,7 +58,7 @@ title: "TODO-01 -- Controls"
 | 24 | §24 | Calendar view | §2, §5, D06 T01 §5 | [ ] |
 | 25 | §25 | Colour picker | §8, §10, §11, D01 T01 §13 | [ ] |
 | 26 | §26 | Rating control | §5 | [ ] |
-| 27 | §27 | Title bar | §6, D07 T01 §1 | [ ] |
+| 27 | §27 | Title bar | §5, D01 T01 §7, D07 T01 §1 | [ ] |
 | 28 | §28 | Media transport controls | §6, §8, §12 | [ ] |
 | 29 | §29 | Classic controls with no modern form | §6, §9, §10, §13, §20 | [ ] |
 | 30 | §30 | Controls gallery | §9, §18, §20, §55 | [ ] |
@@ -275,7 +275,7 @@ The single-part buttons beyond the standard one, with icon and text content.
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** yes
-**Requested-by:** `impossible/watcher` `1797724556309956-ebced1`, blocked since 2026-12-20 (prerequisite for `D05 T01 §15` dialogs and `D05 T01 §27` title bar; Minesweeper blocked on menus and dialogs)
+**Requested-by:** `impossible/watcher` `1797724556309956-ebced1`, blocked since 2026-12-20 (prerequisite for `D05 T01 §15` dialogs; Minesweeper blocked on menus and dialogs)
 **Fidelity:** real WinUI at the commit in `tools/winui/pin.json`, drawn by `reference/`; the limits are in `tests/test_ui.py`.
 **Job:** the user starts an action, holds it, or switches it on.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
@@ -1020,6 +1020,10 @@ The top of a window, drawn by the program.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
 **Chrome:** none of its own; the gallery window hosts it.
 
+**Corrected 2026-12-21:** The pinned `controls/dev/TitleBar/TitleBar.xaml` at lines 195 and 204 uses ordinary Button elements for both Back and PaneToggle. The existing Button implementation in D01 T01 §7 and automation peers in §5 supply their base behaviour. The title bar owns the two icon styles and click events. It uses no RepeatButton, ToggleButton or HyperlinkButton from §6. The authoring contract stores the state matrix and scripts in `reference/cases/title_bar.json`, replacing the obsolete separate matrix and scripts paths. Calculator and Minesweeper both probe this section for caption support.
+
+**Threat model:** Windows 11 x64 and Linux or WSL, portable freestanding C23, C++23 consumers and Python 3. One UI thread per host, multiple windows, reentrant callbacks and cancellation during focus, capture, DPI and activation changes. Treat labels, dimensions, content bounds and input messages as untrusted. Pin template sources and refuse unknown properties or malformed cases. The control writes no files. Generate only in a trusted repository with a single writer and fixed output paths. Reject links and special files, isolate temporary test inputs and use the existing reference store transaction. Keep real input confined to hosted Windows tests.
+
 **Build order:**
 
 1. Compile the template and lay it out in `ui/controls/title_bar.c`. Done when: the rectangles equal real WinUI's dump.
@@ -1033,14 +1037,14 @@ The top of a window, drawn by the program.
 - [ ] Leave controls in it usable in `ui/controls/title_bar.c`. Done when: a press on a search box does not move the window. Cheaper substitute: all drags.
 - [ ] Show the snap choices over the maximise button in `ui/controls/title_bar.c`. Done when: hovering opens Windows' own. Cheaper substitute: none.
 - [ ] Draw active, inactive, full screen and tablet forms in `ui/controls/title_bar.c`. Done when: frames match. Cheaper substitute: active.
-- [ ] Handle Alt-Space and Alt-Left in `ui/controls/title_bar.c`. Done when: the script `reference/scripts/title_bar.json` gives the events and focus real WinUI gives. Cheaper substitute: pointer only.
+- [ ] Handle Alt-Space and Alt-Left in `ui/controls/title_bar.c`. Done when: the script in `reference/cases/title_bar.json` gives the events and focus real WinUI gives. Cheaper substitute: pointer only.
 - [ ] Give the automation peer in `ui/controls/title_bar.c`: TitleBar, with name, state and inventory id. Done when: the dump equals real WinUI's. Cheaper substitute: a name.
 - [ ] Mirror right to left, keep a 40 unit touch target and honour reduced animation in `ui/controls/title_bar.c`. Done when: `tools/check_control.py title_bar` passes every point of the contract. Cheaper substitute: left to right only.
-- [ ] Add the page `samples/gallery/title_bar.c` and its row in `tests/state_matrix.json`. Done when: the page shows each state and the row passes. Cheaper substitute: a screenshot.
+- [ ] Add the page `samples/gallery/title_bar.c` and its state matrix in `reference/cases/title_bar.json`. Done when: the page shows each state and the row passes. Cheaper substitute: a screenshot.
 - [ ] Answer each item of §22 of `docs/os-roadmap/08-graphics-ui-TODO-19-fluent-component-library.md` in `docs/os-roadmap-answers.md`. Done when: each has a test, a declared need or a reason. Cheaper substitute: a summary.
 - [ ] Commit: `controls: title bar`
 
-**Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+**Test checkpoint:** Run `python3 tools/check_control.py title_bar` and `python3 -m unittest tests.test_control_title_bar tests.test_boundary -v` against rebuilt archives. Planted template, geometry, routing and peer faults must fail. Verify real WinUI frames, input, hit testing and accessibility through live CI. The full Build must pass. Send Calculator and Minesweeper adoption requests with the green commit and public API.
 
 ## 28. Media transport controls
 
