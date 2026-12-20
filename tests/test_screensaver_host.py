@@ -134,7 +134,19 @@ def check_process(exe, windows):
         case.assertEqual(run(tail, 0), tail.encode("utf-16-be").hex().encode("ascii"))
     for name in ("", "bad\\name", "x" * 240):
         run("--check " + name, 11)
+    # Mutexes and events share the Windows named-object namespace.
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.restype = wintypes.HANDLE
     name = uuid.uuid4().hex
+    mutex = kernel.CreateMutexW(None, False, "Local\\Impossible." + name)
+    case.assertTrue(mutex)
+    try:
+        run("--check " + name, 11)
+    finally:
+        case.assertTrue(kernel.CloseHandle(wintypes.HANDLE(mutex)))
+    run("--check " + name, 0)
     children = []
     try:
         for _ in range(3):

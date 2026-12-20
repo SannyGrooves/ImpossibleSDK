@@ -26,6 +26,10 @@ static bool g_run_one_frame = false;
 static bool *g_run_orig_painted = NULL;
 static bool *g_run_orig_failed = NULL;
 static int g_fail_next_create = 0;
+static int g_activation_result = -1;
+void im_win_test_activation_result(int result) {
+    g_activation_result = result;
+}
 static int g_fail_next_draw = 0;
 static bool g_fail_next_present;
 static int g_closing_invalidates = 0;
@@ -77,15 +81,16 @@ static uint32_t win_mouse_mask_from_wparam(WPARAM wide) {
     return mask;
 }
 
-/* Drain only leading stale button-up messages across primary, secondary, and middle buttons
+/* Drain only leading stale button-up messages across all five buttons
    ahead of any subsequent click's button-down or double-click, preserving WM_QUIT and click ordering. */
 static void drain_leading_stale_mouse_ups(im_window *window, HWND handle, im_window_state *st, uint64_t sid) {
     for (;;) {
         MSG peek;
-        if (!PeekMessageW(&peek, handle, WM_LBUTTONDOWN, WM_MBUTTONDBLCLK, PM_NOREMOVE)) break;
+        if (!PeekMessageW(&peek, handle, WM_LBUTTONDOWN, WM_XBUTTONDBLCLK, PM_NOREMOVE)) break;
         if (window->state != st || st->instance_id != sid || st->closing || st->close_pending) break;
         if (peek.message == WM_QUIT) break;
-        if (peek.message != WM_LBUTTONUP && peek.message != WM_RBUTTONUP && peek.message != WM_MBUTTONUP) break;
+        if (peek.message != WM_LBUTTONUP && peek.message != WM_RBUTTONUP && peek.message != WM_MBUTTONUP &&
+            peek.message != WM_XBUTTONUP) break;
         MSG drop;
         if (!PeekMessageW(&drop, handle, peek.message, peek.message, PM_REMOVE)) break;
         if (drop.message == WM_QUIT) {
@@ -722,9 +727,18 @@ bool im_window_monitor(unsigned index, im_monitor *out) {
     return true;
 }
 
+static POINT g_pointer_sample;
+static bool g_have_pointer_sample;
+void im_win_test_pointer_sample(const POINT *point) {
+    g_have_pointer_sample = point != NULL;
+    if (point) g_pointer_sample = *point;
+}
+
 bool im_window_pointer_position(int *x, int *y) {
     POINT pt;
-    if (!x || !y || !GetCursorPos(&pt)) return false;
+    if (!x || !y || g_test_fail_cursor_pos) return false;
+    if (g_have_pointer_sample) pt = g_pointer_sample;
+    else if (!GetCursorPos(&pt)) return false;
     *x = pt.x;
     *y = pt.y;
     return true;
@@ -1452,6 +1466,21 @@ static void publish_activation_change(im_window *window, HWND handle, bool now_a
     }
 }
 
+static void track_host_parent(im_window *window, HWND handle, im_window_state *st) {
+    RECT parent, client;
+    if (!IsWindow(st->host_parent) ||
+        (!st->preview && GetWindow(handle, GW_OWNER) != st->host_parent)) {
+        im_window_close(window);
+    } else if (!st->preview) {
+        return;
+    } else if (!GetClientRect(st->host_parent, &parent) || !GetClientRect(handle, &client) ||
+               ((client.right != parent.right || client.bottom != parent.bottom) &&
+                !SetWindowPos(handle, NULL, 0, 0, parent.right, parent.bottom,
+                              SWP_NOACTIVATE | SWP_NOZORDER))) {
+        fail(window);
+    }
+}
+
 static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM longer) {
     if (message == WM_NCCREATE) {
         im_window *created = ((CREATESTRUCTW *)longer)->lpCreateParams;
@@ -1761,18 +1790,7 @@ dispatch:
         break;
     case WM_TIMER:
         if (wide == IM_PARENT_TIMER_ID && st && st->host_parent) {
-            RECT parent, client;
-            if (!IsWindow(st->host_parent) ||
-                (!st->preview && GetWindow(handle, GW_OWNER) != st->host_parent)) {
-                im_window_close(window);
-            } else if (!st->preview) {
-                break;
-            } else if (!GetClientRect(st->host_parent, &parent) || !GetClientRect(handle, &client) ||
-                       ((client.right != parent.right || client.bottom != parent.bottom) &&
-                        !SetWindowPos(handle, NULL, 0, 0, parent.right, parent.bottom,
-                                      SWP_NOACTIVATE | SWP_NOZORDER))) {
-                fail(window);
-            }
+            track_host_parent(window, handle, st);
             break;
         }
         if (wide == IM_WORKER_RETRY_TIMER_ID) {
@@ -1823,6 +1841,8 @@ dispatch:
         }
         break;
     case IM_MSG_FRAME_WAKE:
+        /* A continuous stream of posted frames can starve WM_TIMER. */
+        if (window_is_live(window) && st->host_parent) track_host_parent(window, handle, st);
         if (window_is_live(window) && window->frame_timer_active && window->frame_timer_is_posted &&
             wide == (WPARAM)window->frame_token) {
             window->frame_timer_active = false;
@@ -1869,6 +1889,7 @@ dispatch:
         }
         break;
     case WM_SETCURSOR:
+        if (st && st->fullscreen && (HWND)wide != handle) break;
         if (LOWORD(longer) == HTCLIENT) {
             HCURSOR active = (window->state && window->state->cursor)
                 ? window->state->cursor
@@ -2438,7 +2459,7 @@ static bool open_native(im_window *window, bool activate, HWND parent, bool prev
         width = client.right;
         height = client.bottom;
         style = WS_CHILD | WS_DISABLED;
-        extended = WS_EX_NOACTIVATE;
+        extended = WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY;
     } else if (monitor) {
         x = monitor->x;
         y = monitor->y;
@@ -2574,10 +2595,11 @@ static bool open_native(im_window *window, bool activate, HWND parent, bool prev
     ShowWindow(handle, activate ? SW_SHOW : SW_SHOWNOACTIVATE);
     if (monitor && window->state == st && st->instance_id == saved_id) {
         st->dispatch_depth++;
-        SetForegroundWindow(handle);
+        bool activated = SetForegroundWindow(handle) != 0;
+        if (g_activation_result >= 0) activated = g_activation_result != 0;
         if (!st->close_pending) SetFocus(handle);
         st->dispatch_depth--;
-        if (st->close_pending || GetFocus() != handle) {
+        if (!activated || st->close_pending || GetFocus() != handle) {
             finish_window_teardown(window);
             if (!window->failed) window->last_error = IM_WINDOW_ERR_CREATE_FAILED;
             return false;

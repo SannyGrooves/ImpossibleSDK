@@ -3,6 +3,11 @@
 
 static int paints, failed, changes, ending, cancelled, ended, downs;
 static bool shown_early;
+static im_event last_button;
+static int ups, cancels, motion_x, motion_y;
+static void animate(im_window *w) {
+    im_window_request_frame(w, 0);
+}
 static im_window *close_during_paint;
 static void disable_before_show(im_window *w, HWND handle, void *user) {
     (void)w;
@@ -27,11 +32,15 @@ static void draw(im_window *w, im_canvas *canvas) {
 
 static bool receive(im_window *w, const im_event *ev) {
     (void)w;
+    if (ev->kind == IM_POINTER_MOVE) im_window_pointer_position(&motion_x, &motion_y);
     if (ev->kind == IM_WINDOW_FAILED) failed++;
     if (ev->kind == IM_DISPLAYS_CHANGED) changes++;
     if (ev->kind == IM_SESSION_END_QUERY) ending++;
     if (ev->kind == IM_SESSION_END_CANCELLED) cancelled++;
     if (ev->kind == IM_SESSION_ENDED) ended++;
+    if (ev->kind == IM_POINTER_DOWN || ev->kind == IM_POINTER_UP) last_button = *ev;
+    if (ev->kind == IM_POINTER_UP) ups++;
+    if (ev->kind == IM_POINTER_CANCEL) cancels++;
     if (ev->kind == IM_POINTER_DOWN) downs++;
     return false;
 }
@@ -78,6 +87,10 @@ int im_main(void) {
     if (im_window_open_fullscreen(&w, 0) || w.state || im_window_open_count()) return 22;
     im_win_test_set_before_show_hook(disable_before_show, NULL);
     if (im_window_open_fullscreen(&w, 0) || w.state || im_window_open_count()) return 23;
+    im_win_test_activation_result(0);
+    if (im_window_open_fullscreen(&w, 0) || w.state || im_window_open_count()) return 47;
+    /* A private desktop cannot become the input desktop. Hosted CI checks actual activation. */
+    im_win_test_activation_result(1);
     im_win_test_fail_next_draw(1);
     if (im_window_open_fullscreen(&w, 0) || w.state || !w.failed || im_window_open_count()) return 3;
     int previous = paints;
@@ -91,12 +104,29 @@ int im_main(void) {
         r.right-r.left != monitor.width || r.bottom-r.top != monitor.height ||
         !(GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) ||
         (GetWindowLongPtrW(h, GWL_STYLE) & WS_CAPTION) || !paints || shown_early || GetFocus() != h) return 5;
+    SendMessageW(h, WM_SETCURSOR, (WPARAM)h, HTCLIENT);
     if (!im_window_hide_cursor(&w, true)) return 6;
+    SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_ARROW));
+    if (SendMessageW(h, WM_SETCURSOR, (WPARAM)(uintptr_t)1, HTCLIENT) || !SetCursor(NULL)) return 40;
     SendMessageW(h, WM_SETCURSOR, (WPARAM)h, HTCLIENT);
     if (SetCursor(NULL) || !im_window_hide_cursor(&w, false)) return 7;
     SendMessageW(h, WM_SETCURSOR, (WPARAM)h, HTCLIENT);
     if (!SetCursor(NULL)) return 8;
     SendMessageW(h, WM_SETCURSOR, (WPARAM)h, HTCLIENT);
+    int x = 7, y = 8;
+    im_win_test_set_cancel_capture_faults(false, true);
+    if (im_window_pointer_position(&x, &y) || x != 7 || y != 8) return 48;
+    im_win_test_set_cancel_capture_faults(false, false);
+    POINT point = {17, 23};
+    im_win_test_pointer_sample(&point);
+    if (!im_window_pointer_position(&x, &y) || x != 17 || y != 23) return 49;
+    /* Move onto a 150% display above and left of the primary. Client and screen origins differ. */
+    point = (POINT){-1903, -177};
+    im_win_test_pointer_sample(&point);
+    SendMessageW(h, WM_DPICHANGED, MAKEWPARAM(144, 144), (LPARAM)&r);
+    SendMessageW(h, WM_MOUSEMOVE, 0, MAKELPARAM(17, 23));
+    im_win_test_pointer_sample(NULL);
+    if (motion_x - x != -1920 || motion_y - y != -200) return 50;
     w.on_close = veto;
     SendMessageW(h, WM_CLOSE, 0, 0);
     if (!w.state) return 24;
@@ -107,10 +137,22 @@ int im_main(void) {
     SendMessageW(h, WM_ENDSESSION, TRUE, 0);
     if (changes != 1 || ending != 1 || cancelled != 1 || ended != 1) return 10;
     for (int i = 1; i <= 2; ++i) {
+        im_mouse_button btn = i == 1 ? IM_MOUSE_BUTTON_X1 : IM_MOUSE_BUTTON_X2;
+        unsigned mask = i == 1 ? IM_MOUSE_BUTTON_MASK_X1 : IM_MOUSE_BUTTON_MASK_X2;
+        for (int dbl = 0; dbl < 2; ++dbl) {
+            SendMessageW(h, dbl ? WM_XBUTTONDBLCLK : WM_XBUTTONDOWN, MAKEWPARAM(0, i), 0);
+            if (last_button.kind != IM_POINTER_DOWN || last_button.mouse_button != btn ||
+                last_button.mouse_buttons != mask || last_button.is_double_click != (dbl != 0)) return 41;
+            SendMessageW(h, WM_XBUTTONUP, MAKEWPARAM(0, i), 0);
+            if (last_button.kind != IM_POINTER_UP || last_button.mouse_button != btn ||
+                last_button.mouse_buttons || last_button.is_double_click) return 42;
+        }
         SendMessageW(h, WM_XBUTTONDOWN, MAKEWPARAM(0, i), 0);
-        SendMessageW(h, WM_XBUTTONUP, MAKEWPARAM(0, i), 0);
+        if (!PostMessageW(h, WM_XBUTTONUP, MAKEWPARAM(0, i), 0) || !ReleaseCapture()) return 43;
+        MSG stale;
+        if (PeekMessageW(&stale, h, WM_XBUTTONUP, WM_XBUTTONUP, PM_REMOVE)) return 44;
     }
-    if (downs != 2 || GetCapture() == h) return 11;
+    if (downs != 6 || ups != 4 || cancels != 2 || GetCapture() == h) return 11;
     im_win_test_fail_next_draw(1);
     InvalidateRect(h, NULL, FALSE);
     SendMessageW(h, WM_PAINT, 0, 0);
@@ -123,11 +165,14 @@ int im_main(void) {
     h = w.state->native;
     if (!(GetWindowLongPtrW(h, GWL_STYLE) & WS_CHILD) || im_window_hide_cursor(&w, true)) return 15;
     SendMessageW(h, WM_LBUTTONDOWN, MK_LBUTTON, 0);
-    if (downs != 2 || GetCapture() == h) return 16;
+    if (downs != 6 || GetCapture() == h) return 16;
     int before_exposure = paints;
     InvalidateRect(h, NULL, FALSE);
     SendMessageW(h, WM_PAINT, 0, 0);
     if (paints <= before_exposure) return 25;
+    if (!(GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_NOPARENTNOTIFY)) return 45;
+    w.tick = animate;
+    if (!im_window_request_frame(&w, 0)) return 46;
     if (!im_window_set_client_size(&parent, 200, 110)) return 17;
     RECT target;
     GetClientRect(owner, &target);
@@ -139,6 +184,8 @@ int im_main(void) {
         if (r.right == target.right && r.bottom == target.bottom) break;
     } while (im_clock_monotonic_ns() - start < 200000000);
     if (r.right != target.right || r.bottom != target.bottom) return 18;
+    im_window_cancel_frame(&w);
+    w.tick = NULL;
     im_window settings = {.paint=draw, .width=100, .height=80};
     if (!im_window_open_owned(&settings, (uintptr_t)owner) || GetWindow(settings.state->native, GW_OWNER) != owner) return 19;
     if (!im_window_close(&parent) || w.state || settings.state || im_window_open_count()) return 20;

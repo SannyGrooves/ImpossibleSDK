@@ -378,6 +378,7 @@ static bool fullscreen_input(void) {
     if (!im_window_open_fullscreen(&win, 0)) return false;
     bool visible = true, hidden = false, ok = false;
     int tx = screen.x + screen.width / 2, ty = screen.y + screen.height / 2;
+    if (g_api.GetForegroundWindow() != win.state->native || GetFocus() != win.state->native) goto close;
     if (tx == x && ty == y) tx += 10;
     if (!send_mouse_abs(tx, ty, 0, 0) || !wait_until(pred_move, &rec, 3000) ||
         !im_window_pointer_position(&x, &y) || x < tx-1 || x > tx+1 || y < ty-1 || y > ty+1 ||
