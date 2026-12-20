@@ -1009,6 +1009,8 @@ A row of stars.
 
 ## 27. Title bar
 
+> **Started:** 2026-12-20T23:36Z
+
 The top of a window, drawn by the program.
 
 **Phase:** 3
@@ -1023,6 +1025,8 @@ The top of a window, drawn by the program.
 **Corrected 2026-12-21:** The pinned `controls/dev/TitleBar/TitleBar.xaml` at lines 195 and 204 uses ordinary Button elements for both Back and PaneToggle. The existing Button implementation in D01 T01 §7 and automation peers in §5 supply their base behaviour. The title bar owns the two icon styles and click events. It uses no RepeatButton, ToggleButton or HyperlinkButton from §6. The authoring contract stores the state matrix and scripts in `reference/cases/title_bar.json`, replacing the obsolete separate matrix and scripts paths. Calculator and Minesweeper both probe this section for caption support.
 
 **Threat model:** Windows 11 x64 and Linux or WSL, portable freestanding C23, C++23 consumers and Python 3. One UI thread per host, multiple windows, reentrant callbacks and cancellation during focus, capture, DPI and activation changes. Treat labels, dimensions, content bounds and input messages as untrusted. Pin template sources and refuse unknown properties or malformed cases. The control writes no files. Generate only in a trusted repository with a single writer and fixed output paths. Reject links and special files, isolate temporary test inputs and use the existing reference store transaction. Keep real input confined to hosted Windows tests.
+
+**Corrected 2026-12-21:** The original checklist assumed a control capture proved native caption behaviour. Add the hosted reference and native integration checks below, with explicit API, drag-region, layout, appearance, input and lifecycle tests from the plan review.
 
 **Build order:**
 
@@ -1042,6 +1046,14 @@ The top of a window, drawn by the program.
 - [ ] Mirror right to left, keep a 40 unit touch target and honour reduced animation in `ui/controls/title_bar.c`. Done when: `tools/check_control.py title_bar` passes every point of the contract. Cheaper substitute: left to right only.
 - [ ] Add the page `samples/gallery/title_bar.c` and its state matrix in `reference/cases/title_bar.json`. Done when: the page shows each state and the row passes. Cheaper substitute: a screenshot.
 - [ ] Answer each item of §22 of `docs/os-roadmap/08-graphics-ui-TODO-19-fluent-component-library.md` in `docs/os-roadmap-answers.md`. Done when: each has a test, a declared need or a reason. Cheaper substitute: a summary.
+- [ ] Extend the frame through an opt-in public host API in `include/impossible/window.h` and `src/window.c` per roadmap §22. Done when: hosted input proves one caption, correct insets, selective hit testing, resize, minimise, maximise, restore, close veto, system-menu selection and cancellation and native snap availability. Cheaper substitute: returning HTCAPTION across the strip.
+- [ ] Register a hosted WinUI title bar in `reference/App.xaml.cs` per the control contract. Done when: live CI compares whole-window captures, caption bounds and real input transitions and fails for missing captures, skipped interactions and planted native routing faults. Cheaper substitute: an element bitmap.
+- [ ] Implement nested drag overrides and icon routing in `ui/controls/title_bar.c` per TitleBar.idl lines 47 to 63. Done when: explicit recomputation and automatic refresh handle insertion, movement, disablement, removal, DPI changes, nullable overrides and icon system menu without stale hits. Cheaper substitute: fixed exclusion rectangles.
+- [ ] Expose the properties, template settings and events from TitleBar.idl lines 12 to 34 in `ui/controls/title_bar.h`. Done when: imported C and C++ callers change both headers, icon, labels, content and button properties at runtime, verify tooltips, accessible child names and focus order and receive exactly one Back or PaneToggle request per keyboard, pointer or automation invocation and none when disabled or hidden. Cheaper substitute: outer peer only.
+- [ ] Derive compact mode and height independently in `ui/controls/title_bar.c` per TitleBar.cpp lines 163 to 189 and 433 to 439. Done when: shrinking and expanding across the measured threshold hides and restores both labels, adding and removing each slot selects the pinned heights and all spacing clears the caption buttons. Cheaper substitute: forcing states.
+- [ ] Consume window appearance changes in `src/window.c` per roadmap §22. Done when: the visible backdrop and accent-on-title-bars setting track live activation, theme and contrast changes. Cheaper substitute: static theme colours.
+- [ ] Exercise input and layout in `tests/test_control_title_bar.py` per the control contract. Done when: mutations fail for touch boundaries and actions, pen tip and barrel, cancellation, Tab and reverse traversal, RTL geometry and navigation, density, independent text and DPI scaling and reduced-motion timing. Cheaper substitute: capability macros.
+- [ ] Exercise reentrant lifetimes in `tests/test_control_title_bar.py` per the threat model. Done when: hosted tests destroy a window in its callback and interrupt presses by capture loss, focus transfer, activation or DPI changes with no stale, duplicate or cross-window action. Cheaper substitute: one uninterrupted click.
 - [ ] Commit: `controls: title bar`
 
 **Test checkpoint:** Run `python3 tools/check_control.py title_bar` and `python3 -m unittest tests.test_control_title_bar tests.test_boundary -v` against rebuilt archives. Planted template, geometry, routing and peer faults must fail. Verify real WinUI frames, input, hit testing and accessibility through live CI. The full Build must pass. Send Calculator and Minesweeper adoption requests with the green commit and public API.
