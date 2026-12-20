@@ -72,7 +72,7 @@ title: "TODO-01 -- Windows Services"
 | 38 | §38 | Visual page cron publish polish | §33 | [ ] |
 | 39 | §39 | All stored-reference controls on the visual test page | §33 | [ ] |
 | 40 | §40 | System regional number settings on the Windows host | §3 | [x] |
-| 41 | §41 | Host local calendar date | -- | [ ] |
+| 41 | §41 | Host local calendar date | -- | [x] |
 | 42 | §42 | Windows host services for screensavers | §1, §4, §34, §36, §41 | [ ] |
 
 ## 1. Several windows and pop-up windows
@@ -1206,9 +1206,12 @@ Sudoku selects a daily puzzle and credits a win in src/store_file.c save_edit us
 - [x] Implement the Windows local calendar read in `src/`. Done when: every call samples the current host date and a failed conversion publishes no partial result. Cheaper substitute: a cached launch date.
 - [x] Verify the existing `src/thread.c` registration in `parts.json` and add the Windows conversion imports to Tier 0 in `abi/tiers.json`. Done when: an imported C11 consumer checks success fields, failure status and unchanged output, and C11, C23 and C++23 all-function consumers pass Tier 0 imports. Cheaper substitute: a Windows-only helper.
 - [x] Exercise midnight, leap day, local dates on both sides of UTC and failure recovery in `tests/test_thread.py`. Done when: a simulated restored game receives the new day and a failed read can be retried. Cheaper substitute: testing only the current date.
-- [ ] Commit: `thread: expose the host local calendar date`
+- [x] Commit: `thread: expose the host local calendar date`
 
 **Test checkpoint:** Rebuild the SDK archives from the candidate before running `python3 -m unittest tests.test_thread tests.test_boundary -v`. Both modules and the imported consumer pass. Send Sudoku the green commit for adoption.
+
+> **Verified:** 2026-12-20 | §41 | 16228bf80a952b6ec5343c6aa0c3fda9f1d03d65
+> **Review:** `docs/reviews/d07-t01-s41.json`
 
 ## 42. Windows host services for screensavers
 

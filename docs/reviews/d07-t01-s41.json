@@ -1,0 +1,100 @@
+{
+  "ref": "D07 T01 \u00a741",
+  "title": "Host local calendar date",
+  "implementation_sha": "16228bf80a952b6ec5343c6aa0c3fda9f1d03d65",
+  "date": "2026-12-20",
+  "reviews": [
+    {
+      "round": 1,
+      "report": "docs/reviews/07-windows/D07-T01-s41.md",
+      "verdict": "fixed",
+      "writer_model": "gpt-6"
+    }
+  ],
+  "checks": [
+    "python3 -m unittest tests.test_thread tests.test_boundary -v -> Ran 22 tests in 895.844s, OK at 16228bf after checking rebuilt archives",
+    "https://github.com/rizonesoft/ImpossibleSDK/actions/runs/50657515140 on ce40759c7474a04e45ac48c39a470da5f076107f, nearest code ancestor of 16228bf -> passed all 7 jobs (4 Windows, 2 Ubuntu, live)",
+    "Site 50657962618 and pre-commit commits 50657962593 on 16228bf -> passed, only docs/reviews changed",
+    "python3 tools/check_parts.py and header_check.py, site --check, C++ threading suite -> 12 parts, 88 exported headers, 104 pages, 3 tests passed on ce40759",
+    "python3 scripts/todo-graph.py validate and plan --check -> valid, plan current"
+  ],
+  "completion": {
+    "report": "docs/reviews/07-windows/D07-T01-s41.md",
+    "verdict": "completed",
+    "candidate": "ce40759c7474a04e45ac48c39a470da5f076107f",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "filed": [],
+    "writer_model": "gpt-6"
+  },
+  "rounds_spent": 1,
+  "round_cap": 33,
+  "plan": {
+    "report": "docs/reviews/07-windows/D07-T01-s41.md",
+    "candidate": "365fe14defa88e2aa9178009a9250f1d2d83a1d6",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "effort": "medium",
+    "lenses": [
+      "plan"
+    ],
+    "writer_model": "gpt-6"
+  },
+  "schedule_sha": "365fe14defa88e2aa9178009a9250f1d2d83a1d6",
+  "schedule": {
+    "policy": "three-pass",
+    "pass_cap": 33,
+    "blocking": [
+      "P1",
+      "P2"
+    ],
+    "finding_classes": true,
+    "recurrence_cap": 3,
+    "replan_cap": 2,
+    "threat_model": true,
+    "plan": {
+      "effort": "medium",
+      "lenses": [
+        "plan"
+      ]
+    },
+    "rounds": [
+      {
+        "effort": "medium",
+        "lenses": [
+          "adversarial",
+          "integration",
+          "source-defect",
+          "consistency",
+          "quality",
+          "optimization",
+          "design"
+        ]
+      }
+    ],
+    "completion": {
+      "effort": "low",
+      "lenses": [
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "reconciliation": {
+      "effort": "low",
+      "lenses": [
+        "adversarial",
+        "integration",
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "lenses": {
+      "thread-safety": "Which state is reached from two threads (UI, worker, callback, timer) without one lock or atomic owning it, and which lock order, wait, cancellation or teardown can deadlock or run after its owner is gone?",
+      "memory-safety": "Which pointer, reference, view, handle or iterator can outlive what it refers to, and which size, index or cast is trusted unchecked?"
+    }
+  },
+  "passes_spent": 3,
+  "pass_cap": 33,
+  "writer_model": "gpt-6",
+  "reconciliations": []
+}
