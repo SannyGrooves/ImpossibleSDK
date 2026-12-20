@@ -7,7 +7,7 @@ How do we know it looks like Windows 11? A small program draws the same control 
 
 The standard and the accent button, at rest, hovered, pressed and disabled, dark and light (sixteen cases at 100 percent, without text), plus ten white-on-black corner radius probes (radii 4, 8 and 16 at scales 1, 1.5 and 2, and an asymmetric 40 by 20 probe with a single radius-16 corner) are compared pixel by pixel against `control-shots.exe`. Additional multi-scale (150, 200 and 300 percent), RTL, SDK-owned icon, disabled-property, and scripted input captures live in the same verified store (`tests/reference/cases.json`), alongside the five-scale (100, 125, 150, 200 and 300 percent) panel layout oracle (`tests/fixtures/layout_reference.json`) for `Grid`, `StackPanel`, `Border`, `ContentPresenter`, and instantiated `Button` templates.
 
-The control fixture calls `im_draw_check_box` for the two-state CheckBox indicator. It uses the theme's size, stroke and glyph colours for normal, hover, pressed and disabled states. The local tests check the disabled mark against its fill and the indicator position in both reading directions.
+The live comparison checks each ListView label against the requested font family before storing a frame. The control fixture calls `im_draw_check_box` for the two-state CheckBox indicator. It uses the theme's size, stroke and glyph colours for normal, hover, pressed and disabled states. The local tests check the disabled mark against its fill and the indicator position in both reading directions.
 
 The `live` job of `build.yml` holds fresh WinUI captures against the stored ones on every push. Run `IMPOSSIBLE_DISPLAY=desktop python3 reference/run.py --update-store` to atomically refresh `tests/reference/`.
 

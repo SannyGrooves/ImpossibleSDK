@@ -713,9 +713,18 @@ public partial class App : Application
         {
             if (el is ItemsControl ic)
             {
+                // WinUI's generated ListView label uses its own font for string items.
+                // Set the requested family on the element that renders each label.
+                FontFamily? labelFont = null;
+                if (ic is ListView && spec.Properties != null &&
+                    spec.Properties.TryGetValue("FontFamily", out var family))
+                {
+                    labelFont = new FontFamily(family.GetString() ?? "");
+                }
                 foreach (var item in spec.Items)
                 {
-                    ic.Items.Add(item);
+                    if (labelFont == null) ic.Items.Add(item);
+                    else ic.Items.Add(new TextBlock { Text = item, FontFamily = labelFont });
                 }
             }
             else

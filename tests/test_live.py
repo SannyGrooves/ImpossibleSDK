@@ -4789,6 +4789,10 @@ int main(void) {{
             for cid, sp in specs.items():
                 self.assertIn(cid, captured, f"pending control spec {cid} missing from live WinUI capture")
                 entry = captured[cid]
+                if sp["control"] == "ListView":
+                    labels = {(part["text"], part["font"]) for part in entry["rendered_text"]}
+                    for label in sp["items"]:
+                        self.assertIn((label, sp["properties"]["FontFamily"]), labels)
                 self.assertTrue(entry.get("file"), f"pending control spec {cid} produced no raster file")
                 bgra = (out / entry["file"]).read_bytes()
                 self.assertEqual(len(bgra), entry["width"] * entry["height"] * 4, f"{cid} byte size mismatch")
