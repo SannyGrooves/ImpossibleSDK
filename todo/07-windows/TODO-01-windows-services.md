@@ -73,6 +73,7 @@ title: "TODO-01 -- Windows Services"
 | 39 | §39 | All stored-reference controls on the visual test page | §33 | [ ] |
 | 40 | §40 | System regional number settings on the Windows host | §3 | [x] |
 | 41 | §41 | Host local calendar date | -- | [ ] |
+| 42 | §42 | Windows host services for screensavers | §1, §4, §34, §36, §41 | [ ] |
 
 ## 1. Several windows and pop-up windows
 
@@ -1130,8 +1131,10 @@ Follow-up polish for `D07 T01 §33` exercising the unmodified scheduled cron `up
 Expand the local private visual test page (`tools/visual_page.py`, `build/linux/visual/index.html`) beyond the 29 cases of buttons and rounded clips so every raster stored-reference case in `tests/reference/cases.json` (all 36 currently stored cases including scaled/RTL/icon/disabled/script buttons, plus tooltips, pop-ups, check boxes, toggle switches, text boxes, and list views once their pending store specs are captured by the operator) appears beside real WinUI on the visual page.
 
 **Phase:** 3
-**Needs:** windows-host, display-session
+**Needs:** third-party
 **Surface:** no
+
+**Parked 2026-12-20:** Conclave-SDK request `1797629611542160-b94847` owns per-pass writer attribution. The stamp refuses the handoff from gemini-4-neon-medium to gpt-6 at `scripts/lib/todo_graph.py:961`. Keep the original plan, round, completion and both reconciliations intact. Once the upstream checker supports this handoff, restore the verified windows-host and display-session needs, remove this parking note and stamp the reviewed candidate `116601bfaade94295637993b32a1b03054674eee`. Build [50644532654](https://github.com/rizonesoft/ImpossibleSDK/actions/runs/50644532654) passed all seven jobs including live. All 21 checkpoint tests passed and the scheduled publication opened through the Windows shortcut with 39 cases and 117 decoded PNGs.
 
 **Corrected 2026-12-19:** Folded all Astra plan-review findings into the threat model and build order: (1) make the `pending_store_capture` transition in `reference/run.py --update-store` recoverable via staged temp spec files + `.pending-spec.backup` rollback and startup recovery (testing interruption after store swap, failure between spec updates, and persisted read-back on isolated temp stores); (2) look up each stored case's authoritative spec by stable `case["id"]` from `reference/cases/*.json` (verifying `spec_hash` and rejecting missing/stale specs) and transport all properties losslessly to `control-shots.exe --control-file <spec_file>` (`kind`, `theme` `Dark`/`Light`/`Default`, `scale_pct`, `flow` `LTR`/`RTL`, `state`, separate `frame_w`/`frame_h` and `ctrl_w`/`ctrl_h`, `is_checked`, `is_on`, `content`, `text`, `placeholder`, `items_count`); (3) derive candidate mask rectangles independently from SDK layout for `button-Icon-Dark-s150` and any masked stored case, dump failed triplets on mask-geometry or pixel errors, and continue dumping all remaining cases so early failures publish a complete `FAIL` page; (4) have `expected_visual_cases(checkout)` return `dict[(test_name, case_name), (expected_w, expected_h)]` from `tests/reference/cases.json` and rounded-clip specs, and upgrade `validate_staged_visual_dump` to fully decode every PNG (IHDR, CRC, zlib IDAT) and enforce exact `(expected_w, expected_h)` dimensions, preserving the previous release on refusal; (5) add capture-compatible `reference/cases/controls.json` (`"pending_store_capture": true`, explicit `OnContent`/`OffContent` on `ToggleSwitch`, permitted `Segoe UI` font on `TextBox`/`ListView`, `Border` host with `ThemeShadow` for `Popup` surface without invalid non-`Control` visual states) and prove real WinUI capture of every pending spec in an isolated temp dir inside `tests/test_live.py` (never touching `tests/reference/`); (6) rename the new test method to `Drawing.test_all_stored_controls_match_winui` and update `test_real_visual_methods_continue_dumping_after_early_failure` in `tests/test_visual_page.py` to execute all three visual methods; (7) handle non-raster compiled-template fallback entries (`file` absent/null) cleanly without fabricating PNGs; and (8) refresh `meta["ci_run_id"]` in `tools/visual_page.py:refresh_metadata_release` whenever `ci_run_id` changes for the same commit, and require both `meta.commit` and `meta.ci_run_id` to match the candidate green CI run.
 
@@ -1204,6 +1207,36 @@ Sudoku selects a daily puzzle and credits a win in src/store_file.c save_edit us
 - [ ] Commit: `thread: expose the host local calendar date`
 
 **Test checkpoint:** Rebuild the SDK archives from the candidate before running `python3 -m unittest tests.test_thread tests.test_boundary -v`. Both modules and the imported consumer pass. Send Sudoku the green commit for adoption.
+
+## 42. Windows host services for screensavers
+
+**Requested-by:** impossible/screensavers 1797778456328014-c069fd
+
+Screensavers D01 T01 §4 needs reusable host services through the SDK import boundary. The app owns mode selection, argument parsing, exit policy and painting. Programs cannot add private Windows imports.
+
+**Phase:** 3
+**Needs:** windows-host, display-session
+**Surface:** no
+
+**Threat model:** Keep Windows calls in `src/`. Cover invalid and disappearing foreign handles, simultaneous launches, abnormal process exit, multiple displays with different scales, failed clock reads and incomplete window setup. Protect the real desktop by exercising window and cursor behaviour on a private desktop.
+
+**Build order:**
+
+1. Define the public contracts and tier declarations. Done when: an imported consumer compiles without private imports.
+2. Implement and test process, clock and window services. Done when: real Windows tests exercise acquisition, teardown, ownership and input.
+
+- [ ] Expose `im_command_line` through `include/impossible/base.h`. Done when: the complete UTF-16 tail after the executable survives quoted paths, empty input and non-ASCII arguments. Cheaper substitute: individual argument flags.
+- [ ] Provide `im_local_time` sharing §41's conversion. Done when: Clock gets local date and time through milliseconds from one sample or an explicit error. Cheaper substitute: UTC.
+- [ ] Add `im_instance_acquire` and `im_instance_release`. Done when: racing processes in one session have a single winner for each name and release or process death permits reacquisition. Cheaper substitute: a process-local flag.
+- [ ] Add `im_window_open_fullscreen` in `include/impossible/window.h` and `src/window.c`. Done when: a focused topmost borderless window covers the entire chosen monitor, paints before show and reports physical size and refresh rate. Cheaper substitute: maximising a framed window.
+- [ ] Implement `im_window_open_child` with a validated foreign `uintptr_t` parent. Done when: the nonactivating child fits the parent client, follows resize and destruction within 200 ms and rejects invalid parents without leaking resources. Cheaper substitute: a floating preview.
+- [ ] Support an owner for settings windows. Done when: the settings window stays above its owner and closes with it. Cheaper substitute: an unowned dialog.
+- [ ] Implement retained `im_window_hide_cursor`. Done when: suppression survives cursor updates only over fullscreen content and normal shutdown or a crash restores the cursor. Cheaper substitute: hiding it once.
+- [ ] Deliver physical pointer baseline, motion, key, every mouse button, touch, external close, session end and failure notifications. Done when: Windows tests observe each event without imposing exit policy. Cheaper substitute: pointer polling.
+- [ ] Declare imports in `abi/tiers.json`, export through `parts.json` and document the API. Done when: the imported consumer passes link checks and Screensavers receives the API names and exact green commit to pin. Cheaper substitute: internal-only tests.
+- [ ] Commit: `win: expose host services for screensavers`
+
+**Test checkpoint:** Run the Windows host integration tests on a private desktop and `python3 -m unittest tests.test_thread tests.test_boundary -v`. Verify the imported consumer and all Build jobs on the adoption commit.
 
 ## Verification
 
