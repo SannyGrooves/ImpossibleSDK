@@ -1286,7 +1286,6 @@ class InflateAndChecksum(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0, err_text)
 
 
-@unittest.skipUnless(os.name == "nt" or "microsoft" in platform.release().lower(), "needs Windows, directly or through WSL")
 def _ensure_archive(manifest: dict, archive: Path) -> None:
     """Keep only complete, pinned decoder archives across jobs."""
     import hashlib
@@ -1350,6 +1349,7 @@ class DecoderArchives(unittest.TestCase):
             self.assertEqual(fetch.call_count, 5)
 
 
+@unittest.skipUnless(os.name == "nt" or "microsoft" in platform.release().lower(), "needs Windows, directly or through WSL")
 class PngDecoder(unittest.TestCase):
     def _ensure_pngsuite(self, manifest: dict) -> Path:
         import hashlib

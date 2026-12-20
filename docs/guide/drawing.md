@@ -1,4 +1,4 @@
-<!-- page: group="Guide" order=2 sources=ui/draw.h,ui/simd/simd.h,ui/theme.h,ui/accent.h,ui/resources.h,ui/shadow.h,ui/material.h,ui/button.h,ui/engine.h,ui/peer.h,include/impossible/uia.h,abi/engine.json,ui/controls/button.h,ui/controls/toggle.h,ui/controls/textbox.h,ui/controls/listview.h,ui/controls/tooltip.h,ui/sources.json,ui/tree.h,ui/layout.h,ui/panels.h,ui/clip.h,ui/layer.h,ui/animate.h,ui/transition.h,ui/states.h,ui/host.h,ui/dirty.h,ui/frame.h,ui/transform.h,ui/picture.h,ui/placement.h,ui/popup.h,ui/focus.h,ui/input.h,ui/gesture.h,ui/command.h,ui/accelerator.h,ui/access_key.h,ui/list.h,ui/list_view_model.h,ui/selection_model.h,ui/path.h,ui/icon.h,ui/icon_data.h,ui/gradient.h,ui/font.h,ui/font_variable.h,ui/fontset.h,ui/fallback.h,ui/fallback.c,fonts/fallback.json,ui/glyphs.h,ui/gsub.h,ui/gpos.h,ui/bidi.h,ui/breaks.h,ui/paragraph.h,ui/caret.h,ui/text.h,include/impossible/fonts.h,parts/deflate/deflate.h,parts/deflate/deflate.c,parts/png/png.h,parts/png/write.c,parts/bmp/bmp.h,parts/bmp/write.c,parts/ico/ico.h,parts/ico/read.c,parts/ico/write.c,cmake/ImpossibleSDK.cmake reviewed=2026-12-20 -->
+<!-- page: group="Guide" order=2 sources=ui/draw.h,ui/simd/simd.h,ui/theme.h,ui/accent.h,ui/resources.h,ui/shadow.h,ui/material.h,ui/button.h,ui/check_box.c,ui/engine.h,ui/peer.h,include/impossible/uia.h,abi/engine.json,ui/controls/button.h,ui/controls/toggle.h,ui/controls/textbox.h,ui/controls/listview.h,ui/controls/tooltip.h,ui/sources.json,ui/tree.h,ui/layout.h,ui/panels.h,ui/clip.h,ui/layer.h,ui/animate.h,ui/transition.h,ui/states.h,ui/host.h,ui/dirty.h,ui/frame.h,ui/transform.h,ui/picture.h,ui/placement.h,ui/popup.h,ui/focus.h,ui/input.h,ui/gesture.h,ui/command.h,ui/accelerator.h,ui/access_key.h,ui/list.h,ui/list_view_model.h,ui/selection_model.h,ui/path.h,ui/icon.h,ui/icon_data.h,ui/gradient.h,ui/font.h,ui/font_variable.h,ui/fontset.h,ui/fallback.h,ui/fallback.c,fonts/fallback.json,ui/glyphs.h,ui/gsub.h,ui/gpos.h,ui/bidi.h,ui/breaks.h,ui/paragraph.h,ui/caret.h,ui/text.h,include/impossible/fonts.h,parts/deflate/deflate.h,parts/deflate/deflate.c,parts/png/png.h,parts/png/write.c,parts/bmp/bmp.h,parts/bmp/write.c,parts/ico/ico.h,parts/ico/read.c,parts/ico/write.c,cmake/ImpossibleSDK.cmake reviewed=2026-12-20 -->
 # Drawing
 
 How do you draw Windows 11's shapes and colours? Describe your canvas as a surface, then fill shapes with the brushes of the theme.
@@ -29,6 +29,8 @@ int im_main(void) {
 ```
 
 The button draws its ground and border, without text yet. [Controls](site:controls.html) says what is planned.
+
+For a two-state CheckBox indicator, call `im_draw_check_box` from `ui/button.h` with the same device-space bounds and button state, the checked and right-to-left flags, and an allocator for the checkmark. The box sits at the leading edge of the bounds. The theme supplies its dimensions and the colours of the fill, stroke and mark.
 
 ## What are the numbers?
 
