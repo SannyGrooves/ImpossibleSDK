@@ -67,6 +67,11 @@ from pathlib import Path
 import sys
 
 root = Path(sys.argv[1])
+pending = root.with_name(root.name + "-codex-next")
+
+def in_checkout(path):
+    return path.is_relative_to(root) or path.is_relative_to(pending)
+
 session = sys.argv[2]
 own_pane = os.environ.get("TMUX_PANE")
 sys.path.insert(0, str(root / "scripts"))
@@ -89,7 +94,7 @@ with os.fdopen(3) as panes:
         if pane_pid in ancestors or (name == session and pane == own_pane):
             continue
         writer = command.startswith(("claude", "codex", "antigravity")) or command == "agy"
-        if marked == str(root) or (writer and Path(cwd).is_relative_to(root)):
+        if marked in (str(root), str(pending)) or (writer and in_checkout(Path(cwd))):
             sys.exit(f"Writer session {name} is live in {root}")
 
 _, live, reason = read_claim(root)
@@ -100,7 +105,7 @@ for proc in Path("/proc").glob("[0-9]*"):
         continue
     try:
         command = (proc / "comm").read_text(errors="replace").strip()
-        if command in ("claude", "codex", "agy", "antigravity") and (proc / "cwd").resolve(strict=True).is_relative_to(root):
+        if command in ("claude", "codex", "agy", "antigravity") and in_checkout((proc / "cwd").resolve(strict=True)):
             sys.exit(f"Writer session {command} (PID {proc.name}) is live in {root}")
     except (FileNotFoundError, PermissionError, ProcessLookupError):
         continue
@@ -119,8 +124,10 @@ prepare_main() {
     return 1
   fi
   git -C "$ROOT" fetch -q origin main || return 1
+  # Preserve local work in the one pending tree for an operator restart.
   # An on-call start resumes nothing: that is the operator's start.
   if [ -n "${CODEX_RUNNER_ON_CALL:-}" ] && { [ -s "$ROOT/.git/codex-runner-row" ] \
+       || [ -e "$ROOT/.git/codex-runner-next" ] || [ -e "$ROOT-codex-next" ] \
        || [ -n "$(git -C "$ROOT" status --porcelain "${WORK[@]}" || echo unreadable)" ] \
        || [ -n "$(git -C "$ROOT" rev-list -1 HEAD --not origin/main || echo unreadable)" ]; }; then
     echo "unfinished work in $ROOT: not started on call" >&2; return 1

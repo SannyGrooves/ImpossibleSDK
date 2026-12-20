@@ -161,6 +161,7 @@ case "$3" in
         if [ "$FAKE_TMUX" = peer ]; then
           printf 'runner-test\tclaude\t%s\t%s\t%s\t%%43\n' "$FAKE_ROOT" "$$" "$FAKE_ROOT"
         fi ;;
+      pending) printf 'pending-writer\tcodex\t%s-codex-next/docs\t1\t\t%%48\n' "$FAKE_ROOT" ;;
       writer) printf 'sdk-claude\tclaude\t%s/docs\t1\t\t%%44\n' "$FAKE_ROOT" ;;
       runner) printf 'runner-second\tcodex\t%s\t1\t\t%%44\n' "$FAKE_ROOT" ;;
       other) printf 'sibling\tclaude\t%s-other\t1\t\t%%44\nshell\tbash\t%s\t2\t\t%%45\n' "$FAKE_ROOT" "$FAKE_ROOT" ;;
@@ -332,6 +333,18 @@ esac
         code, output = self.start("peer")
         self.assertNotEqual(code, 0)
         self.assertIn("Writer session runner-test", output)
+
+    def test_pending_tree_is_reserved_for_the_same_runner(self):
+        tree = self.dir / "SDK-codex-next"
+        self.git("worktree", "add", "-qb", "codex-runner-next", str(tree), cwd=self.repo)
+        (self.repo / ".git/codex-runner-next").write_text("D07 T01 §41\n")
+        (tree / "pending").write_text("in progress")
+        self.assertEqual(self.start("pending", action="free")[0], 1)
+        self.extra = {"CODEX_RUNNER_ON_CALL": "1"}
+        self.assertEqual(self.start()[0], 1)
+        self.extra = {}
+        self.assertEqual(self.start()[0], 0)
+        self.assertEqual((tree / "pending").read_text(), "in progress")
 
     def test_writer_in_subdirectory_is_named_before_updating_main(self):
         self.advance_origin()

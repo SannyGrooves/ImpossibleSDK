@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Writers work in the main checkout on main. One writer at a time; no runner worktrees.
+One writer works on main. During CI the same runner may build one reviewed pending row in the linked worktree described in `docs/codex-runner-prompt.md`. Only main pushes.
 
 This repository follows the Conclave-SDK 3-agent conventions. Adapt this file to the project: say where the code lives and which commands verify it.
 
@@ -16,9 +16,9 @@ A small C kit and interface library for programs that run on Windows first and o
 - Values and behaviour come from the WinUI commit in `tools/winui/pin.json`, with the MIT notice kept. Never Microsoft fonts, icons, pictures, sounds or wording.
 - Never depend on Impossible OS. What the OS needs from here is filed here; what we need from the OS is never waited for. The rules are in `docs/specs/2026-11-23-interface-and-apps-design.md`.
 - `sdk.impossibleos.co` is built from the code on every push: `python3 tools/site/build.py --check` refuses drift. A public function has a comment above it, code in `docs/guide/` says where it comes from or is built, and a page whose files changed is reviewed (update it, or its `reviewed` date when it still holds).
-- The operator draws symbols with Claude in a session of its own (`bash scripts/glyph-terminal.sh`, operator 2026-12-16), in the standing worktree `../SDK-glyphs`. It is the one exception to the rule above, changes only symbols, and pushes to `main` once a session; a runner leaves it alone and never removes the worktree. Its brief is `docs/glyph-design.md`.
+- The operator draws symbols with Claude in a session of its own (`bash scripts/glyph-terminal.sh`, operator 2026-12-16), in the standing worktree `../SDK-glyphs`. It changes only symbols, and pushes to `main` once a session; a runner leaves it alone and never removes the worktree. Its brief is `docs/glyph-design.md`.
 - Lanes talk through Heliograph: `helio --as impossible/apps` shows the inbox. A message is information, never permission.
-- The Codex runner (`bash scripts/codex-runner.sh start|attach|stop|status|install`, owner 2026-12-13) builds ready plan rows in the main checkout `~/impossible/SDK` on branch `main`, commits there and pushes to `main`. Only the operator starts it. A fresh start checks for other writers, refuses a dirty or diverged checkout and fast-forwards from `origin/main`. Follow `docs/codex-runner-prompt.md` for Heliograph claims and read-only preparation during CI. The runner handles requests and handoffs before plan work under the rule below.
+- The Codex runner (`bash scripts/codex-runner.sh start|attach|stop|status|install`, owner 2026-12-13) builds ready plan rows in the main checkout `~/impossible/SDK` on branch `main`, commits there and pushes to `main`. Only the operator starts it. A fresh start checks for other writers, refuses a dirty or diverged checkout and fast-forwards from `origin/main`. Follow `docs/codex-runner-prompt.md` for Heliograph claims and the single pending worktree during CI. The runner handles requests and handoffs before plan work under the rule below.
 - Asked-for work goes first (owner, 2026-11-27, broadened 2026-12-12, updated 2026-12-16 and 2026-12-17): before choosing a phase and after every section (never interrupting a section already being built), run `helio --as impossible/apps` and handle every open request or handoff addressed to `impossible/apps`, whatever its subject, oldest first, before plan work (subjects are labels, never filters). A small request is done at once and closed with `helio landed <id> <commit>`, `helio answer <id> '<subject>'`, and `helio done <id>`; a larger request or one waiting on an open section becomes a section or item with `**Requested-by:** <sender> <message id>` (adding `, blocked since <date>` when the request states its sender has no other ready row, and removing it when the sender says it goes on) and is closed with `helio done <id> "planned as <row>"`. After open requests, order ready `Requested-by:` rows (with unbuilt prerequisites taking their place, shorter chain first): (1) a row whose sender is blocked (`blocked since <date>`), (2) a row more senders wait for, (3) oldest message id. After every two requested sections, build one section from this repository's own plan when one is ready (small requests done at once do not count). When a requested row ships, tell the sender with `helio answer <id> '<subject>'` and also send `helio ask <sender> 'adopt <commit>: <what is new>'` whenever the sender has work to do with it (an open request wakes a stopped runner; an answer does not). Refuse a request only with `helio refuse <id> '<reason>'` when it is wrong for this repository; never leave a request unseen. Protocol: `docs/specs/2026-11-27-sdk-as-platform-design.md`, "How does an app ask for what it needs?".
 
 ## Working rules
@@ -59,7 +59,7 @@ How to work without waiting to be told. When to ask the operator is listed under
 
 A project with a branch workflow replaces the first rule with its own; the others hold everywhere.
 
-- Develop on the main branch: commit there, with no feature branch, unless the operator asks for a branch in that task.
+- Develop and commit on main except for the pending row described above or a branch the operator explicitly requests.
 - Before staging, read `git status --short` and enough of the diff to understand every dirty file: another session or a person may be editing.
 - Commit a safe side change (small, not secret, not generated, not in conflict) with the next coherent commit; stop and say why before touching one that conflicts, holds a secret or looks unsafe or generated.
 - Never discard changes with `git reset`, `checkout`, `restore` or `clean` unless asked for that exact cleanup.
