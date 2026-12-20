@@ -236,13 +236,19 @@ static bool test_live_and_override_reads(void) {
     fs.dig = nine_digits;
     CHECK(im_number_format_read(&nf) && streq(nf.digits[0], "0"), "9 native digits rejected to ASCII");
 
-    /* Oversized UTF-8 separator (>7 bytes rejected to default ".") vs exact 7-byte accepted. */
+    /* Each UTF-8 field holds 15 payload bytes and a terminator. */
     fs.dig = L"0123456789"; fs.sub = L"1";
-    fs.dec = L"12345678";
-    CHECK(im_number_format_read(&nf) && streq(nf.decimal_sep, "."), "8-byte decimal_sep rejected to default");
-    fs.dec = L"1234567";
-    CHECK(im_number_format_read(&nf) && streq(nf.decimal_sep, "1234567"), "7-byte decimal_sep accepted");
-    fs.dec = L".";
+    fs.dec = L"123456789012345";
+    fs.thou = L"\u2009\u2009\u2009";
+    fs.neg = L"12345678";
+    CHECK(im_number_format_read(&nf), "long user overrides");
+    CHECK(streq(nf.decimal_sep, "123456789012345"), "exact-fit decimal separator");
+    CHECK(streq(nf.grouping_sep, "\xe2\x80\x89\xe2\x80\x89\xe2\x80\x89"), "multibyte grouping separator");
+    CHECK(streq(nf.negative_sign, "12345678"), "eight-byte negative sign");
+    fs.dec = fs.thou = fs.neg = L"1234567890123456";
+    CHECK(im_number_format_read(&nf) && streq(nf.decimal_sep, ".") &&
+          streq(nf.grouping_sep, ",") && streq(nf.negative_sign, "-"), "oversized fields retain defaults");
+    fs.neg = L"-";
 
     /* Transient failure on each of the 6 queries returns false + defaults. */
     LCTYPE all_types[6] = {

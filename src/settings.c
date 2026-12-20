@@ -194,7 +194,8 @@ bool im_number_format_read(im_number_format *out) {
     if (!query_locale_str(ops, LOCALE_SNATIVEDIGITS, wdig, 32)) return false;
     if (!query_locale_str(ops, LOCALE_IDIGITSUBSTITUTION, wsub, 16)) return false;
 
-    char udec[8], uthou[8], ugrp[32], uneg[8], usub[16];
+    char udec[sizeof(cand.decimal_sep)], uthou[sizeof(cand.grouping_sep)];
+    char uneg[sizeof(cand.negative_sign)], ugrp[32], usub[16];
     if (utf16_to_utf8(wdec, udec, sizeof(udec)) && udec[0] != '\0') {
         for (size_t i = 0u; i < sizeof(cand.decimal_sep); i++) cand.decimal_sep[i] = udec[i];
     }
