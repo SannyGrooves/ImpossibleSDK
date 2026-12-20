@@ -124,17 +124,11 @@ bool im_command_init_standard(im_command *cmd, im_allocator alloc, im_standard_c
             break;
         case IM_STD_CMD_FORWARD:
             lbl = IM_STR_CMD_FORWARD_LABEL; desc = IM_STR_CMD_FORWARD_DESC; ak = IM_STR_CMD_FORWARD_ACCESS_KEY;
-            ic = IM_ICON_FORWARD;
-            ks[0] = (im_key_chord){ 0xA7u /* VK_BROWSER_FORWARD */, 0u };
-            ks[1] = (im_key_chord){ 0x27u /* VK_RIGHT */, IM_INPUT_MOD_ALT };
-            kc = 2u;
+            ic = IM_ICON_FORWARD; kc = 0u;
             break;
         case IM_STD_CMD_BACKWARD:
             lbl = IM_STR_CMD_BACKWARD_LABEL; desc = IM_STR_CMD_BACKWARD_DESC; ak = IM_STR_CMD_BACKWARD_ACCESS;
-            ic = IM_ICON_BACK;
-            ks[0] = (im_key_chord){ 0xA6u /* VK_BROWSER_BACK */, 0u };
-            ks[1] = (im_key_chord){ 0x25u /* VK_LEFT */, IM_INPUT_MOD_ALT };
-            kc = 2u;
+            ic = IM_ICON_BACK; kc = 0u;
             break;
         case IM_STD_CMD_UNDO:
             lbl = IM_STR_CMD_UNDO_LABEL; desc = IM_STR_CMD_UNDO_DESC; ak = IM_STR_CMD_UNDO_ACCESS_KEY;

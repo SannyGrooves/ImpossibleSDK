@@ -372,6 +372,12 @@ def _stage_mutation_root(root: pathlib.Path, dst: pathlib.Path, name: str, mutat
             src_json = ROOT / "ui" / "sources.json"
         if src_json.is_file():
             _shutil.copy2(src_json, dst / "ui" / "sources.json")
+        for sub in ui_src_dir.iterdir():
+            if sub.is_dir() and sub.name != "controls" and not sub.name.startswith("."):
+                _shutil.copytree(sub, dst / "ui" / sub.name, dirs_exist_ok=True)
+        for sub in (ROOT / "ui").iterdir():
+            if sub.is_dir() and sub.name != "controls" and not sub.name.startswith(".") and not (dst / "ui" / sub.name).exists():
+                _shutil.copytree(sub, dst / "ui" / sub.name, dirs_exist_ok=True)
         ctrl_src_dir = ui_src_dir / "controls"
         if not ctrl_src_dir.is_dir():
             ctrl_src_dir = ROOT / "ui" / "controls"

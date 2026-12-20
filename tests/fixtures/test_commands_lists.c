@@ -248,10 +248,16 @@ static bool test_commands(void) {
         CHECK(close_c.key_count == 1u && close_c.keys[0].key == 'W' && close_c.keys[0].modifiers == IM_INPUT_MOD_CTRL, "close Ctrl+W");
 
         CHECK(im_command_init_standard(&fwd, alloc, IM_STD_CMD_FORWARD), "std forward");
-        CHECK(fwd.key_count == 2u && fwd.keys[0].key == 0xA7u && fwd.keys[1].key == 0x27u && fwd.keys[1].modifiers == IM_INPUT_MOD_ALT, "fwd keys");
+        CHECK(fwd.key_count == 0u && fwd.icon == IM_ICON_FORWARD, "fwd has no default accelerator in WinUI");
 
         CHECK(im_command_init_standard(&back, alloc, IM_STD_CMD_BACKWARD), "std backward");
-        CHECK(back.key_count == 2u && back.keys[0].key == 0xA6u && back.keys[1].key == 0x25u && back.keys[1].modifiers == IM_INPUT_MOD_ALT, "back keys");
+        CHECK(back.key_count == 0u && back.icon == IM_ICON_BACK, "back has no default accelerator in WinUI");
+
+        /* Enum integer values must match WinUI StandardUICommandKind 1:1. */
+        CHECK((int)IM_STD_CMD_SHARE == 6 && (int)IM_STD_CMD_SAVE == 7 && (int)IM_STD_CMD_OPEN == 8 &&
+              (int)IM_STD_CMD_CLOSE == 9 && (int)IM_STD_CMD_PAUSE == 10 && (int)IM_STD_CMD_PLAY == 11 &&
+              (int)IM_STD_CMD_STOP == 12 && (int)IM_STD_CMD_FORWARD == 13 && (int)IM_STD_CMD_BACKWARD == 14 &&
+              (int)IM_STD_CMD_UNDO == 15 && (int)IM_STD_CMD_REDO == 16, "StandardUICommandKind values match WinUI");
 
         im_command_destroy(&cut);
         im_command_destroy(&copy);
