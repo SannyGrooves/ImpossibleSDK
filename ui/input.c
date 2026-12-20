@@ -732,6 +732,15 @@ im_input_result im_input_route(im_input_router *r, const im_input_event *ev) {
         res.needs_repaint = true;
         return res;
 
+    case IM_INPUT_NUMBER_FORMAT_CHANGED:
+        res.original_target = r->tree->root;
+        res.target = r->tree->root;
+        (void)bubble_event_guarded(r, r->tree->root, ev, 0, 0, &res.target, &res.original_target);
+        res.outcome = IM_INPUT_OUTCOME_NUMBER_FORMAT;
+        res.handled = true;
+        res.needs_repaint = true;
+        return res;
+
     case IM_INPUT_FOCUS_LOST: {
         bool changed = false;
         for (uint32_t i = 0; i < IM_INPUT_MAX_CONTACTS; i++) {

@@ -7,6 +7,7 @@
 #include <impossible/fonts.h>
 #include <impossible/gpu.h>
 #include <impossible/pointer.h>
+#include <impossible/settings.h>
 #include <impossible/text.h>
 #include <impossible/thread.h>
 #include <impossible/uia.h>

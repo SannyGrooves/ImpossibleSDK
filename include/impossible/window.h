@@ -88,7 +88,8 @@ typedef enum im_event_kind {
     IM_POINTER_LEAVE, /* client-area mouse exit or pen proximity exit (never cancels held drag capture) */
     IM_WINDOW_MINIMIZED_CHANGED, /* top-level window entered or left minimized state (delivered even when already inactive) */
     IM_SESSION_LOCK_CHANGED,     /* Windows session locked or unlocked (WM_WTSSESSION_CHANGE; top-level windows only) */
-    IM_WINDOW_MOVED              /* top-level window completed a move; x and y carry outer frame origin in virtual-screen device pixels */
+    IM_WINDOW_MOVED,             /* top-level window completed a move; x and y carry outer frame origin in virtual-screen device pixels */
+    IM_NUMBER_FORMAT_CHANGED     /* Windows regional number formatting settings changed (WM_SETTINGCHANGE "intl") */
 } im_event_kind;
 
 /* One thing the user did, where, or with which key or text scalar.

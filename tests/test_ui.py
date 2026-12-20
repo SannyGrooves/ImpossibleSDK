@@ -5403,6 +5403,8 @@ class Drawing(unittest.TestCase):
                 '    return true;\n'
                 '}\n'
                 'HCURSOR im_win_cursor_for_kind(int k) { (void)k; return NULL; }\n'
+                'bool im_number_format_read(im_number_format *out) { (void)out; return false; }\n'
+                'bool im_win_number_format_equal(const im_number_format *a, const im_number_format *b) { return a == b; }\n'
                 'void im_win_popup_dismiss_for_owner(im_window *o) { (void)o; }\n'
                 'bool im_win_popup_is_owned_hwnd(const im_window *o, HWND h) { (void)o; (void)h; return false; }\n'
                 'bool im_win_popup_any_captured(void) { return false; }\n'
@@ -5472,7 +5474,7 @@ class Drawing(unittest.TestCase):
                 [cc, "-std=gnu23", "-DUNICODE", "-D_UNICODE", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX",
                  "-DWINVER=0x0A00", "-D_WIN32_WINNT=0x0A00",
                  "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"), "-I", str(ROOT / "src"),
-                 str(tp / "win_sync_test.c"), str(ROOT / "ui/theme.c"), str(ROOT / "ui/theme_data.c"),
+                 str(tp / "win_sync_test.c"), str(ROOT / "ui/host.c"), str(ROOT / "ui/theme.c"), str(ROOT / "ui/theme_data.c"),
                  "-lgdi32", "-luser32", "-ldwmapi", "-o", str(exe_ws)],
                 capture_output=True, text=True, timeout=60,
             )
@@ -13346,6 +13348,142 @@ class CommandsAndListsTests(unittest.TestCase):
             mut_list2.write_text(list_src.replace(t_g, "(!list->load_in_flight && request_generation == 0u) ||", 1), encoding="utf-8")
             fg = self._link_and_run(cc, td, "test_cmd_fg", base_objs, {"list.c": mut_list2})
             self.assertNotEqual(fg.returncode, 0, "planted fault G (stale generation accepted) must fail")
+
+
+class NumberFormatTests(unittest.TestCase):
+    """D07 T01 s40: portable im_number_format + v6 im_host + Windows GetLocaleInfoEx + WM_SETTINGCHANGE."""
+
+    def test_portable_number_format_and_planted_faults(self):
+        cc = VariableFontTests._find_host_clang()
+        with tempfile.TemporaryDirectory(prefix="im_nf_port_") as tmp:
+            td = Path(tmp)
+            harness = td / "nf_portable.c"
+            harness.write_text(
+                '#include <stdio.h>\n'
+                '#include <string.h>\n'
+                '#include "host.h"\n'
+                'static im_host_result ok_cb(void *ctx, im_number_format *out) {\n'
+                '    (void)ctx; strcpy(out->decimal_sep, ","); strcpy(out->grouping_sep, "."); return IM_HOST_OK;\n'
+                '}\n'
+                'int main(void) {\n'
+                '    uint8_t p = 0, s = 0;\n'
+                '    if (!im_number_format_parse_grouping("3;0", &p, &s) || p != 3 || s != 3) return 1;\n'
+                '    if (!im_number_format_parse_grouping("3;2;0", &p, &s) || p != 3 || s != 2) return 2;\n'
+                '    if (!im_number_format_parse_grouping("3", &p, &s) || p != 3 || s != 0) return 3;\n'
+                '    if (!im_number_format_parse_grouping("0", &p, &s) || p != 0 || s != 0) return 4;\n'
+                '    if (im_number_format_parse_grouping("3;0;2", &p, &s)) return 5;\n'
+                '    im_host h; memset(&h, 0, sizeof(h));\n'
+                '    h.version = 5u; h.size = sizeof(h); h.number_format = ok_cb;\n'
+                '    im_number_format nf;\n'
+                '    if (im_host_number_format(&h, &nf) != IM_HOST_UNSUPPORTED) return 6;\n'
+                '    h.version = 6u; h.size = IM_HOST_V6_SIZE;\n'
+                '    if (im_host_number_format(&h, &nf) != IM_HOST_OK || strcmp(nf.decimal_sep, ",") != 0) return 7;\n'
+                '    const char *miss = NULL;\n'
+                '    if (im_host_require(&h, "number_format", &miss) != IM_HOST_OK) return 8;\n'
+                '    return 0;\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            suffix = ".exe" if os.name == "nt" or "mingw32" in Path(cc).name else ""
+            def _run(host_c: Path, tag: str):
+                exe = td / f"nf_{tag}{suffix}"
+                cmd = [cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                       f"-I{ROOT / 'include'}", f"-I{ROOT / 'ui'}",
+                       str(harness), str(host_c), str(ROOT / "ui" / "theme.c"), str(ROOT / "ui" / "theme_data.c"),
+                       "-o", str(exe)]
+                r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(ROOT), timeout=60)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                return private_desktop.run([str(exe)], capture_output=True, text=True, cwd=str(ROOT), timeout=30)
+
+            self.assertEqual(_run(ROOT / "ui" / "host.c", "ok").returncode, 0)
+
+            # Planted fault A: drop v5 size cap in ui/host.c.
+            hsrc = (ROOT / "ui" / "host.c").read_text(encoding="utf-8")
+            m1 = td / "host_nocap.c"
+            t1 = "else if (host->version == 5u && cap > IM_HOST_V5_SIZE) cap = IM_HOST_V5_SIZE;"
+            self.assertIn(t1, hsrc)
+            m1.write_text(hsrc.replace(t1, "/* dropped v5 cap */", 1), encoding="utf-8")
+            self.assertNotEqual(_run(m1, "fa").returncode, 0, "planted fault (v5 cap) must fail")
+
+            # Planted fault B: break 3;2;0 secondary grouping in ui/host.c.
+            m2 = td / "host_nogrp.c"
+            t2 = "    if (count == 3u && parts[2] == 0u) {\n        *out_primary = parts[0];\n        *out_secondary = parts[1];"
+            self.assertIn(t2, hsrc)
+            m2.write_text(
+                hsrc.replace(
+                    t2,
+                    "    if (count == 3u && parts[2] == 0u) {\n        *out_primary = parts[0];\n        *out_secondary = parts[0];",
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            self.assertNotEqual(_run(m2, "fb").returncode, 0, "planted fault (3;2;0 secondary grouping) must fail")
+
+    def test_windows_live_number_format_and_settingchange(self):
+        if os.name != "nt":
+            self.skipTest("Windows-only live GetLocaleInfoEx and WM_SETTINGCHANGE test")
+        exe = BUILD / "test" / "test-number-format.exe"
+        self.assertTrue(exe.is_file(), f"missing {exe}")
+        res = private_desktop.run([str(exe)], capture_output=True, text=True, cwd=str(ROOT), timeout=60)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("TEST_NUMBER_FORMAT OK", res.stdout)
+
+        # Planted fault C: mutating src/settings.c to pass invariant locale (L"") instead of
+        # LOCALE_NAME_USER_DEFAULT must fail the user-override contract check.
+        tc = VariableFontTests._ensure_llvm()
+        cc = str(tc / "bin" / ("x86_64-w64-mingw32-clang.exe" if os.name == "nt" else "x86_64-w64-mingw32-clang"))
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            harness = td / "mut_locale_harness.c"
+            harness.write_text(
+                '#include <impossible/settings.h>\n'
+                '#include "window_state.h"\n'
+                '#include <windows.h>\n'
+                'static int fake_gli(void *u, LPCWSTR loc, LCTYPE lt, LPWSTR buf, int cap) {\n'
+                '    (void)u;\n'
+                '    if (loc != NULL || (lt & LOCALE_NOUSEROVERRIDE) != 0u) return 0;\n'
+                '    const wchar_t *s = L"1";\n'
+                '    if (lt == LOCALE_SDECIMAL) s = L",";\n'
+                '    else if (lt == LOCALE_STHOUSAND) s = L".";\n'
+                '    else if (lt == LOCALE_SGROUPING) s = L"3;0";\n'
+                '    else if (lt == LOCALE_SNEGATIVESIGN) s = L"-";\n'
+                '    else if (lt == LOCALE_SNATIVEDIGITS) s = L"0123456789";\n'
+                '    int n = 0; while (s[n]) n++;\n'
+                '    if (n + 1 > cap) return 0;\n'
+                '    for (int i = 0; i <= n; i++) buf[i] = s[i];\n'
+                '    return n + 1;\n'
+                '}\n'
+                'int main(void) {\n'
+                '    im_win_locale_ops ops = { fake_gli, NULL };\n'
+                '    im_win_set_locale_ops(&ops);\n'
+                '    im_number_format nf;\n'
+                '    return im_number_format_read(&nf) ? 0 : 1;\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            def _run_settings(settings_c: Path, tag: str):
+                out_exe = td / f"nf_loc_{tag}.exe"
+                cmd = [
+                    cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                    f"-I{ROOT / 'include'}", f"-I{ROOT / 'ui'}", f"-I{ROOT / 'src'}",
+                    str(harness), str(settings_c), str(ROOT / "ui" / "host.c"),
+                    str(ROOT / "ui" / "theme.c"), str(ROOT / "ui" / "theme_data.c"),
+                    "-o", str(out_exe),
+                ]
+                r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(ROOT), timeout=60)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                return private_desktop.run([str(out_exe)], capture_output=True, text=True, cwd=str(ROOT), timeout=30)
+
+            self.assertEqual(_run_settings(ROOT / "src" / "settings.c", "ok").returncode, 0)
+            ssrc = (ROOT / "src" / "settings.c").read_text(encoding="utf-8")
+            m3 = td / "settings_invariant.c"
+            t3 = "call_get_locale_info(ops, LOCALE_NAME_USER_DEFAULT, lctype, buf, cap)"
+            self.assertIn(t3, ssrc)
+            m3.write_text(
+                ssrc.replace(t3, 'call_get_locale_info(ops, L"", lctype, buf, cap)', 1),
+                encoding="utf-8",
+            )
+            self.assertNotEqual(_run_settings(m3, "inv").returncode, 0, "planted fault (invariant locale) must fail")
 
 
 if __name__ == "__main__":

@@ -71,7 +71,7 @@ title: "TODO-01 -- Windows Services"
 | 37 | §37 | Top-level window placement save and restore | §1, §24, §25 | [x] |
 | 38 | §38 | Visual page cron publish polish | §33 | [ ] |
 | 39 | §39 | All stored-reference controls on the visual test page | §33 | [ ] |
-| 40 | §40 | System regional number settings on the Windows host | §3 | [ ] |
+| 40 | §40 | System regional number settings on the Windows host | §3 | [x] |
 
 ## 1. Several windows and pop-up windows
 
@@ -1146,6 +1146,8 @@ Expand the local private visual test page (`tools/visual_page.py`, `build/linux/
 
 ## 40. System regional number settings on the Windows host
 
+> **Started:** 2026-12-19T20:10Z
+
 **Requested-by:** `impossible/calculator` `1797705576117847-b4e369` (Calculator `D01 T02 §11`: live user decimal mark, grouping separator and grouping sizes, digit set, and change notifications via `im_host`, without waiting for CLDR formatting)
 
 Expose Windows live user regional number settings (including Control Panel user overrides and `WM_SETTINGCHANGE` updates) through `im_host` so applications can format and parse numbers according to the user's system settings without waiting for `D06 T01 §13` CLDR formatting.
@@ -1154,16 +1156,23 @@ Expose Windows live user regional number settings (including Control Panel user 
 **Needs:** windows-host, display-session
 **Surface:** no
 
+**Threat model:** Platforms: portable C11/C++23 (`ui/host.h`, `ui/host.c`) compiled on Linux, Windows (llvm-mingw), and freestanding x86_64-elf (zero OS/float/libc), plus Windows Tier 1 (`include/impossible/settings.h`, `src/settings.c`, `src/host.c`, `src/window.c`, `src/window_state.h`, `abi/tiers.json`, `parts.json`). ABI and tier boundary: `GetLocaleInfoEx` is added to Tier 1 `resolved["kernel32.dll"]` in `abi/tiers.json` and resolved once atomically via `GetModuleHandleW(L"kernel32.dll")` and `GetProcAddress` (zero new static imports on Tier 0/1 binaries; graceful fallback to deterministic defaults when absent). `im_host` advances additively to v6 (`IM_HOST_V6_SIZE`) while keeping v1..v5 hosts accepted and returning `IM_HOST_UNSUPPORTED` plus deterministic defaults from `im_host_number_format`. Hostile or malformed inputs: NULL output pointers, empty or oversized `LOCALE_SDECIMAL`/`LOCALE_STHOUSAND`/`LOCALE_SNEGATIVESIGN` (UTF-8 boundary-safe copy with NUL termination and fallback on invalid/empty decimal or negative sign), malformed `LOCALE_SGROUPING` (`""`, `"0"`, `"3;0"`, `"3;2;0"`, `"3"`, `"99;0"`, non-digits), truncated or invalid UTF-16 surrogates in `LOCALE_SNATIVEDIGITS` (requires 10 valid Unicode scalars or falls back to ASCII `"0".."9"`), out-of-range `LOCALE_IDIGITSUBSTITUTION` (anything outside `0..2` falls back to `IM_DIGIT_SUB_NONE`), and `WM_SETTINGCHANGE` (`intl` case-insensitive or `lParam == 0`) delivery during window lifecycle (atomic one-time resolver, published per-window snapshot updated before dispatching `IM_NUMBER_FORMAT_CHANGED`, and safe fallback to live read when `window` is NULL or closed).
+
+**Corrected 2026-12-19 (plan review):** Folded all 5 Astra plan-review findings from `docs/reviews/07-windows/D07-T01-s40.md`: (1) add `src/settings.c` to `cmake/ImpossibleSDK.cmake`, `parts.json`, and all direct compilation harnesses (`tests/test_uia.py`, `tests/test_worker.py`, `tests/test_boundary.py`, `tests/test_ui.py`); (2) define portable `IM_INPUT_NUMBER_FORMAT_CHANGED` (`ui/engine.h`) and `IM_INPUT_OUTCOME_NUMBER_FORMAT` (`ui/input.h`/`ui/input.c`), translating `IM_NUMBER_FORMAT_CHANGED` in `src/host.c` so portable consumers receive change notifications and immediately read the updated `im_host_number_format` snapshot; (3) handle transient individual `GetLocaleInfoEx` query failures transactionally without publishing partial defaults over a valid cached window snapshot, arming `number_format_retry_pending` for recovery on the next event and returning `false` on standalone failed reads; (4) populate the initial per-window snapshot on open, preserve `sync_window_palette` on shared `WM_SETTINGCHANGE`, guard `closing`/`instance_id` between dispatches, suppress unchanged-value notifications, and keep independent per-window snapshots; and (5) register `test-number-format` in `CMakeLists.txt`, cover C11/C23/C++23 (`header_cxx.cpp`), portable grouping/host v1..v6 compatibility (`im_host_require`, truncated v6, NULL/failed callbacks), live Windows `GetLocaleInfoEx`, and planted-fault mutations.
+
 **Build order:**
 
 1. Define `im_number_format` (decimal separator, grouping separator, primary/secondary grouping sizes, native/ASCII digit set, negative sign) and an additive `im_host` query + change notification callback in `ui/host.h` and `src/settings.c` / `src/window.c` using Windows `GetLocaleInfoEx` (`LOCALE_NAME_USER_DEFAULT`) for `LOCALE_SDECIMAL`, `LOCALE_STHOUSAND`, `LOCALE_SGROUPING`, `LOCALE_SNATIVEDIGITS`, `LOCALE_IDIGITSUBSTITUTION`, and `LOCALE_SNEGATIVESIGN`, refreshing on `WM_SETTINGCHANGE` (`intl`). Done when: Tier 1 imports pass `tools/check_imports.py`, C11/C23/C++23 header checks pass, and user overrides + change notifications are verified.
 2. Add native Windows + portable tests covering default user locale, custom grouping parsing (`3;0`, `3;2;0`, `0`), digit substitution modes, change notifications, and planted-fault mutations. Done when: targeted tests and `build.yml` CI exit 0.
 
-- [ ] Expose live user regional number settings (decimal mark, grouping separator, grouping sizes, digit set, negative sign, and `WM_SETTINGCHANGE` refresh) via `im_host` in `ui/host.h` and `src/settings.c`. Done when: native tests prove live user locale + override parsing and change notification delivery with zero Tier 1 regressions. Cheaper substitute: hardcoded en-US constants.
-- [ ] Add native + portable unit and planted-fault mutation tests in `tests/`. Done when: targeted tests and `build.yml` CI exit 0. Cheaper substitute: parsing-only test without Windows `GetLocaleInfoEx` integration.
-- [ ] Commit: `windows: expose system regional number settings on im_host`
+- [x] Expose live user regional number settings (decimal mark, grouping separator, grouping sizes, digit set, negative sign, and `WM_SETTINGCHANGE` refresh) via `im_host` in `ui/host.h` and `src/settings.c`. Done when: native tests prove live user locale + override parsing and change notification delivery with zero Tier 1 regressions. Cheaper substitute: hardcoded en-US constants.
+- [x] Add native + portable unit and planted-fault mutation tests in `tests/`. Done when: targeted tests and `build.yml` CI exit 0. Cheaper substitute: parsing-only test without Windows `GetLocaleInfoEx` integration.
+- [x] Commit: `windows: expose system regional number settings on im_host`
 
 **Test checkpoint:** Targeted Windows settings tests and `build.yml` CI exit 0.
+
+> **Verified:** 2026-12-20 | §40 | 5a8610a441b8c42ca5f989b8698baa6b1de6359f
+> **Review:** `docs/reviews/d07-t01-s40.json`
 
 ## Verification
 

@@ -51,7 +51,7 @@ def _compile_test_uia(out_exe, extra_defines=None, uia_sources=None):
         cc, *cflags,
         str(ROOT / "tests/fixtures/test_uia.c"),
         *srcs,
-        str(ROOT / "src/window.c"), str(ROOT / "src/appearance.c"),
+        str(ROOT / "src/window.c"), str(ROOT / "src/appearance.c"), str(ROOT / "src/settings.c"),
         str(ROOT / "src/pointer.c"), str(ROOT / "src/popup.c"),
         str(ROOT / "src/host.c"), str(ROOT / "src/thread.c"),
         str(ROOT / "src/file.c"), str(ROOT / "src/text.c"),

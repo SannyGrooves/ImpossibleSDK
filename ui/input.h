@@ -28,7 +28,8 @@ typedef enum im_input_outcome {
     IM_INPUT_OUTCOME_FOCUS_MOVED,
     IM_INPUT_OUTCOME_ACCESS_KEY,
     IM_INPUT_OUTCOME_DPI,
-    IM_INPUT_OUTCOME_APPEARANCE
+    IM_INPUT_OUTCOME_APPEARANCE,
+    IM_INPUT_OUTCOME_NUMBER_FORMAT
 } im_input_outcome;
 
 /* Bubbling routed event passed to a node handler callback. */

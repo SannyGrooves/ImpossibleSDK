@@ -3308,6 +3308,7 @@ public partial class App : Application
                     double sz = double.Parse(sp[3]);
                     string text = HexToUtf8(sp[4]);
                     tb.FlowDirection = flow == 1 ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+                    tb.TextReadingOrder = TextReadingOrder.UseFlowDirection;
                     tb.FontFamily = new FontFamily("Segoe UI");
                     tb.FontSize = sz;
                     tb.TextWrapping = w > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
@@ -3328,15 +3329,23 @@ public partial class App : Application
                             for (int ci = ln.Utf16Start; ci < ln.Utf16End; ci++)
                             {
                                 if (char.IsLowSurrogate(text[ci])) continue;
-                                var cp = brun.ContentStart.GetPositionAtOffset(ci, Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
-                                if (cp == null) continue;
-                                var rc = cp.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
+                                int step = (char.IsHighSurrogate(text[ci]) && ci + 1 < ln.Utf16End && char.IsLowSurrogate(text[ci + 1])) ? 2 : 1;
+                                var cpStart = brun.ContentStart.GetPositionAtOffset(ci, Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
+                                var cpEnd = brun.ContentStart.GetPositionAtOffset(ci + step, Microsoft.UI.Xaml.Documents.LogicalDirection.Backward);
+                                if (cpStart == null || cpEnd == null) continue;
+                                var rStart = cpStart.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
+                                var rEnd = cpEnd.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Backward);
+                                if (Math.Abs(rEnd.Top - rStart.Top) > 1.0) continue;
+                                double localLeft = Math.Min(rStart.Left, rEnd.Left);
+                                double localRight = Math.Max(rStart.Left, rEnd.Left);
+                                double left = flow == 1 ? (arrangeW - localRight) : localLeft;
+                                double width = localRight - localLeft;
                                 int u8 = System.Text.Encoding.UTF8.GetByteCount(text.AsSpan(0, ci));
                                 chars.Add(new Dictionary<string, object?>
                                 {
                                     ["u8"] = u8,
-                                    ["x"] = Math.Round(rc.Left, 3),
-                                    ["w"] = Math.Round(rc.Width, 3),
+                                    ["x"] = Math.Round(left, 3),
+                                    ["w"] = Math.Round(width, 3),
                                 });
                             }
                             lineData.Add(new Dictionary<string, object?> { ["chars"] = chars });
@@ -3357,6 +3366,7 @@ public partial class App : Application
                     int bByte = int.Parse(sp[5]);
                     string text = HexToUtf8(sp[6]);
                     tb.FlowDirection = flow == 1 ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+                    tb.TextReadingOrder = TextReadingOrder.UseFlowDirection;
                     tb.FontFamily = new FontFamily("Segoe UI");
                     tb.FontSize = sz;
                     tb.TextWrapping = w > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
@@ -3384,10 +3394,18 @@ public partial class App : Application
                                 int u8Next = System.Text.Encoding.UTF8.GetByteCount(text.AsSpan(0, ci + (char.IsHighSurrogate(text[ci]) ? 2 : 1)));
                                 if (u8 < hiB && u8Next > loB)
                                 {
-                                    var cp = srun.ContentStart.GetPositionAtOffset(ci, Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
-                                    if (cp == null) continue;
-                                    var rc = cp.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
-                                    if (rc.Width > 0.0) spans.Add((rc.Left, rc.Left + rc.Width));
+                                    int step = (char.IsHighSurrogate(text[ci]) && ci + 1 < ln.Utf16End && char.IsLowSurrogate(text[ci + 1])) ? 2 : 1;
+                                    var cpStart = srun.ContentStart.GetPositionAtOffset(ci, Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
+                                    var cpEnd = srun.ContentStart.GetPositionAtOffset(ci + step, Microsoft.UI.Xaml.Documents.LogicalDirection.Backward);
+                                    if (cpStart == null || cpEnd == null) continue;
+                                    var rStart = cpStart.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
+                                    var rEnd = cpEnd.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Backward);
+                                    if (Math.Abs(rEnd.Top - rStart.Top) > 1.0) continue;
+                                    double localLeft = Math.Min(rStart.Left, rEnd.Left);
+                                    double localRight = Math.Max(rStart.Left, rEnd.Left);
+                                    double x0 = flow == 1 ? (arrangeW - localRight) : localLeft;
+                                    double x1 = flow == 1 ? (arrangeW - localLeft) : localRight;
+                                    if (x1 > x0) spans.Add((x0, x1));
                                 }
                             }
                             spans.Sort((p, q) => p.x0.CompareTo(q.x0));
@@ -3426,6 +3444,7 @@ public partial class App : Application
                     double sz = double.Parse(sp[3]);
                     string text = HexToUtf8(sp[4]);
                     tb.FlowDirection = flow == 1 ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+                    tb.TextReadingOrder = TextReadingOrder.UseFlowDirection;
                     tb.FontFamily = new FontFamily("Segoe UI");
                     tb.FontSize = sz;
                     tb.TextWrapping = w > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
@@ -3440,16 +3459,16 @@ public partial class App : Application
                     if (tb.Inlines.Count == 1 && tb.Inlines[0] is Microsoft.UI.Xaml.Documents.Run crun && text.Length > 0)
                     {
                         var p0 = crun.ContentStart.GetPositionAtOffset(0, Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
-                        var pe = crun.ContentStart.GetPositionAtOffset(text.Length - 1, Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
+                        var pe = crun.ContentEnd.GetPositionAtOffset(0, Microsoft.UI.Xaml.Documents.LogicalDirection.Backward);
                         if (p0 != null)
                         {
                             var r0 = p0.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
-                            homeX = flow == 1 ? (r0.Left + r0.Width) : r0.Left;
+                            homeX = flow == 1 ? (arrangeW - r0.Left) : r0.Left;
                         }
                         if (pe != null)
                         {
-                            var re = pe.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Forward);
-                            endX = flow == 1 ? re.Left : (re.Left + re.Width);
+                            var re = pe.GetCharacterRect(Microsoft.UI.Xaml.Documents.LogicalDirection.Backward);
+                            endX = flow == 1 ? (arrangeW - re.Left) : re.Left;
                         }
                     }
                     int bcIdx = bidiCaret.Count;
@@ -3487,6 +3506,7 @@ public partial class App : Application
                 string text = HexToUtf8(sp[4]);
                 string[] acts = sp[5].Split(',');
                 reb.FlowDirection = flow == 1 ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+                reb.TextReadingOrder = TextReadingOrder.UseFlowDirection;
                 reb.TextWrapping = w > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
                 reb.Width = w > 0 ? w : 420;
                 reb.Height = 160;

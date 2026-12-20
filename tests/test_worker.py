@@ -843,7 +843,7 @@ class WorkerThreadTests(unittest.TestCase):
             r_t1 = subprocess.run([
                 cc, *cflags, "-DIM_WORKER_TEST_HOOKS", "-nostdlib", "-Wl,--entry=impossible_start", "-Wl,--subsystem,console",
                 str(t1_c), str(ROOT / "src/worker.c"), str(ROOT / "src/worker_win.c"),
-                str(ROOT / "src/thread.c"), str(ROOT / "src/window.c"), str(ROOT / "src/appearance.c"),
+                str(ROOT / "src/thread.c"), str(ROOT / "src/window.c"), str(ROOT / "src/appearance.c"), str(ROOT / "src/settings.c"),
                 str(ROOT / "src/pointer.c"), str(ROOT / "src/popup.c"), str(ROOT / "src/host.c"),
                 str(ROOT / "src/start.c"), str(ROOT / "src/mem.c"), str(ROOT / "src/chkstk.S"),
                 str(ROOT / "src/file.c"), str(ROOT / "src/text.c"), *ui_libs,

@@ -133,6 +133,7 @@ if(NOT TARGET ImpossibleSDK)
         "${IMPOSSIBLE_SDK_DIR}/src/fonts.c"
         "${IMPOSSIBLE_SDK_DIR}/src/window.c"
         "${IMPOSSIBLE_SDK_DIR}/src/appearance.c"
+        "${IMPOSSIBLE_SDK_DIR}/src/settings.c"
         "${IMPOSSIBLE_SDK_DIR}/src/pointer.c"
         "${IMPOSSIBLE_SDK_DIR}/src/popup.c"
         "${IMPOSSIBLE_SDK_DIR}/src/clipboard.c"

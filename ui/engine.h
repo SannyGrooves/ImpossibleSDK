@@ -142,7 +142,8 @@ typedef enum im_input_event_kind {
     IM_INPUT_TEXT,
     IM_INPUT_DPI_CHANGED,
     IM_INPUT_APPEARANCE_CHANGED,
-    IM_INPUT_FOCUS_LOST
+    IM_INPUT_FOCUS_LOST,
+    IM_INPUT_NUMBER_FORMAT_CHANGED
 } im_input_event_kind;
 
 /* Portable input event delivered to controls and the host engine. */

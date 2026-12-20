@@ -336,15 +336,23 @@ def front_matter(text, relative):
     return front, parts[2]
 
 
+def _branch_tips(root):
+    tips = ["HEAD"]
+    mh = _git(root, "rev-parse", "--verify", "-q", "MERGE_HEAD", timeout=30)
+    if mh.returncode == 0 and mh.stdout.decode("utf-8", "replace").strip():
+        tips.append("MERGE_HEAD")
+    return tips
+
+
 def commit_ok(root, sha):
     kind = _git(root, "cat-file", "-t", sha, timeout=30)
     require(kind.returncode == 0 and kind.stdout.decode("utf-8", "replace").strip() == "commit", "not a commit: " + sha)
-    on_branch = _git(root, "merge-base", "--is-ancestor", sha, "HEAD", timeout=30)
-    require(on_branch.returncode == 0, "commit is not on this branch: " + sha)
+    ok = any(_git(root, "merge-base", "--is-ancestor", sha, tip, timeout=30).returncode == 0 for tip in _branch_tips(root))
+    require(ok, "commit is not on this branch: " + sha)
 
 
 def _head_commits(root):
-    res = _git(root, "rev-list", "HEAD", timeout=30)
+    res = _git(root, "rev-list", *_branch_tips(root), timeout=30)
     require(res.returncode == 0, f"git repository with HEAD commit required for stamped sections: {root}")
     return set(res.stdout.decode("utf-8", "replace").splitlines())
 
