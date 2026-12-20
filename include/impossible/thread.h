@@ -20,7 +20,8 @@ typedef enum im_status {
     IM_ERR_NOT_OWNER = 4,     /* The calling thread does not hold the mutex it unlocks or waits with. */
     IM_ERR_DEADLOCK = 5,      /* A thread tried to join itself. */
     IM_ERR_INVALID = 6,       /* A null argument, or an empty or already consumed thread handle. */
-    IM_ERR_BUSY = 7           /* A mutex is destroyed while it is held. */
+    IM_ERR_BUSY = 7,          /* A mutex is destroyed while it is held. */
+    IM_ERR_CLOCK = 8          /* Host time or its local calendar conversion is unavailable. */
 } im_status;
 
 /* A non-recursive mutex. Start it as IM_MUTEX_INIT; do not copy or move it after first use. */
@@ -140,6 +141,18 @@ int64_t im_clock_monotonic_ns(void);
 
 /* Nanoseconds since 1970-01-01 00:00 UTC on the system clock, which the user may set. */
 int64_t im_clock_wall_ns(void);
+
+/* Gregorian year (1 to 9999), month (1 to 12) and day of month (1 to 31). */
+typedef struct im_local_date {
+    int year;
+    int month;
+    int day;
+} im_local_date;
+
+/* Samples the system clock once and returns the date in the current host time zone.
+   Returns IM_STATUS_OK, IM_ERR_INVALID for NULL, or IM_ERR_CLOCK if the date is unavailable.
+   On failure the caller's output stays unchanged. Concurrent callers may use separate outputs. */
+im_status im_clock_local_date(im_local_date *out);
 
 #ifdef __cplusplus
 }

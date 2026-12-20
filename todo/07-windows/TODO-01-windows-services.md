@@ -1183,6 +1183,8 @@ Expose Windows live user regional number settings (including Control Panel user 
 
 ## 41. Host local calendar date
 
+> **Started:** 2026-12-20T13:54Z
+
 **Requested-by:** impossible/sudoku 1797732372338422-2e2855
 
 Sudoku selects a daily puzzle and credits a win in src/store_file.c save_edit using the current local day, including games restored after midnight. The UTC wall clock alone cannot supply that date.
@@ -1193,17 +1195,17 @@ Sudoku selects a daily puzzle and credits a win in src/store_file.c save_edit us
 
 **Threat model:** Windows C11, C23 and C++ consumers at Tier 1 or below, POSIX test backend, and the SDK import boundary. Sample host time once per call in `src/thread.c`, convert using the host zone for that instant, and return a calendar date without caching an offset or sharing writable state. Reject null output, failed host reads, conversion failure and impossible dates without publishing partial fields. Test concurrent calls, midnight, leap day, zone boundaries and retry via `tests/fixtures/thread_test.c` and the existing clock hooks. Verify the existing `parts.json` source registration, public headers, ABI imports and an imported caller. No directory, link, file, credential or network input is accepted and no persistent state is written.
 
-**Corrected 2026-12-20 (Astra plan review):** Extend `src/thread_hooks.h` to count samples, inject read and conversion failures, and change zone offsets at the same UTC instant. Exercise actual host conversion as well as hooks. Use checked `clock_gettime` and `localtime_r` on POSIX. On Windows, convert one `GetSystemTimeAsFileTime` sample through checked `FileTimeToSystemTime` and `SystemTimeToTzSpecificLocalTime` calls. Verify their declarations and layouts against the pinned headers and register them at Tier 0 in `abi/tiers.json` to preserve the existing all-function consumer. §19 owns sample integration.
+**Corrected 2026-12-20 (Astra plan review):** Extend `src/thread_hooks.h` to count samples, inject read and conversion failures, and change zone offsets at the same UTC instant. Exercise actual host conversion as well as hooks. Use checked `clock_gettime` and `localtime_r` on POSIX. On Windows, convert one `GetSystemTimeAsFileTime` sample through checked `FileTimeToSystemTime` and `SystemTimeToTzSpecificLocalTimeEx` calls. The implementation review identified the older conversion’s [year-boundary limitation](https://learn.microsoft.com/en-us/windows/win32/api/timezoneapi/nf-timezoneapi-systemtimetotzspecificlocaltime). Exercise [dynamic rules](https://learn.microsoft.com/en-us/windows/win32/api/timezoneapi/nf-timezoneapi-systemtimetotzspecificlocaltimeex) on both sides of an annual offset change. Verify their declarations and layouts against the pinned headers and register them at Tier 0 in `abi/tiers.json` to preserve the existing all-function consumer. §19 owns sample integration.
 
 **Build order:**
 
 1. Define the fallible date query and implement the Windows reader. Done when: the caller receives one local year, month and day together or an explicit error.
 2. Verify the import boundary and day changes. Done when: Windows and imported consumers pass rollover and failure tests at Tier 1 or below.
 
-- [ ] Specify the date result and failure contract beside `im_clock_wall_ns` in `include/impossible/thread.h`. Done when: C and C++ callers can distinguish unavailable time from success. Cheaper substitute: a UTC day count.
-- [ ] Implement the Windows local calendar read in `src/`. Done when: every call samples the current host date and a failed conversion publishes no partial result. Cheaper substitute: a cached launch date.
-- [ ] Expose the query across the SDK import boundary in `parts.json` and verify `abi/tiers.json`. Done when: an imported C11 consumer checks success fields, failure status and unchanged output, and C11, C23 and C++23 all-function consumers pass Tier 0 imports. Cheaper substitute: a Windows-only helper.
-- [ ] Exercise midnight, leap day, local dates on both sides of UTC and failure recovery in `tests/test_thread.py`. Done when: a simulated restored game receives the new day and a failed read can be retried. Cheaper substitute: testing only the current date.
+- [x] Specify the date result and failure contract beside `im_clock_wall_ns` in `include/impossible/thread.h`. Done when: C and C++ callers can distinguish unavailable time from success. Cheaper substitute: a UTC day count.
+- [x] Implement the Windows local calendar read in `src/`. Done when: every call samples the current host date and a failed conversion publishes no partial result. Cheaper substitute: a cached launch date.
+- [x] Verify the existing `src/thread.c` registration in `parts.json` and add the Windows conversion imports to Tier 0 in `abi/tiers.json`. Done when: an imported C11 consumer checks success fields, failure status and unchanged output, and C11, C23 and C++23 all-function consumers pass Tier 0 imports. Cheaper substitute: a Windows-only helper.
+- [x] Exercise midnight, leap day, local dates on both sides of UTC and failure recovery in `tests/test_thread.py`. Done when: a simulated restored game receives the new day and a failed read can be retried. Cheaper substitute: testing only the current date.
 - [ ] Commit: `thread: expose the host local calendar date`
 
 **Test checkpoint:** Rebuild the SDK archives from the candidate before running `python3 -m unittest tests.test_thread tests.test_boundary -v`. Both modules and the imported consumer pass. Send Sudoku the green commit for adoption.

@@ -123,6 +123,30 @@ class ThreadSanitizerHost(unittest.TestCase):
         src = (ROOT / "src/thread.c").read_text(encoding="utf-8")
         mutations = [
             (
+                "duplicate_date_sample",
+                "    if (clock_gettime(CLOCK_REALTIME, &now) != 0) return false;",
+                "    clock_gettime(CLOCK_REALTIME, &now); if (clock_gettime(CLOCK_REALTIME, &now) != 0) return false;",
+                30,
+                ("local-date",),
+                ("FAIL: one sample per call",),
+            ),
+            (
+                "ignored_conversion_error",
+                "if (!localtime_r(&now.tv_sec, &local)) return false;",
+                "(void)localtime_r(&now.tv_sec, &local);",
+                30,
+                ("local-date",),
+                ("FAIL: date failure preserves output",),
+            ),
+            (
+                "utc_only",
+                "if (!localtime_r(&now.tv_sec, &local))",
+                "if (!gmtime_r(&now.tv_sec, &local))",
+                30,
+                ("local-date",),
+                ("FAIL: restored on leap day",),
+            ),
+            (
                 "broadcast_as_signal",
                 "    return (im_status)im_os_cond_broadcast(&cond->state_);",
                 "    return (im_status)im_os_cond_signal(&cond->state_);",
@@ -213,7 +237,7 @@ class WindowsBuild(unittest.TestCase):
         return sdk_a, win_a, private_h
 
     def test_c_and_cxx_programs_link_against_base_alone_at_tier_0(self):
-        """Every function, called from C23 and from C++23, links against ImpossibleSDK without src/thread.c."""
+        """Every function, called from C11, C23 and from C++23, links against ImpossibleSDK without src/thread.c."""
         sdk_a, win_a, _ = self._archives()
         fns = public_functions()
         self.assertGreaterEqual(len(fns), 20, "the header parse found too few functions")
@@ -271,6 +295,10 @@ class WindowsBuild(unittest.TestCase):
             "    if (im_tls_set(key, NULL) != IM_STATUS_OK) return 20;\n"
             "    if (im_clock_monotonic_ns() <= 0) return 21;\n"
             "    if (im_clock_wall_ns() <= 0) return 22;\n"
+            "    im_local_date date;\n"
+            "    if (im_clock_local_date(NULL) != IM_ERR_INVALID) return 23;\n"
+            "    if (im_clock_local_date(&date) != IM_STATUS_OK || date.year < 1970 ||\n"
+            "        date.month < 1 || date.month > 12 || date.day < 1 || date.day > 31) return 24;\n"
             "    return 0;\n"
             "}\n"
         )
@@ -278,7 +306,8 @@ class WindowsBuild(unittest.TestCase):
             self.assertIn(f"{fn}(", body, f"all-function consumer fixture does not call {fn}")
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
-            for lang, compiler, std, name in (("c", "clang", "-std=c23", "every.c"),
+            for lang, compiler, std, name in (("c", "clang", "-std=c11", "every11.c"),
+                                              ("c", "clang", "-std=c23", "every.c"),
                                               ("c++", "clang++", "-std=c++23", "every.cpp")):
                 src = tmp / name
                 src.write_text(body if lang == "c" else body.replace("int im_main", 'extern "C" int im_main'),
@@ -299,6 +328,60 @@ class WindowsBuild(unittest.TestCase):
                     self.skipTest("Windows execution requires a Windows or WSL host")
                 rc, out, err = run_with_watchdog([str(exe)])
                 self.assertEqual(rc, 0, f"{lang} runtime failed: {out}{err}")
+
+    def test_imported_c11_date(self):
+        """Import the SDK as an app does. Only the fault driver needs the private test hooks."""
+        import build
+        with tempfile.TemporaryDirectory() as td:
+            project = Path(td)
+            (project / "CMakeLists.txt").write_text("""
+cmake_minimum_required(VERSION 4.0)
+project(Calendar LANGUAGES C)
+include("${IMPOSSIBLE_SDK_DIR}/cmake/ImpossibleSDK.cmake")
+impossible_add_program(Calendar CONSOLE TIER 0 SOURCES main.c faults.c)
+set_target_properties(Calendar PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
+target_compile_definitions(ImpossibleSDK PRIVATE IM_THREADING_TEST_HOOKS)
+target_include_directories(Calendar PRIVATE "${IMPOSSIBLE_SDK_DIR}/src")
+""", encoding="utf-8")
+            (project / "faults.c").write_text("""
+#define IM_THREADING_TEST_HOOKS
+#include "thread_hooks.h"
+im_thread_hooks g_im_thread_hooks;
+void fail_conversion(int fail) { g_im_thread_hooks.fail_date_conversion = fail != 0; }
+void set_midnight(int after) {
+    g_im_thread_hooks.override_unix_ns = true;
+    g_im_thread_hooks.zone_key = L"South Africa Standard Time";
+    g_im_thread_hooks.fake_unix_ns = (1709157599LL + after) * 1000000000LL;
+}
+""", encoding="utf-8")
+            (project / "main.c").write_text("""
+#include <impossible/thread.h>
+#if __STDC_VERSION__ != 201112L
+#error Expected C11
+#endif
+void fail_conversion(int fail);
+void set_midnight(int after);
+int im_main(void) {
+    im_local_date date = {2001, 2, 3};
+    fail_conversion(1);
+    if (im_clock_local_date(&date) != IM_ERR_CLOCK) return 1;
+    if (date.year != 2001 || date.month != 2 || date.day != 3) return 2;
+    fail_conversion(0);
+    if (im_clock_local_date(&date) != IM_STATUS_OK) return 3;
+    if (date.year < 1970 || date.month < 1 || date.month > 12 || date.day < 1 || date.day > 31) return 4;
+    set_midnight(0);
+    if (im_clock_local_date(&date) != IM_STATUS_OK || date.year != 2024 || date.month != 2 || date.day != 28) return 5;
+    set_midnight(1);
+    if (im_clock_local_date(&date) != IM_STATUS_OK || date.year != 2024 || date.month != 2 || date.day != 29) return 6;
+    return 0;
+}
+""", encoding="utf-8")
+            out = project / "out"
+            build.build(project, out, test=False, definitions={"IMPOSSIBLE_SDK_DIR": ROOT},
+                        check_headers=False, targets=["Calendar"])
+            if can_run_windows_programs():
+                rc, stdout, stderr = run_with_watchdog([str(out / "Calendar.exe")])
+                self.assertEqual(rc, 0, stderr + stdout)
 
     def test_fixture_runs_on_windows(self):
         sdk_a, win_a, private_h = self._archives()

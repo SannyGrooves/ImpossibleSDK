@@ -50,6 +50,7 @@ static int im_errno(im_status s) {
     switch (s) {
     case IM_STATUS_OK: return 0;
     case IM_ERR_NO_MEMORY: return IM_ENOMEM;
+    case IM_ERR_CLOCK:
     case IM_ERR_NO_RESOURCES: return IM_EAGAIN;
     case IM_ERR_TIMEOUT: return IM_ETIMEDOUT;
     case IM_ERR_NOT_OWNER: return IM_EPERM;

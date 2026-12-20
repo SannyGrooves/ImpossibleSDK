@@ -17,7 +17,13 @@ typedef struct im_thread_hooks {
     bool fail_fls_set;        /* Every worker identity store fails. */
     bool fail_fls_set_once;   /* The next worker identity store fails. */
     bool fail_fls_alloc;      /* Simulates FLS key allocation failure (im_os_ensure_tid_fls returns false). */
-    bool override_unix_ns;    /* im_clock_wall_ns returns fake_unix_ns. */
+    unsigned date_samples;
+    bool fail_date_read;
+    bool fail_date_conversion;
+    bool invalid_date;
+    bool sync_dates;
+    const uint16_t *zone_key; /* Windows dynamic time zone key for this sample. */
+    bool override_unix_ns;    /* Wall and calendar clocks sample fake_unix_ns. */
     int64_t fake_unix_ns;
     bool override_mono_ns;    /* im_clock_monotonic_ns returns fake_mono_ns. */
     int64_t fake_mono_ns;
