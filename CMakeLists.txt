@@ -16,6 +16,7 @@ impossible_add_program(ui-tests CONSOLE TIER 0 SOURCES tests/fixtures/ui_tests.c
 impossible_add_test_program(test-host CONSOLE TIER 1 SOURCES tests/fixtures/test_host.c)
 impossible_add_test_program(test-number-format CONSOLE TIER 1 SOURCES tests/fixtures/test_number_format.c)
 impossible_add_test_program(test-pointer CONSOLE TIER 1 SOURCES tests/fixtures/test_pointer.c)
+impossible_add_test_program(test-host-window WINDOW TIER 1 SOURCES tests/fixtures/host_window.c)
 impossible_add_test_program(test-windows WINDOW TIER 1 SOURCES tests/fixtures/test_windows.c)
 impossible_add_test_program(test-clipboard CONSOLE TIER 2 SOURCES tests/fixtures/test_clipboard.c)
 impossible_add_test_program(test-dirty CONSOLE TIER 1 SOURCES tests/fixtures/test_dirty.c)

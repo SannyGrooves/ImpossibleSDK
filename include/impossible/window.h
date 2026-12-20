@@ -43,13 +43,17 @@ typedef enum im_mouse_button {
     IM_MOUSE_BUTTON_NONE      = 0,
     IM_MOUSE_BUTTON_PRIMARY   = 1,
     IM_MOUSE_BUTTON_SECONDARY = 2,
-    IM_MOUSE_BUTTON_MIDDLE    = 3
+    IM_MOUSE_BUTTON_MIDDLE    = 3,
+    IM_MOUSE_BUTTON_X1        = 4,
+    IM_MOUSE_BUTTON_X2        = 5
 } im_mouse_button;
 
 /* Held mouse button bitmask carried on im_event.mouse_buttons. */
 #define IM_MOUSE_BUTTON_MASK_PRIMARY   0x01u
 #define IM_MOUSE_BUTTON_MASK_SECONDARY 0x02u
 #define IM_MOUSE_BUTTON_MASK_MIDDLE    0x04u
+#define IM_MOUSE_BUTTON_MASK_X1        0x08u
+#define IM_MOUSE_BUTTON_MASK_X2        0x10u
 
 /* Field validity bitmask carried on im_event.pointer_valid_mask. */
 #ifndef IM_POINTER_HAS_PRESSURE
@@ -89,7 +93,12 @@ typedef enum im_event_kind {
     IM_WINDOW_MINIMIZED_CHANGED, /* top-level window entered or left minimized state (delivered even when already inactive) */
     IM_SESSION_LOCK_CHANGED,     /* Windows session locked or unlocked (WM_WTSSESSION_CHANGE; top-level windows only) */
     IM_WINDOW_MOVED,             /* top-level window completed a move; x and y carry outer frame origin in virtual-screen device pixels */
-    IM_NUMBER_FORMAT_CHANGED     /* Windows regional number formatting settings changed (WM_SETTINGCHANGE "intl") */
+    IM_NUMBER_FORMAT_CHANGED,    /* Windows regional number formatting settings changed (WM_SETTINGCHANGE "intl") */
+    IM_DISPLAYS_CHANGED,         /* Requery monitor bounds and refresh after display changes. */
+    IM_SESSION_END_QUERY,        /* Windows is asking applications to prepare for shutdown or sign-out. */
+    IM_SESSION_END_CANCELLED,    /* The session will continue. */
+    IM_SESSION_ENDED,            /* Windows confirmed shutdown or sign-out. */
+    IM_WINDOW_FAILED             /* Drawing or host tracking failed. The window is closing. */
 } im_event_kind;
 
 /* One thing the user did, where, or with which key or text scalar.
@@ -207,6 +216,31 @@ typedef struct im_window {
     bool has_initial_placement; /* true when initial_placement was configured via im_window_set_placement before open (appending these fields grew sizeof(im_window) to 440 bytes; callers must rebuild) */
     im_window_placement initial_placement; /* saved outer placement applied and clamped to surviving monitor work areas on open */
 } im_window;
+
+/* A monitor snapshot in virtual-screen device pixels. Zero refresh_hz means driver default. */
+typedef struct im_monitor {
+    int x, y, width, height;
+    unsigned refresh_hz;
+    bool primary;
+} im_monitor;
+
+/* Read the primary monitor at index zero, then the other monitors until false. Leaves out unchanged on failure. */
+bool im_window_monitor(unsigned index, im_monitor *out);
+
+/* Read a pointer position in signed virtual-screen device pixels. Both outputs stay unchanged on failure. */
+bool im_window_pointer_position(int *x, int *y);
+
+/* Open focused and topmost across a monitor. Paint once before showing. Size comes from the monitor. */
+bool im_window_open_fullscreen(im_window *window, unsigned index);
+
+/* Open a passive child of a native parent, sized to its client. Pump the window loop to follow resizes. */
+bool im_window_open_child(im_window *window, uintptr_t parent);
+
+/* Open an ordinary settings window owned by the specified native top-level window. */
+bool im_window_open_owned(im_window *window, uintptr_t owner);
+
+/* Retain cursor suppression over this open fullscreen window only. Pass false to restore its current cursor. */
+bool im_window_hide_cursor(im_window *window, bool hide);
 
 /* Return true while window is open and either window or one of its owned pop-ups is the active window (false when NULL or closed). */
 bool im_window_is_active(const im_window *window);

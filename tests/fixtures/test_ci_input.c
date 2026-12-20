@@ -66,6 +66,7 @@ typedef BOOL (WINAPI *pfn_InitializeTouchInjection)(UINT32, DWORD);
 typedef BOOL (WINAPI *pfn_InjectTouchInput)(UINT32, const POINTER_TOUCH_INFO *);
 typedef BOOL (WINAPI *pfn_SetForegroundWindow)(HWND);
 typedef HWND (WINAPI *pfn_GetForegroundWindow)(void);
+typedef BOOL (WINAPI *pfn_GetCursorInfo)(PCURSORINFO);
 typedef BOOL (WINAPI *pfn_ClientToScreen)(HWND, LPPOINT);
 typedef int (WINAPI *pfn_GetSystemMetrics)(int);
 typedef BOOL (WINAPI *pfn_SetWindowPos)(HWND, HWND, int, int, int, int, UINT);
@@ -85,6 +86,7 @@ typedef struct win_apis {
     pfn_InjectTouchInput InjectTouchInput;
     pfn_SetForegroundWindow SetForegroundWindow;
     pfn_GetForegroundWindow GetForegroundWindow;
+    pfn_GetCursorInfo GetCursorInfo;
     pfn_ClientToScreen ClientToScreen;
     pfn_GetSystemMetrics GetSystemMetrics;
     pfn_SetWindowPos SetWindowPos;
@@ -110,6 +112,7 @@ static bool load_win_apis(void) {
     g_api.InitializeTouchInjection = (pfn_InitializeTouchInjection)(void *)GetProcAddress(u32, "InitializeTouchInjection");
     g_api.InjectTouchInput = (pfn_InjectTouchInput)(void *)GetProcAddress(u32, "InjectTouchInput");
     g_api.SetForegroundWindow = (pfn_SetForegroundWindow)(void *)GetProcAddress(u32, "SetForegroundWindow");
+    g_api.GetCursorInfo = (pfn_GetCursorInfo)(void *)GetProcAddress(u32, "GetCursorInfo");
     g_api.GetForegroundWindow = (pfn_GetForegroundWindow)(void *)GetProcAddress(u32, "GetForegroundWindow");
     g_api.ClientToScreen = (pfn_ClientToScreen)(void *)GetProcAddress(u32, "ClientToScreen");
     g_api.GetSystemMetrics = (pfn_GetSystemMetrics)(void *)GetProcAddress(u32, "GetSystemMetrics");
@@ -118,7 +121,7 @@ static bool load_win_apis(void) {
     g_api.GetTickCount64 = (pfn_GetTickCount64)(void *)GetProcAddress(k32, "GetTickCount64");
     return g_api.OpenInputDesktop && g_api.CloseDesktop && g_api.GetUserObjectInformationW &&
            g_api.SendInput && g_api.SetWindowRgn && g_api.CreateRectRgn && g_api.CombineRgn &&
-           g_api.DeleteObject && g_api.SetForegroundWindow && g_api.GetForegroundWindow &&
+           g_api.GetCursorInfo && g_api.DeleteObject && g_api.SetForegroundWindow && g_api.GetForegroundWindow &&
            g_api.ClientToScreen && g_api.GetSystemMetrics && g_api.SetWindowPos &&
            g_api.MsgWaitForMultipleObjects && g_api.GetTickCount64;
 }
@@ -360,6 +363,36 @@ static bool inject_touch_with_retry(const POINTER_TOUCH_INFO *ti, DWORD timeout_
     }
 }
 
+static bool cursor_matches(void *expected) {
+    CURSORINFO info = {.cbSize = sizeof info};
+    return g_api.GetCursorInfo(&info) && ((info.flags & CURSOR_SHOWING) != 0) == *(bool *)expected;
+}
+
+static bool fullscreen_input(void) {
+    im_monitor screen;
+    int x, y;
+    if (!im_window_monitor(0, &screen) || !im_window_pointer_position(&x, &y)) return false;
+    win_rec rec = {.width = screen.width, .height = screen.height};
+    im_window win = {.paint = on_paint, .event = on_event, .user = &rec};
+    rec.win = &win;
+    if (!im_window_open_fullscreen(&win, 0)) return false;
+    bool visible = true, hidden = false, ok = false;
+    int tx = screen.x + screen.width / 2, ty = screen.y + screen.height / 2;
+    if (tx == x && ty == y) tx += 10;
+    if (!send_mouse_abs(tx, ty, 0, 0) || !wait_until(pred_move, &rec, 3000) ||
+        !im_window_pointer_position(&x, &y) || x < tx-1 || x > tx+1 || y < ty-1 || y > ty+1 ||
+        !wait_until(cursor_matches, &visible, 3000)) goto close;
+    if (!im_window_hide_cursor(&win, true) || !wait_until(cursor_matches, &hidden, 3000)) goto close;
+    if (im_has_argument(L"--cursor-abort")) ExitProcess(91); /* Skip all SDK teardown. */
+    rec.move_count = 0;
+    if (!send_mouse_abs(tx+12, ty+12, 0, 0) || !wait_until(pred_move, &rec, 3000) ||
+        !cursor_matches(&hidden) || !im_window_hide_cursor(&win, false) ||
+        !wait_until(cursor_matches, &visible, 3000)) goto close;
+    ok = im_window_hide_cursor(&win, true) && wait_until(cursor_matches, &hidden, 3000);
+close:
+    return im_window_close(&win) && ok && wait_until(cursor_matches, &visible, 3000);
+}
+
 int im_main(void) {
     /* Defense-in-depth strict hosted-CI guard: refuse BEFORE creating any window or calling any input API. */
     if (!env_equals(L"CI", L"true") ||
@@ -374,6 +407,14 @@ int im_main(void) {
         return 2;
     }
 
+    if (im_has_argument(L"--cursor-restored")) {
+        bool visible = true;
+        return wait_until(cursor_matches, &visible, 3000) ? 0 : 92;
+    }
+    if (im_has_argument(L"--cursor-abort")) {
+        (void)fullscreen_input();
+        return 93; /* The hidden-cursor checkpoint was never reached. */
+    }
     HDESK hdesk = NULL;
     im_window wa = {0}, wb = {0};
     bool wa_open = false, wb_open = false;
@@ -736,6 +777,11 @@ int im_main(void) {
         print_str("FAIL: cleanup SendInput release failed\n");
         goto cleanup;
     }
+    if (!fullscreen_input()) {
+        print_str("FAIL: fullscreen cursor and physical pointer\n");
+        goto cleanup;
+    }
+    print_str("FULLSCREEN_CURSOR_OK\n");
     print_str("CI_INPUT_ALL_OK\n");
     exit_code = 0;
 

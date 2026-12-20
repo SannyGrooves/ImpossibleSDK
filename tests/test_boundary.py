@@ -1292,56 +1292,13 @@ class OpaqueWindowBoundary(unittest.TestCase):
             rr0 = _run_kill_tree([str(base_exe), "--only-theme-mode"], timeout=60)
             self.assertEqual(rr0.returncode, 0, f"baseline --only-theme-mode failed rc={rr0.returncode}: {rr0.stdout}{rr0.stderr}")
 
+            # Move only the palette sync past ShowWindow, preserving the entire preparation path.
+            sync = "    sync_window_palette(window, handle, false);\n"
+            show = "    ShowWindow(handle, activate ? SW_SHOW : SW_SHOWNOACTIVATE);"
+            start = orig_win.index(sync)
+            before_show = orig_win[start:orig_win.index(show, start) + len(show)]
             theme_mode_mutations = [
-                ("theme_mode_after_show",
-                 "    sync_window_palette(window, handle, false);\n"
-                 "    st->current_dpi = effective_window_dpi(window, handle);\n"
-                 "    if (!fit_client_for_dpi(window, handle, st->logical_width, st->logical_height, st->current_dpi, NULL, 0u)) {\n"
-                 "        if (window->state == st && st->instance_id == saved_id) {\n"
-                 "            finish_window_teardown(window);\n"
-                 "        }\n"
-                 "        window->last_error = IM_WINDOW_ERR_CREATE_FAILED;\n"
-                 "        return false;\n"
-                 "    }\n"
-                 "    if (g_before_show_hook && window->state == st && st->instance_id == saved_id && !st->closing && !st->close_pending) {\n"
-                 "        void (*hook)(im_window *, HWND, void *) = g_before_show_hook;\n"
-                 "        void *user = g_before_show_user;\n"
-                 "        g_before_show_hook = NULL;\n"
-                 "        g_before_show_user = NULL;\n"
-                 "        hook(window, handle, user);\n"
-                 "    }\n"
-                 "    if (window->state != st || st->instance_id != saved_id || st->closing || st->close_pending) {\n"
-                 "        if (!window->state) {\n"
-                 "            window->active = false;\n"
-                 "            if (!window->failed) window->last_error = IM_WINDOW_ERR_NOT_OPEN;\n"
-                 "        }\n"
-                 "        return false;\n"
-                 "    }\n"
-                 "    ShowWindow(handle, activate ? SW_SHOW : SW_SHOWNOACTIVATE);",
-                 "    st->current_dpi = effective_window_dpi(window, handle);\n"
-                 "    if (!fit_client_for_dpi(window, handle, st->logical_width, st->logical_height, st->current_dpi, NULL, 0u)) {\n"
-                 "        if (window->state == st && st->instance_id == saved_id) {\n"
-                 "            finish_window_teardown(window);\n"
-                 "        }\n"
-                 "        window->last_error = IM_WINDOW_ERR_CREATE_FAILED;\n"
-                 "        return false;\n"
-                 "    }\n"
-                 "    if (g_before_show_hook && window->state == st && st->instance_id == saved_id && !st->closing && !st->close_pending) {\n"
-                 "        void (*hook)(im_window *, HWND, void *) = g_before_show_hook;\n"
-                 "        void *user = g_before_show_user;\n"
-                 "        g_before_show_hook = NULL;\n"
-                 "        g_before_show_user = NULL;\n"
-                 "        hook(window, handle, user);\n"
-                 "    }\n"
-                 "    if (window->state != st || st->instance_id != saved_id || st->closing || st->close_pending) {\n"
-                 "        if (!window->state) {\n"
-                 "            window->active = false;\n"
-                 "            if (!window->failed) window->last_error = IM_WINDOW_ERR_NOT_OPEN;\n"
-                 "        }\n"
-                 "        return false;\n"
-                 "    }\n"
-                 "    ShowWindow(handle, activate ? SW_SHOW : SW_SHOWNOACTIVATE);\n"
-                 "    sync_window_palette(window, handle, false);"),
+                ("theme_mode_after_show", before_show, before_show[len(sync):] + "\n" + sync),
                 ("theme_mode_omit_sync",
                  "    window->state->has_palette = true;\n"
                  "    if (handle) apply_native_frame_theme(window, handle, fresh.palette.theme);",
@@ -1427,10 +1384,10 @@ class OpaqueWindowBoundary(unittest.TestCase):
                  "    WNDCLASSEXW type = {.cbSize = sizeof type, .style = CS_DBLCLKS,",
                  "    WNDCLASSEXW type = {.cbSize = sizeof type, .style = 0,"),
                 ("mouse_buttons_omit_right_button",
-                 "        if (message == WM_RBUTTONDOWN || message == WM_RBUTTONDBLCLK) {\n"
+                 "        } else if (message == WM_RBUTTONDOWN || message == WM_RBUTTONDBLCLK) {\n"
                  "            btn = IM_MOUSE_BUTTON_SECONDARY;\n"
                  "            btn_mask = IM_MOUSE_BUTTON_MASK_SECONDARY;",
-                 "        if (0 && message == WM_RBUTTONDOWN) {\n"
+                 "        } else if (0 && message == WM_RBUTTONDOWN) {\n"
                  "            btn = IM_MOUSE_BUTTON_SECONDARY;\n"
                  "            btn_mask = IM_MOUSE_BUTTON_MASK_SECONDARY;"),
                 ("mouse_buttons_omit_middle_button",
@@ -1469,8 +1426,7 @@ class OpaqueWindowBoundary(unittest.TestCase):
             # Host adapter mutation: allowing secondary mouse down into im_win_event_to_input must fail exit 14.
             orig_host = (ROOT / "src/host.c").read_text(encoding="utf-8")
             mut_host = orig_host.replace(
-                "        if (wev->mouse_button == IM_MOUSE_BUTTON_SECONDARY ||\n"
-                "            wev->mouse_button == IM_MOUSE_BUTTON_MIDDLE) {\n"
+                "        if (wev->mouse_button != IM_MOUSE_BUTTON_NONE && wev->mouse_button != IM_MOUSE_BUTTON_PRIMARY) {\n"
                 "            return false;\n"
                 "        }",
                 "        if (0) { return false; }",
@@ -1858,8 +1814,8 @@ class UntypedPointerMarkers(unittest.TestCase):
                 ),
                 (
                     "drop_teardown_unregister",
-                    "        if (native) {\n            wts_unregister_window(window, native);",
-                    "        if (native) {\n            /* wts_unregister_window omitted */",
+                    "            wts_unregister_window(window, native);",
+                    "            /* wts_unregister_window omitted */",
                 ),
                 (
                     "drop_minimized_startup_init",
@@ -1941,8 +1897,8 @@ class UntypedPointerMarkers(unittest.TestCase):
             mutations = [
                 (
                     "drop_initial_placement_open",
-                    "    if (window->has_initial_placement && placement_is_valid(&window->initial_placement)) {",
-                    "    if (false && window->has_initial_placement && placement_is_valid(&window->initial_placement)) {",
+                    "    if (!monitor && !preview && window->has_initial_placement && placement_is_valid(&window->initial_placement)) {",
+                    "    if (false && !monitor && !preview && window->has_initial_placement && placement_is_valid(&window->initial_placement)) {",
                 ),
                 (
                     "drop_dpi_scaling",

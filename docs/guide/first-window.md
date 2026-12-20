@@ -1,4 +1,4 @@
-<!-- page: group="Start here" order=2 sources=include/impossible/window.h,include/impossible/win_host.h,include/impossible/pointer.h,samples/window/main.c reviewed=2026-12-20 -->
+<!-- page: group="Start here" order=2 sources=include/impossible/base.h,include/impossible/window.h,include/impossible/win_host.h,include/impossible/pointer.h,samples/window/main.c reviewed=2026-12-20 -->
 # Your first window
 
 How do you open a window and paint it? Fill in one structure, give it a function that writes pixels, and run it.
@@ -54,3 +54,13 @@ The width and height you give are for 100 percent. The canvas you get is already
 ## How do you draw more than a colour?
 
 Impossible UI draws rounded shapes and buttons into the same pixels. [Drawing](drawing.md) shows how.
+
+## How do you run a fullscreen program or a preview?
+
+Call `im_window_monitor` with index zero for the primary display. Higher indices enumerate the rest until the call returns false. Bounds are signed virtual-screen device pixels and `refresh_hz` is zero when the driver supplies no rate. Enumerate again on `IM_DISPLAYS_CHANGED`.
+
+Provide a paint callback and call `im_window_open_fullscreen` with the chosen index. Read `im_window_pointer_position` at launch and again on motion to compare positions in the same coordinate system. A failed read leaves the outputs untouched. Call `im_window_hide_cursor` with true to hide the cursor over that window and false to restore it.
+
+Use `im_window_open_child` with a native parent for a passive preview. The window follows the parent client area while the loop runs. Use `im_window_open_owned` with the settings owner for an ordinary dialog. Both calls take a native handle as a `uintptr_t`. Check the open result before starting `im_window_run_loop`. A later drawing failure delivers `IM_WINDOW_FAILED` before teardown. Use `on_close` for a user close request. Session end has separate query, cancellation and confirmation events.
+
+The Tier 0 services in `impossible/base.h` work without a window. `im_command_line` returns the borrowed UTF-16 tail after the executable and its separating spaces and tabs. `im_local_time` reads the current date and time through milliseconds in one call. `im_instance_acquire` distinguishes a busy name from a host error. Release a successful claim with `im_instance_release` when the program is done. A process exit also releases it.

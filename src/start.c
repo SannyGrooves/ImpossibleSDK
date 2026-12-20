@@ -91,8 +91,38 @@ static const wchar_t *skip(const wchar_t *at, bool escapes) {
     return at;
 }
 
-bool im_has_argument(const wchar_t *argument) {
+const wchar_t *im_command_line(void) {
     const wchar_t *at = skip(GetCommandLineW(), false);
+    while (*at == L' ' || *at == L'\t') at++;
+    return at;
+}
+
+im_instance_result im_instance_acquire(const wchar_t *name, im_instance **out) {
+    if (!out || !name || !*name) return IM_INSTANCE_ERROR;
+    wchar_t path[260] = L"Local\\Impossible.";
+    size_t n = sizeof L"Local\\Impossible." / sizeof(wchar_t) - 1;
+    for (size_t i = 0; name[i]; ++i) {
+        if (i >= 239 || name[i] == L'\\') return IM_INSTANCE_ERROR;
+        path[n++] = name[i];
+    }
+    path[n] = 0;
+    /* The name exists while the winning handle lives. Never inherit it in child processes. */
+    HANDLE handle = CreateEventW(NULL, TRUE, FALSE, path);
+    if (!handle) return IM_INSTANCE_ERROR;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(handle);
+        return IM_INSTANCE_BUSY;
+    }
+    *out = (im_instance *)handle;
+    return IM_INSTANCE_ACQUIRED;
+}
+
+bool im_instance_release(im_instance *claim) {
+    return claim && CloseHandle((HANDLE)claim) != 0;
+}
+
+bool im_has_argument(const wchar_t *argument) {
+    const wchar_t *at = im_command_line();
     while (*at) {
         while (*at == L' ' || *at == L'\t') at++;
         const wchar_t *end = at, *want = argument;

@@ -28,6 +28,7 @@ REQUIRED_MARKERS = (
     "CAPTURE_DRAG_OK",
     "WHEEL_OK",
     "HOVER_OK",
+    "FULLSCREEN_CURSOR_OK",
     "CI_INPUT_ALL_OK",
 )
 
@@ -104,6 +105,10 @@ class CiOnlyRealInputTests(unittest.TestCase):
             self.skipTest("CI-only real SendInput test: runs strictly on GitHub-hosted Windows runners, never on a local PC")
         exe = BUILD / "test" / "test-ci-input.exe"
         self.assertTrue(exe.is_file(), f"missing compiled CI input fixture: {exe}")
+        # Observe restoration from a fresh process before it creates a window or moves the mouse.
+        for arg, code in (("--cursor-abort", 91), ("--cursor-restored", 0)):
+            probe = private_desktop.run([str(exe), arg], capture_output=True, text=True, timeout=20)
+            self.assertEqual(probe.returncode, code, f"{arg}: {probe.stdout} {probe.stderr}")
         cp = private_desktop.run([str(exe)], capture_output=True, text=True, timeout=60)
         if cp.stdout:
             sys.stdout.write(cp.stdout)

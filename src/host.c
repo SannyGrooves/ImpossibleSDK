@@ -78,6 +78,7 @@ static im_host_result win_set_cursor(void *ctx, im_cursor cursor) {
         window->cursor_kind = (int)cursor;
         if (window->state) {
             window->state->cursor = hcur;
+            if (window->state->hide_cursor || window->state->preview) return IM_HOST_OK;
         }
     }
     SetCursor(hcur);
@@ -380,8 +381,7 @@ bool im_win_event_to_input(const im_event *wev, im_input_event *out) {
         out->pointer_id = 0u;
         return true;
     case IM_POINTER_DOWN:
-        if (wev->mouse_button == IM_MOUSE_BUTTON_SECONDARY ||
-            wev->mouse_button == IM_MOUSE_BUTTON_MIDDLE) {
+        if (wev->mouse_button != IM_MOUSE_BUTTON_NONE && wev->mouse_button != IM_MOUSE_BUTTON_PRIMARY) {
             return false;
         }
         out->kind = IM_INPUT_POINTER_DOWN;
@@ -389,8 +389,7 @@ bool im_win_event_to_input(const im_event *wev, im_input_event *out) {
         out->pointer_id = 0u;
         return true;
     case IM_POINTER_UP:
-        if (wev->mouse_button == IM_MOUSE_BUTTON_SECONDARY ||
-            wev->mouse_button == IM_MOUSE_BUTTON_MIDDLE) {
+        if (wev->mouse_button != IM_MOUSE_BUTTON_NONE && wev->mouse_button != IM_MOUSE_BUTTON_PRIMARY) {
             return false;
         }
         out->kind = IM_INPUT_POINTER_UP;
