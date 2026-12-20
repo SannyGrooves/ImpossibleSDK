@@ -5474,7 +5474,7 @@ class Drawing(unittest.TestCase):
                 [cc, "-std=gnu23", "-DUNICODE", "-D_UNICODE", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX",
                  "-DWINVER=0x0A00", "-D_WIN32_WINNT=0x0A00",
                  "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"), "-I", str(ROOT / "src"),
-                 str(tp / "win_sync_test.c"), str(ROOT / "ui/theme.c"), str(ROOT / "ui/theme_data.c"),
+                 str(tp / "win_sync_test.c"), str(ROOT / "ui/host.c"), str(ROOT / "ui/theme.c"), str(ROOT / "ui/theme_data.c"),
                  "-lgdi32", "-luser32", "-ldwmapi", "-o", str(exe_ws)],
                 capture_output=True, text=True, timeout=60,
             )

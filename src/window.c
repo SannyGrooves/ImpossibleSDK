@@ -2365,8 +2365,8 @@ bool im_window_open(im_window *window, bool activate) {
         applied_initial_placement = apply_clamped_placement_to_hwnd(
             window, handle, &window->initial_placement, true, &initial_max_work, &initial_target_state);
     }
-    sync_window_palette(window, handle, false);
     sync_window_number_format(window, handle, false);
+    sync_window_palette(window, handle, false);
     st->current_dpi = effective_window_dpi(window, handle);
     if (!fit_client_for_dpi(window, handle, st->logical_width, st->logical_height, st->current_dpi, NULL, 0u)) {
         if (window->state == st && st->instance_id == saved_id) {
