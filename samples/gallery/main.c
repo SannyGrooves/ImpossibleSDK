@@ -194,11 +194,10 @@ static bool on_gallery_uia_focus_request(struct im_window *window, struct im_pee
 
 static bool gallery_frame_req(IM_CONTEXT void *ctx, uint32_t delay_ms) {
     gallery_state *st = (gallery_state *)ctx;
-    st->timer_armed = true;
-    st->armed_delay_ms = delay_ms;
     st->timer_requests++;
-    if (st->use_virtual_clock) return true;
-    return st->window ? im_window_request_frame(st->window, delay_ms) : false;
+    st->timer_armed = st->use_virtual_clock || (st->window && im_window_request_frame(st->window, delay_ms));
+    st->armed_delay_ms = st->timer_armed ? delay_ms : 0u;
+    return st->timer_armed;
 }
 
 static void gallery_frame_cancel(IM_CONTEXT void *ctx) {
@@ -518,7 +517,11 @@ static bool gallery_event(im_window *window, const im_event *wev) {
 static void gallery_tick(im_window *window) {
     gallery_state *st = (gallery_state *)window->user;
     if (!st->initialized) return;
-    if (!st->use_virtual_clock) st->timer_armed = false;
+    /* Windows has consumed the one-shot even when the host clock is short
+       of its deadline. Let the scheduler request the remaining time. */
+    st->timer_armed = false;
+    st->sched.pending_request = false;
+    st->textbox.blink.wake_armed = false;
     st->tick_count++;
     uint32_t now_ms = gallery_now_ms(st);
     bool rep = false, r1 = false, r2 = false;
@@ -695,6 +698,23 @@ static int run_gallery_walk(bool native_clipboard) {
     walk_check(&fail, !st.timer_armed && st.timer_cancels > 0u, "idle scheduler shutdown");
     uint32_t idle_d = 0u;
     walk_check(&fail, !im_textbox_next_delay_ms(&st.textbox, st.virtual_now_ms, &idle_d), "textbox no next delay");
+
+    /* With animations idle, deliver a one-shot just before a known blink deadline. */
+    im_caret_blink_set_focus(&st.textbox.blink, &st.host, true, st.virtual_now_ms);
+    st.textbox.blink.steady = false;
+    st.textbox.blink.period_ms = 500u;
+    gallery_schedule_timers(&st, st.virtual_now_ms);
+    walk_check(&fail, st.timer_armed && st.armed_delay_ms == 500u, "next blink wake armed");
+    st.virtual_now_ms += 499u;
+    gallery_tick(&window);
+    walk_check(&fail, st.textbox.blink.visible, "early wake preserved caret");
+    walk_check(&fail, st.timer_armed && st.armed_delay_ms == 1u, "early wake rearmed remaining millisecond");
+    st.virtual_now_ms++;
+    gallery_tick(&window);
+    walk_check(&fail, !st.textbox.blink.visible, "rearmed deadline flipped caret");
+    im_caret_blink_set_focus(&st.textbox.blink, &st.host, false, st.virtual_now_ms);
+    gallery_schedule_timers(&st, st.virtual_now_ms);
+    walk_check(&fail, !st.timer_armed, "rearmed caret stopped on focus loss");
 
     gallery_destroy_ui(&st);
     if (fail > 0) {
