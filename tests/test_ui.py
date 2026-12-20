@@ -3780,6 +3780,12 @@ class Drawing(unittest.TestCase):
         cb_rtl = _run_spec({**cb_base, "flow_direction": "RightToLeft", "properties": {**cb_base["properties"], "IsChecked": True}})
         self.assertNotEqual(cb_off, cb_on, "CheckBox Unchecked vs Checked must differ")
         self.assertEqual(len({cb_on, cb_on_over, cb_on_press, cb_on_dis}), 4, "CheckBox Normal/PointerOver/Pressed/Disabled must all render distinctly")
+        # CheckBox_themeresources.xaml uses TextOnAccentFillColorDisabledBrush
+        # (translucent white in dark mode), not the normal black mark.
+        disabled_fill = cb_on_dis[4 * (25 * 160 + 30)]
+        glyph = [cb_on_dis[4 * (y * 160 + x)] for y in range(27, 39) for x in range(24, 36)]
+        self.assertGreater(max(glyph), disabled_fill, "disabled glyph must lighten the fill")
+        self.assertGreaterEqual(min(glyph), disabled_fill, "disabled glyph must not use normal black")
         self.assertNotEqual(cb_on, cb_rtl, "CheckBox LTR vs RTL must differ")
 
         # ToolTip: 300% 600x240 pending spec dimensions, Default theme (#F3F3F3 background), Closed vs Opened, LTR vs RTL.

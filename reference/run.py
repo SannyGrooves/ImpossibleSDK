@@ -123,7 +123,7 @@ def run_cmd(*command, cwd=None, capture_output=False, text=False, timeout=1200, 
 
 def to_win_path(path):
     p = str(Path(path).resolve())
-    if not is_wsl():
+    if os.name == "nt" or not shutil.which("wslpath"):
         return p
     return run_cmd("wslpath", "-w", p, capture_output=True, text=True).stdout.strip()
 

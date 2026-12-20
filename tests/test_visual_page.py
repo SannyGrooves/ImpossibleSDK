@@ -151,6 +151,20 @@ class VisualPageTests(unittest.TestCase):
                 with self.assertRaises(visual_page.StoreBoundaryError):
                     visual_page.validate_store_root(sym, fake_repo)
 
+    def test_green_main_push_remains_eligible_as_second_parent(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            origin, seed, work, (old, _, green) = _init_origin_and_worktree(root)
+            # A local line of work merged the newer origin/main before pushing.
+            local = _git(seed, "commit-tree", "HEAD^{tree}", "-p", old, "-m", "local")
+            merged = _git(seed, "commit-tree", "HEAD^{tree}", "-p", local, "-p", green, "-m", "merge")
+            _git(seed, "push", "origin", merged + ":refs/heads/main")
+            _, tip, ancestry, _ = visual_page.sync_isolated_checkout(root, work, remote_url=str(origin))
+            self.assertEqual(tip, merged)
+            runs = [dict(databaseId=i, headSha=sha, headBranch="main", event="push",
+                         status="completed", conclusion="success") for i, sha in enumerate((old, green))]
+            self.assertEqual(visual_page.select_newest_green_commit(runs, ancestry), (green, 1))
+
     def test_select_newest_green_commit_filters_and_coalesces(self):
         """Ancestry order wins over rerun timestamps; PRs, failures, and non-main branches are ignored."""
         ancestry = ["c4", "c3", "c2", "c1"]
@@ -316,7 +330,7 @@ class VisualPageTests(unittest.TestCase):
                 _write_fake_visual_dump(staging_dir, run_id, {("test_rounded_clips_and_group_opacity_100_to_300", "probe-r8-s1_0"): (64, 64)})
                 return 1, "launcher crashed"
 
-            with self.assertRaises(visual_page.InfraFailureError):
+            with self.assertRaisesRegex(visual_page.InfraFailureError, "launcher crashed"):
                 visual_page.update_visual_page(
                     work,
                     store=store,
@@ -582,6 +596,48 @@ class VisualPageTests(unittest.TestCase):
             _, failed_cases = visual_page.validate_staged_visual_dump(dump_dir, run_id, expected)
             self.assertEqual(len(failed_cases), 3)
 
+    def test_queue_wait_exceeds_job_limit_in_one_slot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools").mkdir()
+            (root / "tests").mkdir()
+            (root / "tools/build.py").write_text(
+                "def build(root, out, test, targets):\n"
+                "    exe = out / 'test' / (targets[0] + '.exe')\n"
+                "    exe.parent.mkdir(parents=True)\n"
+                "    exe.write_bytes(b'MZ')\n", encoding="utf-8")
+            (root / "tests/test_ui.py").write_text(
+                "import unittest, subprocess, sys\n"
+                "class Drawing(unittest.TestCase):\n"
+                "    def check(self):\n"
+                "        self.assertIn('private_desktop', sys.modules)\n"
+                "        self.assertEqual(subprocess.run.__name__, '_wrapped_run')\n"
+                + "".join(f"    {name.split('.')[-1]} = check\n" for name in visual_page.VISUAL_TESTS),
+                encoding="utf-8")
+            run = visual_page._run_tree_kill
+            def queue(cmd, **kwargs):
+                self.assertEqual(cmd[:3], ["bosun", "run", "--"])
+                worker = cmd[3:]
+                index = worker.index("-c") + 1
+                worker[index] = "import time; time.sleep(2.1)\n" + worker[index]
+                return run(worker, **kwargs)
+            with mock.patch.object(visual_page, "resolve_bosun", return_value="bosun"), \
+                 mock.patch.object(visual_page, "_run_tree_kill", side_effect=queue) as queued:
+                rc, output = visual_page.run_visual_build_and_tests(
+                    root, root / "out", root / "stage", "queued", timeout=2)
+            queued.assert_called_once()
+            self.assertEqual(rc, 0, output)
+            self.assertIn("Ran 3 tests", output)
+
+    def test_wsl_path_translation_does_not_require_powershell(self):
+        with mock.patch.object(sys, "path", [str(ROOT / "reference"), *sys.path]):
+            import run as ref_run
+        with mock.patch.object(ref_run.os, "name", "posix"), \
+             mock.patch.object(ref_run, "Path", return_value=mock.Mock(resolve=lambda: "/mnt/c/font.ttf")), \
+             mock.patch.object(shutil, "which", side_effect=lambda name: name if name == "wslpath" else None), \
+             mock.patch.object(ref_run, "run_cmd", return_value=mock.Mock(stdout="C:/font.ttf")):
+            self.assertEqual(ref_run.to_win_path("/mnt/c/font.ttf"), "C:/font.ttf")
+
     def test_round1_regressions_creds_ownership_markers_rollback_bosun_and_pagination(self):
         """Regression proofs for Round 1 findings: URL redaction, repo ownership, published marker, rollback, Bosun wrapping, exact inventory, --strict-exit, pagination."""
         # 1. Credential-bearing URL redaction.
@@ -650,27 +706,6 @@ class VisualPageTests(unittest.TestCase):
             _write_fake_visual_dump(stg, "rid-1", {("t1", "c1"), ("t1", "extra")})
             with self.assertRaises(visual_page.InfraFailureError):
                 visual_page.validate_staged_visual_dump(stg, "rid-1", exp)
-
-            # 7. run_visual_build_and_tests wraps both build and test commands with bosun run -- and private_desktop wrapper.
-            seen_cmds = []
-
-            def fake_run(cmd, *, cwd=None, env=None, timeout=600, capture_output=True):
-                seen_cmds.append((cmd, env))
-                if len(seen_cmds) == 1:
-                    exe = Path(env["IMPOSSIBLE_BUILD"]) / "test" / "control-shots.exe"
-                    exe.parent.mkdir(parents=True, exist_ok=True)
-                    exe.write_bytes(b"MZ")
-                return subprocess.CompletedProcess(cmd, 0, "OK", "")
-
-            iso_b = td / "iso_b"
-            with mock.patch.object(visual_page, "resolve_bosun", return_value="/fake/bin/bosun"), \
-                 mock.patch.object(visual_page, "_run_tree_kill", side_effect=fake_run):
-                rc, _ = visual_page.run_visual_build_and_tests(repo_a, iso_b, td / "stg_b", "r-bosun", use_bosun=True)
-            self.assertEqual(rc, 0)
-            self.assertEqual(len(seen_cmds), 2)
-            self.assertEqual(seen_cmds[0][0][:3], ["/fake/bin/bosun", "run", "--"])
-            self.assertEqual(seen_cmds[1][0][:3], ["/fake/bin/bosun", "run", "--"])
-            self.assertIn("private_desktop", seen_cmds[1][0][6])
 
             # 8. Paginated fetch_green_runs reads page 2 when page 1 has 100 failed runs.
             page1 = {"workflow_runs": [{"id": i, "head_sha": f"f{i}", "head_branch": "main", "event": "push", "status": "completed", "conclusion": "failure"} for i in range(100)]}

@@ -22,6 +22,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 import zlib
 from pathlib import Path
@@ -354,7 +355,8 @@ def sync_isolated_checkout(store, repo_root, *, remote_url=None):
         _git_output(checkout, ["remote", "set-url", "origin", remote_url])
     _git_output(checkout, ["fetch", "--prune", "origin", "main"], timeout=300)
     main_sha = _git_output(checkout, ["rev-parse", "origin/main"])
-    ancestry_raw = _git_output(checkout, ["rev-list", "--first-parent", "origin/main"])
+    # A push can merge a newer green origin/main as its second parent.
+    ancestry_raw = _git_output(checkout, ["rev-list", "--topo-order", "origin/main"])
     ancestry = [line.strip() for line in ancestry_raw.splitlines() if line.strip()]
     return checkout, main_sha, ancestry, remote_url
 
@@ -637,12 +639,32 @@ def run_visual_build_and_tests(
         run_id=run_id,
     )
 
-    bosun_bin = None
     if use_bosun:
         bosun_bin = resolve_bosun(base_env)
         if not bosun_bin:
             raise MissingBosunError("bosun executable not found on PATH or ~/bin/bosun")
+        # Admission can take longer than the job. The admitted worker owns the deadline.
+        worker = (
+            "import sys, os\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "from visual_page import _visual_job, Path\n"
+            "rc, output = _visual_job(Path.cwd(), Path(os.environ['IMPOSSIBLE_BUILD']), "
+            "Path(os.environ['IMPOSSIBLE_VISUAL_DIR']), os.environ, float(sys.argv[2]))\n"
+            "print(output)\n"
+            "sys.exit(rc)\n"
+        )
+        cmd = [bosun_bin, "run", "--", sys.executable, "-B", "-c", worker, str(TOOLS_DIR), str(timeout)]
+        result = _run_tree_kill(cmd, cwd=checkout, env=child_env, timeout=None)
+        output = "\n".join(part for part in (result.stdout, result.stderr) if part)
+        if result.returncode and not (staging_dir / "manifest.json").is_file():
+            raise InfraFailureError(f"visual job failed ({result.returncode}): {output[-2000:]}")
+        return result.returncode, output
 
+    return _visual_job(checkout, iso_build, staging_dir, child_env, timeout)
+
+
+def _visual_job(checkout, iso_build, staging_dir, child_env, timeout):
+    deadline = time.monotonic() + timeout
     # 1. Configure & build only the visual comparison target using the detached checkout's build.py contract
     # (falling back to this repo's tools/build.py when an older commit lacks targets= support).
     build_code = (
@@ -660,9 +682,7 @@ def run_visual_build_and_tests(
         "    hb.build(root, out, test=False, targets=[target])\n"
     )
     build_cmd = [sys.executable, "-B", "-c", build_code, str(checkout), str(iso_build), VISUAL_TARGET, str(TOOLS_DIR)]
-    if bosun_bin:
-        build_cmd = [bosun_bin, "run", "--", *build_cmd]
-    cp_build = _run_tree_kill(build_cmd, cwd=checkout, env=child_env, timeout=timeout)
+    cp_build = _run_tree_kill(build_cmd, cwd=checkout, env=child_env, timeout=max(0, deadline - time.monotonic()))
     if cp_build.returncode != 0:
         tail = (cp_build.stderr or cp_build.stdout or "")[-2000:]
         raise InfraFailureError(f"isolated {VISUAL_TARGET} build failed ({cp_build.returncode}): {tail}")
@@ -696,9 +716,7 @@ def run_visual_build_and_tests(
         "raise SystemExit(0 if res.wasSuccessful() else 1)\n"
     )
     ut_cmd = [sys.executable, "-B", "-c", test_runner_code, str(TOOLS_DIR), *VISUAL_TESTS]
-    if bosun_bin:
-        ut_cmd = [bosun_bin, "run", "--", *ut_cmd]
-    cp_test = _run_tree_kill(ut_cmd, cwd=checkout / "tests", env=child_env, timeout=timeout)
+    cp_test = _run_tree_kill(ut_cmd, cwd=checkout / "tests", env=child_env, timeout=max(0, deadline - time.monotonic()))
     if not (staging_dir / "manifest.json").is_file() and (iso_visual / "manifest.json").is_file():
         shutil.rmtree(staging_dir, ignore_errors=True)
         os.replace(iso_visual, staging_dir)
@@ -1023,7 +1041,7 @@ def update_visual_page(
             if commit:
                 req_sha = _git_output(checkout, ["rev-parse", commit]).lower()
                 if req_sha not in {a.lower() for a in ancestry}:
-                    raise InfraFailureError(f"commit {req_sha[:7]} is not on origin/main first-parent history")
+                    raise InfraFailureError(f"commit {req_sha[:7]} is not on origin/main history")
                 green_sha, ci_run_id = select_newest_green_commit(runs, [req_sha])
                 if not green_sha:
                     raise InfraFailureError(f"commit {req_sha[:7]} has no completed green push build.yml run on main")
@@ -1082,7 +1100,12 @@ def update_visual_page(
                 run_id,
                 use_bosun=use_bosun,
             )
-            _, failed_cases = validate_staged_visual_dump(staging_dir, run_id, expected)
+            try:
+                _, failed_cases = validate_staged_visual_dump(staging_dir, run_id, expected)
+            except InfraFailureError as exc:
+                if test_rc and test_output:
+                    raise InfraFailureError(f"{exc}\n{test_output[-2000:]}") from exc
+                raise
 
             # Re-check origin/main after generation in case a newer push landed during the run.
             try:

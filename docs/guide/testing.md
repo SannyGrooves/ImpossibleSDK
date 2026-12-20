@@ -1,4 +1,4 @@
-<!-- page: group="Guide" order=4 sources=.github/workflows/build.yml,reference/live_job.py,tools/prove.py,tools/build.py,tools/check_imports.py,tools/header_check.py,tests/test_seed.py,tests/test_ui.py,tools/winvm/live.py reviewed=2026-12-16 -->
+<!-- page: group="Guide" order=4 sources=tools/visual_page.py,reference/run.py,.github/workflows/build.yml,reference/live_job.py,tools/prove.py,tools/build.py,tools/check_imports.py,tools/header_check.py,tests/test_seed.py,tests/test_ui.py,tools/winvm/live.py reviewed=2026-12-20 -->
 # Testing on Windows
 
 How do you prove a program works? Build it in WSL or on Windows, and let Windows itself run the tests against the same files.
@@ -37,6 +37,10 @@ IMPOSSIBLE_DISPLAY=desktop python3 reference/run.py --update-store # refresh tes
 ```
 
 Today the 16 100-percent button cases and 10 corner-radius probes have a matching SDK pixel test (`control-shots.exe`), and the element-tree layout engine (`ui/tree.c`, `ui/layout.c`) is verified offline against `tests/fixtures/layout_reference.json` at five scales (100, 125, 150, 200, and 300 percent) while the `live` job verifies both the stored frames and the five-scale panel layout oracle directly against real WinUI 3.
+
+## How does the local visual page refresh?
+
+`python3 tools/visual_page.py update` selects the newest successful Build push on main reachable through either parent of a merge. The build and comparisons share one Bosun slot. Their ten-minute limit starts when the slot opens. If the comparison misses a case, the previous page stays available. Run `python3 tools/visual_page.py status` to see the published commit and the last error.
 
 ## What is a proof?
 

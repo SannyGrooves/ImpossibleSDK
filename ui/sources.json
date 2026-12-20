@@ -7,6 +7,7 @@
     "bidi.c",
     "breaks.c",
     "caret.c",
+    "check_box.c",
     "clip.c",
     "command.c",
     "controls/button.c",

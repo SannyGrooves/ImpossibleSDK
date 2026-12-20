@@ -35,6 +35,7 @@
         "ui/animate.c",
         "ui/bidi.c",
         "ui/breaks.c",
+        "ui/check_box.c",
         "ui/clip.c",
         "ui/command.c",
         "ui/controls/button.c",

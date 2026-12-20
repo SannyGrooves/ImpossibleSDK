@@ -1,4 +1,4 @@
-<!-- page: group="Impossible UI" order=1 sources=ui/button.h,ui/engine.h,ui/peer.h,ui/controls/button.h,ui/controls/toggle.h,ui/controls/textbox.h,ui/controls/listview.h,ui/sources.json,ui/draw.c,tests/test_ui.py,reference/App.xaml.cs,tests/reference/cases.json,tests/fixtures/control_shots.c,tools/winui/resources.py reviewed=2026-12-19 -->
+<!-- page: group="Impossible UI" order=1 sources=ui/button.h,ui/check_box.c,ui/engine.h,ui/peer.h,ui/controls/button.h,ui/controls/toggle.h,ui/controls/textbox.h,ui/controls/listview.h,ui/sources.json,ui/draw.c,tests/test_ui.py,reference/App.xaml.cs,tests/reference/cases.json,tests/fixtures/control_shots.c,tools/winui/resources.py reviewed=2026-12-20 -->
 # How a control is compared
 
 How do we know it looks like Windows 11? A small program draws the same control with real WinUI 3, and the tests compare the two pixel by pixel.
@@ -6,6 +6,8 @@ How do we know it looks like Windows 11? A small program draws the same control 
 ## What is compared today?
 
 The standard and the accent button, at rest, hovered, pressed and disabled, dark and light (sixteen cases at 100 percent, without text), plus ten white-on-black corner radius probes (radii 4, 8 and 16 at scales 1, 1.5 and 2, and an asymmetric 40 by 20 probe with a single radius-16 corner) are compared pixel by pixel against `control-shots.exe`. Additional multi-scale (150, 200 and 300 percent), RTL, SDK-owned icon, disabled-property, and scripted input captures live in the same verified store (`tests/reference/cases.json`), alongside the five-scale (100, 125, 150, 200 and 300 percent) panel layout oracle (`tests/fixtures/layout_reference.json`) for `Grid`, `StackPanel`, `Border`, `ContentPresenter`, and instantiated `Button` templates.
+
+The control fixture calls `im_draw_check_box` for the two-state CheckBox indicator. It uses the theme's size, stroke and glyph colours for normal, hover, pressed and disabled states. The local tests check the disabled mark against its fill and the indicator position in both reading directions.
 
 The `live` job of `build.yml` holds fresh WinUI captures against the stored ones on every push. Run `IMPOSSIBLE_DISPLAY=desktop python3 reference/run.py --update-store` to atomically refresh `tests/reference/`.
 

@@ -791,59 +791,12 @@ static int emit_control_file(HANDLE out) {
             return 3;
         }
     } else if (str_eq_c(kind, "CheckBox")) {
-        int cb_st = -1;
-        if (str_eq_c(state_s, "Normal")) cb_st = 0;
-        else if (str_eq_c(state_s, "PointerOver")) cb_st = 1;
-        else if (str_eq_c(state_s, "Pressed")) cb_st = 2;
-        else if (str_eq_c(state_s, "Disabled")) cb_st = 3;
-        else return 3;
-        im_fixed box_sz = (im_fixed)(20LL * sc);
-        im_fixed bx = rtl ? (bounds_px.right - box_sz) : bounds_px.left;
-        im_fixed by = bounds_px.top + ((bounds_px.bottom - bounds_px.top) - box_sz) / 2;
-        im_rect cb_box = {bx, by, bx + box_sz, by + box_sz};
-        im_radii r4 = {(im_fixed)(4LL * sc), (im_fixed)(4LL * sc), (im_fixed)(4LL * sc), (im_fixed)(4LL * sc)};
-        static const enum im_brush_id fill_checked[4] = {
-            IM_BRUSH_CheckBoxCheckBackgroundFillChecked,
-            IM_BRUSH_CheckBoxCheckBackgroundFillCheckedPointerOver,
-            IM_BRUSH_CheckBoxCheckBackgroundFillCheckedPressed,
-            IM_BRUSH_CheckBoxCheckBackgroundFillCheckedDisabled,
-        };
-        static const enum im_brush_id fill_unchecked[4] = {
-            IM_BRUSH_CheckBoxCheckBackgroundFillUnchecked,
-            IM_BRUSH_CheckBoxCheckBackgroundFillUncheckedPointerOver,
-            IM_BRUSH_CheckBoxCheckBackgroundFillUncheckedPressed,
-            IM_BRUSH_CheckBoxCheckBackgroundFillUncheckedDisabled,
-        };
-        static const enum im_brush_id stroke_checked[4] = {
-            IM_BRUSH_CheckBoxCheckBackgroundStrokeChecked,
-            IM_BRUSH_CheckBoxCheckBackgroundStrokeCheckedPointerOver,
-            IM_BRUSH_CheckBoxCheckBackgroundStrokeCheckedPressed,
-            IM_BRUSH_CheckBoxCheckBackgroundStrokeCheckedDisabled,
-        };
-        static const enum im_brush_id stroke_unchecked[4] = {
-            IM_BRUSH_CheckBoxCheckBackgroundStrokeUnchecked,
-            IM_BRUSH_CheckBoxCheckBackgroundStrokeUncheckedPointerOver,
-            IM_BRUSH_CheckBoxCheckBackgroundStrokeUncheckedPressed,
-            IM_BRUSH_CheckBoxCheckBackgroundStrokeUncheckedDisabled,
-        };
-        if (is_checked) {
-            im_fill(&s, cb_box, r4, fill_checked[cb_st]);
-            im_stroke(&s, cb_box, r4, sc, stroke_checked[cb_st]);
-            im_path cp;
-            if (im_path_init(&cp, alloc, IM_FILL_EVEN_ODD)) {
-                im_path_move_to(&cp, bx + (im_fixed)(4LL * sc), by + (im_fixed)(10LL * sc));
-                im_path_line_to(&cp, bx + (im_fixed)(8LL * sc), by + (im_fixed)(14LL * sc));
-                im_path_line_to(&cp, bx + (im_fixed)(16LL * sc), by + (im_fixed)(6LL * sc));
-                im_stroke_style ss = {(im_fixed)(2LL * sc), IM_CAP_ROUND, IM_CAP_ROUND, IM_CAP_FLAT, IM_JOIN_ROUND, 4 * IM_ONE, NULL, 0u, 0};
-                im_path_data pd = im_path_view(&cp);
-                uint32_t fg = im_brush_over(&pal, IM_BRUSH_TextOnAccentFillColorPrimaryBrush, 0, IM_ONE, sc);
-                (void)im_path_stroke_argb(&s, alloc, &pd, &ss, fg);
-                im_path_destroy(&cp);
-            }
-        } else {
-            im_fill(&s, cb_box, r4, fill_unchecked[cb_st]);
-            im_stroke(&s, cb_box, r4, sc, stroke_unchecked[cb_st]);
-        }
+        im_button_state state = IM_REST;
+        if (str_eq_c(state_s, "PointerOver")) state = IM_HOVER;
+        else if (str_eq_c(state_s, "Pressed")) state = IM_PRESSED;
+        else if (str_eq_c(state_s, "Disabled")) state = IM_DISABLED;
+        else if (!str_eq_c(state_s, "Normal")) return 3;
+        if (!im_draw_check_box(&s, bounds_px, state, is_checked != 0, rtl, alloc)) return 3;
     } else if (str_eq_c(kind, "Popup")) {
         if (!str_eq_c(state_s, "Normal")) return 3;
         im_radii r8 = {

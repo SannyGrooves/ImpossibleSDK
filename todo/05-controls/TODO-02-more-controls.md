@@ -52,6 +52,7 @@ title: "TODO-02 -- More Controls"
 | 21 | §21 | Layout panel and monochrome overlay | T01 §20, D01 T01 §10 | [ ] |
 | 22 | §22 | All controls accepted | §1, §2, §4, §5, §6, §7, §8, §9, §10, §11, §12, §13, §16, §17, §19, §20, §21, T03 §2, T03 §5, T03 §6, T03 §7, T03 §8, T03 §9, T01 §7, T01 §10, T01 §14, T01 §16, T01 §18, T01 §19, T01 §21, T01 §22, T01 §24, T01 §25, T01 §26, T01 §27, T01 §28, T01 §29, T01 §30, T01 §31, T01 §32, T01 §33, T01 §34, T01 §35, T01 §36, T01 §38, T01 §39, T01 §40, T01 §41, T01 §42, T01 §43, T01 §45, T01 §46, T01 §48, T01 §50, T01 §51, T01 §52, T01 §53, T01 §54, D07 T01 §3, D07 T01 §8, D07 T01 §9, D01 T01 §16, D01 T01 §18, D01 T02 §7, D01 T02 §12, D01 T02 §13 | [ ] |
 | 23 | §23 | Pop-up and tooltip store polish | T01 §3, T01 §14 | [ ] |
+| 24 | §24 | WinUI flyout event timing in the live probe | T01 §3 | [ ] |
 
 ## 1. Text block, rich text block and links
 
@@ -767,6 +768,28 @@ Follow-up polish for `D05 T01 §5` (automation peer live control-type/event pari
 - [ ] Commit: `controls: pop-up, tooltip, and peer store parity polish`
 
 **Test checkpoint:** `tests/test_ui.py` and `build.yml` exit 0.
+
+## 24. WinUI flyout event timing in the live probe
+
+**Requested-by:** impossible/watcher 1797743208911952-7ecb76
+
+Build 50581557674 failed intermittently at the Bottom placement on efeae1b. The previous build passed. ProbePopupFlyoutAsync continues even when its 500 ms delay wins the race with Opened or Closed. Investigate foreground and focus conditions as well as event timing before changing the probe.
+
+**Phase:** 3
+**Needs:** windows-host, display-session
+**Surface:** no
+
+**Build order:**
+
+1. Trace placement and focus event ordering. Done when: the failure can be attributed to the missed event or incorrect foreground state.
+2. Correct the probe and verify it. Done when: delayed events succeed in order, missing events fail explicitly and all four placements still match WinUI.
+
+- [ ] Reproduce the failure in `reference/App.xaml.cs` with event timestamps and focus observations. Done when: the reason for the intermittent Bottom failure is recorded in the repair commit. Cheaper substitute: rerunning a failed job without diagnosis.
+- [ ] Make `ProbePopupFlyoutAsync` wait for real Opened before measuring and real Closed before the next placement or focus check. Done when: a bounded timeout identifies the missing event and placement and restores the host. Cheaper substitute: sleeping longer.
+- [ ] Cover delayed and absent events in `tests/test_live.py` and the reference probe. Done when: late events beyond 500 ms are honoured, missing events fail, and placement and focus assertions still run. Cheaper substitute: suppressing the failed assertion.
+- [ ] Commit: `reference: wait for WinUI flyout lifecycle events`
+
+**Test checkpoint:** `python3 -m unittest tests.test_live.LiveReference.test_live_popup_flyout_matches_winui -v` passes in the Windows live environment and the candidate's build.yml live job is green.
 
 ## Verification
 
