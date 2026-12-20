@@ -1224,7 +1224,9 @@ Screensavers D01 T01 §4 needs reusable host services through the SDK import bou
 
 **Corrected 2026-12-20 (Astra plan review):** The earlier private-desktop checkpoint alone could not observe a real cursor. Use the isolated CI input desktop as well. Preserve the §41 dependency for promotion and verify its stamp before merging. The linked tree contains its reviewed implementation. Section 19 owns sample integration.
 
-**Threat model:** Windows 11 x64, C11, C23, C++23, Python 3 on Windows and WSL. Treat command text, instance names, cross-process handles, geometry and events as untrusted. No persistent writes, links or filesystem inputs. Keep Windows calls in `src/`. Cover invalid and disappearing foreign handles, simultaneous launches, abnormal process exit, multiple displays with different scales, failed clock reads and incomplete window setup. Protect the real desktop by exercising window and cursor behaviour on a private desktop.
+**Threat model:** Keep Windows calls in `src/`. Cover invalid and disappearing foreign handles, simultaneous launches, abnormal process exit, multiple displays with different scales, failed clock reads and incomplete window setup. Protect the real desktop by exercising window and cursor behaviour on a private desktop.
+
+**Test environment and inputs:** Windows 11 x64, C11, C23, C++23, Python 3 on Windows and WSL. Treat command text, instance names, cross-process handles, geometry and events as untrusted. No persistent writes, links or filesystem inputs.
 
 **Build order:**
 
