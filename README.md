@@ -86,6 +86,7 @@ git clone https://github.com/rizonesoft/ImpossibleSDK.git SDK
 cd SDK
 python tools/bootstrap.py          # installs the pinned toolchain and LLVM runtime sources
 python tools/bootstrap.py --check  # verifies installed tools and sources offline
+python tools/winui/fetch.py        # the pinned WinUI sources and package the tests compare with
 python tools/build.py              # builds into build/<host> and runs the tests
 ```
 
