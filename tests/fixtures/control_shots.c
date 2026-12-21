@@ -811,6 +811,7 @@ static bool inspect_menu(im_menu *menu) {
              write_all(out,boxes,sizeof(boxes)) && write_all(out,flags,sizeof(flags)) &&
              write_all(out,role,str_len_c(role)+1) && write_all(out,text,len+1);
     }
+    im_menu_close(menu);
     im_peer_tree_destroy(&tree);
     return ok;
 }
@@ -819,7 +820,28 @@ static bool render_menu(im_surface *surface, im_menu_options *options, im_menu_i
                         const char *state, bool dump) {
     im_menu_layout layout;
     im_menu_row rows[16];
-    options->touch = str_eq_c(state,"DefaultPadding");
+    if (str_eq_c(state,"DefaultPadding")) {
+        im_popup_manager manager;
+        im_popup_manager_init(&manager,options->alloc,1024*1024,NULL,IM_PEER_NONE);
+        im_menu_flyout flyout={.manager=&manager,.source=items,.count=count,.options=*options,
+            .work={0,0,900*IM_ONE,700*IM_ONE}};
+        im_menu_context context;
+        im_menu_context_init(&context,&flyout,(im_rect){0});
+        im_input_event touch={.kind=IM_INPUT_POINTER_DOWN,.device=IM_DEVICE_TOUCH,.pointer_id=1,
+            .timestamp_ms=100,.dev_x=20*surface->scale,.dev_y=20*surface->scale};
+        (void)im_menu_context_input(&context,&touch,surface->scale);
+        bool ok=!flyout.depth && im_menu_context_frame(&context,600);
+        touch.kind=IM_INPUT_POINTER_UP;
+        touch.timestamp_ms=1000;
+        ok=ok && im_menu_context_input(&context,&touch,surface->scale) && context.requests==1 && flyout.depth==1;
+        if (ok) {
+            im_menu *opened=&flyout.levels[0]->menu;
+            ok=opened->options.touch && im_menu_draw(opened,surface,0,0,2000) && (!dump || inspect_menu(opened));
+        }
+        im_menu_flyout_close(&flyout);
+        im_popup_manager_destroy(&manager);
+        return ok;
+    }
     if (!im_menu_measure(options,items,count,&layout,rows)) return false;
     bool press = str_eq_c(state,"Pressed") || str_eq_c(state,"PrimaryPressed") || str_eq_c(state,"SecondaryPressed");
     bool expand = str_eq_c(state,"SubMenuOpened");

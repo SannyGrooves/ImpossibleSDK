@@ -129,10 +129,20 @@ public partial class App
         menu.Closed += (_, _) => closed.TrySetResult(true);
         anchor.Focus(FocusState.Keyboard);
         var events = spec.Script is { Count: > 0 } ? new MenuEvents(anchor, menu) : null;
-        menu.ShowAt(anchor);
+        bool touch = spec.State == "DefaultPadding";
+        int requests = 0;
         try
         {
+            if (touch)
+            {
+                anchor.AddHandler(UIElement.ContextRequestedEvent,
+                    new Windows.Foundation.TypedEventHandler<UIElement, ContextRequestedEventArgs>((_, _) => ++requests), true);
+                anchor.ContextFlyout = menu;
+                await Script.HoldMenuAsync(window, anchor);
+            }
+            else menu.ShowAt(anchor);
             await opened.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (touch && requests != 1) throw new InvalidOperationException($"Expected one hold request, got {requests}");
             DependencyObject? parent = menu.Items[0];
             while (parent != null && parent is not MenuFlyoutPresenter) parent = VisualTreeHelper.GetParent(parent);
             if (parent is not MenuFlyoutPresenter presenter) throw new InvalidOperationException("Missing open presenter");
@@ -143,7 +153,7 @@ public partial class App
             presenter.UpdateLayout();
             await Task.Delay(100);
             bool awaited = false;
-            if (!string.IsNullOrEmpty(spec.State))
+            if (!touch && !string.IsNullOrEmpty(spec.State))
                 awaited = await ApplyVisualStateAsync(spec.Id, menu.Items[0], spec.State, false, spec.StoryboardTimeoutMs);
             presenter.UpdateLayout();
             var bitmap = new RenderTargetBitmap();
@@ -168,12 +178,12 @@ public partial class App
                 theme = spec.Theme, scale = spec.Scale, flow_direction = spec.FlowDirection,
                 logical_width = presenter.ActualWidth, logical_height = presenter.ActualHeight,
                 width = bitmap.PixelWidth, height = bitmap.PixelHeight, file, state = spec.State,
-                storyboard_awaited = awaited, layout, automation, script_log = script };
+                touch_requests = requests, storyboard_awaited = awaited, layout, automation, script_log = script };
         }
         finally
         {
             menu.Hide();
-            await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (opened.Task.IsCompleted) await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
             canvas.Children.Clear();
         }
     }

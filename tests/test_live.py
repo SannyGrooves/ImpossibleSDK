@@ -139,6 +139,8 @@ class LiveTestBinaryLookup(unittest.TestCase):
         dump = encode(boxes)
         text = dict(row, Name="TextBlock", Type="TextBlock")
         row["Children"] = [text]
+        with self.assertRaises(AssertionError):
+            check_menu_dump(dict(spec, state="DefaultPadding"), dump, record)
         for name, index in (("IconRoot", 4), ("CheckGlyph", 3), ("KeyboardAcceleratorTextBlock", 6),
                             ("SubItemChevron", 7), ("PrimaryButton", 1), ("SecondaryButton", 2)):
             split = name.endswith("Button")

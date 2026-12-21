@@ -51,6 +51,8 @@ def read_identity(label, data, peer):
 
 def check_menu_dump(spec, data, record):
     cid = spec["id"]
+    if spec.get("state") == "DefaultPadding" and record.get("touch_requests") != 1:
+        raise AssertionError(f"{cid}: missing touch context request")
     w, h, count = struct.unpack_from("<iiI", data)
     data = data[12:]
     root = record["automation"]

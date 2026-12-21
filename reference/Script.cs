@@ -512,6 +512,23 @@ public static class Script
         if (!await observed) throw new InvalidOperationException($"{step}: system menu did not open and close");
     }
 
+    internal static async Task HoldMenuAsync(Window window, Button target)
+    {
+        EnsureForeground(WindowNative.GetWindowHandle(window), "menu_hold");
+        var point = TargetScreenPoint(window, target, null, null, true, "menu_hold");
+        const uint contact = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+        SendTouch(point, POINTER_FLAG_DOWN | contact);
+        try
+        {
+            for (int i = 0; i < 18; ++i)
+            {
+                await Task.Delay(50);
+                SendTouch(point, POINTER_FLAG_UPDATE | contact);
+            }
+        }
+        finally { SendTouch(point, POINTER_FLAG_UP); }
+    }
+
     private static void SendTouch(POINT pt, uint flags)
     {
         EnsureTouch();
