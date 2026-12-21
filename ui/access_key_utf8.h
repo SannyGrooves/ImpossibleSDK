@@ -2,6 +2,10 @@
 #pragma once
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Encode one nonzero Unicode scalar and return the byte count, or zero for an absent or invalid key. */
 static inline uint32_t access_key_utf8(uint32_t cp, char out[4]) {
     if (cp == 0u || cp > 0x10FFFFu || (cp >= 0xd800u && cp <= 0xdfffu)) return 0u;
@@ -26,3 +30,7 @@ static inline uint32_t access_key_utf8(uint32_t cp, char out[4]) {
     out[3] = (char)(0x80u | (cp & 0x3Fu));
     return 4u;
 }
+
+#ifdef __cplusplus
+}
+#endif
