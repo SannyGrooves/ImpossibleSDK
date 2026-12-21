@@ -133,6 +133,14 @@ int main(int argc, char **argv) {
         .max_width=D(600),.max_height=D(120),.text_scale=100,.palette={.theme=IM_LIGHT}};
     im_menu_layout l;
     im_menu_row rows[5];
+    /* Eight arrays, four references per branch. Small shared models remain valid. */
+    im_menu_item levels[8][4];
+    for (size_t k=0; k<8; ++k)
+        for (size_t j=0; j<4; ++j)
+            levels[k][j]=(im_menu_item){.label="More",.kind=IM_MENU_SUBMENU,
+                                        .children=k ? levels[k-1] : &child,.count=k ? 4 : 1};
+    CHECK(im_menu_measure(&o,levels[2],4,&l,rows));
+    CHECK(!im_menu_measure(&o,levels[7],4,&l,rows));
     CHECK(im_menu_measure(&o,items,5,&l,rows));
     CHECK(l.height==D(120) && l.extent>l.height && l.width<=D(600));
     CHECK(rows[0].label.left==rows[1].label.left && rows[1].label.left==rows[2].label.left);

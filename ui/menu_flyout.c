@@ -177,14 +177,16 @@ static void changed(im_command *cmd, uint32_t flags, IM_CONTEXT void *ctx) {
 }
 
 static bool contains_item(const im_menu_item *items, size_t count, const im_menu_item *item,
-                          const im_menu_item **path, unsigned depth) {
+                          const im_menu_item **path, unsigned depth, size_t *remaining) {
+    if (count > *remaining) return false;
+    *remaining -= count;
     if (!items || depth >= IM_POPUP_MAX_OPEN || count > INT32_MAX || count > SIZE_MAX/sizeof(*items)) return false;
     for (unsigned i=0; i<depth; ++i) if (path[i]==items) return false;
     path[depth]=items;
     for (size_t i=0; i<count; ++i) {
         if (items+i==item) return items[i].kind!=IM_MENU_SEPARATOR;
         if ((items[i].kind==IM_MENU_SPLIT || items[i].kind==IM_MENU_SUBMENU) &&
-            contains_item(items[i].children,items[i].count,item,path,depth+1)) return true;
+            contains_item(items[i].children,items[i].count,item,path,depth+1,remaining)) return true;
     }
     return false;
 }
@@ -200,8 +202,9 @@ static bool subscribe(im_menu_flyout *f) {
         f->links[i] = (im_menu_link){.owner=f,.binding=f->bindings[i]};
     for (size_t i=0; i<f->binding_count; ++i) {
         im_menu_link *link = f->links+i;
+        size_t remaining = IM_MENU_MAX_TREE_ITEMS;
         if (!link->binding.item || lookup(f,link->binding.item)!=link ||
-            !contains_item(f->source,f->count,link->binding.item,path,0)) return false;
+            !contains_item(f->source,f->count,link->binding.item,path,0,&remaining)) return false;
         if (!link->binding.command) continue;
         link->observer = im_command_add_observer(link->binding.command,changed,link);
         if (!link->observer) return false;
@@ -339,7 +342,7 @@ static int32_t ceiling(im_fixed v) {
 }
 
 static bool open_level(im_menu_flyout *f, const im_menu_item *source, size_t count, im_rect anchor) {
-    if (f->depth >= IM_POPUP_MAX_OPEN || !source || !count || count > INT32_MAX ||
+    if (f->depth >= IM_POPUP_MAX_OPEN || !source || !count || count > IM_MENU_MAX_TREE_ITEMS ||
         count > SIZE_MAX/sizeof(im_menu_row) || count > SIZE_MAX/sizeof(im_menu_item)) return false;
     im_allocator a = f->options.alloc;
     size_t d = f->depth;

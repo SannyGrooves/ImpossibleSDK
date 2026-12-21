@@ -26,6 +26,9 @@ typedef enum im_menu_kind {
     IM_MENU_COMMAND, IM_MENU_TOGGLE, IM_MENU_RADIO, IM_MENU_SUBMENU, IM_MENU_SPLIT, IM_MENU_SEPARATOR
 } im_menu_kind;
 
+/* Bound validation work across all paths. A reused submenu counts once per occurrence. */
+#define IM_MENU_MAX_TREE_ITEMS 65535u
+
 /* Items, UTF-8 strings and child arrays belong to the application. */
 typedef struct im_menu_item {
     im_menu_kind kind;

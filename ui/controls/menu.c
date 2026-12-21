@@ -29,7 +29,9 @@ static bool valid_text(const char *s) {
 
 /* The popup manager can host at most 16 simultaneous levels. Check the
    complete branch before publishing a root, including currently hidden nodes. */
-static bool valid_tree(const im_menu_item *items, size_t count, const im_menu_item **path, unsigned depth) {
+static bool valid_tree(const im_menu_item *items, size_t count, const im_menu_item **path, unsigned depth, size_t *remaining) {
+    if (count > *remaining) return false;
+    *remaining -= count;
     if (depth >= 16 || !items || !count || count > SIZE_MAX / sizeof(*items) || count > INT32_MAX) return false;
     for (unsigned i = 0; i < depth; ++i) if (path[i] == items) return false;
     path[depth] = items;
@@ -39,7 +41,7 @@ static bool valid_tree(const im_menu_item *items, size_t count, const im_menu_it
             !valid_text(item->label) || !valid_text(item->hint) ||
             (item->kind != IM_MENU_SEPARATOR && (!item->label || !*item->label))) return false;
         if (item->kind == IM_MENU_SPLIT || item->kind == IM_MENU_SUBMENU) {
-            if (!valid_tree(item->children, item->count, path, depth + 1)) return false;
+            if (!valid_tree(item->children, item->count, path, depth + 1, remaining)) return false;
         } else if (item->children || item->count) return false;
     }
     return true;
@@ -70,9 +72,10 @@ static im_rect mirror(im_rect r, im_fixed w) {
 bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t count,
                      im_menu_layout *layout, im_menu_row *rows) {
     const im_menu_item *path[16];
+    size_t remaining = IM_MENU_MAX_TREE_ITEMS;
     if (!o || !layout || !rows || !o->font || !o->alloc.alloc || !o->alloc.realloc || !o->alloc.free ||
         (unsigned)o->density > IM_MENU_COMPACT || (unsigned)o->palette.theme > IM_CONTRAST || o->text_scale < 100 || o->text_scale > 300 ||
-        o->max_height <= 0 || count > SIZE_MAX / sizeof(*rows) || !valid_tree(items,count,path,0)) return false;
+        o->max_height <= 0 || count > SIZE_MAX / sizeof(*rows) || !valid_tree(items,count,path,0,&remaining)) return false;
     const im_palette *pal = &o->palette;
     const im_fixed *border = im_value(pal, IM_VALUE_MenuFlyoutPresenterBorderThemeThickness);
     const im_fixed *padding = im_value(pal, IM_VALUE_MenuFlyoutPresenterThemePadding);
