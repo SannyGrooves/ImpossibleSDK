@@ -42,24 +42,34 @@ public partial class App
         return item;
     }
 
-    private static async Task<List<int[]>> MenuScript(Window window, Button anchor, MenuFlyout menu,
-                                                         IReadOnlyList<ScriptActionSpec> steps, Task closed)
+    private sealed class MenuEvents
     {
-        int clicks = 0, last = 0;
-        for (int i = 0; i < menu.Items.Count; ++i)
+        internal readonly List<int[]> Trace = new();
+        internal int Step, Clicks, Last;
+
+        internal void Observe(MenuFlyoutItemBase item, int slot)
         {
-            int slot = i + 1;
-            if (menu.Items[i] is MenuFlyoutItem command)
-                command.Click += (_, _) => { clicks++; last = slot; };
-            if (menu.Items[i] is MenuFlyoutSubItem sub)
-                for (int j = 0; j < sub.Items.Count; ++j)
-                {
-                    int child = 101 + j;
-                    if (sub.Items[j] is MenuFlyoutItem action)
-                        action.Click += (_, _) => { clicks++; last = child; };
-                }
+            item.GotFocus += (_, e) => { if (ReferenceEquals(e.OriginalSource, item)) Trace.Add(new[] { -1, slot, Step }); };
+            if (item is MenuFlyoutItem command)
+                command.Click += (_, _) => { Clicks++; Last = slot; Trace.Add(new[] { -2, slot, Step }); };
         }
-        var trace = new List<int[]>();
+
+        internal MenuEvents(Button anchor, MenuFlyout menu)
+        {
+            anchor.GotFocus += (_, _) => Trace.Add(new[] { -1, 0, Step });
+            for (int i = 0; i < menu.Items.Count; ++i)
+            {
+                Observe(menu.Items[i], i + 1);
+                if (menu.Items[i] is MenuFlyoutSubItem sub)
+                    for (int j = 0; j < sub.Items.Count; ++j)
+                        Observe(sub.Items[j], 101 + j);
+            }
+        }
+    }
+
+    private static async Task<List<int[]>> MenuScript(Window window, Button anchor, MenuFlyout menu,
+                                                         IReadOnlyList<ScriptActionSpec> steps, Task closed, MenuEvents events)
+    {
         void Sample()
         {
             var current = FocusManager.GetFocusedElement(anchor.XamlRoot);
@@ -71,7 +81,8 @@ public partial class App
                     for (int j = 0; j < sub.Items.Count; ++j)
                         if (ReferenceEquals(current, sub.Items[j])) focus = 101 + j;
             }
-            trace.Add(new[] { focus, clicks, last });
+            events.Trace.Add(new[] { focus, events.Clicks, events.Last });
+            ++events.Step;
         }
         if (!menu.Items[0].Focus(FocusState.Keyboard)) throw new InvalidOperationException("No initial menu focus");
         Sample();
@@ -87,7 +98,7 @@ public partial class App
             if (!closed.IsCompleted && (step.Action == "submenu_hover" || step.Action == "submenu_click") &&
                 menu.Items.Last() is MenuFlyoutSubItem sub)
             {
-                await Script.OpenSubmenuAsync(window, sub, step.Action == "submenu_click");
+                await Script.OpenSubmenuAsync(window, sub, menu.Items[menu.Items.Count - 2], step.Action == "submenu_click");
                 Sample();
                 continue;
             }
@@ -98,7 +109,7 @@ public partial class App
             Sample();
         }
         await closed.WaitAsync(TimeSpan.FromSeconds(5));
-        return trace;
+        return events.Trace;
     }
 
     private static async Task<object> CaptureMenu(Window window, Grid canvas, string folder, CaseSpec spec,
@@ -117,6 +128,7 @@ public partial class App
         menu.Opened += (_, _) => opened.TrySetResult(true);
         menu.Closed += (_, _) => closed.TrySetResult(true);
         anchor.Focus(FocusState.Keyboard);
+        var events = spec.Script is { Count: > 0 } ? new MenuEvents(anchor, menu) : null;
         menu.ShowAt(anchor);
         try
         {
@@ -151,7 +163,7 @@ public partial class App
             File.WriteAllBytes(Path.Combine(folder, file), pixels);
             var layout = Dump.DumpLayout(presenter);
             var automation = Dump.DumpAutomation(presenter, presenter);
-            var script = spec.Script is { Count: > 0 } ? await MenuScript(window, anchor, menu, spec.Script, closed.Task) : null;
+            var script = spec.Script is { Count: > 0 } ? await MenuScript(window, anchor, menu, spec.Script, closed.Task, events!) : null;
             return new { id = spec.Id, control = spec.CaseGroup, xaml_control = spec.Control,
                 theme = spec.Theme, scale = spec.Scale, flow_direction = spec.FlowDirection,
                 logical_width = presenter.ActualWidth, logical_height = presenter.ActualHeight,

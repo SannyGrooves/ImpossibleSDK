@@ -123,11 +123,25 @@ def composite_menu(record, raw, width, height, ground):
 
 
 def check_menu_trace(spec, data, captured):
-    """Compare focus, total invocations and last command after opening and after each key."""
-    trace = [list(row) for row in struct.iter_unpack("<3i", data)]
+    """Check ordered focus (-1) and command (-2) events between step snapshots."""
+    records = [list(row) for row in struct.iter_unpack("<3i", data)]
+    trace = []
+    focus, clicks, last = None, 0, 0
+    for kind, value, step in records:
+        if kind >= 0:
+            if [kind, value, step] != [focus, clicks, last]:
+                raise AssertionError(f'{spec["id"]}: snapshot disagrees with events {records}')
+            trace.append([kind, value, step])
+        elif step != len(trace) or kind not in (-1, -2):
+            raise AssertionError(f'{spec["id"]}: unexpected event {kind, value, step}')
+        elif kind == -1:
+            focus = value
+        else:
+            clicks += 1
+            last = value
     for previous, current, step in zip(trace, trace[1:], spec["script"]):
         if previous[0] > 100 and step.get("key") in ("Enter", "Space"):
             if current[1:] != [previous[1]+1, previous[0]]:
                 raise AssertionError(f'{spec["id"]}: wrong submenu command {previous} -> {current}')
-    if len(trace) != len(spec["script"])+1 or trace != captured or trace[-1][0] != 0:
-        raise AssertionError(f'{spec["id"]}: SDK {trace}, WinUI {captured}')
+    if len(trace) != len(spec["script"])+1 or records != captured or trace[-1][0] != 0 or records[-1] != trace[-1]:
+        raise AssertionError(f'{spec["id"]}: SDK {records}, WinUI {captured}')

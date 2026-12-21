@@ -78,8 +78,12 @@ class LiveTestBinaryLookup(unittest.TestCase):
     def test_menu_trace_detects_wrong_command_missing_step_or_lost_focus(self):
         from menu_window import check_menu_trace
         spec = {"id": "escape", "script": [{"key": "Escape"}]}
-        data = struct.pack("<6i", 1, 0, 0, 0, 0, 0)
-        check_menu_trace(spec, data, [[1, 0, 0], [0, 0, 0]])
+        trace = [[-1, 1, 0], [1, 0, 0], [-1, 0, 1], [0, 0, 0]]
+        data = b"".join(struct.pack("<3i", *row) for row in trace)
+        check_menu_trace(spec, data, trace)
+        for bad in (trace[1:], [*trace[:2], [-1, 3, 1], *trace[2:]], [*trace[:2], [-2, 1, 1], *trace[2:]]):
+            with self.assertRaises(AssertionError):
+                check_menu_trace(spec, data, bad)
         for bad in ([[0, 0, 0]], [[1, 0, 0], [0, 1, 1]], [[1, 0, 0], [2, 0, 0]]):
             with self.assertRaises(AssertionError):
                 check_menu_trace(spec, data, bad)
@@ -87,7 +91,7 @@ class LiveTestBinaryLookup(unittest.TestCase):
     def test_menu_hover_checks_child_focus_and_return(self):
         from menu_window import check_menu_trace
         spec = {"id": "hover", "script": [{"action": "submenu_hover"}, {"key": "Left"}, {"key": "Escape"}]}
-        trace = [[1, 0, 0], [101, 0, 0], [4, 0, 0], [0, 0, 0]]
+        trace = [[-1, 1, 0], [1, 0, 0], [-1, 101, 1], [101, 0, 0], [-1, 4, 2], [4, 0, 0], [-1, 0, 3], [0, 0, 0]]
         data = b"".join(struct.pack("<3i", *entry) for entry in trace)
         check_menu_trace(spec, data, trace)
         for i in (1, 2):
@@ -98,7 +102,7 @@ class LiveTestBinaryLookup(unittest.TestCase):
         from menu_window import check_menu_trace
         spec = {"id": "child", "script": [{"key": "Right"}, {"key": "Down"}, {"key": "Enter"}]}
         for result in ([0, 1, 102], [0, 1, 101], [0, 1, 2], [0, 0, 0]):
-            trace = [[1, 0, 0], [101, 0, 0], [102, 0, 0], result]
+            trace = [[-1, 1, 0], [1, 0, 0], [-1, 101, 1], [101, 0, 0], [-1, 102, 2], [102, 0, 0], [-2, 102, 3], [-1, 0, 3], result]
             data = b"".join(struct.pack("<3i", *row) for row in trace)
             if result == [0, 1, 102]:
                 check_menu_trace(spec, data, trace)
@@ -4467,7 +4471,7 @@ class LiveReference(unittest.TestCase):
 
         inputs = ref_run.load_case_specs(ROOT / "reference/cases/menu.json")
         specs = {k: v for k, v in inputs.items() if v.get("script")}
-        self.assertEqual(set(specs), {"menu-keys-" + k for k in ("enter", "space", "escape", "submenu", "rtl", "bounds", "hover", "child", "child-second", "click", "letters", "access")})
+        self.assertEqual(set(specs), {"menu-keys-" + k for k in ("enter", "space", "escape", "submenu", "rtl", "bounds", "hover", "hover-rtl", "child", "child-second", "click", "letters", "access")})
         with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="menu-keys-") as tmp:
             out = Path(tmp) / "out"
             ref_run.run_reference(self._ref_exe, out, snapshotted_specs=specs, work_dir=tmp)

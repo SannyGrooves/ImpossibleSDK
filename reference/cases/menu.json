@@ -1831,6 +1831,60 @@
       ]
     },
     {
+      "id": "menu-keys-hover-rtl",
+      "case_group": "menu",
+      "control": "MenuFlyout",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "RightToLeft",
+      "frame": {
+        "width": 220,
+        "height": 180
+      },
+      "children": [
+        {
+          "control": "MenuFlyoutItem",
+          "properties": {
+            "Text": "First"
+          }
+        },
+        {
+          "control": "MenuFlyoutItem",
+          "properties": {
+            "Text": "Unavailable",
+            "IsEnabled": false
+          }
+        },
+        {
+          "control": "MenuFlyoutItem",
+          "properties": {
+            "Text": "Next"
+          }
+        },
+        {
+          "control": "MenuFlyoutSubItem",
+          "properties": {
+            "Text": "More"
+          }
+        }
+      ],
+      "script": [
+        {
+          "action": "submenu_hover"
+        },
+        {
+          "action": "key_press",
+          "key": "Right",
+          "use_focused": true
+        },
+        {
+          "action": "key_press",
+          "key": "Escape",
+          "use_focused": true
+        }
+      ]
+    },
+    {
       "id": "menu-keys-child",
       "case_group": "menu",
       "control": "MenuFlyout",

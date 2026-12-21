@@ -616,8 +616,34 @@ bool gallery_page_menu(im_surface *surface, const im_menu_options *options, cons
                        size_t count, const im_input_event *events, size_t event_count, bool (*inspect)(im_menu *));
 
 typedef struct menu_actions {
-    int32_t clicks, last;
+    int32_t clicks, last, step;
+    HANDLE out;
+    im_menu_flyout *flyout;
+    im_peer_id anchor;
+    bool error;
 } menu_actions;
+
+static void menu_event(menu_actions *actions, int32_t kind, int32_t slot) {
+    int32_t event[]={kind,slot,actions->step};
+    if (!write_all(actions->out,event,sizeof(event))) actions->error=true;
+}
+
+static void menu_focus(im_peer_tree *tree, const im_peer_event *event, IM_CONTEXT void *ctx) {
+    (void)tree;
+    if (event->kind!=IM_PEER_EVENT_FOCUS_CHANGED || event->peer==IM_PEER_NONE) return;
+    menu_actions *actions=ctx;
+    if (event->peer==actions->anchor) { menu_event(actions,-1,0); return; }
+    for (size_t d=0; d<IM_POPUP_MAX_OPEN; ++d) {
+        im_menu_level *level=actions->flyout->levels[d];
+        if (!level || !level->rows) continue;
+        for (size_t j=0; j<level->count; ++j) {
+            if (event->peer!=level->rows[j].peer) continue;
+            menu_event(actions,-1,(int32_t)(100*d+j+1));
+            return;
+        }
+    }
+    actions->error=true;
+}
 
 static bool menu_selected(im_menu *menu, im_menu_action action, size_t index, IM_CONTEXT void *ctx) {
     im_menu_level *level=menu->ctx;
@@ -625,6 +651,7 @@ static bool menu_selected(im_menu *menu, im_menu_action action, size_t index, IM
     if (action!=IM_MENU_EXECUTE) return false;
     ++actions->clicks;
     actions->last=(int32_t)(level->depth*100+index+1);
+    menu_event(actions,-2,actions->last);
     return true;
 }
 
@@ -633,6 +660,7 @@ static void menu_command_selected(im_command *command, IM_CONTEXT void *paramete
     menu_actions *actions=ctx;
     ++actions->clicks;
     actions->last=*(int32_t *)parameter;
+    menu_event(actions,-2,actions->last);
 }
 
 static bool menu_script(HANDLE out, im_menu_options options, im_menu_item *items, unsigned count,
@@ -661,7 +689,10 @@ static bool menu_script(HANDLE out, im_menu_options options, im_menu_item *items
         flyout.bindings=&binding;
         flyout.binding_count=1;
     }
-    ok=ok && im_menu_flyout_open(&flyout,(im_rect){0},0);
+    uint64_t listener;
+    actions=(menu_actions){.out=out,.anchor=anchor,.flyout=&flyout};
+    ok=ok && im_peer_add_listener(&tree,menu_focus,&actions,&listener)==IM_PEER_OK &&
+        im_menu_flyout_open(&flyout,(im_rect){400*IM_ONE,0,401*IM_ONE,IM_ONE},0);
     for (unsigned i=0; ok && i<=length; ++i) {
         if (i && keys[i-1]==-2) {
             im_input_event chord={.kind=IM_INPUT_KEY_DOWN,.mods=IM_INPUT_MOD_ALT,.key=IM_VK_MENU};
@@ -676,7 +707,7 @@ static bool menu_script(HANDLE out, im_menu_options options, im_menu_item *items
             im_menu_level *parent=flyout.levels[0];
             if (flyout.depth!=1 || !count || items[count-1].kind!=IM_MENU_SUBMENU) { ok=false; break; }
             im_rect row=parent->rows[count-1].bounds;
-            im_input_event move={.kind=IM_INPUT_POINTER_MOVE,.device=IM_DEVICE_MOUSE,.timestamp_ms=i*1000,
+            im_input_event move={.kind=IM_INPUT_POINTER_MOVE,.device=IM_DEVICE_MOUSE,.timestamp_ms=i*2000,
                 .dev_x=parent->bounds.left+(row.left+row.right)/2,.dev_y=parent->bounds.top+(row.top+row.bottom)/2};
             if (!im_menu_flyout_input(&flyout,&move,IM_ONE)) { ok=false; break; }
             if (keys[i-1]==-1) {
@@ -688,9 +719,24 @@ static bool menu_script(HANDLE out, im_menu_options options, im_menu_item *items
                 !im_menu_flyout_tick(&flyout,parent->popup,move.timestamp_ms+750) || flyout.depth!=2) {
                 ok=false;
                 break;
+            } else {
+                im_menu_level *child=flyout.levels[1];
+                if (count<2 || (child->bounds.left<parent->bounds.left)!=options.rtl) { ok=false; break; }
+                im_rect neighbour=parent->rows[count-2].bounds;
+                move.dev_x=parent->bounds.left+neighbour.left+(neighbour.right-neighbour.left)*(options.rtl?1:4)/5;
+                move.dev_y=parent->bounds.top+(neighbour.top+neighbour.bottom)/2;
+                move.timestamp_ms+=750;
+                if (!im_menu_flyout_input(&flyout,&move,IM_ONE) || !parent->departing || flyout.depth!=2) { ok=false; break; }
+                move.timestamp_ms+=100;
+                im_rect target=child->rows[0].bounds;
+                move.dev_x=child->bounds.left+(target.left+target.right)/2;
+                move.dev_y=child->bounds.top+(target.top+target.bottom)/2;
+                if (!im_menu_flyout_input(&flyout,&move,IM_ONE)) { ok=false; break; }
+                (void)im_menu_flyout_tick(&flyout,parent->popup,move.timestamp_ms+550);
+                if (flyout.depth!=2 || parent->departing || tree.focused_peer!=child->rows[0].peer) { ok=false; break; }
             }
         } else if (i) {
-            im_input_event e={.kind=IM_INPUT_KEY_DOWN,.key=keys[i-1],.timestamp_ms=i*1000};
+            im_input_event e={.kind=IM_INPUT_KEY_DOWN,.key=keys[i-1],.timestamp_ms=i*2000};
             (void)im_menu_flyout_input(&flyout,&e,IM_ONE);
             if (e.key=='N') {
                 im_input_event text={.kind=IM_INPUT_TEXT,.codepoint='n',.timestamp_ms=e.timestamp_ms};
@@ -706,7 +752,8 @@ static bool menu_script(HANDLE out, im_menu_options options, im_menu_item *items
                 if (tree.focused_peer==level->rows[j].peer) focus=(int32_t)(d*100+j+1);
         }
         int32_t snapshot[]={focus,actions.clicks,actions.last};
-        ok=focus>=0 && write_all(out,snapshot,sizeof(snapshot));
+        ok=!actions.error && focus>=0 && write_all(out,snapshot,sizeof(snapshot));
+        ++actions.step;
     }
     ok=ok && !flyout.depth && tree.focused_peer==anchor;
     im_menu_flyout_close(&flyout);

@@ -237,7 +237,7 @@ public static class Script
         SendKeyChord(WindowNative.GetWindowHandle(window), (ushort)VirtualKey.N, false, "menu_access_n", menuAccess: true);
     }
 
-    internal static async Task OpenSubmenuAsync(Window window, MenuFlyoutSubItem owner, bool click)
+    internal static async Task OpenSubmenuAsync(Window window, MenuFlyoutSubItem owner, MenuFlyoutItemBase neighbour, bool click)
     {
         var hwnd = WindowNative.GetWindowHandle(window);
         var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(owner);
@@ -262,6 +262,21 @@ public static class Script
             if (owner.Items[0].IsLoaded) throw new InvalidOperationException("Submenu opened without its delay");
             await WaitSettleAsync(owner.DispatcherQueue, 630);
             if (!owner.Items[0].IsLoaded) throw new InvalidOperationException("Hover did not open submenu");
+            var adjacent = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(neighbour).GetBoundingRectangle();
+            var child = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(owner.Items[0]).GetBoundingRectangle();
+            bool rtl = owner.FlowDirection == FlowDirection.RightToLeft;
+            if (adjacent.IsEmpty || child.IsEmpty || (child.X < rect.X) != rtl)
+                throw new InvalidOperationException("Missing or flipped submenu travel target");
+            var crossing = new POINT { X = checked((int)(adjacent.X + adjacent.Width * (rtl ? .2 : .8))),
+                                       Y = checked((int)(adjacent.Y + adjacent.Height / 2)) };
+            SendMouse(crossing, MOUSEEVENTF_MOVE);
+            await WaitSettleAsync(owner.DispatcherQueue, 100);
+            if (!owner.Items[0].IsLoaded) throw new InvalidOperationException("Submenu closed during crossing");
+            SendMouse(new POINT { X = checked((int)(child.X + child.Width / 2)),
+                                  Y = checked((int)(child.Y + child.Height / 2)) }, MOUSEEVENTF_MOVE);
+            await WaitSettleAsync(owner.DispatcherQueue, 550);
+            if (!owner.Items[0].IsLoaded || !ReferenceEquals(FocusManager.GetFocusedElement(owner.XamlRoot), owner.Items[0]))
+                throw new InvalidOperationException("Submenu lost focus after travel");
         }
         finally
         {
