@@ -1376,7 +1376,13 @@ class OpaqueWindowBoundary(unittest.TestCase):
             self.assertEqual(rr0.returncode, 0, f"baseline --only-mouse-buttons failed rc={rr0.returncode}: {rr0.stdout}{rr0.stderr}")
 
             orig_win = (ROOT / "src/window.c").read_text(encoding="utf-8")
+            caption = _run_kill_tree([str(base_exe), "--only-caption"], timeout=60)
+            self.assertEqual(caption.returncode, 0, caption.stdout + caption.stderr)
             win_mutations = [
+                ("caption_drag_over_control", "case IM_CAPTION_CLIENT: return HTCLIENT;",
+                 "case IM_CAPTION_CLIENT: return HTCAPTION;"),
+                ("caption_icon_loses_system_menu", "case IM_CAPTION_ICON: return HTSYSMENU;",
+                 "case IM_CAPTION_ICON: return HTCAPTION;"),
                 ("mouse_buttons_premature_release",
                  "            st->capture_gen == saved_cap_gen && st->held_mouse_buttons == 0u) {",
                  "            st->capture_gen == saved_cap_gen) {"),
@@ -1420,6 +1426,10 @@ class OpaqueWindowBoundary(unittest.TestCase):
                     str(mut_o), str(ok_host_o), *shared_objs, "-lkernel32", "-luser32", "-lgdi32", "-o", str(mut_exe),
                 ], timeout=60)
                 self.assertEqual(rl.returncode, 0, f"link {label}: {rl.stderr}{rl.stdout}")
+                if label.startswith("caption_"):
+                    rr = _run_kill_tree([str(mut_exe), "--only-caption"], timeout=60)
+                    self.assertEqual(rr.returncode, 4, f"{label}: {rr.stdout}{rr.stderr}")
+                    continue
                 rr = _run_kill_tree([str(mut_exe), "--only-mouse-buttons"], timeout=60)
                 self.assertEqual(rr.returncode, 14, f"mutation {label} must fail exit 14, got {rr.returncode}: {rr.stdout}{rr.stderr}")
 

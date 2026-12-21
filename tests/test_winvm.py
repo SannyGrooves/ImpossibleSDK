@@ -102,6 +102,16 @@ class LivePass(unittest.TestCase):
         before = live.reference_digest(self.root, live.files(self.root))
         (self.root / "other.txt").write_text("two")
         self.assertEqual(live.reference_digest(self.root, live.files(self.root)), before)
+        icon = self.root / "icons/regular/Search.svg"
+        icon.parent.mkdir(parents=True)
+        icon.write_text("icon")
+        sources = self.work / "source"
+        live.copy_reference_sources(self.root, sources, live.files(self.root))
+        self.assertEqual((sources / "icons/regular/Search.svg").read_text(), "icon")
+        self.assertTrue((sources / "reference/App.xaml.cs").is_file())
+        self.assertFalse((sources / "other.txt").exists())
+        self.assertNotEqual(live.reference_digest(self.root, live.files(self.root)), before)
+        before = live.reference_digest(self.root, live.files(self.root))
         (self.root / "reference/App.xaml.cs").write_text("two")
         self.assertNotEqual(live.reference_digest(self.root, live.files(self.root)), before)
 

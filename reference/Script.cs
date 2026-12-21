@@ -279,7 +279,7 @@ public static class Script
         }
     }
 
-    internal static void SendKeyChord(IntPtr hwnd, ushort vk, bool ctrl, string step, bool shift = false)
+    internal static void SendKeyChord(IntPtr hwnd, ushort vk, bool ctrl, string step, bool shift = false, bool caption = false)
     {
         const ushort VK_SHIFT = 0x10;
         const ushort VK_CONTROL = 0x11;
@@ -297,6 +297,12 @@ public static class Script
             }
         };
         var downKeys = new System.Collections.Generic.List<ushort>(3);
+        if (caption)
+        {
+            if (ctrl || shift || (vk != (ushort)VirtualKey.Left && vk != (ushort)VirtualKey.Space))
+                throw new InvalidOperationException("Unexpected caption chord");
+            downKeys.Add((ushort)VirtualKey.Menu);
+        }
         if (ctrl) downKeys.Add(VK_CONTROL);
         if (shift) downKeys.Add(VK_SHIFT);
         downKeys.Add(vk);
@@ -319,6 +325,77 @@ public static class Script
             }
             throw new InvalidOperationException($"SendInput(chord {step}) inserted {sent}/{inputs.Length} (err={err})");
         }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public uint Size, Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public RECT CaretRect;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+
+    private static Button? BackButton(DependencyObject root)
+    {
+        if (root is Button { Name: "PART_BackButton" } button) return button;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var found = BackButton(VisualTreeHelper.GetChild(root, i));
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT pt);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+
+    private static async Task VerifyCaptionMenuAsync(IntPtr hwnd, string step, POINT? point)
+    {
+        // Windows runs a nested loop. Escape can leave the menu bar active
+        // after dismissing its popup, so recheck ownership before each key.
+        var observed = Task.Run(async () =>
+        {
+            bool opened = false;
+            try
+            {
+                for (int n = 0; n < 100; ++n)
+                {
+                    await Task.Delay(25);
+                    var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
+                    if (!GetGUIThreadInfo(0, ref info) || GetForegroundWindow() != hwnd) continue;
+                    if (info.MenuOwner != hwnd)
+                    {
+                        if (opened) return true;
+                        continue;
+                    }
+                    if ((info.Flags & 8u) != 0) opened = true;
+                    if (!opened) continue;
+                    SendKeyChord(hwnd, (ushort)VirtualKey.Escape, false, step);
+                    await Task.Delay(100);
+                }
+                return false;
+            }
+            finally
+            {
+                // Never strand the UI thread in a menu if observation fails.
+                PostMessageW(hwnd, 0x001F /* WM_CANCELMODE */, IntPtr.Zero, IntPtr.Zero);
+            }
+        });
+        if (point is POINT pt)
+        {
+            EnsureForeground(hwnd, step);
+            if (GetAncestor(WindowFromPoint(pt), 2 /* GA_ROOT */) != hwnd)
+                throw new InvalidOperationException("Caption point is outside the reference window");
+            SendMouse(pt, MOUSEEVENTF_MOVE);
+            try { SendMouse(pt, 0x0008 /* RIGHTDOWN */); }
+            finally { SendMouse(pt, 0x0010 /* RIGHTUP */); }
+        }
+        else SendKeyChord(hwnd, (ushort)VirtualKey.Space, false, step, caption: true);
+        if (!await observed) throw new InvalidOperationException($"{step}: system menu did not open and close");
     }
 
     private static void SendTouch(POINT pt, uint flags)
@@ -699,6 +776,51 @@ public static class Script
                 EnsureForeground(hwnd, currentStep);
                 switch (step.Action)
                 {
+                    case "caption_alt_left":
+                    case "caption_right_click":
+                    case "caption_alt_space":
+                    {
+                        if (target is not TitleBar bar || !window.ExtendsContentIntoTitleBar || heldKeys.Count != 0 ||
+                            activeTouchPt != null || leftMouseDown || step.Modifiers != null || step.Key != null)
+                            throw new InvalidOperationException("Caption action requires an idle hosted TitleBar");
+                        bool menu = step.Action != "caption_alt_left";
+                        if (menu)
+                        {
+                            bool mouse = step.Action == "caption_right_click";
+                            POINT? point = mouse ? TargetScreenPoint(window, bar, 210, 22, true, currentStep) : null;
+                            await VerifyCaptionMenuAsync(hwnd, currentStep, point);
+                            Record(mouse ? "CaptionRightClickDismissed" : "SystemMenuDismissed");
+                        }
+                        else
+                        {
+                            // The host assigns the shortcut. WinUI invokes the templated
+                            // button and raises BackRequested through its own click handler.
+                            var back = BackButton(bar) ?? throw new InvalidOperationException("Missing caption Back button");
+                            var shortcut = new KeyboardAccelerator { Key = VirtualKey.Left, Modifiers = VirtualKeyModifiers.Menu };
+                            int requests = 0;
+                            void OnBack(TitleBar sender, object args) { requests++; Record("BackRequested", "", sender); }
+                            bar.BackRequested += OnBack;
+                            back.KeyboardAccelerators.Add(shortcut);
+                            try
+                            {
+                                if (bar.Content is not Grid slot || slot.Children[0] is not TextBox search ||
+                                    !search.Focus(FocusState.Keyboard)) throw new InvalidOperationException("Search focus failed");
+                                Record("CaptionSearchFocused");
+                                await Task.Delay(80);
+                                SendKeyChord(hwnd, (ushort)VirtualKey.Left, false, currentStep, caption: true);
+                                for (int attempt = 0; requests == 0 && attempt < 40; ++attempt) await Task.Delay(25);
+                                await Task.Delay(100);
+                                Record("CaptionAfterBack");
+                                if (requests != 1) throw new InvalidOperationException($"Alt-Left raised {requests} Back requests");
+                            }
+                            finally
+                            {
+                                back.KeyboardAccelerators.Remove(shortcut);
+                                bar.BackRequested -= OnBack;
+                            }
+                        }
+                        break;
+                    }
                     case "focus":
                         if (target is not Control ctrl)
                         {

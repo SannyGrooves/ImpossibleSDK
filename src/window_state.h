@@ -14,6 +14,9 @@
 typedef struct im_window_state {
     HWND native;
     HCURSOR cursor;
+    im_caption_test caption_test;
+    int caption_height;
+    bool changing_caption;
     HWND host_parent;
     const struct im_window_host_ops *host_ops;
     bool preview, fullscreen, hide_cursor;

@@ -414,7 +414,8 @@ ELEMENT_OWN_PROPS = {
         "Text", "TextAlignment", "TextDecorations", "TextLineBounds", "TextReadingOrder",
         "TextTrimming", "TextWrapping",
     },
-    "Button": CONTENT_CONTROL_PROPS | {"ClickMode", "Command", "CommandParameter", "Flyout"},
+    "controls:TitleBar": CONTROL_PROPS | {"Title", "Subtitle", "IsBackButtonEnabled", "LeftHeader", "RightHeader", "Content", "IconSource", "IsBackButtonVisible", "IsPaneToggleButtonVisible", "AutoRefreshDragRegions"},
+    "Button": CONTENT_CONTROL_PROPS | {"ClickMode", "Command", "CommandParameter", "Flyout", "ToolTipService.ToolTip"},
     "ScrollViewer": CONTENT_CONTROL_PROPS | {
         "BringIntoViewOnFocusChange", "CanContentRenderOutsideBounds",
         "HorizontalAnchorRatio", "HorizontalScrollBarVisibility", "HorizontalScrollMode",
@@ -479,7 +480,7 @@ ELEMENT_OWN_PROPS = {
         "GroupPadding", "ItemsUpdatingScrollMode", "Orientation",
     },
     "Canvas": PANEL_PROPS,
-    "Viewbox": COMMON_UI_PROPS | {"Stretch", "StretchDirection"},
+    "Viewbox": COMMON_UI_PROPS | {"Child", "Stretch", "StretchDirection"},
     "UniformGrid": PANEL_PROPS | {"Rows", "Columns", "FirstColumn", "RowSpacing", "ColumnSpacing", "Padding", "BorderThickness"},
     "WrapPanel": PANEL_PROPS | {"Orientation", "ItemSpacing", "LineSpacing", "ItemsStretch", "Padding", "BorderThickness"},
     "RelativePanel": PANEL_PROPS | {"Padding", "BorderThickness"},
@@ -587,6 +588,7 @@ TARGET_STYLES = [
     ("controls/dev/CommonStyles/ListViewItem_themeresources.xaml", "DefaultListViewItemStyle", "ListViewItem", "IM_TEMPLATE_LIST_VIEW_ITEM"),
     ("controls/dev/CommonStyles/ListViewItem_themeresources.xaml", "ListViewItemExpanded", "ListViewItem", "IM_TEMPLATE_LIST_VIEW_ITEM_EXPANDED"),
     ("controls/dev/CommonStyles/ToolTip_themeresources.xaml", "DefaultToolTipStyle", "ToolTip", "IM_TEMPLATE_TOOL_TIP"),
+    ("controls/dev/TitleBar/TitleBar.xaml", "DefaultTitleBarStyle", "controls:TitleBar", "IM_TEMPLATE_TITLE_BAR"),
 ]
 
 
@@ -1524,7 +1526,7 @@ class Compiler:
                     return {"kind": "IM_TVAL_COLOR", "a": argb_d, "b": argb_l, "c": slot_c if slot_c >= 0 else argb_c, "d": slot_c, "text": key, "fallback": None}
                 if key == "SymbolThemeFontFamily" or (tag == "FontFamily" and "Segoe" in (res_text or "")):
                     return {"kind": "IM_TVAL_ICON_FONT", "a": 0, "b": 0, "c": 0, "d": 0, "text": None, "fallback": None}
-                if tag in ("FontFamily", "FontWeight", "String", "Style", "MenuFlyout", "TextCommandBarFlyout", "ListViewItemPresenterCheckMode"):
+                if tag in ("FontFamily", "FontWeight", "String", "Style", "HorizontalAlignment", "VerticalAlignment", "MenuFlyout", "TextCommandBarFlyout", "ListViewItemPresenterCheckMode"):
                     return {"kind": "IM_TVAL_ENUM_STR", "a": 0, "b": 0, "c": 0, "d": 0, "text": res_text or key, "fallback": None}
                 raise TemplateError(f"{file}:{line}: unsupported resource {key!r} of type {tag!r}")
 
@@ -1997,6 +1999,12 @@ class Compiler:
                 if k not in allowed_elem:
                     raise TemplateError(f"{node.file}:{node.attr_line(k)}: unknown property {k!r} on {node.tag}")
                 v = node.take(k)
+                if k == "ToolTipService.ToolTip" and node.tag == "Button":
+                    # TitleBar.cpp replaces both XAML placeholders on load.
+                    labels = {"PART_BackButton": "Go back", "PART_PaneToggleButton": "Toggle navigation"}
+                    if name not in labels:
+                        raise TemplateError(f"{node.file}:{node.attr_line(k)}: unmapped button tooltip")
+                    v = labels[name]
                 val = self.parse_value(v, k, node.file, node.attr_line(k))
                 out_props.append({"name": k, "value": val})
 
@@ -2469,7 +2477,7 @@ def compile_checkout(checkout):
         archive = subprocess.run(
             ["git", "-c", f"safe.directory={safe_dir}", "-C", str(checkout), "archive", "--format=tar", PIN["commit"], "--",
              PIN["base"], PIN["controls"].split("*")[0].rstrip("/"),
-             "controls/dev/Materials/Acrylic/AcrylicBrush_themeresources.xaml"],
+             *res_mod.EXTRA_DICTIONARIES, "controls/dev/TitleBar/TitleBar.xaml"],
             capture_output=True, check=True,
         ).stdout
         with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
@@ -2778,10 +2786,10 @@ def main():
     for name, text in emit(compiler).items():
         path = out_dir / name
         if args.check:
-            if not path.is_file() or path.read_text(encoding="utf-8") != text:
+            if not res_mod.generated_matches(path, text):
                 stale.append(name)
         else:
-            path.write_text(text, encoding="utf-8", newline="\n")
+            res_mod.write_generated(path, text)
     if stale:
         raise SystemExit(f"error: not what the pinned WinUI gives: {', '.join(stale)}")
     print(f"{len(compiler.templates)} templates, {len(compiler.elements)} elements, {len(compiler.states)} states, {len(compiler.anims)} animations")

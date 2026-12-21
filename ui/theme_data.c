@@ -1761,6 +1761,26 @@ const im_brush im_theme_brushes[3][IM_BRUSH_COUNT] = {
     {0, 1, 55, 0}, /* TimePickerLightDismissOverlayBackground */
     {0, 1, 81, 0}, /* TimePickerSpacerFill */
     {0, 1, 81, 0}, /* TimePickerSpacerFillDisabled */
+    {0, 1, 18, 0}, /* TitleBarBackButtonBackground */
+    {0, 1, 72, 0}, /* TitleBarBackButtonBackgroundDisabled */
+    {0, 1, 39, 0}, /* TitleBarBackButtonBackgroundPointerOver */
+    {0, 1, 41, 0}, /* TitleBarBackButtonBackgroundPressed */
+    {0, 1, 21, 0}, /* TitleBarBackButtonForeground */
+    {0, 1, 29, 0}, /* TitleBarBackButtonForegroundDisabled */
+    {0, 1, 21, 0}, /* TitleBarBackButtonForegroundPointerOver */
+    {0, 1, 44, 0}, /* TitleBarBackButtonForegroundPressed */
+    {0, 1, 23, 0}, /* TitleBarDeactivatedForegroundBrush */
+    {0, 1, 21, 0}, /* TitleBarForegroundBrush */
+    {0, 1, 18, 0}, /* TitleBarPaneToggleButtonBackground */
+    {0, 1, 72, 0}, /* TitleBarPaneToggleButtonBackgroundDisabled */
+    {0, 1, 39, 0}, /* TitleBarPaneToggleButtonBackgroundPointerOver */
+    {0, 1, 41, 0}, /* TitleBarPaneToggleButtonBackgroundPressed */
+    {0, 1, 21, 0}, /* TitleBarPaneToggleButtonForeground */
+    {0, 1, 29, 0}, /* TitleBarPaneToggleButtonForegroundDisabled */
+    {0, 1, 21, 0}, /* TitleBarPaneToggleButtonForegroundPointerOver */
+    {0, 1, 44, 0}, /* TitleBarPaneToggleButtonForegroundPressed */
+    {0, 1, 23, 0}, /* TitleBarSubtitleDeactivatedForegroundBrush */
+    {0, 1, 44, 0}, /* TitleBarSubtitleForegroundBrush */
     {0, 1, 39, 0}, /* ToggleButtonBackground */
     {0, 1, 4, 0}, /* ToggleButtonBackgroundChecked */
     {0, 1, 6, 0}, /* ToggleButtonBackgroundCheckedDisabled */
@@ -3727,6 +3747,26 @@ const im_brush im_theme_brushes[3][IM_BRUSH_COUNT] = {
     {0, 1, 56, 0}, /* TimePickerLightDismissOverlayBackground */
     {0, 1, 59, 0}, /* TimePickerSpacerFill */
     {0, 1, 59, 0}, /* TimePickerSpacerFillDisabled */
+    {0, 1, 18, 0}, /* TitleBarBackButtonBackground */
+    {0, 1, 73, 0}, /* TitleBarBackButtonBackgroundDisabled */
+    {0, 1, 40, 0}, /* TitleBarBackButtonBackgroundPointerOver */
+    {0, 1, 42, 0}, /* TitleBarBackButtonBackgroundPressed */
+    {0, 1, 43, 0}, /* TitleBarBackButtonForeground */
+    {0, 1, 30, 0}, /* TitleBarBackButtonForegroundDisabled */
+    {0, 1, 43, 0}, /* TitleBarBackButtonForegroundPointerOver */
+    {0, 1, 45, 0}, /* TitleBarBackButtonForegroundPressed */
+    {0, 1, 46, 0}, /* TitleBarDeactivatedForegroundBrush */
+    {0, 1, 43, 0}, /* TitleBarForegroundBrush */
+    {0, 1, 18, 0}, /* TitleBarPaneToggleButtonBackground */
+    {0, 1, 73, 0}, /* TitleBarPaneToggleButtonBackgroundDisabled */
+    {0, 1, 40, 0}, /* TitleBarPaneToggleButtonBackgroundPointerOver */
+    {0, 1, 42, 0}, /* TitleBarPaneToggleButtonBackgroundPressed */
+    {0, 1, 43, 0}, /* TitleBarPaneToggleButtonForeground */
+    {0, 1, 30, 0}, /* TitleBarPaneToggleButtonForegroundDisabled */
+    {0, 1, 43, 0}, /* TitleBarPaneToggleButtonForegroundPointerOver */
+    {0, 1, 45, 0}, /* TitleBarPaneToggleButtonForegroundPressed */
+    {0, 1, 46, 0}, /* TitleBarSubtitleDeactivatedForegroundBrush */
+    {0, 1, 45, 0}, /* TitleBarSubtitleForegroundBrush */
     {0, 1, 25, 0}, /* ToggleButtonBackground */
     {0, 1, 3, 0}, /* ToggleButtonBackgroundChecked */
     {0, 1, 7, 0}, /* ToggleButtonBackgroundCheckedDisabled */
@@ -5693,6 +5733,26 @@ const im_brush im_theme_brushes[3][IM_BRUSH_COUNT] = {
     {0, 1, 57, 0}, /* TimePickerLightDismissOverlayBackground */
     {0, 1, 11, 0}, /* TimePickerSpacerFill */
     {0, 1, 19, 0}, /* TimePickerSpacerFillDisabled */
+    {0, 1, 8, 0}, /* TitleBarBackButtonBackground */
+    {0, 1, 8, 0}, /* TitleBarBackButtonBackgroundDisabled */
+    {0, 1, 5, 0}, /* TitleBarBackButtonBackgroundPointerOver */
+    {0, 1, 5, 0}, /* TitleBarBackButtonBackgroundPressed */
+    {0, 1, 11, 0}, /* TitleBarBackButtonForeground */
+    {0, 1, 19, 0}, /* TitleBarBackButtonForegroundDisabled */
+    {0, 1, 22, 0}, /* TitleBarBackButtonForegroundPointerOver */
+    {0, 1, 22, 0}, /* TitleBarBackButtonForegroundPressed */
+    {0, 1, 19, 0}, /* TitleBarDeactivatedForegroundBrush */
+    {0, 1, 11, 0}, /* TitleBarForegroundBrush */
+    {0, 1, 8, 0}, /* TitleBarPaneToggleButtonBackground */
+    {0, 1, 8, 0}, /* TitleBarPaneToggleButtonBackgroundDisabled */
+    {0, 1, 5, 0}, /* TitleBarPaneToggleButtonBackgroundPointerOver */
+    {0, 1, 5, 0}, /* TitleBarPaneToggleButtonBackgroundPressed */
+    {0, 1, 11, 0}, /* TitleBarPaneToggleButtonForeground */
+    {0, 1, 19, 0}, /* TitleBarPaneToggleButtonForegroundDisabled */
+    {0, 1, 22, 0}, /* TitleBarPaneToggleButtonForegroundPointerOver */
+    {0, 1, 22, 0}, /* TitleBarPaneToggleButtonForegroundPressed */
+    {0, 1, 19, 0}, /* TitleBarSubtitleDeactivatedForegroundBrush */
+    {0, 1, 22, 0}, /* TitleBarSubtitleForegroundBrush */
     {0, 1, 8, 0}, /* ToggleButtonBackground */
     {0, 1, 5, 0}, /* ToggleButtonBackgroundChecked */
     {0, 1, 8, 0}, /* ToggleButtonBackgroundCheckedDisabled */
@@ -6598,6 +6658,24 @@ const int32_t im_theme_values[3][IM_VALUE_COUNT][4] = {
     {15859712}, /* TimePickerThemeMinWidth */
     {1310720, 0, 0, 0}, /* TimePickerThirdHostThemeMargin */
     {0, 0, 0, 262144}, /* TimePickerTopHeaderMargin */
+    {2621440}, /* TitleBarBackButtonWidth */
+    {0, 0, 1048576, 0}, /* TitleBarCompactContentMargin */
+    {2097152}, /* TitleBarCompactHeight */
+    {32768}, /* TitleBarDeactivatedOpacity */
+    {3145728}, /* TitleBarExpandedHeight */
+    {131072}, /* TitleBarHeaderNegativeInsetPaddingWidth */
+    {0, 0, 1048576, 0}, /* TitleBarIconMargin */
+    {1048576}, /* TitleBarIconMaxHeight */
+    {1048576}, /* TitleBarIconMaxWidth */
+    {917504}, /* TitleBarLeftHeaderPaddingWidth */
+    {131072}, /* TitleBarLeftPaddingWidth */
+    {3145728}, /* TitleBarMinDragRegionWidth */
+    {2621440}, /* TitleBarPaneToggleButtonWidth */
+    {0}, /* TitleBarRightPaddingWidth */
+    {0, 0, 1048576, 0}, /* TitleBarSubtitleMargin */
+    {0}, /* TitleBarSubtitleMinWidth */
+    {0, 0, 524288, 0}, /* TitleBarTitleMargin */
+    {0}, /* TitleBarTitleMinWidth */
     {2621440}, /* TitleLargeTextBlockFontSize */
     {1835008}, /* TitleTextBlockFontSize */
     {65536, 65536, 65536, 65536}, /* ToggleButtonBorderThemeThickness */
@@ -7044,6 +7122,24 @@ const int32_t im_theme_values[3][IM_VALUE_COUNT][4] = {
     {15859712}, /* TimePickerThemeMinWidth */
     {1310720, 0, 0, 0}, /* TimePickerThirdHostThemeMargin */
     {0, 0, 0, 262144}, /* TimePickerTopHeaderMargin */
+    {2621440}, /* TitleBarBackButtonWidth */
+    {0, 0, 1048576, 0}, /* TitleBarCompactContentMargin */
+    {2097152}, /* TitleBarCompactHeight */
+    {32768}, /* TitleBarDeactivatedOpacity */
+    {3145728}, /* TitleBarExpandedHeight */
+    {131072}, /* TitleBarHeaderNegativeInsetPaddingWidth */
+    {0, 0, 1048576, 0}, /* TitleBarIconMargin */
+    {1048576}, /* TitleBarIconMaxHeight */
+    {1048576}, /* TitleBarIconMaxWidth */
+    {917504}, /* TitleBarLeftHeaderPaddingWidth */
+    {131072}, /* TitleBarLeftPaddingWidth */
+    {3145728}, /* TitleBarMinDragRegionWidth */
+    {2621440}, /* TitleBarPaneToggleButtonWidth */
+    {0}, /* TitleBarRightPaddingWidth */
+    {0, 0, 1048576, 0}, /* TitleBarSubtitleMargin */
+    {0}, /* TitleBarSubtitleMinWidth */
+    {0, 0, 524288, 0}, /* TitleBarTitleMargin */
+    {0}, /* TitleBarTitleMinWidth */
     {2621440}, /* TitleLargeTextBlockFontSize */
     {1835008}, /* TitleTextBlockFontSize */
     {65536, 65536, 65536, 65536}, /* ToggleButtonBorderThemeThickness */
@@ -7490,6 +7586,24 @@ const int32_t im_theme_values[3][IM_VALUE_COUNT][4] = {
     {15859712}, /* TimePickerThemeMinWidth */
     {1310720, 0, 0, 0}, /* TimePickerThirdHostThemeMargin */
     {0, 0, 0, 262144}, /* TimePickerTopHeaderMargin */
+    {2621440}, /* TitleBarBackButtonWidth */
+    {0, 0, 1048576, 0}, /* TitleBarCompactContentMargin */
+    {2097152}, /* TitleBarCompactHeight */
+    {32768}, /* TitleBarDeactivatedOpacity */
+    {3145728}, /* TitleBarExpandedHeight */
+    {131072}, /* TitleBarHeaderNegativeInsetPaddingWidth */
+    {0, 0, 1048576, 0}, /* TitleBarIconMargin */
+    {1048576}, /* TitleBarIconMaxHeight */
+    {1048576}, /* TitleBarIconMaxWidth */
+    {917504}, /* TitleBarLeftHeaderPaddingWidth */
+    {131072}, /* TitleBarLeftPaddingWidth */
+    {3145728}, /* TitleBarMinDragRegionWidth */
+    {2621440}, /* TitleBarPaneToggleButtonWidth */
+    {0}, /* TitleBarRightPaddingWidth */
+    {0, 0, 1048576, 0}, /* TitleBarSubtitleMargin */
+    {0}, /* TitleBarSubtitleMinWidth */
+    {0, 0, 524288, 0}, /* TitleBarTitleMargin */
+    {0}, /* TitleBarTitleMinWidth */
     {2621440}, /* TitleLargeTextBlockFontSize */
     {1835008}, /* TitleTextBlockFontSize */
     {65536, 65536, 65536, 65536}, /* ToggleButtonBorderThemeThickness */
@@ -9273,6 +9387,26 @@ const char *const im_brush_names[IM_BRUSH_COUNT] = {
     "TimePickerLightDismissOverlayBackground",
     "TimePickerSpacerFill",
     "TimePickerSpacerFillDisabled",
+    "TitleBarBackButtonBackground",
+    "TitleBarBackButtonBackgroundDisabled",
+    "TitleBarBackButtonBackgroundPointerOver",
+    "TitleBarBackButtonBackgroundPressed",
+    "TitleBarBackButtonForeground",
+    "TitleBarBackButtonForegroundDisabled",
+    "TitleBarBackButtonForegroundPointerOver",
+    "TitleBarBackButtonForegroundPressed",
+    "TitleBarDeactivatedForegroundBrush",
+    "TitleBarForegroundBrush",
+    "TitleBarPaneToggleButtonBackground",
+    "TitleBarPaneToggleButtonBackgroundDisabled",
+    "TitleBarPaneToggleButtonBackgroundPointerOver",
+    "TitleBarPaneToggleButtonBackgroundPressed",
+    "TitleBarPaneToggleButtonForeground",
+    "TitleBarPaneToggleButtonForegroundDisabled",
+    "TitleBarPaneToggleButtonForegroundPointerOver",
+    "TitleBarPaneToggleButtonForegroundPressed",
+    "TitleBarSubtitleDeactivatedForegroundBrush",
+    "TitleBarSubtitleForegroundBrush",
     "ToggleButtonBackground",
     "ToggleButtonBackgroundChecked",
     "ToggleButtonBackgroundCheckedDisabled",
@@ -9905,6 +10039,24 @@ const char *const im_value_names[IM_VALUE_COUNT] = {
     "TimePickerThemeMinWidth",
     "TimePickerThirdHostThemeMargin",
     "TimePickerTopHeaderMargin",
+    "TitleBarBackButtonWidth",
+    "TitleBarCompactContentMargin",
+    "TitleBarCompactHeight",
+    "TitleBarDeactivatedOpacity",
+    "TitleBarExpandedHeight",
+    "TitleBarHeaderNegativeInsetPaddingWidth",
+    "TitleBarIconMargin",
+    "TitleBarIconMaxHeight",
+    "TitleBarIconMaxWidth",
+    "TitleBarLeftHeaderPaddingWidth",
+    "TitleBarLeftPaddingWidth",
+    "TitleBarMinDragRegionWidth",
+    "TitleBarPaneToggleButtonWidth",
+    "TitleBarRightPaddingWidth",
+    "TitleBarSubtitleMargin",
+    "TitleBarSubtitleMinWidth",
+    "TitleBarTitleMargin",
+    "TitleBarTitleMinWidth",
     "TitleLargeTextBlockFontSize",
     "TitleTextBlockFontSize",
     "ToggleButtonBorderThemeThickness",

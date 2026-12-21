@@ -68,7 +68,8 @@ typedef enum im_engine_template_id {
     IM_ENGINE_TEMPLATE_LIST_VIEW = 9,
     IM_ENGINE_TEMPLATE_LIST_VIEW_ITEM = 10,
     IM_ENGINE_TEMPLATE_LIST_VIEW_ITEM_EXPANDED = 11,
-    IM_ENGINE_TEMPLATE_TOOL_TIP = 12
+    IM_ENGINE_TEMPLATE_TOOL_TIP = 12,
+    IM_ENGINE_TEMPLATE_TITLE_BAR = 13
 } im_engine_template_id;
 
 /* Default WinUI/Windows caret blink period in milliseconds when host does not supply caret_blink_ms. */

@@ -47,12 +47,26 @@ def files(root):
     return sorted({name for name in listed if name and (root / name).is_file()})
 
 
+def reference_sources(names):
+    for name in names:
+        if name.startswith("reference/") or name in {
+            "icons/regular/Calculator.svg", "icons/regular/Calculator.20.svg",
+            "icons/regular/Search.svg", "icons/regular/Search.20.svg",
+        }:
+            yield name
+
+
+def copy_reference_sources(root, dest, names):
+    for name in reference_sources(names):
+        (dest / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / name, dest / name)
+
+
 def reference_digest(root, names):
     """What the reference program is built from: the packed one is kept until this changes."""
     digest = hashlib.sha256()
-    for name in names:
-        if name.startswith("reference/"):
-            digest.update(name.encode() + b"\0" + hashlib.sha256((root / name).read_bytes()).digest())
+    for name in reference_sources(names):
+        digest.update(name.encode() + b"\0" + hashlib.sha256((root / name).read_bytes()).digest())
     return digest.hexdigest()
 
 
@@ -194,7 +208,7 @@ def pack(root):
         shutil.rmtree(job / "exe", ignore_errors=True)
         source = work / "source/reference"
         shutil.rmtree(work / "source", ignore_errors=True)
-        shutil.copytree(job / "repo/reference", source)
+        copy_reference_sources(job / "repo", source.parent, names)
         command = ["dotnet.exe", "publish", "-c", "Release", "-p:SelfContained=true", "-v", "q", "--nologo", "-o", there(job) + "\\exe"]
         if shutil.which("bosun"):
             command = ["bosun", "run", "--", *command]

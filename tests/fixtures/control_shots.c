@@ -9,6 +9,7 @@
 #include "controls/textbox.h"
 #include "controls/toggle.h"
 #include "controls/tooltip.h"
+#include "controls/title_bar.h"
 #include "font.h"
 #include "gradient.h"
 #include "layer.h"
@@ -22,7 +23,7 @@
 
 enum { MAX_W = 160, MAX_H = 128 };
 static uint32_t pixels[MAX_W * MAX_H];
-static uint32_t big_pixels[640 * 256];
+static uint32_t big_pixels[2400 * 256];
 
 static int hex_digit(wchar_t c) {
     if (c >= L'0' && c <= L'9') return c - L'0';
@@ -77,7 +78,10 @@ static bool write_all(HANDLE out, const void *data, size_t size) {
     return true;
 }
 
-static uint8_t shot_arena[512 * 1024];
+bool gallery_page_title_bar(im_surface *surface, const im_font *font, im_allocator alloc,
+                            const im_title_bar_options *example, im_engine_state *actual);
+
+static uint8_t shot_arena[4 * 1024 * 1024];
 static size_t shot_arena_used = 0;
 
 static void *sa_alloc(void *ctx, size_t size) {
@@ -607,7 +611,8 @@ static int emit_control_file(HANDLE out) {
     char kind[32] = "";
     char theme_s[16] = "Dark";
     char flow_s[16] = "LeftToRight";
-    char state_s[24] = "Normal";
+    char state_s[40] = "Normal";
+    char title[256] = "", subtitle[256] = "";
     char halign_s[16] = "Center";
     int scale_pct = 100;
     int frame_w = 160, frame_h = 64;
@@ -615,6 +620,8 @@ static int emit_control_file(HANDLE out) {
     int is_on = 0;
     int is_checked = 0;
     int shadow_elev = 32;
+    int back = 0, pane = 0, left_header = 0, right_header = 0, icon = 0, inactive = 0;
+    int left_inset = 0, right_inset = 0;
     char content[256] = "";
     char on_content[128] = "On";
     char off_content[128] = "Off";
@@ -651,6 +658,16 @@ static int emit_control_file(HANDLE out) {
         else if (str_eq_c(k, "is_on")) { if (!parse_int_c(v, &is_on) || (is_on != 0 && is_on != 1)) return 3; }
         else if (str_eq_c(k, "is_checked")) { if (!parse_int_c(v, &is_checked) || (is_checked != 0 && is_checked != 1)) return 3; }
         else if (str_eq_c(k, "shadow_elevation")) { if (!parse_int_c(v, &shadow_elev) || shadow_elev < 0 || shadow_elev > 128) return 3; }
+        else if (str_eq_c(k, "back")) { if (!parse_int_c(v, &back) || back < 0 || back > 1) return 3; }
+        else if (str_eq_c(k, "pane")) { if (!parse_int_c(v, &pane) || pane < 0 || pane > 1) return 3; }
+        else if (str_eq_c(k, "left_header")) { if (!parse_int_c(v, &left_header) || left_header < 0 || left_header > 1) return 3; }
+        else if (str_eq_c(k, "right_header")) { if (!parse_int_c(v, &right_header) || right_header < 0 || right_header > 1) return 3; }
+        else if (str_eq_c(k, "icon")) { if (!parse_int_c(v, &icon) || icon < 0 || icon > 1) return 3; }
+        else if (str_eq_c(k, "inactive")) { if (!parse_int_c(v, &inactive) || inactive < 0 || inactive > 1) return 3; }
+        else if (str_eq_c(k, "left_inset")) { if (!parse_int_c(v, &left_inset) || left_inset < 0 || left_inset > 2400) return 3; }
+        else if (str_eq_c(k, "right_inset")) { if (!parse_int_c(v, &right_inset) || right_inset < 0 || right_inset > 2400) return 3; }
+        else if (str_eq_c(k, "title")) { if (!copy_str_unescaped_checked(title, sizeof(title), v)) return 3; }
+        else if (str_eq_c(k, "subtitle")) { if (!copy_str_unescaped_checked(subtitle, sizeof(subtitle), v)) return 3; }
         else if (str_eq_c(k, "content")) { if (!copy_str_unescaped_checked(content, sizeof(content), v)) return 3; }
         else if (str_eq_c(k, "on_content")) { if (!copy_str_unescaped_checked(on_content, sizeof(on_content), v)) return 3; }
         else if (str_eq_c(k, "off_content")) { if (!copy_str_unescaped_checked(off_content, sizeof(off_content), v)) return 3; }
@@ -682,7 +699,8 @@ static int emit_control_file(HANDLE out) {
 
     /* Match reference/App.xaml.cs:2038-2040: Dark uses #202020, Light and Default use #F3F3F3. */
     int theme = 0;
-    if (str_eq_c(theme_s, "Dark")) theme = 0;
+    if (str_eq_c(theme_s, "Contrast") && str_eq_c(kind, "TitleBar")) theme = IM_CONTRAST;
+    else if (str_eq_c(theme_s, "Dark")) theme = 0;
     else if (str_eq_c(theme_s, "Light") || str_eq_c(theme_s, "Default")) theme = 1;
     else return 3;
 
@@ -693,7 +711,7 @@ static int emit_control_file(HANDLE out) {
 
     if (!str_eq_c(halign_s, "Center") && !str_eq_c(halign_s, "Left") && !str_eq_c(halign_s, "Right")) return 3;
     if (scale_pct < 50 || scale_pct > 400) return 3;
-    if (frame_w < 1 || frame_h < 1 || frame_w > 640 || frame_h > 256) return 3;
+    if (frame_w < 1 || frame_h < 1 || frame_w > (str_eq_c(kind, "TitleBar") ? 2400 : 640) || frame_h > 256) return 3;
     if ((size_t)frame_w * (size_t)frame_h > sizeof(big_pixels) / sizeof(big_pixels[0])) return 3;
     if (ctrl_w < 1 || ctrl_h < 1) return 3;
 
@@ -714,10 +732,15 @@ static int emit_control_file(HANDLE out) {
     }
 
     im_fixed sc = (im_fixed)(((int64_t)IM_ONE * scale_pct + 50) / 100);
-    im_palette pal = {theme ? IM_LIGHT : IM_DARK, {0}};
+    im_palette pal = {(im_theme)theme, {0}};
     for (int k = 0; k < 7; ++k) pal.slot[k] = accents[k];
+    if (theme == IM_CONTRAST) {
+        pal.slot[IM_SLOT_COLOR_WINDOW] = accents[0];
+        pal.slot[IM_SLOT_COLOR_WINDOW_TEXT] = accents[1];
+    }
     im_surface s = {big_pixels, frame_w, frame_h, frame_w, pal, sc, NULL, NULL, NULL, false};
     uint32_t bg = theme ? 0xFFF3F3F3u : 0xFF202020u;
+    if (theme == IM_CONTRAST) bg = pal.slot[IM_SLOT_COLOR_WINDOW];
     for (int i = 0; i < frame_w * frame_h; ++i) big_pixels[i] = bg;
 
     int log_fw = (frame_w * 100 + scale_pct / 2) / scale_pct;
@@ -772,6 +795,31 @@ static int emit_control_file(HANDLE out) {
         else if (!str_eq_c(state_s, "Normal") && !str_eq_c(state_s, "PointerOver")) { im_listview_destroy(&lv); return 3; }
         im_listview_draw(&lv, &s, bounds_dip, 1000u);
         im_listview_destroy(&lv);
+    } else if (str_eq_c(kind, "TitleBar")) {
+        if (!font_ptr || ctrl_w != log_fw || ctrl_h != log_fh) return 3;
+        im_title_bar_options options = {
+            .width = ctrl_w * IM_ONE, .title = title, .subtitle = subtitle, .flow_rtl = rtl,
+            .left_inset = left_inset * IM_ONE, .right_inset = right_inset * IM_ONE,
+            .left = {left_header != 0, 64 * IM_ONE, 32 * IM_ONE},
+            .right = {right_header != 0, 64 * IM_ONE, 32 * IM_ONE},
+            .content = {content[0] != 0, 160 * IM_ONE, 32 * IM_ONE},
+            .icon = icon ? IM_ICON_CALCULATOR : IM_ICON_NONE,
+            .back = back != 0, .pane = pane != 0, .inactive = inactive != 0,
+            .caption = {.kerning = true}, .text_scale = 100
+        };
+        im_engine_state actual;
+        if (!gallery_page_title_bar(&s, font_ptr, alloc, &options, &actual)) return 1;
+        if (!str_eq_c(state_s, "Normal")) {
+            /* This fixture links the kit provider. Read the actual machine after drawing. */
+            im_state_machine sm;
+            for (size_t k = 0; k < sizeof(sm); ++k) ((unsigned char *)&sm)[k] = ((unsigned char *)actual.opaque)[k];
+            bool matched = false;
+            for (unsigned i = 0; i < im_templates[IM_TEMPLATE_TITLE_BAR].group_count; ++i) {
+                const char *entered = im_states_current(&sm, i);
+                if (entered && str_eq_c(state_s, entered)) matched = true;
+            }
+            if (!matched) return 3;
+        }
     } else if (str_eq_c(kind, "ToolTip")) {
         im_tooltip_service svc;
         im_tooltip_service_init(&svc);

@@ -36,6 +36,7 @@
 #include "controls/button.h"
 #include "controls/listview.h"
 #include "controls/textbox.h"
+#include "controls/title_bar.h"
 #include "controls/toggle.h"
 #include "controls/tooltip.h"
 #include "dirty.h"

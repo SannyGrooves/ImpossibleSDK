@@ -1423,7 +1423,10 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
             };
             im_text_layout layout;
             if (im_text_layout_build(&layout, tb->alloc, tb->placeholder, tb->placeholder_len, &tst)) {
-                (void)im_text_layout_draw(surface, tb->alloc, &layout, &tst, bounds.left + pad_l, bounds.top + pad_t);
+                im_fixed y = bounds.top + pad_t;
+                if (!tb->accepts_return && layout.height < bounds.bottom - bounds.top)
+                    y = bounds.top + (bounds.bottom - bounds.top - layout.height) / 2;
+                (void)im_text_layout_draw(surface, tb->alloc, &layout, &tst, bounds.left + pad_l, y);
                 im_text_layout_destroy(&layout);
             }
         }
@@ -1499,12 +1502,12 @@ void im_textbox_draw(im_textbox *tb, im_surface *surface, im_rect bounds, uint32
         }
         uint32_t dfg = im_engine_states_sample_color(&tb->delete_btn_sm, "GlyphElement", "Foreground", now_ms,
                                               im_brush_over(&surface->palette, IM_BRUSH_TextControlButtonForeground, 0, IM_ONE, s));
-        im_fixed icon_sz = tb_scaled(12 * IM_ONE, s);
+        im_fixed icon_sz = 12 * IM_ONE; /* im_icon_draw scales logical bounds. */
         im_rect ir = {
-            dr.left + ((dr.right - dr.left) - icon_sz) / 2,
-            dr.top + ((dr.bottom - dr.top) - icon_sz) / 2,
-            dr.left + ((dr.right - dr.left) - icon_sz) / 2 + icon_sz,
-            dr.top + ((dr.bottom - dr.top) - icon_sz) / 2 + icon_sz
+            dr_log.left + ((dr_log.right - dr_log.left) - icon_sz) / 2,
+            dr_log.top + ((dr_log.bottom - dr_log.top) - icon_sz) / 2,
+            dr_log.left + ((dr_log.right - dr_log.left) - icon_sz) / 2 + icon_sz,
+            dr_log.top + ((dr_log.bottom - dr_log.top) - icon_sz) / 2 + icon_sz
         };
         (void)im_icon_draw(surface, tb->alloc, IM_ICON_CANCEL, IM_ICON_REGULAR, ir, dfg, dfg, false);
     }

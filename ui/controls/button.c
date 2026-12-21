@@ -494,9 +494,8 @@ void im_button_draw(const im_button *btn, im_surface *surface, im_rect bounds,
         };
         im_text_layout layout;
         if (im_text_layout_build(&layout, alloc, btn->label, btn->label_len, &tst)) {
-            im_fixed text_w = layout.width;
             im_fixed text_h = layout.height;
-            im_fixed x = bounds.left + ((bounds.right - bounds.left) - text_w) / 2;
+            im_fixed x = bounds.left; /* The layout already centres the glyphs within max_width. */
             im_fixed y = bounds.top + ((bounds.bottom - bounds.top) - text_h) / 2;
             (void)im_text_layout_draw(surface, alloc, &layout, &tst, x, y);
             im_text_layout_destroy(&layout);

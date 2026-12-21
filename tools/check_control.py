@@ -350,6 +350,7 @@ def _stage_mutation_root(root: pathlib.Path, dst: pathlib.Path, name: str, mutat
         f"reference/template_cases/{name}.json",
         "icons/manifest.json",
         "icons/legacy-aliases.json",
+        "fonts/selawk.ttf",
     ):
         src_p = root / rel
         if not src_p.is_file():
@@ -574,12 +575,13 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
         t_text, name, test_path=test_path, root=root
     )
 
+    upper = name.upper()
     # 1. template (compiler-backed discoverable non-skipped registry test + no raw hex color literals in .h or .c)
     if not c_path.is_file() or not h_path.is_file():
         failures.append(("template", f"missing ui/controls/{name}.h or ui/controls/{name}.c"))
     else:
         raw_lits = has_raw_color_literal(c_text) + has_raw_color_literal(h_text)
-        tpl_key_m = re.search(r'#\s*define\s+IM_CONTROL_TEMPLATE_KEY\s+"([^"]+)"', h_clean)
+        tpl_key_m = re.search(rf'#\s*define\s+IM_{upper}_TEMPLATE_KEY\s+"([^"]+)"', h_clean)
         has_tpl_key_macro = tpl_key_m is not None
         has_phase1_direct = bool(re.search(r"\bIM_(?:ENGINE_)?TEMPLATE_[A-Z0-9_]+\b", c_clean))
         if raw_lits:
@@ -590,7 +592,7 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
             failures.append(
                 (
                     "template",
-                    f"missing discoverable non-skipped unittest im_templates + IM_CONTROL_TEMPLATE_KEY check in tests/test_control_{name}.py",
+                    f"missing discoverable non-skipped unittest im_templates + IM_{upper}_TEMPLATE_KEY check in tests/test_control_{name}.py",
                 )
             )
         elif ref_mode == "compiled_template" and tpl_key_m is not None:
@@ -601,21 +603,21 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
                 failures.append(
                     (
                         "template",
-                        f"IM_CONTROL_TEMPLATE_KEY {tpl_key_m.group(1)!r} != reference/package.json compiled_template {want_tpl!r}",
+                        f"IM_{upper}_TEMPLATE_KEY {tpl_key_m.group(1)!r} != reference/package.json compiled_template {want_tpl!r}",
                     )
                 )
             elif cases and any(c.get("control") != camel for c in cases):
                 failures.append(("template", f"template_cases/{name}.json control identity must match {camel!r}"))
 
-    # 2. states (must declare active IM_CONTROL_STATES in stripped .h and cover all declared states)
+    # 2. states (must declare active IM_{upper}_STATES in stripped .h and cover all declared states)
     st_body = find_c_func_body(c_clean, r"im_state_[A-Za-z0-9_]+")
     has_c_states = _is_nonempty_body(st_body) or bool(re.search(r"\bIM_STATE_[A-Za-z0-9_]+\b", c_clean))
-    declared_m = re.search(r'#\s*define\s+IM_CONTROL_STATES\s+"([^"]*)"', h_clean)
+    declared_m = re.search(rf'#\s*define\s+IM_{upper}_STATES\s+"([^"]*)"', h_clean)
     declared_states = [s.strip() for s in declared_m.group(1).split(",") if s.strip()] if declared_m else []
     missing_declared = sorted(set(declared_states) - set(case_states))
     stateless_compiled = ref_mode == "compiled_template" and declared_m is not None and not declared_states
     if not has_c_states or (not stateless_compiled and (len(case_states) < 2 or not declared_states or missing_declared)):
-        detail = f"missing declared states {missing_declared}" if missing_declared else "missing active IM_CONTROL_STATES or >=2 states in reference cases[]"
+        detail = f"missing declared states {missing_declared}" if missing_declared else f"missing active IM_{upper}_STATES or >=2 states in reference cases[]"
         failures.append(("states", f"{detail}"))
 
     # 3. keyboard
@@ -642,7 +644,6 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
         failures.append(("pen", f"ui/controls/{name}.c missing non-empty pen handler"))
 
     # 7. automation (control-specific IM_<UPPER>_INVENTORY_ID + real im_<name>_create_peer calling im_peer_create)
-    upper = name.upper()
     inv_id_match = re.search(rf'#\s*define\s+IM_{re.escape(upper)}_INVENTORY_ID\s+"([^"]+)"', h_clean)
     peer_fn = find_c_func_body(c_clean, rf"im_{re.escape(name)}_create_peer")
     phase1_roles = {
