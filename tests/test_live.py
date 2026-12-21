@@ -166,6 +166,18 @@ class LiveTestBinaryLookup(unittest.TestCase):
         def search_case(children):
             return dict(case, automation=dict(peer, Children=[button, dict(edit, Children=children)]))
         check_caption_dump("bar", search, search_case([viewport, hint]))
+        from caption_window import read_gallery_report
+        events = b"TitleBar=Calculator\nEnabled=True\nFocused=True\n"
+        with self.assertRaisesRegex(AssertionError, "missing hosted"):
+            read_gallery_report(events)
+        for raw in (search, two):
+            tree_data, history = read_gallery_report(b"CaptionTree=" + raw.hex().encode() + b"\n" + events)
+            self.assertEqual(history, events.decode().splitlines())
+            if raw == search:
+                check_caption_dump("host", tree_data, search_case([viewport, hint]))
+            else:
+                with self.assertRaises(AssertionError):
+                    check_caption_dump("host", tree_data, search_case([viewport, hint]))
         for wrong in ([dict(viewport, Patterns=[]), hint], [hint, viewport], [viewport], [viewport, dict(hint, Name="")]):
             with self.assertRaises(AssertionError):
                 check_caption_dump("bar", search, search_case(wrong))
@@ -4471,6 +4483,8 @@ class LiveReference(unittest.TestCase):
                         return [e["Focused"] for e in case["script_log"]["Events"] if e["Event"] == name]
                     self.assertEqual(focus_at("CaptionSearchFocused"), ["TextBox:CaptionSearch"])
                     self.assertEqual(len(focus_at("CaptionAfterBack")), 1)
+                    from caption_window import check_caption_dump
+                    check_caption_dump(cid + " running gallery", sdk["caption_tree"], case)
                     initial = case["idle_automation"]
                     self.assertEqual(sdk["events"][:3], [initial["ControlType"] + "=" + initial["Name"],
                                                         f"Enabled={initial['IsEnabled']}", f"Focused={initial['HasKeyboardFocus']}"])

@@ -2,6 +2,7 @@
 import ctypes as c
 from ctypes import wintypes as w
 import itertools
+from pathlib import Path
 import os
 import subprocess
 import sys
@@ -387,6 +388,13 @@ def check_caption_trace(sdk, caption, trace):
         raise AssertionError(f"unexpected caption trace {trace}")
 
 
+def read_gallery_report(out):
+    line, sep, events = out.partition(b"\n")
+    if not sep or not line.startswith(b"CaptionTree="):
+        raise AssertionError("missing hosted caption tree")
+    return bytes.fromhex(line.removeprefix(b"CaptionTree=").decode("ascii")), events.decode("utf-8").splitlines()
+
+
 def capture_gallery(program):
     if os.name != "nt":
         raise RuntimeError("the caption probe requires Windows")
@@ -396,7 +404,8 @@ def capture_gallery(program):
         current, active = private_desktop.current_desktop_name(), private_desktop.input_desktop_name()
         if not current or not active or current == active:
             raise RuntimeError("the SDK probe requires a private desktop or the Windows live job")
-    child = subprocess.Popen([str(program), "--title-bar", "--caption-probe"], stdin=subprocess.DEVNULL,
+    child = subprocess.Popen([str(Path(program).resolve()), "--title-bar", "--caption-probe"],
+                             cwd=Path(__file__).resolve().parents[1], stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     user = c.windll.user32
     user.SetThreadDpiAwarenessContext.restype = w.HANDLE
@@ -551,9 +560,11 @@ def capture_gallery(program):
         out, err = child.communicate(timeout=10)
         if child.returncode or not out.endswith(b"PaneRequested\n"):
             raise AssertionError((child.returncode, out, err))
+        tree, events = read_gallery_report(out)
         return dict(dpi=dpi, width=width, height=height, x=x, y=y, client_width=client_width, pixels=pixels,
+                    caption_tree=tree,
                     buttons=button_bounds,
-                    presentations=presentations, modes=modes, moves=moves, transitions=transitions, events=out.decode("utf-8").splitlines())
+                    presentations=presentations, modes=modes, moves=moves, transitions=transitions, events=events)
     finally:
         if previous_dpi:
             user.SetThreadDpiAwarenessContext(w.HANDLE(previous_dpi))

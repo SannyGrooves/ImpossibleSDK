@@ -12,6 +12,8 @@
 #include "controls/textbox.h"
 #include "controls/toggle.h"
 #include "controls/title_bar.h"
+#include "caption_dump.h"
+#include "caption_search.h"
 #include "controls/tooltip.h"
 #include "draw.h"
 #include "focus.h"
@@ -75,6 +77,7 @@ typedef struct gallery_state {
     im_peer_id p_button;
     im_peer_id p_toggle;
     im_peer_id p_textbox;
+    caption_search_peers search_peers;
     im_peer_id p_listview;
     bool has_peers;
     im_focus_manager focus;
@@ -349,8 +352,11 @@ static bool gallery_init_ui(gallery_state *st, im_window *window) {
         active_host = &st->walk_host;
     }
 
-    if (im_win_fonts_find_family("Segoe UI", &st->font_buf) ||
-        im_win_fonts_find_family("Consolas", &st->font_buf)) {
+    /* Match the hosted reference's explicit family without relying on installed fonts. */
+    bool loaded = st->caption_probe
+        ? im_win_fonts_find_family_in_dir(L"fonts", "Selawik", &st->font_buf)
+        : im_win_fonts_find_family("Segoe UI", &st->font_buf) || im_win_fonts_find_family("Consolas", &st->font_buf);
+    if (loaded) {
         if (im_font_init_face(&st->font, st->font_buf.data, st->font_buf.size, st->font_buf.face_index)) {
             st->has_font = true;
         } else {
@@ -604,6 +610,25 @@ static bool gallery_apply_caption(gallery_state *st, im_title_bar_options option
     return true;
 }
 
+/* Keep the binary tree in a separate line from the application event log. */
+static bool print_caption_bytes(const void *data, size_t size) {
+    const unsigned char *bytes = data;
+    const char hex[] = "0123456789abcdef";
+    char line[129];
+    while (size) {
+        size_t n = size > 64 ? 64 : size;
+        for (size_t i=0; i<n; ++i) {
+            line[2*i] = hex[bytes[i]>>4];
+            line[2*i+1] = hex[bytes[i]&15];
+        }
+        line[2*n] = 0;
+        if (!im_print(line)) return false;
+        size -= n;
+        bytes += n;
+    }
+    return true;
+}
+
 static bool gallery_caption_paint(gallery_state *st, im_surface *surface, uint32_t now) {
     if (!st->has_font) return false;
     im_caption_metrics m;
@@ -637,6 +662,12 @@ static bool gallery_caption_paint(gallery_state *st, im_surface *surface, uint32
         st->caption_dirty) {
         if (!gallery_apply_caption(st, options, now)) return false;
     }
+    if (st->caption.tree) {
+        size_t length;
+        (void)im_textbox_text(&st->textbox,&length);
+        if (!st->p_textbox || !sync_caption_search(&st->caption,st->p_textbox,&st->search_peers,
+                                                   !length,st->textbox.focused)) return false;
+    }
     if (!im_title_bar_draw(&st->caption, surface)) return false;
     if (st->caption_probe && !st->caption_reported) {
         char name[80];
@@ -646,6 +677,8 @@ static bool gallery_caption_paint(gallery_state *st, im_surface *surface, uint32
         if (!id || im_peer_get_info(&st->peers, id, &info) != IM_PEER_OK || info.role != IM_ROLE_TITLEBAR ||
             im_peer_compute_name(&st->peers, id, name, sizeof(name), &length) != IM_PEER_OK) return false;
         if (!gallery_streq(info.inventory_id, IM_TITLE_BAR_INVENTORY_ID)) return false;
+        if (!im_print("CaptionTree=") || !gallery_dump_caption(&st->caption,print_caption_bytes) ||
+            !im_print("\n")) return false;
         (void)im_print("TitleBar=");
         (void)im_print(name);
         (void)im_print("\n");
@@ -667,6 +700,14 @@ static bool gallery_caption_walk(gallery_state *st) {
     int errors = 0;
 #define EXPECT(expr) do { if (!(expr)) { (void)im_print("caption failure: " #expr "\n"); ++errors; } } while (0)
 #define EVENT(...) (void)gallery_event(w, &(im_event){__VA_ARGS__})
+    im_peer_info edit, viewport, placeholder, glyph;
+    EXPECT(im_peer_get_info(&st->peers,st->p_textbox,&edit)==IM_PEER_OK && edit.parent==bar->peer &&
+           edit.child_count==2 &&
+           im_peer_get_info(&st->peers,edit.first_child,&viewport)==IM_PEER_OK &&
+           viewport.role==IM_ROLE_PANE && viewport.pattern_mask==IM_PAT_SCROLL &&
+           im_peer_get_info(&st->peers,viewport.next_sibling,&placeholder)==IM_PEER_OK &&
+           placeholder.role==IM_ROLE_TEXT && placeholder.pattern_mask==IM_PAT_TEXT &&
+           im_peer_get_info(&st->peers,edit.next_sibling,&glyph)==IM_PEER_OK && glyph.role==IM_ROLE_IMAGE);
     for (int cancel = 0; cancel < 2; ++cancel) {
         EVENT(.kind=IM_POINTER_DOWN, .x=bx, .y=by);
         EXPECT(im_input_captured_node(&st->router, 0) == st->n_button);
@@ -816,8 +857,7 @@ static void gallery_paint(im_window *window, im_canvas *canvas) {
         (void)im_textbox_text(&st->textbox, &length);
         im_rect r = st->n_textbox->absolute_rect;
         if (!length && r.right - r.left >= FX(108)) {
-            im_fixed mid = (r.top + r.bottom) / 2;
-            im_rect glyph = {r.right - FX(24), mid - FX(8), r.right - FX(8), mid + FX(8)};
+            im_rect glyph = search_glyph(r,st->caption.options.flow_rtl);
             uint32_t color = im_brush_over(&app.palette, IM_BRUSH_TextControlPlaceholderForeground, 0, r.bottom, scale);
             st->caption_painted = im_icon_draw(&surf, alloc, IM_ICON_SEARCH, IM_ICON_REGULAR, glyph, color, color, false);
         }
