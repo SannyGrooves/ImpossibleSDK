@@ -70,7 +70,10 @@ static void cmd_notify(im_command *cmd, uint32_t flags) {
     for (uint32_t i = 0u; i < snap_count && i < cmd->observer_count; ++i) {
         if (cmd->destroy_pending && !(flags & IM_CMD_CHANGED_DESTROYED)) break;
         im_command_observer_slot *sl = &cmd->observers[i];
-        if (!sl->active || sl->added_during_dispatch || !sl->fn) continue;
+        /* Destruction is the last notification. Even a subscriber added
+           by the retiring handler must release its command reference. */
+        if (!sl->active || !sl->fn ||
+            (sl->added_during_dispatch && !(flags & IM_CMD_CHANGED_DESTROYED))) continue;
         sl->fn(cmd, flags, sl->ctx);
     }
     --cmd->dispatch_depth;

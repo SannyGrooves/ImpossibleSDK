@@ -346,6 +346,7 @@ static bool open_level(im_menu_flyout *f, const im_menu_item *source, size_t cou
     im_menu_level *level = &f->levels[d];
     if (level->items) return false;
     level->painted = false;
+    level->access_echo = 0;
     level->owner = f;
     level->depth = d;
     level->source = source;
@@ -421,6 +422,20 @@ bool im_menu_flyout_input(im_menu_flyout *f, const im_input_event *e, im_fixed s
     }
     im_menu_level *level = &f->levels[f->depth-1];
     level->selected = SIZE_MAX;
+    /* TranslateMessage can deliver the same access letter again as WM_SYSCHAR. */
+    if (e->kind == IM_INPUT_TEXT && level->access_echo) {
+        uint32_t echo = level->access_echo;
+        level->access_echo = 0;
+        if (e->codepoint == echo || (echo >= 'A' && echo <= 'Z' && e->codepoint == echo+32)) return true;
+    }
+    if (e->kind == IM_INPUT_KEY_DOWN || e->kind == IM_INPUT_KEY_UP) level->access_echo = 0;
+    if (level->access.count && e->key == IM_VK_MENU) {
+        if (e->kind == IM_INPUT_KEY_UP || (e->kind == IM_INPUT_KEY_DOWN && e->key_repeat)) return true;
+        if (e->kind == IM_INPUT_KEY_DOWN && !im_access_key_is_active(&level->access)) {
+            (void)im_access_key_enter(&level->access,NULL);
+            return im_access_key_is_active(&level->access);
+        }
+    }
     if (e->kind == IM_INPUT_KEY_DOWN && !e->key_repeat) {
         im_key_chord chord = {e->key,e->mods & (IM_INPUT_MOD_SHIFT|IM_INPUT_MOD_CTRL|IM_INPUT_MOD_ALT)};
         (void)im_accelerator_resolve(&level->accelerators,NULL,chord,e->key_repeat,false);
@@ -432,6 +447,7 @@ bool im_menu_flyout_input(im_menu_flyout *f, const im_input_event *e, im_fixed s
         if (cp >= 32 && !e->key_repeat) {
             if (!im_access_key_is_active(&level->access)) (void)im_access_key_enter(&level->access,NULL);
             im_access_key_result result = im_access_key_on_char(&level->access,cp);
+            if (e->kind == IM_INPUT_KEY_DOWN && (result.handled || level->selected != SIZE_MAX)) level->access_echo = cp;
             if (level->selected != SIZE_MAX) return im_menu_activate(&level->menu,level->selected,false);
             if (result.outcome != IM_AK_OUTCOME_NO_MATCH && result.handled) return true;
         }

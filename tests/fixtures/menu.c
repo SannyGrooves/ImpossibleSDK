@@ -87,6 +87,11 @@ static void reopen(im_command *cmd, void *parameter, void *ctx) {
     if (im_menu_flyout_open(f,anchor,250)) ++runs;
 }
 
+static void reopen_and_destroy(im_command *cmd, void *parameter, void *ctx) {
+    reopen(cmd,parameter,ctx);
+    im_command_destroy(cmd);
+}
+
 static bool replace_on_query(const im_command *cmd, void *parameter, void *ctx) {
     (void)cmd;
     (void)parameter;
@@ -333,6 +338,15 @@ int main(int argc, char **argv) {
     im_input_event outside={.kind=IM_INPUT_POINTER_DOWN,.dev_x=D(5),.dev_y=D(5)};
     CHECK(im_menu_flyout_input(&f,&outside,IM_ONE) && !manager.count);
     CHECK(!binding.command);
+    CHECK(im_command_init_standard(&command,o.alloc,IM_STD_CMD_OPEN));
+    binding.command=&command;
+    im_command_set_handlers(&command,reopen_and_destroy,&f,NULL,NULL);
+    CHECK(im_menu_flyout_open(&f,anchor,260));
+    CHECK(im_menu_activate(view,0,false) && runs==3 && f.depth==1);
+    CHECK(!binding.command && !command.observer_count && view->items[0].disabled);
+    CHECK(!im_menu_activate(view,0,false));
+    im_menu_flyout_close(&f);
+    runs=2;
     im_menu_context context;
     im_menu_context_init(&context,&f,anchor);
     request_log log={0};
@@ -454,10 +468,16 @@ int main(int argc, char **argv) {
     CHECK(!im_menu_flyout_input(&f,&key,IM_ONE) && runs==3);
     key.key='J';
     CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && !toggle.checked && runs==4);
-    key.mods=IM_INPUT_MOD_ALT; key.key='O';
+    key.mods=IM_INPUT_MOD_ALT; key.key=IM_VK_MENU;
+    CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==1 && runs==4);
+    key.key='O';
     CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && runs==4);
+    im_input_event syschar={.kind=IM_INPUT_TEXT,.mods=IM_INPUT_MOD_ALT,.codepoint='o'};
+    CHECK(im_menu_flyout_input(&f,&syschar,IM_ONE) && runs==4 && im_access_key_is_active(&f.levels[0].access));
     key.key='P';
     CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && toggle.checked && runs==5);
+    syschar.codepoint='p';
+    CHECK(im_menu_flyout_input(&f,&syschar,IM_ONE) && runs==5 && toggle.checked);
     im_command_set_enabled(&toggle,false);
     CHECK(view->focus==SIZE_MAX && tree.focused_peer==view->peer);
     key.mods=IM_INPUT_MOD_CTRL; key.key='J';
