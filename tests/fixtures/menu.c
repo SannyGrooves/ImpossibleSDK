@@ -149,9 +149,23 @@ int main(int argc, char **argv) {
     key.key=IM_VK_RIGHT;
     CHECK(im_menu_input(&menu,&key,IM_ONE) && expanded==3 && !invoked);
     key.key=IM_VK_RETURN;
-    CHECK(im_menu_input(&menu,&key,IM_ONE) && invoked==3);
+    CHECK(im_menu_input(&menu,&key,IM_ONE) && !invoked && menu.pressed==2);
+    key.key_repeat=true;
+    CHECK(im_menu_input(&menu,&key,IM_ONE) && !invoked);
+    key.key_repeat=false;
+    key.kind=IM_INPUT_KEY_UP;
+    CHECK(im_menu_input(&menu,&key,IM_ONE) && invoked==3 && menu.pressed==SIZE_MAX);
+    invoked=0;
+    CHECK(!im_menu_input(&menu,&key,IM_ONE) && !invoked);
+    key.kind=IM_INPUT_KEY_DOWN;
+    key.key=IM_VK_SPACE;
+    CHECK(im_menu_input(&menu,&key,IM_ONE) && !invoked);
     key.key=0x23;
     CHECK(im_menu_input(&menu,&key,IM_ONE) && menu.focus==4 && menu.offset>0);
+    key.key=IM_VK_SPACE;
+    key.kind=IM_INPUT_KEY_UP;
+    CHECK(!im_menu_input(&menu,&key,IM_ONE) && !invoked && menu.pressed==SIZE_MAX);
+    key.kind=IM_INPUT_KEY_DOWN;
     key.key=IM_VK_DOWN;
     CHECK(im_menu_input(&menu,&key,IM_ONE) && menu.focus==0 && menu.offset==0);
     CHECK(!im_menu_activate(&menu,1,false));
@@ -355,6 +369,8 @@ int main(int argc, char **argv) {
         CHECK(im_menu_flyout_input(&f,&letter,IM_ONE) && view->focus==2);
         CHECK(im_menu_flyout_input(&f,&letter,IM_ONE) && view->focus==1);
         key.key=IM_VK_TAB;
+        CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==1 && tree.focused_peer==view->rows[1].peer);
+        key.key=IM_VK_ESCAPE;
         CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && !f.depth && tree.focused_peer==root);
     }
     im_command toggle;

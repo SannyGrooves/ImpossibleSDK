@@ -263,17 +263,36 @@ bool im_menu_context_key(const im_input_event *event) {
 }
 
 static bool on_key(im_menu *m, const im_input_event *e) {
-    int key = e->kind == IM_INPUT_KEY_DOWN ? e->key : 0;
+    int key = e->kind == IM_INPUT_TEXT ? 0 : e->key;
+    /* MenuFlyoutKeyPressProcess.h invokes on release. Tab stays inside the presenter. */
+    if (e->kind == IM_INPUT_KEY_UP) {
+        if (!m->pressed_key || key != m->pressed_key) return false;
+        size_t index = m->pressed;
+        m->pressed_key = 0;
+        m->pressed = SIZE_MAX;
+        return index==m->focus && !m->captured && im_menu_activate(m,index,false);
+    }
+    if (m->pressed_key) {
+        if (e->kind==IM_INPUT_TEXT || key==m->pressed_key) return true;
+        m->pressed_key = 0;
+        m->pressed = SIZE_MAX;
+    }
     m->pending = SIZE_MAX;
     m->edge = 0;
-    if (key == IM_VK_ESCAPE || key == IM_VK_MENU || key == IM_VK_TAB)
+    if (key == IM_VK_TAB) return true;
+    if (key == IM_VK_ESCAPE || key == IM_VK_MENU)
         return m->handler(m,IM_MENU_DISMISS,m->focus,m->ctx);
     if (key == IM_VK_UP || key == IM_VK_DOWN || key == 0x23 || key == 0x24) {
         int direction = key == IM_VK_UP || key == 0x23 ? -1 : 1;
         return focus(m,selectable(m,key == 0x23 || key == 0x24 ? SIZE_MAX : m->focus,direction),true);
     }
-    if (key == IM_VK_RETURN || key == IM_VK_SPACE)
-        return !e->key_repeat && im_menu_activate(m,m->focus,false);
+    if (key == IM_VK_RETURN || key == IM_VK_SPACE) {
+        if (!enabled(m,m->focus) || e->key_repeat || m->captured) return false;
+        m->pressed_key = key;
+        m->pressed = m->focus;
+        m->secondary = false;
+        return true;
+    }
     if (key == IM_VK_LEFT || key == IM_VK_RIGHT) {
         if ((key == IM_VK_RIGHT) != m->options.rtl) return im_menu_activate(m,m->focus,true);
         return m->handler(m,IM_MENU_COLLAPSE,m->focus,m->ctx);
@@ -299,6 +318,7 @@ static bool on_key(im_menu *m, const im_input_event *e) {
 }
 
 static void cancel_pointer(im_menu *m) {
+    m->pressed_key = 0;
     m->captured = m->panning = false;
     m->pressed = m->hover = m->pending = SIZE_MAX;
     m->edge = 0;
@@ -369,6 +389,7 @@ static bool on_pointer(im_menu *m, const im_input_event *e, im_fixed x, im_fixed
     }
     if (e->kind == IM_INPUT_POINTER_DOWN) {
         if (!enabled(m,i)) return false;
+        m->pressed_key = 0;
         m->captured = true;
         m->pointer = e->pointer_id;
         m->pressed = i;
@@ -395,7 +416,7 @@ static bool on_pointer(im_menu *m, const im_input_event *e, im_fixed x, im_fixed
 
 static bool dispatch(im_menu *m, const im_input_event *event, im_fixed scale) {
     if (!m || !m->open || !event || scale <= 0) return false;
-    if (event->kind == IM_INPUT_KEY_DOWN || event->kind == IM_INPUT_TEXT) return on_key(m,event);
+    if (event->kind == IM_INPUT_KEY_DOWN || event->kind == IM_INPUT_KEY_UP || event->kind == IM_INPUT_TEXT) return on_key(m,event);
     if (event->kind == IM_INPUT_FOCUS_LOST) return m->handler(m,IM_MENU_DISMISS,m->focus,m->ctx);
     if (event->kind == IM_INPUT_POINTER_LEAVE) {
         m->edge = 0;
@@ -611,7 +632,7 @@ static void im_state_menu(const im_menu *m, size_t i, im_engine_state *state, ui
     const char *common = "Normal";
     if (item->disabled) common = "Disabled";
     else if (m->expanded == i) common = "SubMenuOpened";
-    else if (m->captured && m->pressed == i) {
+    else if ((m->captured || m->pressed_key) && m->pressed == i) {
         common = item->kind != IM_MENU_SPLIT ? "Pressed" : m->secondary ? "SecondaryPressed" : "PrimaryPressed";
     } else if (m->hover == i) {
         common = item->kind != IM_MENU_SPLIT ? "PointerOver" : m->secondary ? "SecondaryPointerOver" : "PrimaryPointerOver";

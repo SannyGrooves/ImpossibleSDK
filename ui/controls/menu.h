@@ -93,7 +93,7 @@ struct im_menu {
     im_fixed offset, pointer_y, pointer_x, peer_left, peer_top;
     uint32_t pointer, due, delay_ms;
     uint64_t generation;
-    int edge;
+    int edge, pressed_key;
     bool open, captured, secondary, panning, keyboard;
 };
 
