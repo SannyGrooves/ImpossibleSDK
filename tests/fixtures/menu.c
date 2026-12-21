@@ -62,6 +62,21 @@ static bool permitted(const im_command *command, void *param, void *ctx) {
     return param!=NULL && *(bool *)ctx;
 }
 
+typedef struct request_log {
+    unsigned count;
+    im_rect anchors[4];
+    im_menu_trigger origins[4];
+} request_log;
+
+static bool requested(im_menu_trigger origin, im_rect anchor, void *ctx) {
+    request_log *log=ctx;
+    unsigned i=log->count++;
+    if (i>=4) return true;
+    log->anchors[i]=anchor;
+    log->origins[i]=origin;
+    return false;
+}
+
 static int runs;
 static void reopen(im_command *cmd, void *parameter, void *ctx) {
     (void)cmd;
@@ -288,6 +303,9 @@ int main(int argc, char **argv) {
     CHECK(!binding.command);
     im_menu_context context;
     im_menu_context_init(&context,&f,anchor);
+    request_log log={0};
+    context.on_requested=requested;
+    context.ctx=&log;
     im_input_event trigger={.kind=IM_INPUT_SECONDARY_UP,.dev_x=D(80),.dev_y=D(100)};
     CHECK(!im_menu_context_input(&context,&trigger,D(2)) && !f.depth);
     trigger.kind=IM_INPUT_SECONDARY_DOWN;
@@ -326,7 +344,12 @@ int main(int argc, char **argv) {
         CHECK(!im_menu_context_input(&context,&trigger,IM_ONE));
         trigger.mods=IM_INPUT_MOD_SHIFT;
     }
-    CHECK(context.requests==4 && tree.focused_peer==root);
+    CHECK(context.requests==4 && log.count==4 && tree.focused_peer==root);
+    CHECK(log.origins[0]==IM_MENU_RIGHT_CLICK && log.anchors[0].left==D(40) && log.anchors[0].top==D(50));
+    CHECK(log.origins[1]==IM_MENU_HOLD && log.anchors[1].left==D(20) && log.anchors[1].top==D(30));
+    CHECK(log.origins[2]==IM_MENU_KEY && log.origins[3]==IM_MENU_SHIFT_F10);
+    CHECK(!memcmp(&log.anchors[2],&anchor,sizeof(anchor)) && !memcmp(&log.anchors[3],&anchor,sizeof(anchor)));
+    CHECK(im_menu_context_input(&context,&trigger,IM_ONE) && log.count==5 && !f.depth);
     im_menu_item leaf={.label="Open"};
     im_menu_item middle={.label="Type",.kind=IM_MENU_SUBMENU,.children=&leaf,.count=1};
     im_menu_item top[]={{.label="New",.kind=IM_MENU_SUBMENU,.children=&middle,.count=1},

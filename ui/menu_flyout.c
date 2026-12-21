@@ -496,12 +496,20 @@ bool im_menu_flyout_tick(im_menu_flyout *f, im_popup_id id, uint32_t now_ms) {
     return false;
 }
 
-static bool request_menu(im_menu_context *context, im_rect anchor, bool touch, uint32_t now) {
+static bool request_menu(im_menu_context *context, im_menu_trigger origin, im_rect anchor,
+                         bool touch, uint32_t now) {
     im_menu_flyout *f = context->flyout;
-    if (!f || f->depth || f->preparing) return false;
+    if (!f || f->depth || f->preparing || context->requesting) return false;
     context->secondary = false;
-    f->options.touch = touch;
     ++context->requests;
+    if (context->on_requested) {
+        uint64_t generation = f->generation;
+        context->requesting = true;
+        bool handled = context->on_requested(origin,anchor,context->ctx);
+        context->requesting = false;
+        if (handled || context->flyout != f || f->generation != generation) return true;
+    }
+    f->options.touch = touch;
     return im_menu_flyout_open(f,anchor,now);
 }
 
@@ -512,7 +520,7 @@ static void context_gesture(const im_gesture_event *event, IM_CONTEXT void *ctx)
     for (size_t i=0; i<IM_GESTURE_MAX_CONTACTS; ++i) {
         const im_gesture_contact *contact = &context->gestures.contacts[i];
         if (contact->active && contact->pointer_id == event->pointer_id) {
-            (void)request_menu(context,point,contact->device==IM_DEVICE_TOUCH,event->timestamp_ms);
+            (void)request_menu(context,IM_MENU_HOLD,point,contact->device==IM_DEVICE_TOUCH,event->timestamp_ms);
             return;
         }
     }
@@ -546,10 +554,10 @@ bool im_menu_context_input(im_menu_context *context, const im_input_event *e, im
         int64_t x = (int64_t)e->dev_x * IM_ONE / scale, y = (int64_t)e->dev_y * IM_ONE / scale;
         if (x < INT32_MIN || x > INT32_MAX || y < INT32_MIN || y > INT32_MAX) return false;
         im_rect point = {(im_fixed)x,(im_fixed)y,(im_fixed)x,(im_fixed)y};
-        return request_menu(context,point,false,e->timestamp_ms);
+        return request_menu(context,IM_MENU_RIGHT_CLICK,point,false,e->timestamp_ms);
     }
     if (im_menu_context_key(e))
-        return request_menu(context,context->keyboard_anchor,false,e->timestamp_ms);
+        return request_menu(context,e->key==0x5d ? IM_MENU_KEY : IM_MENU_SHIFT_F10,context->keyboard_anchor,false,e->timestamp_ms);
     if (e->device != IM_DEVICE_MOUSE && e->kind <= IM_INPUT_POINTER_CANCEL &&
         (!context->flyout->depth || im_gesture_contact_consumed(g,e->pointer_id)))
         return im_gesture_process(g,e,scale,NULL);

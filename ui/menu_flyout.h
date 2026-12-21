@@ -61,12 +61,20 @@ struct im_menu_flyout {
     bool preparing;
 };
 
+/* Origin of a context request, before placement adjusts its logical anchor. */
+typedef enum im_menu_trigger {
+    IM_MENU_RIGHT_CLICK, IM_MENU_HOLD, IM_MENU_KEY, IM_MENU_SHIFT_F10
+} im_menu_trigger;
+
 /* Per-owner context gesture state. Bind gestures to the host frame requester for stationary holds. */
 typedef struct im_menu_context {
     im_menu_flyout *flyout;
     im_gesture_recognizer gestures;
     im_rect keyboard_anchor;
-    bool secondary;
+    /* Return true to consume this request without opening the associated flyout. */
+    bool (*on_requested)(im_menu_trigger origin, im_rect anchor, IM_CONTEXT void *ctx);
+    IM_CONTEXT void *ctx;
+    bool secondary, requesting;
     uint64_t requests;
 } im_menu_context;
 
