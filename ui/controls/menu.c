@@ -180,6 +180,7 @@ static void scroll(im_menu *m, int64_t offset) {
 static bool focus(im_menu *m, size_t index, bool keyboard) {
     if (!enabled(m,index)) return false;
     m->keyboard = keyboard;
+    im_fixed previous = m->offset;
     im_rect r = m->rows[index].bounds;
     im_rect v = m->layout.viewport;
     if (keyboard) {
@@ -187,9 +188,20 @@ static bool focus(im_menu *m, size_t index, bool keyboard) {
         if (r.top - m->offset < v.top+edge) scroll(m,r.top-v.top-edge);
         else if (r.bottom - m->offset > v.bottom-edge) scroll(m,(int64_t)r.bottom-v.bottom+edge);
     }
+    if (previous != m->offset && m->tree && im_menu_sync_peers(m,m->peer_left,m->peer_top) != IM_PEER_OK) return false;
     if (m->focus == index) return true;
     m->focus = index;
     return m->handler(m,IM_MENU_FOCUS,index,m->ctx);
+}
+
+bool im_menu_restore_selection(im_menu *m) {
+    if (!m || !m->open) return false;
+    if (!enabled(m,m->pending)) m->pending = SIZE_MAX;
+    if (enabled(m,m->focus)) return true;
+    size_t next = selectable(m,m->focus,1);
+    if (next != SIZE_MAX) return focus(m,next,true);
+    m->focus = SIZE_MAX;
+    return !m->tree || im_peer_set_focus(m->tree,m->peer)==IM_PEER_OK;
 }
 
 void im_menu_init(im_menu *ctl) {

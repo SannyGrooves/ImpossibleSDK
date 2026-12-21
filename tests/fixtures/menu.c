@@ -182,6 +182,7 @@ int main(int argc, char **argv) {
     CHECK(im_command_set_label(&command,"Open"));
     im_command_set_enabled(&command,false);
     CHECK(!im_menu_activate(view,0,false) && !runs && f.depth==1);
+    CHECK(view->focus==2 && tree.focused_peer==view->rows[2].peer);
     im_command_set_enabled(&command,true);
     key.key=0x24;
     CHECK(im_menu_flyout_input(&f,&key,IM_ONE));

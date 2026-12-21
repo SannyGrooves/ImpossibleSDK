@@ -116,6 +116,9 @@ bool im_menu_input(im_menu *menu, const im_input_event *event, im_fixed scale);
 /* Run pending hover or edge scrolling for the generation that scheduled it. */
 bool im_menu_tick(im_menu *menu, uint64_t generation, uint32_t now_ms);
 
+/* Move off a disabled command after refreshing a live menu, keeping focus inside the popup. */
+bool im_menu_restore_selection(im_menu *menu);
+
 /* Activate or expand the selected entry through the same path as pointer and keyboard input. */
 bool im_menu_activate(im_menu *menu, size_t index, bool secondary);
 
