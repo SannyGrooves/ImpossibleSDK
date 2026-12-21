@@ -50,19 +50,24 @@ def check_caption_dump(cid, data, case):
         for child in node["Children"]:
             yield from walk(child)
 
-    # WinUI also publishes decorative text and image nodes. Compare the ordered
-    # interactive descendants, including nested controls supplied by the slots.
-    children = [n for n in walk(peer) if n["ControlType"] in ("Button", "Edit") or n["Patterns"]]
+    # Preorder plus each node's arity uniquely encodes the ordered tree.
+    # Compare every peer, including the descendants of interactive controls.
     count, = struct.unpack_from("<I", tail)
     tail = tail[4:]
-    if count != len(children):
-        raise AssertionError(f"{cid}: SDK has {count} interactive children, WinUI {children}")
+    if count != len(peer["Children"]):
+        raise AssertionError(f"{cid}: SDK has {count} direct children, WinUI {peer['Children']}")
+    children = iter(walk(peer))
+    next(children)  # The root is checked above.
     localized = {"PART_BackButton": "Go back", "PART_PaneToggleButton": "Toggle navigation"}
     for i, child in enumerate(children):
         left, top, right, bottom, enabled, focused, mask = struct.unpack_from("<4i3I", tail)
         kind, aid, label, tail = tail[28:].split(b"\0", 3)
         kind, aid, label = (v.decode() for v in (kind, aid, label))
-        patterns = {1: ["Invoke"], 4 | (1 << 19): ["Text", "Value"]}.get(mask)
+        arity, = struct.unpack_from("<I", tail)
+        tail = tail[4:]
+        if arity != len(child["Children"]):
+            raise AssertionError(f"{cid}: peer {i} has {arity} direct children, WinUI {child}")
+        patterns = {0: [], 1: ["Invoke"], 1 << 19: ["Text"], 4 | (1 << 19): ["Text", "Value"]}.get(mask)
         observed = kind, aid, label, enabled, focused, patterns
         # Built-in buttons have localized Windows names and independent SDK wording.
         # Require both and identify their functions by the template part IDs.
@@ -343,6 +348,14 @@ def drag_caption(child, hwnd, origin, drag_x, search_x, y, max_x, max_y):
             ((before, first), (first, second), (second, third))]
 
 
+def caption_acceptance(candidate, sdk, winui):
+    """Report only the complete ordered observations from the two running windows."""
+    expected = ["standard", "tablet", "standard", "tall", "fullscreen", "tall"]
+    if sdk != expected or winui != expected:
+        raise AssertionError(f"caption presentation sequence SDK {sdk}, WinUI {winui}")
+    return f"{candidate} hosted caption passed " + " ".join(sdk)
+
+
 def check_fullscreen(reference, actual, count):
     """A fullscreen probe has a plain light client from edge to edge, with no system strip."""
     if not count or len(reference) != 4*count or len(actual) != len(reference):
@@ -463,6 +476,7 @@ def capture_gallery(program):
             raise AssertionError(f"missing native buttons {native}, rect {buttons.left} {buttons.right} origin {origin.x} {origin.y} offset {x} {y} width {width}")
         search = next(column for column in range(px(220), client_width - px(150), 4) if hit(column, px(20)) == 1)
         presentations = []
+        modes = []
         for mode in (1, 2, 1, 0, 3, 0):
             post(0x100, 0x7e + mode, 1)
             # Poll the actual caption hit boundary after the host processes the posted key.
@@ -485,6 +499,12 @@ def capture_gallery(program):
             fw, fh = rect.right - rect.left, rect.bottom - rect.top
             image = settled_frame(lambda: capture_frame(hwnd, fw, fh, rect if live else None))
             presentations.append((fw, fh, image))
+            if not user.GetWindowLongW(hwnd, -16) & 0xc00000:
+                modes.append("fullscreen")
+            elif hit(px(210), px(38)) == 1:
+                modes.append("standard")
+            else:
+                modes.append("tall" if hit(search + 8, px(20)) == 1 else "tablet")
         transitions = []
         drag = ((origin.y + px(22)) & 65535) << 16 | ((origin.x + px(210)) & 65535)
         for maximized in (True, False):
@@ -525,7 +545,7 @@ def capture_gallery(program):
             raise AssertionError((child.returncode, out, err))
         return dict(dpi=dpi, width=width, height=height, x=x, y=y, client_width=client_width, pixels=pixels,
                     buttons=button_bounds,
-                    presentations=presentations, moves=moves, transitions=transitions, events=out.decode("utf-8").splitlines())
+                    presentations=presentations, modes=modes, moves=moves, transitions=transitions, events=out.decode("utf-8").splitlines())
     finally:
         if previous_dpi:
             user.SetThreadDpiAwarenessContext(w.HANDLE(previous_dpi))

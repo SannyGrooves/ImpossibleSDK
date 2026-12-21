@@ -639,6 +639,9 @@ im_peer_result im_peer_remove(im_peer_tree *tree, im_peer_id id);
 /* Reparent a live peer under new_parent (refusing cycles and cross-tree handles). */
 im_peer_result im_peer_reparent(im_peer_tree *tree, im_peer_id id, im_peer_id new_parent);
 
+/* Move a child after a sibling, or to the front with IM_PEER_NONE. Keep its identity and focus. */
+im_peer_result im_peer_move_after(im_peer_tree *tree, im_peer_id id, im_peer_id previous);
+
 /* Return true if id resolves to a currently alive peer owned by tree. */
 bool im_peer_is_alive(const im_peer_tree *tree, im_peer_id id);
 

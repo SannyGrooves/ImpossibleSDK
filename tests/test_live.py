@@ -98,6 +98,17 @@ class LiveTestBinaryLookup(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "clipped"):
             check_raster("wide", frame[:900*4] + bytes(1500*4), 2400, 1)
 
+    def test_caption_acceptance_requires_all_presentations_on_both_hosts(self):
+        from caption_window import caption_acceptance
+        observed = ["standard", "tablet", "standard", "tall", "fullscreen", "tall"]
+        self.assertEqual(caption_acceptance("candidate", observed, observed),
+                         "candidate hosted caption passed standard tablet standard tall fullscreen tall")
+        for bad in ([], observed[:-1], observed[::-1], observed + ["tall"], ["tablet"]*6):
+            with self.assertRaises(AssertionError):
+                caption_acceptance("candidate", bad, observed)
+            with self.assertRaises(AssertionError):
+                caption_acceptance("candidate", observed, bad)
+
     def test_caption_fullscreen_rejects_stale_strip_or_changed_client(self):
         from caption_window import check_fullscreen
         frame = bytes([243, 243, 243, 255])*800
@@ -140,10 +151,23 @@ class LiveTestBinaryLookup(unittest.TestCase):
         button = dict(peer, ControlType="Button", Patterns=["Invoke"], Name="Left")
         edit = dict(peer, ControlType="Edit", Patterns=["Value", "Text"], Name="Search", AutomationId="CaptionSearch")
         def child(kind, aid, name, mask):
-            return struct.pack("<4i3I", 0, 0, 480*65536, 32*65536, 1, 0, mask) + (kind+"\0"+aid+"\0"+name+"\0").encode()
+            record = struct.pack("<4i3I", 0, 0, 480*65536, 32*65536, 1, 0, mask)
+            return record + (kind+"\0"+aid+"\0"+name+"\0").encode() + struct.pack("<I", 0)
         two = (data[:-4] + struct.pack("<I", 2) + child("Button", "", "Left", 1) +
                child("Edit", "CaptionSearch", "Search", 4 | (1 << 19)))
         check_caption_dump("bar", two, dict(case, automation=dict(peer, Children=[button, edit])))
+        image = dict(peer, ControlType="Image", Name="")
+        text = dict(peer, ControlType="Text", Name="Calculator", AutomationId="PART_TitleText")
+        nested = two[:-4] + struct.pack("<I", 2) + child("Image", "", "", 0) + child("Text", "PART_TitleText", "Calculator", 0)
+        tree = [button, dict(edit, Children=[image, text])]
+        check_caption_dump("bar", nested, dict(case, automation=dict(peer, Children=tree)))
+        for wrong in ([button, edit, image, text], [button, edit], [button, dict(edit, Children=[text, image])],
+                      [button, dict(edit, Children=[image, dict(text, Name="")])],
+                      [button, dict(edit, Children=[dict(image, IsEnabled=False), text])]):
+            with self.assertRaises(AssertionError):
+                check_caption_dump("bar", nested, dict(case, automation=dict(peer, Children=wrong)))
+        with self.assertRaises(AssertionError):
+            check_caption_dump("bar", two, dict(case, automation=dict(peer, Children=tree)))
         for changed in ([button], [edit, button], [button, dict(edit, Patterns=[])],
                         [button, dict(edit, IsEnabled=False)], [button, dict(edit, Name="")],
                         [button, dict(edit, HasKeyboardFocus=True)], [button, dict(edit, Rect=dict(rect, X=9))]):
@@ -4432,6 +4456,9 @@ class LiveReference(unittest.TestCase):
                                                     f"Enabled={peer['IsEnabled']}", f"Focused={peer['HasKeyboardFocus']}"])
                     self.compare_caption(tmp, cid, spec, hosted_pixels, w, h, ["FF000000"] * 7,
                                          (case["left_inset"], case["right_inset"]), case)
+                    from caption_window import caption_acceptance
+                    print(caption_acceptance(os.environ.get("GITHUB_SHA", "local"), sdk["modes"],
+                                             [record["mode"] for record in records]), flush=True)
                     continue
                 self.assertEqual(nodes["PART_LayoutRoot"]["Rect"]["Height"], 32, cid)
                 self.assertGreater(nodes["PART_TitleText"]["Rect"]["Width"], 0, cid)
@@ -4567,6 +4594,8 @@ class LiveReference(unittest.TestCase):
                 pixels = (hc_dir / (name + ".bgra")).read_bytes()
                 rendered = self.compare_caption(tmp, name, spec, pixels, 480, 32, palette, accent=name == "accent")
                 hosted = host.stdout[index*frame_bytes:(index+1)*frame_bytes]
+                from caption_window import check_raster
+                check_raster("hosted " + name, hosted, 480, 32)
                 self.compare_bgra_buffers("hosted " + name, pixels, hosted)
                 appearance[name] = pixels, rendered, hosted
             for i, source in enumerate(("WinUI", "SDK", "hosted SDK")):

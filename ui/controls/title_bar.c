@@ -481,13 +481,19 @@ static void removed(im_peer_tree *tree, im_peer_id id, IM_CONTEXT void *ctx) {
     if (bar->tree == tree && bar->peer == id) {
         bar->tree = NULL;
         bar->peer = IM_PEER_NONE;
+        for (int i=0; i<3; ++i) bar->visuals[i] = IM_PEER_NONE;
     }
+}
+
+static im_peer_result caption_document(im_peer_tree *tree, im_peer_id id, IM_CONTEXT void *ctx,
+                                       char *buf, size_t cap, size_t *len) {
+    (void)ctx;
+    return im_peer_compute_name(tree,id,buf,cap,len);
 }
 
 static im_peer_result sync_children(im_title_bar *bar) {
     im_peer_tree *tree = bar->tree;
-    bool insert_back = !bar->buttons[IM_TITLE_BACK].peer_tree && im_title_bar_tooltip(bar, IM_TITLE_BACK);
-    im_peer_id pane = bar->buttons[IM_TITLE_PANE].peer_id;
+    im_peer_id previous = IM_PEER_NONE;
     for (int i = 0; i < 2; ++i) {
         im_button *button = bar->buttons + i;
         const char *tip = im_title_bar_tooltip(bar, (im_title_part)i);
@@ -508,17 +514,39 @@ static im_peer_result sync_children(im_title_bar *bar) {
         if (r != IM_PEER_OK) return r;
         r = im_peer_set_bounds(tree, child, bar->layout.parts[i]);
         if (r != IM_PEER_OK) return r;
-        if (i == IM_TITLE_PANE && insert_back && pane == child) {
-            /* Creation appends Back after the existing Pane. Move Pane to the
-               end while preserving its identity and any keyboard focus. */
-            r = im_peer_reparent(tree, pane, IM_PEER_NONE);
-            if (r != IM_PEER_OK) return r;
-            r = im_peer_reparent(tree, pane, bar->peer);
-            if (r != IM_PEER_OK) {
-                (void)im_peer_remove(tree, pane);
-                return r;
-            }
+        r = im_peer_move_after(tree,child,previous);
+        if (r != IM_PEER_OK) return r;
+        previous = child;
+    }
+    static const im_peer_pattern_ops label_ops = {.text_get_document=caption_document};
+    for (int i=0; i<3; ++i) {
+        im_rect bounds = bar->layout.parts[IM_TITLE_ICON+i];
+        im_peer_id id = bar->visuals[i];
+        bool alive = id && im_peer_is_alive(tree,id);
+        im_peer_result r;
+        if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) {
+            if (alive && (r = im_peer_remove(tree,id)) != IM_PEER_OK) return r;
+            bar->visuals[i] = IM_PEER_NONE;
+            continue;
         }
+        const char *text = i==1 ? bar->options.title : i==2 ? bar->options.subtitle : NULL;
+        if (!alive) {
+            im_peer_desc desc = {
+                .role=i ? IM_ROLE_TEXT : IM_ROLE_IMAGE, .bounds=bounds,
+                .class_name=i ? "TextBlock" : "Image",
+                .automation_id=i==1 ? "PART_TitleText" : i==2 ? "PART_SubtitleText" : NULL,
+                .state_flags=IM_PEER_STATE_ENABLED|IM_PEER_STATE_CONTROL_ELEMENT,
+                .content_text=text, .content_text_len=length(text),
+                .pattern_mask=i ? IM_PAT_TEXT : IM_PAT_NONE, .pattern_ops=i ? &label_ops : NULL
+            };
+            if ((r = im_peer_create(tree,bar->peer,&desc,&id)) != IM_PEER_OK) return r;
+            bar->visuals[i] = id;
+        } else {
+            if ((r = im_peer_set_bounds(tree,id,bounds)) != IM_PEER_OK) return r;
+            if (i && (r = im_peer_set_content(tree,id,text,length(text))) != IM_PEER_OK) return r;
+        }
+        if ((r = im_peer_move_after(tree,id,previous)) != IM_PEER_OK) return r;
+        previous = id;
     }
     return IM_PEER_OK;
 }

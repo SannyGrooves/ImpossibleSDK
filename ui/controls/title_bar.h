@@ -85,7 +85,7 @@ typedef struct im_title_bar {
     im_title_part focus;
     bool keyboard_focus;
     im_peer_tree *tree;
-    im_peer_id peer;
+    im_peer_id peer, visuals[3];
     void (*request)(im_title_part part, IM_CONTEXT void *ctx);
     IM_CONTEXT void *ctx;
 } im_title_bar;
@@ -126,7 +126,7 @@ bool im_title_bar_input(im_title_bar *bar, const im_input_event *event, im_fixed
 /* Paint the built-in parts in device pixels. Supply draw_slot for automatic clipping and inactive opacity. */
 bool im_title_bar_draw(const im_title_bar *bar, im_surface *surface);
 
-/* Publish the named TitleBar peer and visible button peers. */
+/* Publish the named TitleBar peer and its visible button, image and text peers. */
 im_peer_result im_title_bar_create_peer(im_title_bar *bar, im_peer_tree *tree, im_peer_id parent, im_peer_id *out_id);
 #ifdef __cplusplus
 }

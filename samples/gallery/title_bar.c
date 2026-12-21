@@ -23,6 +23,19 @@ static bool publish_slots(im_title_bar *bar, gallery_slots *slots) {
             return false;
         }
         if (im_peer_set_bounds(tree, child, bounds) != IM_PEER_OK) return false;
+        if (parts[i] == IM_TITLE_LEFT) {
+            im_peer_id previous = bar->buttons[IM_TITLE_PANE].peer_id;
+            if (!previous) previous = bar->buttons[IM_TITLE_BACK].peer_id;
+            if (im_peer_move_after(tree,child,previous) != IM_PEER_OK) return false;
+        }
+        if (parts[i] == IM_TITLE_CONTENT && bounds.right-bounds.left >= 108*IM_ONE) {
+            im_fixed mid = bounds.top + (bounds.bottom-bounds.top)/2;
+            im_peer_desc image = {
+                .role=IM_ROLE_IMAGE, .class_name="Image", .state_flags=IM_PEER_STATE_ENABLED,
+                .bounds={bounds.right-24*IM_ONE,mid-8*IM_ONE,bounds.right-8*IM_ONE,mid+8*IM_ONE}
+            };
+            if (im_peer_create(tree,bar->peer,&image,&child) != IM_PEER_OK) return false;
+        }
     }
     return true;
 }

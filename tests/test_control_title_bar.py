@@ -255,7 +255,7 @@ int main(int argc, char **argv) {
     CHECK(im_title_bar_create_peer(&b,&tree,IM_PEER_NONE,&id)==IM_PEER_OK);
     im_peer_info info;
     CHECK(im_peer_get_info(&tree,id,&info)==IM_PEER_OK && info.role==IM_ROLE_TITLEBAR);
-    CHECK(!strcmp(info.inventory_id,IM_TITLE_BAR_INVENTORY_ID) && info.child_count==2);
+    CHECK(!strcmp(info.inventory_id,IM_TITLE_BAR_INVENTORY_ID) && info.child_count==3);
     CHECK(!strcmp(im_title_bar_tooltip(&b, IM_TITLE_BACK),"Go back"));
     CHECK(!strcmp(im_title_bar_tooltip(&b, IM_TITLE_PANE),"Toggle navigation"));
     CHECK(im_title_bar_tooltip(&b, IM_TITLE_ICON)==NULL);
@@ -265,9 +265,9 @@ int main(int argc, char **argv) {
     CHECK(im_title_bar_update(&b,&o,3) && tree.focused_peer==b.buttons[1].peer_id);
     o.back=true;
     CHECK(im_title_bar_update(&b,&o,4));
-    im_peer_id children[2];
+    im_peer_id children[5];
     uint32_t child_count=0;
-    CHECK(im_peer_get_children(&tree,id,children,2,&child_count)==IM_PEER_OK && child_count==2);
+    CHECK(im_peer_get_children(&tree,id,children,5,&child_count)==IM_PEER_OK && child_count==3);
     CHECK(children[0]==b.buttons[0].peer_id && children[1]==original_pane && original_pane==b.buttons[1].peer_id);
     CHECK(tree.focused_peer==b.buttons[1].peer_id);
     e=(im_input_event){.kind=IM_INPUT_FOCUS_LOST};
@@ -289,7 +289,7 @@ int main(int argc, char **argv) {
     CHECK(im_title_bar_update(&b,&o,4));
     char name[40]; size_t len;
     CHECK(im_peer_compute_name(&tree,id,name,sizeof(name),&len)==IM_PEER_OK && !strcmp(name,o.name));
-    CHECK(im_peer_get_info(&tree,id,&info)==IM_PEER_OK && info.child_count==1);
+    CHECK(im_peer_get_info(&tree,id,&info)==IM_PEER_OK && info.child_count==2);
     o.pane=true; o.name=NULL;
     CHECK(argc == 2);
     FILE *file = fopen(argv[1],"rb");
@@ -307,7 +307,29 @@ int main(int argc, char **argv) {
     o.caption.line_height=im_type_ramp(IM_TYPE_CAPTION)->line_height;
     CHECK(im_title_bar_update(&b,&o,5));
     CHECK(im_peer_compute_name(&tree,id,name,sizeof(name),&len)==IM_PEER_OK && !strcmp(name,o.title));
-    CHECK(im_peer_get_info(&tree,id,&info)==IM_PEER_OK && info.child_count==2);
+    CHECK(im_peer_get_children(&tree,id,children,5,&child_count)==IM_PEER_OK && child_count==5);
+    CHECK(children[0]==b.buttons[0].peer_id && children[1]==b.buttons[1].peer_id);
+    CHECK(im_peer_get_info(&tree,children[2],&info)==IM_PEER_OK && info.role==IM_ROLE_IMAGE);
+    for (int i=3; i<=4; ++i) {
+        CHECK(im_peer_get_info(&tree,children[i],&info)==IM_PEER_OK && info.role==IM_ROLE_TEXT);
+        CHECK(!strcmp(info.automation_id,i==3 ? "PART_TitleText" : "PART_SubtitleText"));
+        CHECK(im_peer_text_get_document(&tree,children[i],name,sizeof(name),&len)==IM_PEER_OK);
+        CHECK(!strcmp(name,i==3 ? o.title : o.subtitle));
+        CHECK(info.bounds.left==b.layout.parts[i==3 ? IM_TITLE_TEXT : IM_TITLE_SUBTITLE].left);
+    }
+    CHECK(im_peer_move_after(&tree,id,IM_PEER_NONE)==IM_PEER_ERR_INVALID);
+    CHECK(im_peer_move_after(&tree,children[2],id)==IM_PEER_ERR_INVALID);
+    CHECK(im_peer_move_after(&tree,children[2],children[2])==IM_PEER_ERR_INVALID);
+    CHECK(im_peer_move_after(&tree,children[2],children[4])==IM_PEER_OK);
+    CHECK(im_peer_get_info(&tree,children[4],&info)==IM_PEER_OK && info.next_sibling==children[2]);
+    CHECK(im_peer_move_after(&tree,children[2],children[1])==IM_PEER_OK);
+    CHECK(im_peer_get_info(&tree,children[2],&info)==IM_PEER_OK && info.next_sibling==children[3]);
+    im_peer_id original_title=children[3];
+    o.title="Renamed";
+    CHECK(im_title_bar_update(&b,&o,5));
+    CHECK(im_peer_text_get_document(&tree,original_title,name,sizeof(name),&len)==IM_PEER_OK && !strcmp(name,o.title));
+    o.title="Calculator";
+    CHECK(im_title_bar_update(&b,&o,5));
     im_rect label=b.layout.parts[IM_TITLE_TEXT];
     CHECK(label.bottom-label.top==o.caption.line_height && label.top+label.bottom==b.layout.height);
     o.caption.line_height=0;
@@ -334,6 +356,7 @@ int main(int argc, char **argv) {
     CHECK(im_title_bar_update(&b,&o,6) && b.layout.parts[IM_TITLE_TEXT].right>normal);
     o.width=D(420);
     CHECK(im_title_bar_update(&b,&o,7) && b.layout.compact && !b.layout.parts[IM_TITLE_TEXT].right);
+    CHECK(!im_peer_is_alive(&tree,original_title));
     o.width=D(800);
     CHECK(im_title_bar_update(&b,&o,8) && !b.layout.compact && b.layout.parts[IM_TITLE_SUBTITLE].right);
     im_fixed scales[]={D(1),D(1)+IM_ONE/2,D(2),D(3)};

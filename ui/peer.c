@@ -213,6 +213,33 @@ static void link_under_parent(im_peer_tree *tree, im_peer_id id, im_peer_slot *s
     p->child_count++;
 }
 
+im_peer_result im_peer_move_after(im_peer_tree *tree, im_peer_id id, im_peer_id previous) {
+    im_peer_slot *child, *parent, *prev = NULL, *next = NULL;
+    im_peer_result r = im_peer_resolve_slot(tree,id,&child);
+    if (r != IM_PEER_OK) return r;
+    im_peer_id owner = child->parent;
+    if (!owner || id == previous) return IM_PEER_ERR_INVALID;
+    if (child->prev_sibling == previous) return IM_PEER_OK;
+    if ((r = im_peer_resolve_slot(tree,owner,&parent)) != IM_PEER_OK) return r;
+    if (previous) {
+        if ((r = im_peer_resolve_slot(tree,previous,&prev)) != IM_PEER_OK) return r;
+        if (prev->parent != owner) return IM_PEER_ERR_INVALID;
+    }
+    im_peer_id following = prev ? prev->next_sibling : parent->first_child;
+    if (following && (r = im_peer_resolve_slot(tree,following,&next)) != IM_PEER_OK) return r;
+    unlink_from_parent(tree,id,child);
+    child->parent = owner;
+    child->prev_sibling = previous;
+    child->next_sibling = following;
+    if (prev) prev->next_sibling = id;
+    else parent->first_child = id;
+    if (next) next->prev_sibling = id;
+    else parent->last_child = id;
+    ++parent->child_count;
+    im_peer_event event = {.kind=IM_PEER_EVENT_STRUCTURE_INVALIDATED,.peer=owner,.related_peer=id};
+    return im_peer_raise_event(tree,&event);
+}
+
 im_peer_result im_peer_create(im_peer_tree *tree, im_peer_id parent, const im_peer_desc *desc, im_peer_id *out_id) {
     if (!tree || !desc || !out_id) return IM_PEER_ERR_INVALID;
     *out_id = IM_PEER_NONE;
