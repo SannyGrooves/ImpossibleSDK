@@ -635,6 +635,7 @@ static bool inspect_menu(im_menu *menu) {
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     uint32_t count = (uint32_t)menu->count;
     bool ok = im_menu_create_peer(menu,&tree,IM_PEER_NONE,&root) == IM_PEER_OK &&
+              (menu->focus == SIZE_MAX || im_peer_set_focus(&tree,menu->rows[menu->focus].peer) == IM_PEER_OK) &&
               write_all(out,&menu->layout.width,sizeof(im_fixed)) &&
               write_all(out,&menu->layout.height,sizeof(im_fixed)) && write_all(out,&count,sizeof(count));
     for (size_t i=0; ok && i<menu->count; ++i) {
