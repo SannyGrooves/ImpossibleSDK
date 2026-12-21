@@ -24,6 +24,12 @@ PARTS = ("BackButton", "PaneToggleButton", "LeftHeaderPresenter", "Icon",
          "TitleText", "SubtitleText", "ContentPresenter", "RightHeaderPresenter")
 
 
+def check_raster(cid, pixels, width, height):
+    """The reference grid has an opaque background throughout its logical frame."""
+    if len(pixels) != 4 * width * height or pixels[3::4].count(255) != width * height:
+        raise AssertionError(f"{cid}: clipped caption raster at {width}x{height}")
+
+
 def check_caption_dump(cid, data, case):
     """Compare the eight arranged parts and the peer of the bar that drew the frame."""
     coords = struct.unpack_from("<36i", data)

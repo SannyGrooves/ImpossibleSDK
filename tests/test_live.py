@@ -91,6 +91,13 @@ class LiveTestBinaryLookup(unittest.TestCase):
         with self.assertRaises(AssertionError):
             list(state_matrix(cases))
 
+    def test_caption_capture_rejects_viewport_clipping(self):
+        from caption_window import check_raster
+        frame = bytes([243, 243, 243, 255]) * 2400
+        check_raster("wide", frame, 2400, 1)
+        with self.assertRaisesRegex(AssertionError, "clipped"):
+            check_raster("wide", frame[:900*4] + bytes(1500*4), 2400, 1)
+
     def test_caption_dump_rejects_geometry_and_peer_drift(self):
         from caption_window import check_caption_dump
         rect = dict(X=0, Y=0, Width=480, Height=32)
@@ -113,6 +120,14 @@ class LiveTestBinaryLookup(unittest.TestCase):
         for changed in (dict(node, Visibility="Collapsed"), dict(node, Rect=dict(title, Y=0))):
             with self.assertRaisesRegex(AssertionError, "TitleText"):
                 check_caption_dump("bar", data, dict(case, layout=changed))
+
+    def test_hosted_backdrop_comes_from_drag_area(self):
+        frame = bytes([169,169,169,255]) * 800 + bytes([243,243,243,255]) * 800 * 47
+        other = bytes([147,126,99,255]) * 800 + frame[3200:]
+        compare = LiveReference().compare_bgra_buffers
+        compare("hosted", frame, other, background_pixel=22*800+210)
+        with self.assertRaisesRegex(AssertionError, "backdrop"):
+            compare("hosted", frame, frame[:3200] + bytes(3200*47), background_pixel=22*800+210)
 
     def test_hosted_caption_checks_client_and_native_order(self):
         from caption_window import check_button_hits, check_client
@@ -4173,10 +4188,12 @@ class LiveReference(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 verify_inertia(sdk_free, win_free, bad_end, win_bounce, raw_free_n, raw_bounce_n)
 
-    def compare_bgra_buffers(self, cid, win_bytes, sdk_bytes, check_backdrop=True):
+    def compare_bgra_buffers(self, cid, win_bytes, sdk_bytes, check_backdrop=True, *, background_pixel=0):
         self.assertEqual(len(win_bytes), len(sdk_bytes), f"{cid}: byte length mismatch")
-        win_bg = win_bytes[:4]
-        sdk_bg = sdk_bytes[:4]
+        start = background_pixel * 4
+        self.assertTrue(0 <= start <= len(win_bytes) - 4, cid)
+        win_bg = win_bytes[start:start+4]
+        sdk_bg = sdk_bytes[start:start+4]
         if check_backdrop:
             bg_diff = max(abs(win_bg[k] - sdk_bg[k]) for k in range(3))
             self.assertLessEqual(bg_diff, 16, f"{cid}: backdrop color diverged win={list(win_bg)} sdk={list(sdk_bg)}")
@@ -4212,6 +4229,9 @@ class LiveReference(unittest.TestCase):
 
         font = ref_run.to_win_path(ROOT / "fonts/selawk.ttf")
         if "frame" in spec:
+            if not spec.get("script"):
+                from caption_window import check_raster
+                check_raster(cid, pixels, w, h)
             spec = {**spec, "properties": {"Width": spec["frame"]["width"], **spec["properties"], "Height": spec["frame"]["height"]}}
         kv = test_ui.Drawing._spec_to_control_file_kv(spec, w, h, colors, [f"font={font}"])
         if accent:
@@ -4227,7 +4247,9 @@ class LiveReference(unittest.TestCase):
             from caption_window import check_caption_dump
             check_caption_dump(cid, run.stdout[:-4*w*h], case)
         rendered = run.stdout[-4*w*h:] if case is not None else run.stdout
-        self.compare_bgra_buffers(cid, pixels, rendered)
+        # The first pixel of a hosted frame is DWM's resize border. Use
+        # the tested drag point for the backdrop and compare every pixel.
+        self.compare_bgra_buffers(cid, pixels, rendered, background_pixel=22*w+210 if spec.get("script") else 0)
         return rendered
 
     def test_live_title_bar(self):
@@ -4322,7 +4344,7 @@ class LiveReference(unittest.TestCase):
                     check_client(frame, sdk["pixels"], stride, caption["height"], x, y, w, h)
                     sdk_strip = b"".join(sdk["pixels"][4*(row*stride+x):4*(row*stride+x+w)]
                                          for row in range(y, y+h))
-                    self.compare_bgra_buffers(cid + " SDK window", hosted_pixels, sdk_strip)
+                    self.compare_bgra_buffers(cid + " SDK window", hosted_pixels, sdk_strip, background_pixel=22*w+210)
                     # Compare the native area separately so matching client pixels
                     # cannot conceal a blank or displaced system button strip.
                     # A three-button strip has only 66 dark glyph pixels at

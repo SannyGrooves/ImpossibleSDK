@@ -1625,7 +1625,7 @@ public partial class App : Application
         return storyboardCompleted;
     }
 
-    private static async Task<(byte[] Pixels, int Width, int Height)> CaptureSettledAsync(FrameworkElement target, string label)
+    private static async Task<(byte[] Pixels, int Width, int Height)> CaptureSettledAsync(FrameworkElement target, string label, int width = 0, int height = 0)
     {
         var bitmap = new RenderTargetBitmap();
         byte[] pixels = [];
@@ -1635,7 +1635,8 @@ public partial class App : Application
             {
                 throw new InvalidOperationException($"{label}: the picture does not settle");
             }
-            await bitmap.RenderAsync(target);
+            if (width > 0) await bitmap.RenderAsync(target, width, height);
+            else await bitmap.RenderAsync(target);
             var next = (await bitmap.GetPixelsAsync()).ToArray();
             same = next.AsSpan().SequenceEqual(pixels) ? same + 1 : 0;
             pixels = next;
@@ -2218,9 +2219,12 @@ public partial class App : Application
                 };
                 captureTarget = innerFrame;
             }
-            else if (nativeScaleMatch)
+            else if (nativeScaleMatch || spec.Control == "TitleBar")
             {
-                scaleMode = Math.Abs(scale - 1.0) < 1e-6 ? "native-1x" : "native-dpi";
+                // A scaled Viewbox wider than the client is clipped by the root.
+                // Keep the caption at its full logical width and have WinUI
+                // rasterize it directly into the requested pixel dimensions.
+                scaleMode = !nativeScaleMatch ? "render-target" : Math.Abs(scale - 1.0) < 1e-6 ? "native-1x" : "native-dpi";
                 element = CreateElement(spec, 1.0, pendingStates);
                 innerFrame = new Grid
                 {
@@ -2314,24 +2318,16 @@ public partial class App : Application
                 scriptResult = await Script.RunAsync(window, element, spec.Script);
             }
 
-            var (pixels, width, height) = await CaptureSettledAsync(captureTarget, spec.Id);
+            var (pixels, width, height) = scaleMode == "render-target"
+                ? await CaptureSettledAsync(captureTarget, spec.Id, pixelW, pixelH)
+                : await CaptureSettledAsync(captureTarget, spec.Id);
             string file = $"{spec.Id}.bgra";
             File.WriteAllBytes(Path.Combine(folder, file), pixels);
 
             // Always dump element rectangles and automation tree per case (section contract).
             double dumpLayoutScale = ((isProbe || spec.LayoutAtScale) && !nativeScaleMatch) ? scale : 1.0;
-            double dumpAutoLogicalScale = nativeScaleMatch ? 1.0 : scale;
+            double dumpAutoLogicalScale = nativeScaleMatch || scaleMode == "render-target" ? 1.0 : scale;
             LayoutNode layoutDump = Dump.DumpLayout(innerFrame, dumpLayoutScale, includeDesiredSize: spec.LayoutAtScale, includeTextLines: spec.DumpTextLines);
-            // UIA reports the intersection with the host viewport. At 300%
-            // the 2400-pixel bitmap exceeds the monitor. Query the same peer
-            // in its full logical frame after capturing the scaled image.
-            if (element is TitleBar && captureTarget is Viewbox view)
-            {
-                view.Width = logicalW;
-                view.Height = logicalH;
-                view.UpdateLayout();
-                dumpAutoLogicalScale = 1;
-            }
             AutomationNode automationDump = Dump.DumpAutomation(innerFrame, element, dumpAutoLogicalScale, dumpLayoutScale);
 
             var entry = new Dictionary<string, object?>
