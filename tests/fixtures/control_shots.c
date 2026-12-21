@@ -12,6 +12,7 @@
 #include "controls/title_bar.h"
 #include "../../samples/gallery/caption_dump.h"
 #include "controls/menu.h"
+#include "controls/content_dialog.h"
 #include "menu_flyout.h"
 #include "font.h"
 #include "gradient.h"
@@ -26,7 +27,7 @@
 
 enum { MAX_W = 160, MAX_H = 128 };
 static uint32_t pixels[MAX_W * MAX_H];
-static uint32_t big_pixels[2400 * 256];
+static uint32_t big_pixels[1260 * 1080];
 
 static int hex_digit(wchar_t c) {
     if (c >= L'0' && c <= L'9') return c - L'0';
@@ -770,6 +771,115 @@ static bool render_menu(im_surface *surface, im_menu_options *options, im_menu_i
 }
 
 /* Render a single control described by a UTF-8 key=value spec file (--control-file <path>). */
+bool gallery_page_content_dialog(im_surface *, const im_dialog_options *, const im_dialog_paint *,
+                                 const im_input_event *, size_t, uint32_t, im_dialog_window *,
+                                 bool (*)(im_content_dialog *));
+
+typedef struct dialog_shot {
+    HANDLE out;
+    im_peer_tree *tree;
+    im_peer_id anchor;
+    int steps[16], count, flags, length;
+    int32_t log[96];
+    bool overflow;
+} dialog_shot;
+
+static void dialog_record(dialog_shot *shot, int32_t code) {
+    if (shot->length==96) shot->overflow=true;
+    else shot->log[shot->length++]=code;
+}
+
+static im_dialog_response dialog_notify(im_content_dialog *d, im_dialog_event event, im_dialog_result result,
+                                        uint64_t token, IM_CONTEXT void *ctx) {
+    (void)token;
+    dialog_shot *shot=ctx;
+    switch (event) {
+    case IM_DIALOG_OPENED: dialog_record(shot,1); break;
+    case IM_DIALOG_CLICK:
+        dialog_record(shot,2+(int32_t)d->button);
+        if (shot->flags & 512) return IM_DIALOG_DEFER;
+        break;
+    case IM_DIALOG_CLOSING:
+        dialog_record(shot,5+(int32_t)result);
+        if (shot->flags & 1024) return IM_DIALOG_DEFER;
+        break;
+    case IM_DIALOG_CLOSED: dialog_record(shot,8+(int32_t)result); break;
+    }
+    return IM_DIALOG_ALLOW;
+}
+
+static bool dialog_focus(dialog_shot *shot, im_content_dialog *d) {
+    im_peer_id active=shot->tree->focused_peer;
+    if (active==IM_PEER_NONE) return false;
+    if (!d->owner) {
+        if (active!=shot->anchor) return false;
+        dialog_record(shot,13);
+    } else if (active==d->peer) dialog_record(shot,14);
+    else {
+        if (d->focus>=IM_DIALOG_CONTENT || d->actions[d->focus]!=active) return false;
+        dialog_record(shot,15+(int32_t)d->focus);
+    }
+    return true;
+}
+
+static bool inspect_dialog(im_content_dialog *d) {
+    dialog_shot *shot=d->options.ctx;
+    if (!d->owner) return !shot->count;
+    im_peer_info info;
+    if (im_peer_get_info(d->tree,d->peer,&info)!=IM_PEER_OK || info.role!=IM_ROLE_WINDOW ||
+        !(info.effective_state_flags & IM_PEER_STATE_MODAL)) return false;
+    char name[256]={0};
+    size_t n;
+    if (im_peer_compute_name(d->tree,d->peer,name,sizeof(name),&n)!=IM_PEER_OK) return false;
+    im_rect rects[]={info.bounds,d->layout.title,d->layout.content,d->layout.commands,{0},{0},{0}};
+    uint32_t enabled=0;
+    for (unsigned i=0;i<3;++i) {
+        if (!d->actions[i]) continue;
+        if (im_peer_get_info(d->tree,d->actions[i],&info)!=IM_PEER_OK || info.role!=IM_ROLE_BUTTON ||
+            !(info.pattern_mask & IM_PAT_INVOKE)) return false;
+        rects[i+4]=info.bounds;
+        if (info.effective_state_flags & IM_PEER_STATE_ENABLED) enabled |= 1u<<i;
+    }
+    if (shot->count && !dialog_focus(shot,d)) return false;
+    for (int i=0;i<shot->count;++i) {
+        shot->flags=shot->steps[i];
+        im_input_event key={.kind=IM_INPUT_KEY_DOWN,.key=(uint32_t)(shot->flags&255),
+            .mods=(shot->flags&256) ? IM_INPUT_MOD_SHIFT : 0};
+        if (!im_content_dialog_input(d,&key,false)) return false;
+        if (shot->flags & (512|1024)) {
+            if (!d->deferred || !im_content_dialog_complete(d,d->token,false)) return false;
+            dialog_record(shot,shot->flags&512 ? 11 : 12);
+        }
+        if (!dialog_focus(shot,d)) return false;
+    }
+    return !shot->overflow && (!shot->count || !d->owner) &&
+        write_all(shot->out,name,sizeof(name)) && write_all(shot->out,rects,sizeof(rects)) &&
+        write_all(shot->out,&enabled,sizeof(enabled)) &&
+        write_all(shot->out,shot->log,(size_t)shot->length*sizeof(int32_t));
+}
+
+static bool render_dialog(im_surface *surface, im_dialog_options *options, im_dialog_paint *paint,
+                          dialog_shot *shot, bool hidden) {
+    im_peer_tree tree;
+    shot->tree=&tree;
+    if (im_peer_tree_init(&tree,paint->alloc)!=IM_PEER_OK) return false;
+    im_peer_desc anchor={.role=IM_ROLE_BUTTON,.state_flags=IM_PEER_STATE_ENABLED|IM_PEER_STATE_KEYBOARD_FOCUSABLE};
+    bool ok=im_peer_create(&tree,IM_PEER_NONE,&anchor,&shot->anchor)==IM_PEER_OK &&
+        im_peer_set_focus(&tree,shot->anchor)==IM_PEER_OK;
+    im_popup_manager manager;
+    im_popup_manager_init(&manager,paint->alloc,1024*1024,&tree,shot->anchor);
+    im_dialog_window owner={.manager=&manager};
+    im_layer_ctx layers;
+    if (ok && im_layer_init(&layers,surface,paint->alloc,sizeof(shot_arena))) {
+        im_input_event esc={.kind=IM_INPUT_KEY_DOWN,.key=27};
+        ok=gallery_page_content_dialog(surface,options,paint,&esc,hidden ? 1 : 0,1000,&owner,inspect_dialog);
+        im_layer_destroy(&layers);
+    } else ok=false;
+    im_popup_manager_destroy(&manager);
+    im_peer_tree_destroy(&tree);
+    return ok;
+}
+
 static int emit_control_file(HANDLE out) {
     wchar_t wpath[512];
     if (!extract_arg_after(L"--control-file", wpath, 512)) return 3;
@@ -801,7 +911,9 @@ static int emit_control_file(HANDLE out) {
     char off_content[128] = "Off";
     char text_val[256] = "";
     char placeholder[256] = "";
-    char font_path[512] = "";
+    char font_path[512] = "", semibold_path[512]="", dialog_name[256]="";
+    dialog_shot dialog={.out=out};
+    int dialog_default=0, dialog_full=0, dialog_secondary=1;
     im_menu_item menu[16] = {0}, child[] = {{.label="Child"},{.label="Other"}};
     char hints[16][128];
     unsigned menu_count = 0, key_count = 0;
@@ -856,6 +968,16 @@ static int emit_control_file(HANDLE out) {
         else if (str_eq_c(k, "text")) { if (!copy_str_unescaped_checked(text_val, sizeof(text_val), v)) return 3; }
         else if (str_eq_c(k, "placeholder")) { if (!copy_str_unescaped_checked(placeholder, sizeof(placeholder), v)) return 3; }
         else if (str_eq_c(k, "font")) { if (!copy_str_checked(font_path, sizeof(font_path), v)) return 3; }
+        else if (str_eq_c(k,"semibold")) { if (!copy_str_checked(semibold_path,sizeof(semibold_path),v)) return 3; }
+        else if (str_eq_c(k,"dialog_name")) { if (!copy_str_unescaped_checked(dialog_name,sizeof(dialog_name),v)) return 3; }
+        else if (str_eq_c(k,"dialog_default")) { if (!parse_int_c(v,&dialog_default) || dialog_default<0 || dialog_default>3) return 3; }
+        else if (str_eq_c(k,"dialog_full")) { if (!parse_int_c(v,&dialog_full) || dialog_full<0 || dialog_full>1) return 3; }
+        else if (str_eq_c(k,"dialog_secondary")) { if (!parse_int_c(v,&dialog_secondary) || dialog_secondary<0 || dialog_secondary>1) return 3; }
+        else if (str_eq_c(k,"dialog_step")) {
+            int step;
+            if (dialog.count>=16 || !parse_int_c(v,&step) || step<=0 || step>=1536) return 3;
+            dialog.steps[dialog.count++]=step;
+        }
         else if (str_eq_c(k,"menu_dump")) { if (!str_eq_c(v,"1")) return 3; menu_dump=true; }
         else if (str_eq_c(k,"menu_click") || str_eq_c(k,"menu_access_n")) {
             if (key_count>=32 || !str_eq_c(v,"1")) return 3;
@@ -914,7 +1036,7 @@ static int emit_control_file(HANDLE out) {
 
     /* Match reference/App.xaml.cs:2038-2040: Dark uses #202020, Light and Default use #F3F3F3. */
     int theme = 0;
-    if (str_eq_c(theme_s, "Contrast") && (str_eq_c(kind, "TitleBar") || str_eq_c(kind,"MenuFlyout"))) theme = IM_CONTRAST;
+    if (str_eq_c(theme_s, "Contrast") && (str_eq_c(kind, "TitleBar") || str_eq_c(kind,"MenuFlyout") || str_eq_c(kind,"ContentDialog"))) theme = IM_CONTRAST;
     else if (str_eq_c(theme_s, "Dark")) theme = 0;
     else if (str_eq_c(theme_s, "Light") || str_eq_c(theme_s, "Default")) theme = 1;
     else return 3;
@@ -926,7 +1048,8 @@ static int emit_control_file(HANDLE out) {
 
     if (!str_eq_c(halign_s, "Center") && !str_eq_c(halign_s, "Left") && !str_eq_c(halign_s, "Right")) return 3;
     if (scale_pct < 50 || scale_pct > 400) return 3;
-    if (frame_w < 1 || frame_h < 1 || frame_w > (str_eq_c(kind, "TitleBar") ? 2400 : 640) || frame_h > 256) return 3;
+    if (frame_w < 1 || frame_h < 1 || frame_w > (str_eq_c(kind, "TitleBar") ? 2400 :
+        str_eq_c(kind,"ContentDialog") ? 1260 : 640) || frame_h > (str_eq_c(kind,"ContentDialog") ? 1080 : 256)) return 3;
     if ((size_t)frame_w * (size_t)frame_h > sizeof(big_pixels) / sizeof(big_pixels[0])) return 3;
     if (ctrl_w < 1 || ctrl_h < 1) return 3;
 
@@ -1016,6 +1139,28 @@ static int emit_control_file(HANDLE out) {
         else if (!str_eq_c(state_s, "Normal") && !str_eq_c(state_s, "PointerOver")) { im_listview_destroy(&lv); return 3; }
         im_listview_draw(&lv, &s, bounds_dip, 1000u);
         im_listview_destroy(&lv);
+    } else if (str_eq_c(kind, "ContentDialog")) {
+        static uint8_t bold_buf[1536*1024];
+        im_font bold;
+        wchar_t path[512];
+        if (!font_ptr || lv_items.count!=3 || !utf8_to_utf16_checked(semibold_path,path,512)) return 3;
+        HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+        if (file==INVALID_HANDLE_VALUE) return 3;
+        DWORD bytes=0;
+        BOOL read=ReadFile(file,bold_buf,sizeof(bold_buf),&bytes,NULL);
+        CloseHandle(file);
+        if (!read || !bytes || !im_font_init(&bold,bold_buf,bytes)) return 3;
+        im_dialog_measure measure={.palette=pal,.width=log_fw*IM_ONE,.height=log_fh*IM_ONE,.scale=sc,
+            .title_height=title[0] ? 28*IM_ONE : 0,.content_height=content[0] ? 20*IM_ONE : 0,.full=dialog_full!=0};
+        for (const char *c=content; *c; ++c) if (*c=='\n') measure.content_height+=20*IM_ONE;
+        im_dialog_options options={.title=title[0] ? title : NULL,.content=content,.measure=&measure,.rtl=rtl,
+            .accessible_name=dialog_name[0] ? dialog_name : NULL,.default_button=(im_dialog_default)dialog_default,
+            .in_place=true,.accent_border=str_eq_c(state_s,"AccentColorBorder"),
+            .reduced_motion=true,.notify=dialog_notify,.ctx=&dialog};
+        for (int i=0;i<3;++i) options.buttons[i].label=lv_items.items[i];
+        options.buttons[1].disabled=!dialog_secondary;
+        im_dialog_paint paint={.alloc=alloc,.body=font_ptr,.semibold=&bold,.text_scale=100};
+        if (!render_dialog(&s,&options,&paint,&dialog,str_eq_c(state_s,"DialogHidden"))) return 1;
     } else if (str_eq_c(kind, "MenuFlyout")) {
         if (!font_ptr || menu_count != lv_items.count) return 3;
         for (unsigned i=0; i<menu_count; ++i) menu[i].label=lv_items.items[i];

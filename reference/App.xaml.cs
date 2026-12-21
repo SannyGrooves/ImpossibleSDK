@@ -2164,6 +2164,11 @@ public partial class App : Application
             }
             string flowDirName = string.IsNullOrEmpty(spec.FlowDirection) ? "LeftToRight" : spec.FlowDirection;
             var flowDir = ParseEnum<FlowDirection>(spec.Id, "flow_direction", flowDirName);
+            if (spec.Control == "ContentDialog")
+            {
+                results.Add(await CaptureDialog(window, canvas, folder, spec, theme, flowDir, contrastGround));
+                continue;
+            }
             if (spec.Control == "MenuFlyout")
             {
                 results.Add(await CaptureMenu(window, canvas, folder, spec, theme, flowDir));

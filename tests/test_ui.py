@@ -3915,6 +3915,20 @@ class Drawing(unittest.TestCase):
         def _esc(val):
             return str(val).replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")
 
+        if ctrl_kind == "ContentDialog":
+            kv.append(f"title={_esc(props.get('Title', ''))}")
+            kv.append(f"dialog_name={_esc(props.get('Name', ''))}")
+            kv.append(f"dialog_full={int(props['FullSizeDesired'])}")
+            kv.append(f"dialog_secondary={int(props.get('IsSecondaryButtonEnabled', True))}")
+            kv.append("dialog_default=" + str(("None", "Primary", "Secondary", "Close").index(props["DefaultButton"])))
+            for name in ("Primary", "Secondary", "Close"):
+                kv.append("item=" + _esc(props.get(name + "ButtonText", "")))
+            for step in spec.get("script", []):
+                vk = {"Tab": 9, "Enter": 13, "Escape": 27, "Space": 32, "Left": 37, "Right": 39}[step["key"]]
+                flags = {"key": 0, "cancel-click": 512, "cancel-closing": 1024}[step["action"]]
+                if step.get("modifiers") == ["Shift"]:
+                    flags |= 256
+                kv.append(f"dialog_step={vk | flags}")
         if ctrl_kind == "MenuFlyout":
             keycodes = {"Tab": 9, "Enter": 13, "Escape": 27, "Space": 32, "Left": 37, "Up": 38,
                         "Right": 39, "Down": 40, "Home": 36, "End": 35, "N": 78}

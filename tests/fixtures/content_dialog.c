@@ -235,7 +235,7 @@ static int automation(void) {
 }
 
 bool gallery_page_content_dialog(im_surface *, const im_dialog_options *, const im_dialog_paint *,
-                                 const im_input_event *, size_t, uint32_t, bool (*)(im_content_dialog *));
+                                 const im_input_event *, size_t, uint32_t, im_dialog_window *, bool (*)(im_content_dialog *));
 
 static int render(char **paths) {
     static unsigned char data[2][1024*1024];
@@ -265,7 +265,7 @@ static int render(char **paths) {
         m.density_compact=mask==5;
         paint.text_scale=mask==6 ? 200 : 100;
         for (size_t i=0;i<sizeof(pixels)/sizeof(*pixels);++i) pixels[i]=0xabcdef;
-        CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,1000,NULL));
+        CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,1000,NULL,NULL));
         CHECK((pixels[0]==0xabcdef)==options.in_place);
         CHECK(pixels[180*420+210]!=0xabcdef);
         CHECK(!layers.frame_count);
@@ -273,17 +273,17 @@ static int render(char **paths) {
     im_input_event key={.kind=IM_INPUT_KEY_DOWN,.key=27};
     pixels[0]=0xabcdef;
     options.reduced_motion=false;
-    CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,0,NULL));
+    CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,0,NULL,NULL));
     CHECK(pixels[0]==0xabcdef);
-    CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,40,NULL));
+    CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,40,NULL,NULL));
     uint32_t intermediate=pixels[0];
     CHECK(intermediate!=0xabcdef && !layers.frame_count && !surface.transform);
     pixels[0]=0xabcdef;
     options.reduced_motion=true;
-    CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,0,NULL));
+    CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,0,NULL,NULL));
     CHECK(pixels[0]!=0xabcdef && pixels[0]!=intermediate);
     pixels[0]=0xabcdef;
-    CHECK(gallery_page_content_dialog(&surface,&options,&paint,&key,1,1000,NULL));
+    CHECK(gallery_page_content_dialog(&surface,&options,&paint,&key,1,1000,NULL,NULL));
     CHECK(pixels[0]==0xabcdef);
     im_layer_destroy(&layers);
     CHECK(!fail.live);

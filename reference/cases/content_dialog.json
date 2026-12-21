@@ -393,7 +393,6 @@
       },
       "state": "NoBorder",
       "properties": {
-        "Title": "Project",
         "Content": "Keep the changes?",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
@@ -416,8 +415,7 @@
       },
       "state": "AccentColorBorder",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Content": "Keep the changes?\nReview them.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
         "PrimaryButtonText": "Keep",
@@ -425,6 +423,278 @@
         "CloseButtonText": "Back",
         "DefaultButton": "None"
       }
+    },
+    {
+      "id": "dialog-keys-enter",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "AllVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "Primary",
+        "IsSecondaryButtonEnabled": true
+      },
+      "script": [
+        {
+          "action": "key",
+          "key": "Enter"
+        }
+      ]
+    },
+    {
+      "id": "dialog-keys-secondary",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "AllVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "Secondary",
+        "IsSecondaryButtonEnabled": true
+      },
+      "script": [
+        {
+          "action": "key",
+          "key": "Enter"
+        }
+      ]
+    },
+    {
+      "id": "dialog-keys-escape",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "AllVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "Primary",
+        "IsSecondaryButtonEnabled": true,
+        "Name": "Actions"
+      },
+      "script": [
+        {
+          "action": "key",
+          "key": "Escape"
+        }
+      ]
+    },
+    {
+      "id": "dialog-keys-tab",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "AllVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "Primary",
+        "IsSecondaryButtonEnabled": true
+      },
+      "script": [
+        {
+          "action": "key",
+          "key": "Tab"
+        },
+        {
+          "action": "key",
+          "key": "Space"
+        }
+      ]
+    },
+    {
+      "id": "dialog-keys-reverse",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "AllVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "Primary",
+        "IsSecondaryButtonEnabled": true
+      },
+      "script": [
+        {
+          "action": "key",
+          "key": "Tab",
+          "modifiers": [
+            "Shift"
+          ]
+        },
+        {
+          "action": "key",
+          "key": "Enter"
+        }
+      ]
+    },
+    {
+      "id": "dialog-keys-disabled",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "AllVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "Primary",
+        "IsSecondaryButtonEnabled": false
+      },
+      "script": [
+        {
+          "action": "key",
+          "key": "Tab"
+        },
+        {
+          "action": "key",
+          "key": "Escape"
+        }
+      ]
+    },
+    {
+      "id": "dialog-keys-arrows",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "AllVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "Primary",
+        "IsSecondaryButtonEnabled": true
+      },
+      "script": [
+        {
+          "action": "key",
+          "key": "Right"
+        },
+        {
+          "action": "key",
+          "key": "Left"
+        },
+        {
+          "action": "key",
+          "key": "Escape"
+        }
+      ]
+    },
+    {
+      "id": "dialog-keys-cancel",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "AllVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "Primary",
+        "IsSecondaryButtonEnabled": true
+      },
+      "script": [
+        {
+          "action": "cancel-click",
+          "key": "Enter"
+        },
+        {
+          "action": "cancel-closing",
+          "key": "Enter"
+        },
+        {
+          "action": "key",
+          "key": "Enter"
+        }
+      ]
     }
   ]
 }
