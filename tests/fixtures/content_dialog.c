@@ -45,6 +45,43 @@ static bool query(const im_command *cmd, void *parameter, void *ctx) {
     return !im_content_dialog_hide(d);
 }
 
+typedef struct replacement {
+    im_dialog_window *owner;
+    im_dialog_options next;
+    unsigned closed;
+    im_dialog_status opened;
+} replacement;
+
+static im_dialog_response replace_on_close(im_content_dialog *d, im_dialog_event event, im_dialog_result result,
+                                           uint64_t token, void *ctx) {
+    replacement *r=ctx;
+    (void)result;
+    (void)token;
+    if (event==IM_DIALOG_CLOSING) {
+        im_content_dialog_destroy(d);
+        return IM_DIALOG_DEFER;
+    }
+    if (event==IM_DIALOG_CLOSED) {
+        ++r->closed;
+        r->opened=im_content_dialog_show(d,r->owner,&r->next);
+    }
+    return IM_DIALOG_ALLOW;
+}
+
+static int reopen(void) {
+    im_dialog_window owner={0};
+    im_content_dialog d={0};
+    replacement r={.owner=&owner,.next={.title="Replacement",.buttons={{.label="Keep"}}}};
+    im_dialog_options o={.notify=replace_on_close,.ctx=&r,.buttons={{.label="Open"}}};
+    CHECK(im_content_dialog_show(&d,&owner,&o)==IM_DIALOG_OK);
+    uint64_t generation=d.generation;
+    CHECK(im_content_dialog_activate(&d,IM_DIALOG_PRIMARY));
+    CHECK(owner.current==&d && d.generation!=generation && r.closed==1 && r.opened==IM_DIALOG_OK);
+    CHECK(!d.deferred && !d.busy && !strcmp(d.options.title,"Replacement"));
+    CHECK(im_content_dialog_hide(&d) && !owner.current && r.closed==1);
+    return 0;
+}
+
 static int access_keys(void) {
     im_dialog_window owner={0};
     im_content_dialog d={0};
@@ -300,6 +337,29 @@ static int render(char **paths) {
         CHECK(pixels[180*420+210]!=0xabcdef);
         CHECK(!layers.frame_count);
     }
+    /* ContentDialog_Partial.cpp only accents the default while the
+       command area has no focus or the default itself has focus. */
+    options.default_button=IM_DIALOG_DEFAULT_PRIMARY;
+    im_dialog_window owner={0};
+    im_content_dialog dialog={0};
+    CHECK(im_content_dialog_show(&dialog,&owner,&options)==IM_DIALOG_OK);
+    CHECK(im_content_dialog_arrange(&dialog,&m));
+    im_rect first=dialog.layout.buttons[0];
+    size_t sample=(size_t)(first.top/IM_ONE+8)*420+first.left/IM_ONE+8;
+    paint.keyboard_focus=false;
+    im_input_event tab={.kind=IM_INPUT_KEY_DOWN,.key=9};
+    memset(pixels,0,sizeof(pixels));
+    CHECK(im_content_dialog_draw(&dialog,&surface,&paint,1000));
+    uint32_t accent=pixels[sample];
+    CHECK(im_content_dialog_input(&dialog,&tab,false) && dialog.focus==IM_DIALOG_SECONDARY);
+    memset(pixels,0,sizeof(pixels));
+    CHECK(im_content_dialog_draw(&dialog,&surface,&paint,1000));
+    CHECK(pixels[sample]!=accent);
+    tab.mods=IM_INPUT_MOD_SHIFT;
+    CHECK(im_content_dialog_input(&dialog,&tab,false) && dialog.focus==IM_DIALOG_PRIMARY);
+    memset(pixels,0,sizeof(pixels));
+    CHECK(im_content_dialog_draw(&dialog,&surface,&paint,1000) && pixels[sample]==accent);
+    im_content_dialog_destroy(&dialog);
     im_input_event key={.kind=IM_INPUT_KEY_DOWN,.key=27};
     pixels[0]=0xabcdef;
     options.reduced_motion=false;
@@ -331,6 +391,7 @@ int main(int argc, char **argv) {
     CHECK(!geometry());
     CHECK(!keys());
     CHECK(!access_keys());
+    CHECK(!reopen());
     im_dialog_window owner={0}, other={0};
     events e={0}, second={0};
     im_content_dialog a,b;

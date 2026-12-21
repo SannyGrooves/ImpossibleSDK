@@ -282,6 +282,12 @@ bool im_content_dialog_input(im_content_dialog *d, const im_input_event *event, 
     return on_key(d,event);
 }
 
+static im_dialog_default visual_default(const im_content_dialog *d) {
+    im_dialog_default button=d->options.default_button;
+    if (d->focus<IM_DIALOG_CONTENT && d->focus+1!=button) return IM_DIALOG_DEFAULT_NONE;
+    return button;
+}
+
 static bool im_state_content_dialog(const im_content_dialog *d, im_engine_state *sm, const im_palette *p) {
     static const char *const masks[]={
         "NoneVisible","PrimaryVisible","SecondaryVisible","PrimaryAndSecondaryVisible",
@@ -299,7 +305,7 @@ static bool im_state_content_dialog(const im_content_dialog *d, im_engine_state 
         d->options.in_place ? "DialogShowingWithoutSmokeLayer" : "DialogShowing",0) &&
         im_engine_states_go_to(sm,d->layout.full ? "FullDialogSizing" : "DefaultDialogSizing",0) &&
         im_engine_states_go_to(sm,masks[mask],0) &&
-        im_engine_states_go_to(sm,defaults[d->options.default_button],0) &&
+        im_engine_states_go_to(sm,defaults[visual_default(d)],0) &&
         im_engine_states_go_to(sm,d->options.accent_border ? "AccentColorBorder" : "NoBorder",0);
 }
 
@@ -372,7 +378,7 @@ static bool draw_panel(im_content_dialog *d, im_surface *s, const im_dialog_pain
         if (d->generation!=generation) return false;
         im_button_state state=!enabled ? IM_DISABLED : d->hover!=i ? IM_REST :
             d->captured && d->pressed==i ? IM_PRESSED : IM_HOVER;
-        bool accent=d->options.default_button==i+1;
+        bool accent=visual_default(d)==i+1;
         im_rect action=pixels(l->buttons[i],scale);
         im_draw_button(s,action,accent ? IM_BUTTON_ACCENT : IM_BUTTON,state);
         if (!label(s,paint,action,d->options.buttons[i].label,rtl,false,true,0,colors[accent][state])) return false;
