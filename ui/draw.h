@@ -19,6 +19,14 @@ extern "C" {
 #define IM_CONTEXT
 #endif
 
+/* Stretch mode matching WinUI Stretch (shared by Picture, Viewbox, and Path). */
+typedef enum im_stretch {
+    IM_STRETCH_NONE = 0,
+    IM_STRETCH_FILL = 1,
+    IM_STRETCH_UNIFORM = 2,
+    IM_STRETCH_UNIFORM_TO_FILL = 3
+} im_stretch;
+
 /* Caller-supplied allocator callbacks used across Impossible UI for dynamic storage. */
 typedef IM_MEMORY void *(*im_alloc_fn)(IM_CONTEXT void *ctx, size_t size);
 typedef IM_MEMORY void *(*im_realloc_fn)(IM_CONTEXT void *ctx, IM_MEMORY void *ptr, size_t old_size, size_t new_size);

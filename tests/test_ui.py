@@ -10259,7 +10259,7 @@ class HostEngineInterface(unittest.TestCase):
         non_engine_ui = [
             "accent.c", "bidi.c", "breaks.c", "caret.c", "clip.c", "draw.c", "fallback.c", "font.c", "font_variable.c", "fontset.c",
             "glyphs.c", "gpos.c", "gradient.c", "gsub.c", "icon.c", "icon_data.c", "layer.c",
-            "paragraph.c", "path.c", "peer.c", "peer_events.c", "peer_name.c", "peer_patterns.c",
+            "paragraph.c", "path.c", "peer.c", "peer_events.c", "peer_name.c", "peer_patterns.c", "picture.c",
             "text.c", "theme.c", "theme_data.c", "transform.c",
         ]
         control_srcs = [

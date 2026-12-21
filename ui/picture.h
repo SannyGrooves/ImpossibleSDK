@@ -4,7 +4,6 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "draw.h"
-#include "template.h"
 #include "transform.h"
 
 #ifdef __cplusplus

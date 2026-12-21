@@ -3,21 +3,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "theme.h"
+#include "draw.h"
 #include "icon_data.h"
 #include "path.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* Stretch mode matching WinUI Stretch (shared by Picture, Viewbox, and Path). */
-typedef enum im_stretch {
-    IM_STRETCH_NONE = 0,
-    IM_STRETCH_FILL = 1,
-    IM_STRETCH_UNIFORM = 2,
-    IM_STRETCH_UNIFORM_TO_FILL = 3
-} im_stretch;
 
 /* Element kinds supported by compiled WinUI control templates. */
 typedef enum im_element_kind {
