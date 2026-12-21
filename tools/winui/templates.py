@@ -414,6 +414,10 @@ ELEMENT_OWN_PROPS = {
         "Text", "TextAlignment", "TextDecorations", "TextLineBounds", "TextReadingOrder",
         "TextTrimming", "TextWrapping",
     },
+    "MenuFlyoutPresenter": CONTROL_PROPS | {"SystemBackdrop"},
+    **{kind: CONTROL_PROPS | {"Text", "Icon", "KeyboardAcceleratorPlacementMode", "KeyboardAcceleratorTextOverride"}
+       for kind in ("MenuFlyoutItem", "ToggleMenuFlyoutItem", "controls:RadioMenuFlyoutItem",
+                    "MenuFlyoutSubItem", "SplitMenuFlyoutItem", "MenuFlyoutSeparator")},
     "controls:TitleBar": CONTROL_PROPS | {"Title", "Subtitle", "IsBackButtonEnabled", "LeftHeader", "RightHeader", "Content", "IconSource", "IsBackButtonVisible", "IsPaneToggleButtonVisible", "AutoRefreshDragRegions"},
     "Button": CONTENT_CONTROL_PROPS | {"ClickMode", "Command", "CommandParameter", "Flyout", "ToolTipService.ToolTip"},
     "ScrollViewer": CONTENT_CONTROL_PROPS | {
@@ -589,6 +593,13 @@ TARGET_STYLES = [
     ("controls/dev/CommonStyles/ListViewItem_themeresources.xaml", "ListViewItemExpanded", "ListViewItem", "IM_TEMPLATE_LIST_VIEW_ITEM_EXPANDED"),
     ("controls/dev/CommonStyles/ToolTip_themeresources.xaml", "DefaultToolTipStyle", "ToolTip", "IM_TEMPLATE_TOOL_TIP"),
     ("controls/dev/TitleBar/TitleBar.xaml", "DefaultTitleBarStyle", "controls:TitleBar", "IM_TEMPLATE_TITLE_BAR"),
+    ("controls/dev/CommonStyles/MenuFlyout_themeresources.xaml", "DefaultMenuFlyoutItemStyle", "MenuFlyoutItem", "IM_TEMPLATE_MENU_ITEM"),
+    ("controls/dev/CommonStyles/MenuFlyout_themeresources.xaml", "DefaultToggleMenuFlyoutItemStyle", "ToggleMenuFlyoutItem", "IM_TEMPLATE_MENU_TOGGLE"),
+    ("controls/dev/CommonStyles/MenuFlyout_themeresources.xaml", "DefaultMenuFlyoutSubItemStyle", "MenuFlyoutSubItem", "IM_TEMPLATE_MENU_SUB_ITEM"),
+    ("controls/dev/CommonStyles/MenuFlyout_themeresources.xaml", "DefaultSplitMenuFlyoutItemStyle", "SplitMenuFlyoutItem", "IM_TEMPLATE_MENU_SPLIT"),
+    ("controls/dev/CommonStyles/MenuFlyout_themeresources.xaml", None, "MenuFlyoutSeparator", "IM_TEMPLATE_MENU_SEPARATOR"),
+    ("controls/dev/CommonStyles/MenuFlyout_themeresources.xaml", "DefaultMenuFlyoutPresenterStyle", "MenuFlyoutPresenter", "IM_TEMPLATE_MENU_PRESENTER"),
+    ("controls/dev/RadioMenuFlyoutItem/RadioMenuFlyoutItem_themeresources.xaml", "DefaultRadioMenuFlyoutItemStyle", "controls:RadioMenuFlyoutItem", "IM_TEMPLATE_MENU_RADIO"),
 ]
 
 
@@ -739,6 +750,10 @@ def parse_xaml(text, filename):
             if el_ns == ns_xaml:
                 if el_local not in ("Boolean", "Double", "Int32", "String"):
                     raise TemplateError(f"{filename}:{base_line}: unsupported x: element {el_local!r}")
+            elif el_local == "Setter" and el_ns == ns_pres + "?IsTypePresent(Microsoft.UI.Xaml.Media.RevealBrush)":
+                # Preserve the condition so compiling an opt-in Reveal style
+                # cannot turn a conditional setter into an unconditional one.
+                el_local = "RevealBrushPresent:Setter"
             elif el_ns == ns_pres:
                 if el_local in ("Boolean", "Double", "Int32", "String"):
                     raise TemplateError(f"{filename}:{base_line}: XAML primitive {el_local!r} must use the x: namespace")
@@ -1517,6 +1532,8 @@ class Compiler:
                 if prop_name == "KeySpline" or tag == "KeySpline":
                     sp = parse_spline(res_text, file, line)
                     return {"kind": "IM_TVAL_SPLINE", "a": sp[0], "b": sp[1], "c": sp[2], "d": sp[3], "text": key, "fallback": None}
+                if prop_name == "SystemBackdrop" and tag == "DesktopAcrylicBackdrop":
+                    return {"kind": "IM_TVAL_ENUM_STR", "a": 0, "b": 0, "c": 0, "d": 0, "text": tag, "fallback": None}
                 if tag == "Boolean" or res_text in ("True", "False"):
                     return {"kind": "IM_TVAL_BOOL", "a": 1 if res_text == "True" else 0, "b": 0, "c": 0, "d": 0, "text": key, "fallback": None}
                 if tag == "Color":
@@ -1526,7 +1543,7 @@ class Compiler:
                     return {"kind": "IM_TVAL_COLOR", "a": argb_d, "b": argb_l, "c": slot_c if slot_c >= 0 else argb_c, "d": slot_c, "text": key, "fallback": None}
                 if key == "SymbolThemeFontFamily" or (tag == "FontFamily" and "Segoe" in (res_text or "")):
                     return {"kind": "IM_TVAL_ICON_FONT", "a": 0, "b": 0, "c": 0, "d": 0, "text": None, "fallback": None}
-                if tag in ("FontFamily", "FontWeight", "String", "Style", "HorizontalAlignment", "VerticalAlignment", "MenuFlyout", "TextCommandBarFlyout", "ListViewItemPresenterCheckMode"):
+                if tag in ("FontFamily", "FontWeight", "TextTrimming", "String", "Style", "HorizontalAlignment", "VerticalAlignment", "MenuFlyout", "TextCommandBarFlyout", "ListViewItemPresenterCheckMode"):
                     return {"kind": "IM_TVAL_ENUM_STR", "a": 0, "b": 0, "c": 0, "d": 0, "text": res_text or key, "fallback": None}
                 raise TemplateError(f"{file}:{line}: unsupported resource {key!r} of type {tag!r}")
 
@@ -1977,6 +1994,7 @@ class Compiler:
 
         saved_resources = dict(self.local_resources)
         try:
+            implicit_targets = set()
             # First scan Grid.Resources so nested styles (like DeleteButtonStyle) are scoped to this element's subtree.
             for child in node.children:
                 if child.tag == "Grid.Resources":
@@ -1987,8 +2005,19 @@ class Compiler:
                             nested_idx = self.compile_style(res_node, key_override=rk, enum_id=None)
                             if rk:
                                 self.local_resources[rk] = nested_idx
+                            else:
+                                target = res_node.attrs.get("TargetType")
+                                if not target or target in implicit_targets:
+                                    raise TemplateError(f"{res_node.file}:{res_node.line}: missing or duplicate implicit style target")
+                                implicit_targets.add(target)
+                                self.local_resources[("implicit", target)] = nested_idx
                         else:
                             raise TemplateError(f"{res_node.file}:{res_node.line}: unknown resource element {res_node.tag!r}")
+
+            implicit = self.local_resources.get(("implicit", node.tag))
+            if implicit is not None and "Style" not in node.attrs:
+                out_props.append({"name": "Style", "value": {"kind": "IM_TVAL_NESTED_TEMPLATE",
+                                  "a": implicit, "b": 0, "c": 0, "d": 0, "text": node.tag, "fallback": None}})
 
             # Collect attributes on this element (validated against this element's allowed property set)
             elem_directives = {"DeferLoadStrategy", "Load"}
@@ -2180,7 +2209,7 @@ class Compiler:
             raise TemplateError(f"{style_node.file}:{style_node.attr_line('Name')}: Style Name must use the x: namespace")
         style_name = style_node.take("Name")
         target_type = style_node.take("TargetType", "")
-        style_node.take("BasedOn")
+        based_on = style_node.take("BasedOn")
         key = key_override if key_override is not None else style_key or style_name or target_type
         local_setters = []
         ct_node = None
@@ -2237,6 +2266,15 @@ class Compiler:
             else:
                 raise TemplateError(f"{child.file}:{child.line}: Setter for {prop!r} has no Value")
 
+        if based_on:
+            # Resolve the previously compiled base without inheriting its element tree.
+            base = next((t for t in self.templates if based_on == "{StaticResource " + t["key"] + "}"), None)
+            if not base:
+                raise TemplateError(f"{style_node.file}:{style_node.line}: unresolved base style {based_on!r}")
+            start = base["style_setter_start"]
+            overrides = {entry["property"] for entry in local_setters}
+            local_setters[:0] = [entry for entry in self.style_setters[start:start + base["style_setter_count"]]
+                                 if entry["property"] not in overrides]
         setter_start = len(self.style_setters)
         self.style_setters.extend(local_setters)
         setter_count = len(local_setters)

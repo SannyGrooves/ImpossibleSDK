@@ -25,6 +25,13 @@ _Static_assert((int)IM_ENGINE_TEMPLATE_LIST_VIEW_ITEM == (int)IM_TEMPLATE_LIST_V
 _Static_assert((int)IM_ENGINE_TEMPLATE_LIST_VIEW_ITEM_EXPANDED == (int)IM_TEMPLATE_LIST_VIEW_ITEM_EXPANDED, "template id mismatch: LIST_VIEW_ITEM_EXPANDED");
 _Static_assert((int)IM_ENGINE_TEMPLATE_TOOL_TIP == (int)IM_TEMPLATE_TOOL_TIP, "template id mismatch: TOOL_TIP");
 _Static_assert((int)IM_ENGINE_TEMPLATE_TITLE_BAR == (int)IM_TEMPLATE_TITLE_BAR, "template id mismatch: TITLE_BAR");
+_Static_assert((int)IM_ENGINE_TEMPLATE_MENU_ITEM == (int)IM_TEMPLATE_MENU_ITEM, "template id mismatch: MENU_ITEM");
+_Static_assert((int)IM_ENGINE_TEMPLATE_MENU_TOGGLE == (int)IM_TEMPLATE_MENU_TOGGLE, "template id mismatch: MENU_TOGGLE");
+_Static_assert((int)IM_ENGINE_TEMPLATE_MENU_SUB_ITEM == (int)IM_TEMPLATE_MENU_SUB_ITEM, "template id mismatch: MENU_SUB_ITEM");
+_Static_assert((int)IM_ENGINE_TEMPLATE_MENU_SPLIT == (int)IM_TEMPLATE_MENU_SPLIT, "template id mismatch: MENU_SPLIT");
+_Static_assert((int)IM_ENGINE_TEMPLATE_MENU_SEPARATOR == (int)IM_TEMPLATE_MENU_SEPARATOR, "template id mismatch: MENU_SEPARATOR");
+_Static_assert((int)IM_ENGINE_TEMPLATE_MENU_PRESENTER == (int)IM_TEMPLATE_MENU_PRESENTER, "template id mismatch: MENU_PRESENTER");
+_Static_assert((int)IM_ENGINE_TEMPLATE_MENU_RADIO == (int)IM_TEMPLATE_MENU_RADIO, "template id mismatch: MENU_RADIO");
 
 static void kit_bytes_copy(void *dst, const void *src, size_t n) {
     unsigned char *d = (unsigned char *)dst;
