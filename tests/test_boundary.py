@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -123,20 +124,38 @@ def _clang_builtin_include_dir():
     return Path(res.stdout.strip()) / "include"
 
 
+class WindowsHostProbe(unittest.TestCase):
+    def test_slow_interop_startup_retries_only_the_probe(self):
+        timeout = subprocess.TimeoutExpired("cmd.exe", 10)
+        with mock.patch.object(
+            private_desktop, "run", side_effect=[timeout, subprocess.CompletedProcess([], 0)]
+        ) as probe:
+            self.assertTrue(_probe_windows_interop("cmd.exe"))
+            self.assertEqual(probe.call_count, 2)
+        with mock.patch.object(
+            private_desktop, "run", side_effect=timeout
+        ) as probe:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                _probe_windows_interop("cmd.exe")
+            self.assertEqual(probe.call_count, 2)
+
+
 def _windows_host_available():
     if os.name == "nt":
         return True
+    command = shutil.which("cmd.exe")
+    return bool(command) and _probe_windows_interop(command)
+
+
+def _probe_windows_interop(command):
+    # A busy WSL bridge can time out before the first Windows process starts.
+    # Retry that launch once. A second timeout must fail, never skip the test.
+    args = [command, "/d", "/c", "exit", "0"]
     try:
-        res = subprocess.run(
-            ["cmd.exe", "/c", "exit", "0"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-        )
-        return res.returncode == 0
-    except OSError:
-        return False
+        result = private_desktop.run(args, timeout=10)
+    except subprocess.TimeoutExpired:
+        result = private_desktop.run(args, timeout=60)
+    return result.returncode == 0
 
 
 # Explicit canonical type map aligning IM_ types in src/gpu/im_d3d.h with Win32/D3D11/DXGI types in pinned headers.
