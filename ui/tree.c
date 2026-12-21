@@ -2190,6 +2190,7 @@ static im_element_kind root_kind_for_target(const char *target_type) {
     if (str_eq(target_type, "Grid")) return IM_ELEM_GRID;
     if (str_eq(target_type, "StackPanel")) return IM_ELEM_STACK_PANEL;
     if (str_eq(target_type, "Border")) return IM_ELEM_BORDER;
+    if (str_eq(target_type, "ContentControl")) return IM_ELEM_CONTENT_CONTROL;
     if (str_eq(target_type, "ContentPresenter")) return IM_ELEM_CONTENT_PRESENTER;
     return IM_ELEM_CONTENT_PRESENTER;
 }

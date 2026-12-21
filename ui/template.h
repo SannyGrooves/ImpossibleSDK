@@ -59,6 +59,7 @@ typedef enum im_element_kind {
     IM_ELEM_RELATIVE_PANEL,
     IM_ELEM_VARIABLE_SIZED_WRAP_GRID,
     IM_ELEM_ITEMS_WRAP_GRID,
+    IM_ELEM_CONTENT_CONTROL,
     IM_ELEM_COUNT
 } im_element_kind;
 

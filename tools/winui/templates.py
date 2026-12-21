@@ -69,6 +69,7 @@ PINNED_ICON_PATH_SLOTS = frozenset({"CheckGlyph", "SelectedGlyph", "Path.Data"})
 ELEMENT_KINDS = {
     "Grid": "IM_ELEM_GRID",
     "Border": "IM_ELEM_BORDER",
+    "ContentControl": "IM_ELEM_CONTENT_CONTROL",
     "ContentPresenter": "IM_ELEM_CONTENT_PRESENTER",
     "Rectangle": "IM_ELEM_RECTANGLE",
     "TextBlock": "IM_ELEM_TEXT_BLOCK",
@@ -216,6 +217,7 @@ PROP_ELEMENT_TAGS = {
     "Rectangle.RenderTransform",
     "RectangleGeometry.Transform",
     "Thumb.Template",
+    "ContentControl.Template",
     "VisualStateManager.VisualStateGroups",
 }
 
@@ -234,6 +236,7 @@ ANIMATION_KINDS = {
 
 KEYFRAME_KINDS = {
     "DiscreteObjectKeyFrame": "IM_KF_DISCRETE",
+    "DiscreteDoubleKeyFrame": "IM_KF_DISCRETE",
     "LinearDoubleKeyFrame": "IM_KF_LINEAR_DOUBLE",
     "SplineDoubleKeyFrame": "IM_KF_SPLINE_DOUBLE",
     "EasingDoubleKeyFrame": "IM_KF_EASING_DOUBLE",
@@ -255,12 +258,13 @@ ANIMATION_ATTRS = {
 
 ANIMATION_KEYFRAMES = {
     "ObjectAnimationUsingKeyFrames": {"DiscreteObjectKeyFrame"},
-    "DoubleAnimationUsingKeyFrames": {"LinearDoubleKeyFrame", "SplineDoubleKeyFrame", "EasingDoubleKeyFrame"},
+    "DoubleAnimationUsingKeyFrames": {"DiscreteDoubleKeyFrame", "LinearDoubleKeyFrame", "SplineDoubleKeyFrame", "EasingDoubleKeyFrame"},
     "ColorAnimationUsingKeyFrames": {"LinearColorKeyFrame"},
 }
 
 KEYFRAME_ATTRS = {
     "DiscreteObjectKeyFrame": {"KeyTime", "Value"},
+    "DiscreteDoubleKeyFrame": {"KeyTime", "Value"},
     "LinearDoubleKeyFrame": {"KeyTime", "Value"},
     "SplineDoubleKeyFrame": {"KeyTime", "Value", "KeySpline"},
     "EasingDoubleKeyFrame": {"KeyTime", "Value"},
@@ -414,6 +418,8 @@ ELEMENT_OWN_PROPS = {
         "Text", "TextAlignment", "TextDecorations", "TextLineBounds", "TextReadingOrder",
         "TextTrimming", "TextWrapping",
     },
+    "ContentControl": CONTENT_CONTROL_PROPS,
+    "ContentDialog": CONTENT_CONTROL_PROPS | {"Title", "TitleTemplate", "PrimaryButtonStyle", "SecondaryButtonStyle", "CloseButtonStyle", "PrimaryButtonText", "SecondaryButtonText", "CloseButtonText", "IsPrimaryButtonEnabled", "IsSecondaryButtonEnabled"},
     "MenuFlyoutPresenter": CONTROL_PROPS | {"SystemBackdrop"},
     **{kind: CONTROL_PROPS | {"Text", "Icon", "KeyboardAcceleratorPlacementMode", "KeyboardAcceleratorTextOverride"}
        for kind in ("MenuFlyoutItem", "ToggleMenuFlyoutItem", "controls:RadioMenuFlyoutItem",
@@ -524,6 +530,7 @@ ELEMENT_TYPES = {
     "Rectangle": {"Rectangle", "Shape", "FrameworkElement", "UIElement"},
     "Path": {"Path", "Shape", "FrameworkElement", "UIElement"},
     "TextBlock": {"TextBlock", "FrameworkElement", "UIElement"},
+    "ContentControl": {"ContentControl", "Control", "FrameworkElement", "UIElement"},
     "Button": {"Button", "ButtonBase", "ContentControl", "Control", "FrameworkElement", "UIElement"},
     "ScrollViewer": {"ScrollViewer", "ContentControl", "Control", "FrameworkElement", "UIElement"},
     "Thumb": {"Thumb", "Control", "FrameworkElement", "UIElement"},
@@ -600,6 +607,7 @@ TARGET_STYLES = [
     ("controls/dev/CommonStyles/MenuFlyout_themeresources.xaml", None, "MenuFlyoutSeparator", "IM_TEMPLATE_MENU_SEPARATOR"),
     ("controls/dev/CommonStyles/MenuFlyout_themeresources.xaml", "DefaultMenuFlyoutPresenterStyle", "MenuFlyoutPresenter", "IM_TEMPLATE_MENU_PRESENTER"),
     ("controls/dev/RadioMenuFlyoutItem/RadioMenuFlyoutItem_themeresources.xaml", "DefaultRadioMenuFlyoutItemStyle", "controls:RadioMenuFlyoutItem", "IM_TEMPLATE_MENU_RADIO"),
+    ("controls/dev/CommonStyles/ContentDialog_themeresources.xaml", "DefaultContentDialogStyle", "ContentDialog", "IM_TEMPLATE_CONTENT_DIALOG"),
 ]
 
 
@@ -2044,18 +2052,20 @@ class Compiler:
                     continue
                 elif child.tag == "VisualStateManager.VisualStateGroups":
                     vsm_groups_out.append(child)
-                elif child.tag == "Thumb.Template":
+                elif child.tag in ("Thumb.Template", "ContentControl.Template"):
+                    if child.tag != node.tag + ".Template":
+                        raise TemplateError(f"{child.file}:{child.line}: invalid {child.tag} on {node.tag}")
                     child.visit()
                     if len(child.children) == 0:
-                        raise TemplateError(f"{child.file}:{child.line}: expected ControlTemplate in Thumb.Template")
+                        raise TemplateError(f"{child.file}:{child.line}: expected ControlTemplate in {child.tag}")
                     ct = child.children[0]
                     if ct.tag != "ControlTemplate":
-                        raise TemplateError(f"{ct.file}:{ct.line}: expected ControlTemplate in Thumb.Template, got {ct.tag!r}")
+                        raise TemplateError(f"{ct.file}:{ct.line}: expected ControlTemplate in {child.tag}, got {ct.tag!r}")
                     if len(child.children) > 1:
                         extra = child.children[1]
-                        raise TemplateError(f"{extra.file}:{extra.line}: unexpected extra element {extra.tag!r} in Thumb.Template")
-                    nested_idx = self.compile_control_template(ct, key=f"{name or 'Thumb'}.Template", target_type="Thumb", style_setters=(0, 0), enum_id=None)
-                    out_props.append({"name": "Template", "value": {"kind": "IM_TVAL_NESTED_TEMPLATE", "a": nested_idx, "b": 0, "c": 0, "d": 0, "text": f"{name or 'Thumb'}.Template", "fallback": None}})
+                        raise TemplateError(f"{extra.file}:{extra.line}: unexpected extra element {extra.tag!r} in {child.tag}")
+                    nested_idx = self.compile_control_template(ct, key=f"{name or node.tag}.Template", target_type=node.tag, style_setters=(0, 0), enum_id=None)
+                    out_props.append({"name": "Template", "value": {"kind": "IM_TVAL_NESTED_TEMPLATE", "a": nested_idx, "b": 0, "c": 0, "d": 0, "text": f"{name or node.tag}.Template", "fallback": None}})
                 elif child.tag == "NavigationThemeTransition.DefaultNavigationTransitionInfo":
                     if node.tag != "NavigationThemeTransition":
                         raise TemplateError(f"{child.file}:{child.line}: {child.tag} is only valid inside NavigationThemeTransition")

@@ -2479,6 +2479,8 @@ enum im_value_id {
     IM_VALUE_TreeViewItemContentHeight,
     IM_VALUE_TreeViewItemMinHeight,
     IM_VALUE_WindowCaptionButtonStrokeWidth,
+    IM_VALUE_AppBarExpandButtonThemeWidthGridLength,
+    IM_VALUE_ContentDialogButtonSpacing,
     IM_VALUE_COUNT
 };
 
