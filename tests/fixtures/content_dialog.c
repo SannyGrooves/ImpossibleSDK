@@ -182,6 +182,24 @@ static int geometry(void) {
     m.height=D(850);
     CHECK(im_content_dialog_arrange(&d,&m));
     CHECK(d.layout.bounds.left==D(26) && d.layout.bounds.top==D(47) && d.offset==D(135));
+    m.width=D(320);
+    m.height=D(300);
+    CHECK(im_content_dialog_arrange(&d,&m) && d.offset==D(135));
+    im_input_event drag={.kind=IM_INPUT_POINTER_DOWN,.device=IM_DEVICE_TOUCH,
+        .pointer_id=8,.dev_x=D(90),.dev_y=D(185)};
+    CHECK(im_content_dialog_input(&d,&drag,false) && d.captured);
+    drag.kind=IM_INPUT_POINTER_MOVE;
+    drag.dev_y=-D(300);
+    CHECK(im_content_dialog_input(&d,&drag,false) && d.offset==D(591));
+    drag.kind=IM_INPUT_POINTER_UP;
+    CHECK(im_content_dialog_input(&d,&drag,false) && !d.captured);
+    CHECK(d.layout.buttons[0].bottom==D(275));
+    m.width=D(600);
+    m.height=D(850);
+    CHECK(im_content_dialog_arrange(&d,&m) && d.offset==D(135));
+    m.button_height=INT32_MAX;
+    CHECK(!im_content_dialog_arrange(&d,&m) && d.layout.bounds.left==D(26));
+    m.button_height=D(32);
     m.height=D(30);
     CHECK(!im_content_dialog_arrange(&d,&m) && d.layout.bounds.top==D(47));
     im_content_dialog_destroy(&d);
@@ -202,6 +220,13 @@ static int geometry(void) {
     pointer.device=IM_DEVICE_TOUCH;
     pointer.kind=IM_INPUT_POINTER_DOWN;
     pointer.dev_y=D(478);
+    CHECK(im_content_dialog_input(&d,&pointer,false) && d.captured);
+    im_input_event lost={.kind=IM_INPUT_FOCUS_LOST};
+    CHECK(im_content_dialog_input(&d,&lost,true) && !d.captured);
+    CHECK(im_content_dialog_input(&d,&pointer,false) && d.captured);
+    pointer.kind=IM_INPUT_POINTER_CANCEL;
+    CHECK(im_content_dialog_input(&d,&pointer,true) && !d.captured);
+    pointer.kind=IM_INPUT_POINTER_DOWN;
     CHECK(im_content_dialog_input(&d,&pointer,false) && d.captured);
     pointer.kind=IM_INPUT_POINTER_CANCEL;
     CHECK(im_content_dialog_input(&d,&pointer,false) && !d.captured);
@@ -244,7 +269,7 @@ static void fault_release(void *ctx, void *p, size_t size) {
     free(p);
 }
 
-static int automation(void) {
+static int automation(size_t fault, size_t *calls) {
     failures fail={0};
     im_allocator alloc={fault_alloc,fault_resize,fault_release,&fail};
     im_peer_tree tree;
@@ -262,10 +287,17 @@ static int automation(void) {
     im_dialog_options spec={.measure=&measure,.content="First line\nSecond line",.notify=observe,.ctx=&e,
         .buttons={{.label="First",.access_key='F'},{.label="Second",.disabled=true}}};
     im_content_dialog d={0};
-    fail.fail_at=fail.call+1;
-    CHECK(im_content_dialog_show(&d,&owner,&spec)==IM_DIALOG_FAILED);
-    CHECK(!owner.current && !manager.count && !e.n && tree.live_count==2);
-    CHECK(im_content_dialog_show(&d,&owner,&spec)==IM_DIALOG_OK);
+    size_t start=fail.call;
+    if (fault) fail.fail_at=start+fault;
+    im_dialog_status status=im_content_dialog_show(&d,&owner,&spec);
+    if (!fault) *calls=fail.call-start;
+    else {
+        CHECK(status==IM_DIALOG_FAILED);
+        CHECK(!owner.current && !manager.count && !e.n && tree.live_count==2);
+        CHECK(tree.focused_peer==opener && !d.owner && !d.tree && !d.popup);
+        status=im_content_dialog_show(&d,&owner,&spec);
+    }
+    CHECK(status==IM_DIALOG_OK);
     im_peer_window_info window;
     im_peer_info info;
     CHECK(im_peer_get_info(&tree,d.peer,&info)==IM_PEER_OK && info.role==IM_ROLE_WINDOW);
@@ -283,6 +315,11 @@ static int automation(void) {
     CHECK(im_peer_invoke(&tree,d.actions[0])==IM_PEER_ERR_REMOVED && !owner.current && !manager.count);
     CHECK(e.answer==IM_DIALOG_RESULT_PRIMARY && !strcmp(e.log,"OCBCA"));
     CHECK(tree.focused_peer==opener && tree.live_count==2);
+    spec.content="1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20   last";
+    CHECK(im_content_dialog_show(&d,&owner,&spec)==IM_DIALOG_OK);
+    CHECK(im_peer_compute_name(&tree,d.peer,text,sizeof(text),&size)==IM_PEER_OK);
+    CHECK(!strcmp(text,"1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20..."));
+    CHECK(im_content_dialog_hide(&d));
     spec.title="Confirm";
     spec.buttons[1].disabled=false;
     spec.accessible_name="Explicit";
@@ -406,7 +443,9 @@ int main(int argc, char **argv) {
     CHECK(argc==3 && !render(argv+1));
     CHECK(!strcmp(im_template_content_dialog(),IM_CONTENT_DIALOG_TEMPLATE_KEY));
     CHECK(!strcmp(im_template_content_dialog(),im_templates[IM_TEMPLATE_CONTENT_DIALOG].key));
-    CHECK(!automation());
+    size_t calls=0;
+    CHECK(!automation(0,&calls));
+    for (size_t i=1;i<=calls;++i) CHECK(!automation(i,&calls));
     CHECK(!geometry());
     CHECK(!keys());
     CHECK(!access_keys());

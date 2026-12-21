@@ -174,7 +174,7 @@ static im_rect on_touch(im_rect r) {
 
 static void on_pointer(im_content_dialog *d, const im_input_event *e) {
     if (d->captured && e->pointer_id!=d->pointer) return;
-    if (e->kind==IM_INPUT_POINTER_CANCEL || (e->device==IM_DEVICE_PEN && !on_pen(e))) {
+    if (e->device==IM_DEVICE_PEN && !on_pen(e)) {
         d->captured=false;
         d->hover=IM_DIALOG_ROOT;
         return;
@@ -259,11 +259,14 @@ static uint32_t folded_key(uint32_t scalar) {
 
 bool im_content_dialog_input(im_content_dialog *d, const im_input_event *event, bool content_handled) {
     if (!d || !d->owner || !event) return false;
-    if (d->busy || content_handled) return true;
-    if (event->kind==IM_INPUT_FOCUS_LOST) {
+    /* Session cleanup still applies when a child consumes the notification. */
+    if (event->kind==IM_INPUT_FOCUS_LOST ||
+        (event->kind==IM_INPUT_POINTER_CANCEL && (!d->captured || event->pointer_id==d->pointer))) {
         d->captured=false;
         d->hover=IM_DIALOG_ROOT;
+        return true;
     }
+    if (d->busy || content_handled) return true;
     if (event->kind<=IM_INPUT_POINTER_WHEEL || event->kind==IM_INPUT_POINTER_LEAVE)
         on_pointer(d,event);
     if ((event->kind==IM_INPUT_KEY_DOWN || event->kind==IM_INPUT_TEXT) &&
