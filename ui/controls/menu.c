@@ -154,8 +154,9 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
     im_fixed w = fixed + label > o->max_width ? o->max_width :
                  smaller(o->max_width,larger(minimum,(im_fixed)(fixed+label)));
     im_fixed h = smaller(o->max_height,larger(im_value(pal, IM_VALUE_MenuFlyoutThemeMinHeight)[0],(im_fixed)extent));
-    /* The inner ScrollViewer keeps its minimum when the presenter clips it. */
-    im_fixed inner = o->touch ? larger(w,minimum) : w;
+    /* A constrained split needs both actions visible before the first tap.
+       Keep the native ScrollViewer minimum for non-split or fixed layouts. */
+    im_fixed inner = o->touch && (!split || o->keep_touch_minimum) ? larger(w,minimum) : w;
     im_fixed end = inner-trailing, y = top;
     *layout = (im_menu_layout){w,h,(im_fixed)extent,check,icon,{border[0]+padding[0],top,w-border[2]-padding[2],h-bottom}};
     for (size_t i = 0; i < count; ++i) {
@@ -496,8 +497,9 @@ static bool on_pointer(im_menu *m, const im_input_event *e, im_fixed x, im_fixed
     while (i < m->count && !inside(m->rows[i].bounds,x,y+m->offset)) ++i;
     bool secondary = i < m->count && inside(m->rows[i].secondary,x,y+m->offset);
     if (touch && i<m->count && m->items[i].kind==IM_MENU_SPLIT) {
-        im_fixed edge_distance=m->options.rtl ? x-v.left : v.right-1-x;
-        secondary = secondary || edge_distance<DIP(IM_TOUCH_MIN_DIP);
+        /* Both buttons extend through their padding, but never across the divider. */
+        im_rect button = m->rows[i].secondary;
+        secondary = m->options.rtl ? x<button.right : x>=button.left;
     } else if (i < m->count && m->items[i].kind == IM_MENU_SPLIT && !secondary &&
         !inside(m->rows[i].primary,x,y+m->offset)) i = m->count;
     if (e->kind == IM_INPUT_POINTER_UP) {

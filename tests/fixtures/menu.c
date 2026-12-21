@@ -170,9 +170,40 @@ int main(int argc, char **argv) {
     hold.max_width=D(208);
     CHECK(im_menu_measure(&hold,&single,1,&l,rows));
     CHECK(l.width==D(208) && l.height==D(44));
+    CHECK(rows[0].bounds.right==l.viewport.right);
+    im_menu_options fixed_minimum=hold;
+    fixed_minimum.keep_touch_minimum=true;
+    CHECK(im_menu_measure(&fixed_minimum,&single,1,&l,rows));
     CHECK(rows[0].bounds.right==D(241) && rows[0].secondary.left==D(199) && rows[0].secondary.right==D(237));
     im_menu held;
     im_menu_init(&held);
+    for (int rtl=0;rtl<=1;++rtl) for (int width=190;width<=208;width+=18) {
+        im_menu_options narrow=hold;
+        narrow.rtl=rtl;
+        narrow.max_width=D(width);
+        CHECK(im_menu_show(&held,&narrow,&single,1,rows,handle,NULL));
+        CHECK(rows[0].secondary.left>=held.layout.viewport.left && rows[0].secondary.right<=held.layout.viewport.right);
+        CHECK(rows[0].chevron.left>=rows[0].secondary.left && rows[0].chevron.right<=rows[0].secondary.right);
+        uint32_t pixels[208*44];
+        for (size_t n=0;n<208*44;++n) pixels[n]=0xffffff;
+        im_surface shot={.pixels=pixels,.width=width,.height=44,.stride=208,.scale=IM_ONE,.palette=hold.palette};
+        CHECK(im_menu_draw(&held,&shot,0,0,0));
+        int divider=rtl ? rows[0].secondary.right/IM_ONE : rows[0].secondary.left/IM_ONE-1;
+        CHECK(pixels[22*208+divider]!=pixels[22*208+width/2]);
+        for (int secondary=0;secondary<2;++secondary) {
+            im_input_event tap={.device=IM_DEVICE_TOUCH,.kind=IM_INPUT_POINTER_DOWN,.pointer_id=4,
+                .dev_x=secondary ? (rtl ? D(20) : D(width-20)) : D(width/2),.dev_y=D(20)};
+            im_rect button=secondary ? rows[0].secondary : rows[0].primary;
+            CHECK(tap.dev_x>=button.left && tap.dev_x<button.right);
+            CHECK(im_menu_input(&held,&tap,IM_ONE) && held.captured && held.secondary==secondary);
+            invoked=expanded=0;
+            tap.kind=IM_INPUT_POINTER_UP;
+            CHECK(im_menu_input(&held,&tap,IM_ONE));
+            CHECK(expanded==(size_t)secondary && invoked==(size_t)!secondary);
+        }
+        invoked=expanded=0;
+        im_menu_close(&held);
+    }
     CHECK(im_menu_show(&held,&hold,&single,1,rows,handle,NULL));
     CHECK(held.focus==SIZE_MAX);
     for (int rtl=0; rtl<=1; ++rtl) {
@@ -187,6 +218,7 @@ int main(int argc, char **argv) {
         }
         im_menu_close(&held);
     }
+    hold.keep_touch_minimum=true;
     /* Switch from touch to a precise pointer with a fully or partly clipped split button. */
     for (int rtl=0;rtl<=1;++rtl) for (int width=190;width<=208;width+=18) {
         hold.rtl=rtl;
@@ -195,6 +227,12 @@ int main(int argc, char **argv) {
             CHECK(im_menu_show(&held,&hold,&single,1,rows,handle,NULL));
             im_input_event point={.device=pen ? IM_DEVICE_PEN : IM_DEVICE_MOUSE,.pointer_id=5,
                 .dev_x=rtl ? D(20) : D(width-20),.dev_y=D(20),.kind=IM_INPUT_POINTER_MOVE};
+            im_input_event tap=point;
+            tap.kind=IM_INPUT_POINTER_DOWN;
+            tap.device=IM_DEVICE_TOUCH;
+            CHECK(im_menu_input(&held,&tap,IM_ONE) && held.captured && !held.secondary);
+            tap.kind=IM_INPUT_POINTER_CANCEL;
+            CHECK(im_menu_input(&held,&tap,IM_ONE));
             /* Without a hover, a press still belongs to the painted primary button. */
             point.kind=IM_INPUT_POINTER_DOWN;
             CHECK(im_menu_input(&held,&point,IM_ONE) && held.captured && !held.secondary);

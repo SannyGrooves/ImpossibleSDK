@@ -57,6 +57,8 @@ typedef struct im_menu_options {
     bool winui_navigation;
     /* Pointer focus on a split item stays on the container until a button takes focus. */
     bool pointer_open;
+    /* Retain WinUI's inner touch minimum even when the viewport clips split buttons. */
+    bool keep_touch_minimum;
 } im_menu_options;
 
 /* Rectangles are in unscrolled presenter coordinates. Absent parts are empty. */

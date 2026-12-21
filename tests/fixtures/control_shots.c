@@ -1117,7 +1117,7 @@ static int emit_control_file(HANDLE out) {
     } else if (str_eq_c(kind, "MenuFlyout")) {
         if (!font_ptr || menu_count != lv_items.count) return 3;
         for (unsigned i=0; i<menu_count; ++i) menu[i].label=lv_items.items[i];
-        im_menu_options options = {.alloc=alloc,.font=font_ptr,.palette=pal,.rtl=rtl,.text_scale=100,.winui_navigation=true,
+        im_menu_options options = {.alloc=alloc,.font=font_ptr,.palette=pal,.rtl=rtl,.text_scale=100,.winui_navigation=true,.keep_touch_minimum=true,
                                    .max_width=log_fw*IM_ONE,.max_height=log_fh*IM_ONE};
         if (key_count) return menu_script(out,options,menu,menu_count,menu_keys,key_count) ? 0 : 1;
         /* MenuPointer sends mouse movement before ShowAt in the reference. */
