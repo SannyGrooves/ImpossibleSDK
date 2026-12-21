@@ -102,6 +102,12 @@ class LivePass(unittest.TestCase):
         before = live.reference_digest(self.root, live.files(self.root))
         (self.root / "other.txt").write_text("two")
         self.assertEqual(live.reference_digest(self.root, live.files(self.root)), before)
+        for name in ("selawk.ttf", "selawksb.ttf"):
+            font = self.root / "fonts" / name
+            font.parent.mkdir(exist_ok=True)
+            font.write_bytes(b"font")
+            self.assertNotEqual(live.reference_digest(self.root, live.files(self.root)), before)
+            before = live.reference_digest(self.root, live.files(self.root))
         icon = self.root / "icons/regular/Search.svg"
         icon.parent.mkdir(parents=True)
         icon.write_text("icon")

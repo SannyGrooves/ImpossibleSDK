@@ -1,0 +1,123 @@
+{
+  "ref": "D05 T01 \u00a712",
+  "title": "Menu flyout and context menu",
+  "implementation_sha": "d29201a3319d63a267227e94b88d361e815499da",
+  "date": "2026-12-21",
+  "reviews": [
+    {
+      "round": 1,
+      "report": "docs/reviews/05-controls/D05-T01-s12.md",
+      "verdict": "fixed",
+      "writer_model": "gpt-6"
+    }
+  ],
+  "checks": [
+    "https://github.com/rizonesoft/ImpossibleSDK/actions/runs/50854169601 on 044896e9cf4df830b97e26c469db125d3e7c3280 (same code as d29201a3319d63a267227e94b88d361e815499da) -> all eight jobs passed (scope, four Windows, two Ubuntu and live)",
+    "Live job 156959038610 on 044896e9cf4df830b97e26c469db125d3e7c3280 -> 48 tests passed including test_live_menu_keys and test_live_menu_presenters, 13 ordered input scripts and 732 presenter comparisons",
+    "ninja -C build/linux ImpossibleSDK ImpossibleUI ImpossibleParts gallery control-shots test-windows and targeted Python tests -> 37 passed, split touch, hover and divider pixels, mouse and pen in both directions, 13 SDK traces verified",
+    "python3 tools/check_control.py menu -> 14 of 14 points",
+    "python3 scripts/todo-graph.py validate and plan --check -> valid 278 sections, plan current",
+    "python3 tools/check_roadmap.py and python3 tools/check_parts.py -> 391 items mapped and 12 parts passed",
+    "python3 tools/site/build.py --check -> 108 pages, 121 files and six examples without drift"
+  ],
+  "completion": {
+    "report": "docs/reviews/05-controls/D05-T01-s12.md",
+    "verdict": "capped",
+    "candidate": "b60972f77a7542997745c702e1e563dd43070dca",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "filed": [],
+    "writer_model": "gpt-6"
+  },
+  "rounds_spent": 1,
+  "round_cap": 33,
+  "plan": {
+    "report": "docs/reviews/05-controls/D05-T01-s12.md",
+    "candidate": "38d48d48625ceb6d21c4de2094187e39924a1c45",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "effort": "medium",
+    "lenses": [
+      "plan"
+    ],
+    "writer_model": "gpt-6"
+  },
+  "schedule_sha": "38d48d48625ceb6d21c4de2094187e39924a1c45",
+  "schedule": {
+    "policy": "three-pass",
+    "pass_cap": 33,
+    "blocking": [
+      "P1",
+      "P2"
+    ],
+    "finding_classes": true,
+    "recurrence_cap": 3,
+    "replan_cap": 2,
+    "threat_model": true,
+    "plan": {
+      "effort": "medium",
+      "lenses": [
+        "plan"
+      ]
+    },
+    "rounds": [
+      {
+        "effort": "medium",
+        "lenses": [
+          "adversarial",
+          "integration",
+          "source-defect",
+          "consistency",
+          "quality",
+          "optimization",
+          "design"
+        ]
+      }
+    ],
+    "completion": {
+      "effort": "low",
+      "lenses": [
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "reconciliation": {
+      "effort": "low",
+      "lenses": [
+        "adversarial",
+        "integration",
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "lenses": {
+      "thread-safety": "Which state is reached from two threads (UI, worker, callback, timer) without one lock or atomic owning it, and which lock order, wait, cancellation or teardown can deadlock or run after its owner is gone?",
+      "memory-safety": "Which pointer, reference, view, handle or iterator can outlive what it refers to, and which size, index or cast is trusted unchecked?"
+    }
+  },
+  "passes_spent": 7,
+  "pass_cap": 33,
+  "writer_model": "gpt-6",
+  "reconciliations": [
+    {
+      "run": "2026-12-21T13:43:57Z",
+      "candidate": "cb74794e8e056770e3fcf512918bd64421bac645",
+      "writer_model": "gpt-6"
+    },
+    {
+      "run": "2026-12-21T13:59:28Z",
+      "candidate": "dfc180975981585120b6bbfad37ae623e9e48c17",
+      "writer_model": "gpt-6"
+    },
+    {
+      "run": "2026-12-21T15:35:25Z",
+      "candidate": "eeffe97a1914570d539128231f4680feb841f6bf",
+      "writer_model": "gpt-6"
+    },
+    {
+      "run": "2026-12-21T16:42:40Z",
+      "candidate": "b60972f77a7542997745c702e1e563dd43070dca",
+      "writer_model": "gpt-6"
+    }
+  ]
+}

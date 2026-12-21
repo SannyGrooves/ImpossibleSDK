@@ -53,6 +53,7 @@ title: "TODO-02 -- More Controls"
 | 22 | §22 | All controls accepted | §1, §2, §4, §5, §6, §7, §8, §9, §10, §11, §12, §13, §16, §17, §19, §20, §21, T03 §2, T03 §5, T03 §6, T03 §7, T03 §8, T03 §9, T01 §7, T01 §10, T01 §14, T01 §16, T01 §18, T01 §19, T01 §21, T01 §22, T01 §24, T01 §25, T01 §26, T01 §27, T01 §28, T01 §29, T01 §30, T01 §31, T01 §32, T01 §33, T01 §34, T01 §35, T01 §36, T01 §38, T01 §39, T01 §40, T01 §41, T01 §42, T01 §43, T01 §45, T01 §46, T01 §48, T01 §50, T01 §51, T01 §52, T01 §53, T01 §54, D07 T01 §3, D07 T01 §8, D07 T01 §9, D01 T01 §16, D01 T01 §18, D01 T02 §7, D01 T02 §12, D01 T02 §13 | [ ] |
 | 23 | §23 | Pop-up and tooltip store polish | T01 §3, T01 §14 | [ ] |
 | 24 | §24 | WinUI flyout event timing in the live probe | T01 §3 | [ ] |
+| 25 | §25 | Menu presenter fallback and opening focus | T01 §12 | [ ] |
 
 ## 1. Text block, rich text block and links
 
@@ -790,6 +791,34 @@ Build 50581557674 failed intermittently at the Bottom placement on efeae1b. The 
 - [ ] Commit: `reference: wait for WinUI flyout lifecycle events`
 
 **Test checkpoint:** `python3 -m unittest tests.test_live.LiveReference.test_live_popup_flyout_matches_winui -v` passes in the Windows live environment and the candidate's build.yml live job is green.
+
+## 25. Menu presenter fallback and opening focus
+
+Calculator D01 T02 §13 needs its approved solid menu colours when acrylic is unavailable and visible focus as soon as a keyboard menu opens.
+
+**Requested-by:** impossible/calculator 1797879218750426-e55bba
+**Phase:** 3
+**Needs:** windows-host, display-session
+**Surface:** yes
+**Fidelity:** real WinUI at the commit in `tools/winui/pin.json`, drawn by `reference/` with the limits in `tests/test_ui.py` and Calculator's approved fallback colours in the request.
+**Job:** Find the initial keyboard target and choose an action in a scrolling menu.
+**Treatment:** Retain WinUI focus, material and system contrast across the presenter and its scroll edges.
+**Chrome:** The gallery window hosts the existing menu flyout.
+
+**Threat model:** Portable C23 and C++23, Windows x64 and WSL. Menu options belong to one instance. Theme transitions and input changes must not leak state between menus.
+
+**Build order:**
+
+1. Expose per-menu solid fallback options. Done when: default, custom, contrast and material rendering remain distinct.
+2. Prove keyboard opening and scrolling. Done when: the initial focus visual matches WinUI and neither scroll edge changes colour unexpectedly.
+
+- [ ] Add optional light and dark fallback colours to `im_menu_options` in `ui/controls/menu.h` and document their lifetime. Done when: zero initialization keeps existing rendering and separate menus can choose different colours. Cheaper substitute: global overrides affect unrelated menus.
+- [ ] Resolve the presenter and both scroll edges together in `ui/controls/menu.c`. Done when: the Calculator fixture paints `#2b323c` dark and `#f9fbfd` light on solid fallback, preserves live acrylic and system contrast, and restores the selection on theme changes. Cheaper substitute: painting over the menu obscures its contents and material.
+- [ ] Verify initial keyboard focus in `tests/test_control_menu.py` and the real presenter in `tests/test_live.py`. Done when: the SDK focus visual matches WinUI before the first arrow, skips disabled items as appropriate and distinguishes pointer opening. Cheaper substitute: a focus index cannot prove the visual is drawn.
+- [ ] Exercise the overrides in `tests/test_control_menu.py`. Done when: samples at the top, middle and bottom of a scrolling menu cover both edges and show unchanged default, contrast and live material paths. Cheaper substitute: a single central pixel misses edge seams.
+- [ ] Commit: `controls: support app menu fallbacks and verify opening focus`
+
+**Test checkpoint:** Run `python3 -m unittest tests.test_control_menu -v` and check the hosted live menu presenter and key tests on the candidate.
 
 ## Verification
 

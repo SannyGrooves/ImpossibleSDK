@@ -188,6 +188,9 @@ static im_peer_result popup_peer_window_close(im_peer_tree *tree, im_peer_id pee
     if (!mgr) return IM_PEER_ERR_INVALID;
     for (uint32_t i = 0u; i < mgr->count; i++) {
         if (mgr->stack[i].open && mgr->stack[i].peer_id == peer) {
+            im_popup_desc *desc=&mgr->stack[i].desc;
+            if (desc->request_close)
+                return desc->request_close(desc->user_ctx) ? IM_PEER_OK : IM_PEER_ERR_DISABLED;
             (void)im_popup_mgr_close(mgr, mgr->stack[i].id, IM_POPUP_CLOSE_AUTOMATION);
             return IM_PEER_OK;
         }
@@ -528,7 +531,8 @@ bool im_popup_mgr_close(im_popup_manager *mgr, im_popup_id id, im_popup_close_re
             if (closing.prev_focus_peer != IM_PEER_NONE && im_peer_is_alive(mgr->peer_tree, closing.prev_focus_peer)) {
                 (void)im_peer_set_focus(mgr->peer_tree, closing.prev_focus_peer);
             } else {
-                (void)im_peer_set_focus(mgr->peer_tree, IM_PEER_NONE);
+                im_peer_id fallback=closing.desc.fallback_focus_peer;
+                (void)im_peer_set_focus(mgr->peer_tree, im_peer_is_alive(mgr->peer_tree,fallback) ? fallback : IM_PEER_NONE);
             }
         }
     }

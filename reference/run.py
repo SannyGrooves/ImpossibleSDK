@@ -1411,6 +1411,9 @@ def build_reference(work_dir):
     work = Path(work_dir)
     dotnet = "dotnet.exe" if is_wsl() else "dotnet"
     shutil.copytree(HERE, work / "reference", ignore=shutil.ignore_patterns("*.py"))
+    (work / "fonts").mkdir(exist_ok=True)
+    for name in ("selawk.ttf", "selawksb.ttf"):
+        shutil.copyfile(ROOT / "fonts" / name, work / "fonts" / name)
     for name in ("Calculator", "Search"):
         for grid in ("", ".20"):
             relative = Path("icons/regular") / f"{name}{grid}.svg"

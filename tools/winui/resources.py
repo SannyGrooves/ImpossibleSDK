@@ -32,7 +32,7 @@ SLOTS = ["SystemAccentColor", "SystemAccentColorLight1", "SystemAccentColorLight
          "SystemColorHotlightColor", "SystemColorGrayTextColor", "SystemColorDisabledTextColor",
          "SystemColorControlAccentColor"]
 NAMED = {"Transparent": 0x00FFFFFF, "White": 0xFFFFFFFF, "Black": 0xFF000000, "LightGray": 0xFFD3D3D3}
-NUMBERS = {"Double": 1, "Thickness": 4, "CornerRadius": 4, "Int32": 1}
+NUMBERS = {"Double": 1, "Thickness": 4, "CornerRadius": 4, "Int32": 1, "GridLength": 1}
 TYPE_RAMP_STYLES = [
     ("IM_TYPE_CAPTION", "CaptionTextBlockStyle"),
     ("IM_TYPE_BODY", "BodyTextBlockStyle"),
@@ -177,6 +177,8 @@ class Dictionary:
 
 
 def numbers(item):
+    if local(item.tag) == "GridLength" and not re.fullmatch(r"[0-9]+(?:[.][0-9]+)?", (item.text or "").strip()):
+        raise Unresolved(f"GridLength {item.text!r}")
     parts = re.split(r"[,\s]+", (item.text or "").strip())
     values = [fixed(p) for p in parts]
     if local(item.tag) == "Thickness":
@@ -218,6 +220,7 @@ def load(checkout):
 def collect(resources):
     """{key: {theme: brush}}, {key: {theme: numbers}} and {key: why} for what cannot be expressed."""
     brushes, values, left = {}, {}, {}
+    lengths = {}
     for key in resources.keys():
         if key in SLOTS:
             continue
@@ -231,11 +234,14 @@ def collect(resources):
             if kinds <= {"Color", "SolidColorBrush", "LinearGradientBrush", "AcrylicBrush"}:
                 brushes[key] = {theme: resources.brush(theme, item) for theme, item in found.items()}
             elif len(kinds) == 1 and kinds <= set(NUMBERS):
-                values[key] = {theme: numbers(item) for theme, item in found.items()}
+                destination = lengths if kinds == {"GridLength"} else values
+                destination[key] = {theme: numbers(item) for theme, item in found.items()}
             else:
                 left[key] = "a " + " or ".join(sorted(kinds))
         except Unresolved as why:
             left[key] = str(why)
+    # Append grid lengths to preserve all existing theme value IDs.
+    values.update(lengths)
     return brushes, values, left
 
 

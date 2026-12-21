@@ -76,7 +76,8 @@ typedef enum im_engine_template_id {
     IM_ENGINE_TEMPLATE_MENU_SPLIT = 18,
     IM_ENGINE_TEMPLATE_MENU_SEPARATOR = 19,
     IM_ENGINE_TEMPLATE_MENU_PRESENTER = 20,
-    IM_ENGINE_TEMPLATE_MENU_RADIO = 21
+    IM_ENGINE_TEMPLATE_MENU_RADIO = 21,
+    IM_ENGINE_TEMPLATE_CONTENT_DIALOG = 23
 } im_engine_template_id;
 
 /* Default WinUI/Windows caret blink period in milliseconds when host does not supply caret_blink_ms. */

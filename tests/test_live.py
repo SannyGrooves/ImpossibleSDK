@@ -75,6 +75,83 @@ def _sfnt_ascent_px(font_path: Path, px_size: float) -> float:
 
 
 class LiveTestBinaryLookup(unittest.TestCase):
+    def test_dialog_state_and_script_coverage(self):
+        from dialog_window import state_matrix
+        cases = json.loads((ROOT / "reference/cases/content_dialog.json").read_text())["cases"]
+        specs = {s["id"]: s for s in cases}
+        matrix = list(state_matrix(specs))
+        self.assertIs(specs["dialog-keys-disabled"]["properties"]["IsSecondaryButtonEnabled"], False)
+        self.assertEqual(len(matrix), 19*12 + 8)
+        self.assertEqual(len({s["id"] for s in matrix}), len(matrix))
+        for index in (0, -1):
+            with self.assertRaises(AssertionError):
+                list(state_matrix({k: v for k, v in specs.items() if k != cases[index]["id"]}))
+
+    def test_hidden_dialog_must_reach_the_hidden_state(self):
+        from dialog_window import check_dialog_dump
+        spec = dict(id="hidden", state="DialogHidden")
+        record = dict(automation=None, showing="DialogHidden")
+        check_dialog_dump(spec, b"", record)
+        with self.assertRaisesRegex(AssertionError, "showing state"):
+            check_dialog_dump(spec, b"", dict(record, showing="DialogShowing"))
+
+    def test_dialog_action_name_state_bounds_pattern_and_modal_provider(self):
+        from dialog_window import check_dialog_dump
+        rect = dict(X=1, Y=2, Width=3, Height=4)
+        box = struct.pack("<4i", *(c*65536 for c in (1, 2, 4, 6)))
+        frame = dict(Name="BackgroundElement", Rect=rect, Visibility="Visible", Children=[
+            dict(Name=name, Rect=rect, Visibility="Visible", Children=[])
+            for name in ("Title", "Content", "CommandSpace", "PrimaryButton")])
+        button = dict(Name="Save", ControlType="Button", Patterns=["Invoke"], IsEnabled=True, Rect=rect, Children=[])
+        root = dict(Name="Project", ControlType="Window", IsEnabled=True, Children=[button])
+        record = dict(modal=True, layout=frame, automation=root, inlinePeers=root, script_log=["opened"],
+                      showing="DialogShowing")
+        spec = dict(id="dialog", state="PrimaryVisible", properties={"PrimaryButtonText": "Save"})
+        data = b"Project".ljust(256, b"\0") + box*5 + bytes(32) + struct.pack("<I", 1)
+        data += b"Save\0\0\0DialogShowing\0" + struct.pack("<i", 1)
+        check_dialog_dump(spec, data, record)
+        with self.assertRaisesRegex(AssertionError, "showing state"):
+            check_dialog_dump(spec, data, dict(record, showing="DialogShowingWithoutSmokeLayer"))
+        with self.assertRaisesRegex(AssertionError, "showing state"):
+            check_dialog_dump(spec, data.replace(b"DialogShowing", b"DialogShowingWithoutSmokeLayer"), record)
+        with self.assertRaisesRegex(AssertionError, "SDK action"):
+            check_dialog_dump(spec, data.replace(b"Save", b"Lost"), record)
+        for change in (dict(modal=False), dict(automation=dict(root, Name="Wrong")),
+                       dict(automation=dict(root, ControlType="Pane")), dict(automation=dict(root, Children=[])),
+                       dict(layout=dict(frame, Rect=dict(rect, X=10))),
+                       dict(inlinePeers=dict(root, Children=[dict(button, Rect=dict(rect, Height=9))]))):
+            with self.assertRaises(AssertionError):
+                check_dialog_dump(spec, data, dict(record, **change))
+        for change in (dict(Name="Other"), dict(IsEnabled=False), dict(Patterns=[])):
+            with self.assertRaises(AssertionError):
+                check_dialog_dump(spec, data, dict(record, automation=dict(root, Children=[dict(button, **change)])))
+
+    def test_dialog_requires_disabled_invocation_even_if_both_skip_it(self):
+        from dialog_window import check_trace
+        missing = struct.pack("<ii", 1, 15)
+        with self.assertRaisesRegex(AssertionError, "disabled invocation"):
+            check_trace(missing, ["opened", "focus-PrimaryButton"], disabled=True)
+        attempted = struct.pack("<iii", 1, 21, 15)
+        check_trace(attempted, ["opened", "invoke-disabled", "focus-PrimaryButton"], disabled=True)
+        with self.assertRaisesRegex(AssertionError, "WinUI"):
+            check_trace(attempted, ["opened", "focus-PrimaryButton"], disabled=True)
+
+    def test_dialog_trace_detects_lost_focus_or_deferral(self):
+        from dialog_window import check_trace
+        codes = [1, 15, 2, 11, 15, 2, 6, 12, 15, 2, 6, 9, 13, 19]
+        events = ["opened", "focus-PrimaryButton", "primary", "click-cancel", "focus-PrimaryButton",
+                  "primary", "closing-Primary", "closing-cancel", "focus-PrimaryButton", "primary",
+                  "closing-Primary", "closed-Primary", "focus-opener", "result-Primary"]
+        data = struct.pack("<14i", *codes)
+        check_trace(data, events)
+        with self.assertRaisesRegex(AssertionError, "result-Secondary"):
+            check_trace(data, [*events[:-1], "result-Secondary"])
+        for i in range(len(events)):
+            with self.assertRaises(AssertionError):
+                check_trace(data[:4*i] + data[4*i+4:], events)
+            with self.assertRaises(AssertionError):
+                check_trace(data, events[:i] + events[i+1:])
+
     def test_menu_trace_detects_wrong_command_missing_step_or_lost_focus(self):
         from menu_window import check_menu_trace
         spec = {"id": "escape", "script": [{"key": "Escape"}]}
@@ -4457,6 +4534,52 @@ class LiveReference(unittest.TestCase):
         mean_rgb = total_rgb / (3.0 * (len(win_bytes) // 4))
         self.assertLess(mean_rgb, 48.0, f"{cid}: RGB pixel buffer diverged (mean RGB diff={mean_rgb:.1f})")
 
+    def compare_dialog(self, tmp, out, spec, record, colors):
+        import run as ref_run
+        import test_ui
+        from dialog_window import check_dialog_dump
+
+        cid = spec["id"]
+        width, height = (round(spec["frame"][k]*spec["scale"]) for k in ("width", "height"))
+        self.assertEqual((record["id"], record["state"], record["flow_direction"], record["scale"],
+                          record["width"], record["height"]),
+                         (cid, spec["state"], spec["flow_direction"], spec["scale"], width, height))
+        fonts = ["font=" + ref_run.to_win_path(ROOT / "fonts/selawk.ttf"),
+                 "semibold=" + ref_run.to_win_path(ROOT / "fonts/selawksb.ttf")]
+        kv = test_ui.Drawing._spec_to_control_file_kv(spec, width, height, colors, fonts)
+        source = Path(tmp) / "dialog.txt"
+        source.write_text("\n".join(kv) + "\n", encoding="utf-8")
+        run = ref_run.run_cmd(str(_test_binary("control-shots.exe")), "--control-file", ref_run.to_win_path(source),
+                              capture_output=True, timeout=60)
+        offset = -4*width*height
+        check_dialog_dump(spec, run.stdout[:offset], record)
+        pixels = (out / record["file"]).read_bytes()
+        if spec["state"] == "DialogHidden":
+            self.assertEqual(len(pixels), -offset)
+            self.assertEqual(pixels, pixels[:4]*(width*height), cid)
+            self.assertEqual(pixels, run.stdout[offset:], cid)
+        else:
+            self.compare_bgra_buffers(cid, pixels, run.stdout[offset:])
+
+    def test_live_content_dialog(self):
+        import run as ref_run
+        from dialog_window import state_matrix
+        specs = {s["id"]: s for s in state_matrix(ref_run.load_case_specs(ROOT / "reference/cases/content_dialog.json"))
+                 if s["theme"] != "Contrast"}
+        self.assertEqual(len(specs), 19*8 + 8)
+        with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="dialogs-") as tmp:
+            out = Path(tmp) / "out"
+            ref_run.run_reference(self._ref_exe, out, snapshotted_specs=specs, work_dir=tmp)
+            manifest = json.loads((out / "cases.json").read_text(encoding="utf-8"))
+            rows = manifest["cases"]
+            self.assertEqual(len(rows), len(specs))
+            self.assertEqual({row["id"] for row in rows}, specs.keys())
+            palette = [manifest["accents"][key] for key in ("Accent", "AccentLight1", "AccentLight2", "AccentLight3",
+                                                             "AccentDark1", "AccentDark2", "AccentDark3")]
+            for row in rows:
+                with self.subTest(case=row["id"]):
+                    self.compare_dialog(tmp, out, specs[row["id"]], row, palette)
+
     def compare_menu(self, tmp, out, spec, record, colors):
         import run as ref_run
         import test_ui
@@ -4785,6 +4908,11 @@ class LiveReference(unittest.TestCase):
                      if s["theme"] == "Contrast"}
             self.assertEqual(len(menus), 61*4)
             contrast.update(menus)
+            from dialog_window import state_matrix as dialog_matrix
+            dialogs = {s["id"]: s for s in dialog_matrix(ref_run.load_case_specs(ROOT / "reference/cases/content_dialog.json"))
+                       if s["theme"] == "Contrast"}
+            self.assertEqual(len(dialogs), 19*4)
+            contrast.update(dialogs)
             case_file = Path(tmp) / "caption-contrast.json"
             case_file.write_text(json.dumps({"cases": [{**s, "theme": "Default"} for s in contrast.values()]}),
                                  encoding="utf-8")
@@ -4806,7 +4934,7 @@ class LiveReference(unittest.TestCase):
 
             colors = [caption_color(key) for key in ("window_sys_color", "text_sys_color", "button_face",
                                                        "button_text", "highlight", "highlight_text", "gray_text")]
-            # Keep the native window, caption and host alive across the eight changes.
+            # Keep the same native window for the eight appearance frames and two app icon frames.
             # Feed only system colors. Activation and setting notifications drive the app.
             steps = ("active", "inactive", "reactivated", "accent", "plain", "dark", "contrast", "restored")
             source_colors = struct.pack("<8I", *(int(value, 16) for value in [hc_info["caption_accent"], *colors]))
@@ -4814,7 +4942,18 @@ class LiveReference(unittest.TestCase):
                                    capture_output=True, timeout=60, check=False)
             self.assertEqual(host.returncode, 0, f"native caption stopped after {len(host.stdout)//61440} frames")
             frame_bytes = 480 * 32 * 4
-            self.assertEqual(len(host.stdout), len(steps)*frame_bytes)
+            self.assertEqual(len(host.stdout), (len(steps)+2)*frame_bytes)
+            active_icon = host.stdout[-2*frame_bytes:-frame_bytes]
+            inactive_icon = host.stdout[-frame_bytes:]
+            for x, bgr in ((16, (0, 0, 255)), (31, (255, 0, 0))):
+                pos = 4*(16*480+x)
+                self.assertEqual(tuple(active_icon[pos:pos+3]), bgr)
+                background = inactive_icon[4*(16*480+15):4*(16*480+15)+3]
+                for channel, ink, ground in zip(inactive_icon[pos:pos+3], bgr, background):
+                    self.assertAlmostEqual(channel, (ink+ground)/2, delta=1)
+            for x in (15, 32):
+                pos = 4*(16*480+x)
+                self.assertEqual(active_icon[pos:pos+3], active_icon[0:3])
             appearance = {}
             for index, name in enumerate(steps):
                 theme = {"dark": "Dark", "contrast": "Contrast"}.get(name, "Light")
@@ -4842,6 +4981,10 @@ class LiveReference(unittest.TestCase):
             for item in rows:
                 cid = item["id"]
                 spec = contrast[cid]
+                if cid in dialogs:
+                    with self.subTest(case=cid):
+                        self.compare_dialog(tmp, hc_dir, spec, item, colors)
+                    continue
                 if cid in menus:
                     with self.subTest(case=cid):
                         self.compare_menu(tmp, hc_dir, spec, item, colors)

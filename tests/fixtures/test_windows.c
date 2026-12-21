@@ -841,7 +841,39 @@ static bool veto_caption_close(im_window *window) {
     return false;
 }
 
+static int test_caption_restore(void) {
+    im_window w = {.title=L"Caption restore", .width=320, .height=481, .min_width=320, .min_height=481,
+                   .paint=simple_paint};
+    CHECK(im_window_open(&w,true) && im_window_set_caption(&w,32,probe_caption), "open compact caption at minimum");
+    HWND h = w.state->native;
+    int dpi = (int)GetDpiForWindow(h);
+    RECT frame, client;
+    CHECK(GetWindowRect(h,&frame) && GetClientRect(h,&client), "measure restored caption");
+    int width = (320*dpi+48)/96 + frame.right-frame.left-client.right;
+    int height = (481*dpi+48)/96 + frame.bottom-frame.top-client.bottom;
+    for (int resized=0; resized<2; ++resized) {
+        CHECK(SetWindowPos(h,NULL,38+16*resized,38+12*resized,width+60*resized,height+40*resized,
+                           SWP_NOZORDER | SWP_NOACTIVATE), "size extended window");
+        RECT before, after;
+        CHECK(GetWindowRect(h,&before) && before.right-before.left==width+60*resized &&
+              before.bottom-before.top==height+40*resized, "exact starting frame");
+        if (resized) SendMessageW(h,WM_SYSCOMMAND,SC_MINIMIZE,0);
+        else SendMessageW(h,WM_NCLBUTTONDBLCLK,HTCAPTION,MAKELPARAM(before.left+dpi,before.top+dpi/5));
+        CHECK(im_window_get_state(&w)==(resized ? IM_WINDOW_MINIMIZED : IM_WINDOW_MAXIMIZED), "window left restored state");
+        MINMAXINFO limits = {0};
+        SendMessageW(h,WM_GETMINMAXINFO,0,(LPARAM)&limits);
+        SendMessageW(h,WM_SYSCOMMAND,SC_RESTORE,0);
+        CHECK(im_window_get_state(&w)==IM_WINDOW_NORMAL && GetWindowRect(h,&after) &&
+              before.left==after.left && before.top==after.top && before.right==after.right &&
+              before.bottom==after.bottom, "extended caption restores the exact outer rectangle");
+        CHECK(limits.ptMinTrackSize.x==width && limits.ptMinTrackSize.y==height, "tracking uses restored frame insets");
+    }
+    CHECK(im_window_close(&w), "close caption restore test");
+    return 0;
+}
+
 static int test_frame_and_icons(void) {
+    if (test_caption_restore()) return 1;
     im_window wa = { .title = L"FrameA", .width = 300, .height = 240, .min_width = 240, .min_height = 180, .title_bar_height = 32, .paint = simple_paint };
     im_window wb = { .title = L"FrameB", .width = 200, .height = 150, .min_width = 0, .min_height = 0, .title_bar_height = 0, .paint = simple_paint };
     CHECK(im_window_open(&wa, false) && im_window_open(&wb, false), "open FrameA and FrameB");

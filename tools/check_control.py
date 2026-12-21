@@ -348,12 +348,14 @@ def _stage_mutation_root(root: pathlib.Path, dst: pathlib.Path, name: str, mutat
         "ui/template_data.c",
         f"tests/test_control_{name}.py",
         f"tests/fixtures/{name}.c",
+        f"samples/gallery/{name}.c",
         "reference/package.json",
         f"reference/cases/{name}.json",
         f"reference/template_cases/{name}.json",
         "icons/manifest.json",
         "icons/legacy-aliases.json",
         "fonts/selawk.ttf",
+        "fonts/selawksb.ttf",
     ):
         src_p = root / rel
         if not src_p.is_file():
@@ -655,6 +657,7 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
         "textbox": "IM_ROLE_EDIT",
         "listview": "IM_ROLE_LIST",
         "menu": "IM_ROLE_MENU",
+        "content_dialog": "IM_ROLE_WINDOW",
     }
     want_role = phase1_roles.get(name)
     role_ok = (

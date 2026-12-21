@@ -50,6 +50,7 @@ def files(root):
 def reference_sources(names):
     for name in names:
         if name.startswith("reference/") or name in {
+            "fonts/selawk.ttf", "fonts/selawksb.ttf",
             "icons/regular/Calculator.svg", "icons/regular/Calculator.20.svg",
             "icons/regular/Search.svg", "icons/regular/Search.20.svg",
         }:

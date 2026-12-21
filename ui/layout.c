@@ -854,6 +854,7 @@ static im_size measure_override(im_tree *tree, im_node *node, im_size avail, im_
     case IM_ELEM_ITEMS_STACK_PANEL:
         return im_panels_measure_override(tree, node, avail, scale, rounding, ok);
     case IM_ELEM_BORDER:
+    case IM_ELEM_CONTENT_CONTROL:
     case IM_ELEM_CONTENT_PRESENTER:
         return measure_single_box(tree, node, avail, scale, rounding);
     case IM_ELEM_PATH:
@@ -913,6 +914,7 @@ static void arrange_override(im_tree *tree, im_node *node, im_size final_size, i
     case IM_ELEM_BORDER:
         arrange_single_box(tree, node, final_size, scale, rounding, false);
         break;
+    case IM_ELEM_CONTENT_CONTROL:
     case IM_ELEM_CONTENT_PRESENTER:
         arrange_single_box(tree, node, final_size, scale, rounding, true);
         break;

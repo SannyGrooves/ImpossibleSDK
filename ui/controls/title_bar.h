@@ -2,6 +2,7 @@
 #pragma once
 #include "controls/button.h"
 #include "icon.h"
+#include "picture.h"
 #include "text.h"
 
 #ifdef __cplusplus
@@ -66,6 +67,8 @@ typedef struct im_title_bar_options {
     im_allocator alloc;
     const im_title_region *regions;
     size_t region_count;
+    /* Borrow a premultiplied application image instead of a symbol. Leave icon at IM_ICON_NONE. */
+    const im_picture *icon_picture;
 } im_title_bar_options;
 
 /* Arranged rectangles and caption height in logical DIPs. Empty rectangles are collapsed. */

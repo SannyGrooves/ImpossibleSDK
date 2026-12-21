@@ -61,7 +61,7 @@ Sections: 13 | Checklist items: 68
 
 ### Phase 3: All controls
 
-Sections: 123 | Checklist items: 1166
+Sections: 125 | Checklist items: 1184
 
 | Status | Reference   | Deliverable                                           | Needs                         | Items |
 | ------ | ----------- | ----------------------------------------------------- | ----------------------------- | ----- |
@@ -83,14 +83,14 @@ Sections: 123 | Checklist items: 1166
 | [x]    | D05 T01 §3  | Pop-ups, flyouts and light dismissal                  | windows-host, display-session | 12    |
 | [ ]    | D05 T01 §6  | Repeat, toggle and hyperlink buttons                  | windows-host, display-session | 14    |
 | [ ]    | D05 T01 §7  | Check box                                             | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §12 | Menu flyout and context menu                          | windows-host, display-session | 15    |
+| [x]    | D05 T01 §12 | Menu flyout and context menu                          | windows-host, display-session | 15    |
 | [ ]    | D05 T01 §9  | Text box fields and multi-line text                   | windows-host, display-session | 17    |
 | [ ]    | D05 T01 §10 | Number box                                            | windows-host, display-session | 13    |
 | [ ]    | D05 T01 §11 | Combo box                                             | windows-host, display-session | 14    |
 | [ ]    | D05 T01 §13 | Command bar and tool bar                              | windows-host, display-session | 13    |
 | [x]    | D05 T01 §14 | Tooltips                                              | windows-host, display-session | 12    |
 | [ ]    | D05 T01 §8  | Slider                                                | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §15 | Content dialog                                        | windows-host, display-session | 14    |
+| [ ]    | D05 T01 §15 | Content dialog                                        | windows-host, display-session | 21    |
 | [ ]    | D05 T01 §16 | Info bar                                              | windows-host, display-session | 12    |
 | [ ]    | D05 T01 §19 | Expander                                              | windows-host, display-session | 11    |
 | [ ]    | D05 T01 §20 | Items repeater and items view                         | windows-host, display-session | 14    |
@@ -149,6 +149,7 @@ Sections: 123 | Checklist items: 1166
 | [ ]    | D05 T02 §21 | Layout panel and monochrome overlay                   | windows-host, display-session | 5     |
 | [ ]    | D05 T02 §23 | Pop-up and tooltip store polish                       | windows-host, display-session | 2     |
 | [ ]    | D05 T02 §24 | WinUI flyout event timing in the live probe           | windows-host, display-session | 4     |
+| [ ]    | D05 T02 §25 | Menu presenter fallback and opening focus             | windows-host, display-session | 5     |
 | [ ]    | D05 T03 §1  | Message box                                           | windows-host, display-session | 9     |
 | [ ]    | D05 T03 §2  | Text input dialog                                     | windows-host, display-session | 8     |
 | [ ]    | D05 T03 §7  | Colour dialog                                         | windows-host, display-session | 7     |
@@ -188,6 +189,7 @@ Sections: 123 | Checklist items: 1166
 | [x]    | D07 T01 §41 | Host local calendar date                              | windows-host                  | 5     |
 | [x]    | D07 T01 §42 | Windows host services for screensavers                | windows-host, display-session | 13    |
 | [ ]    | D07 T01 §43 | Physical keypad digits and held Shift                 | windows-host, display-session | 4     |
+| [ ]    | D07 T01 §44 | Clipboard publication loss and isolated contention    | windows-host                  | 6     |
 
 ### Phase 4: Formats and services
 
@@ -340,6 +342,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 100/278 verified sections, 56 ready to run now.
+Progress: 101/280 verified sections, 58 ready to run now.
 
-Checklist: 574/1987 items completed (includes Commit items).
+Checklist: 586/2005 items completed (includes Commit items).

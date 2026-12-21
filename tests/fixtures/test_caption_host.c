@@ -15,6 +15,7 @@ static struct {
     im_host host;
     im_font font;
     im_title_bar bar;
+    const im_picture *icon;
     uint32_t frame[WIDTH * HEIGHT];
 } probe;
 
@@ -80,7 +81,10 @@ static LONG setting(void *ctx, HKEY root, LPCWSTR path, LPCWSTR key, DWORD flags
 }
 
 static im_caption_hit hit(const im_window *w, int x, int y, unsigned dpi) {
-    (void)w; (void)x; (void)y; (void)dpi;
+    (void)w; (void)dpi;
+    /* This capture uses a 1:1 surface, independent of desktop scaling. */
+    if (probe.icon && x>=0 && x<WIDTH && y>=0 && y<HEIGHT &&
+        im_title_bar_hit(&probe.bar,x*IM_ONE,y*IM_ONE,IM_DEVICE_MOUSE)==IM_TITLE_ICON) return IM_CAPTION_ICON;
     return IM_CAPTION_DRAG;
 }
 
@@ -100,6 +104,7 @@ static void paint(im_window *w, im_canvas *canvas) {
     for (int i = 0; i < canvas->width * canvas->height; ++i) canvas->pixels[i] = bg;
     im_title_bar_options options = {
         .alloc=im_host_allocator(&probe.host), .palette=app.palette, .width=WIDTH*IM_ONE, .title="Calculator",
+        .icon_picture=probe.icon, .left_inset=probe.icon ? 2*IM_ONE : 0,
         .text_scale=app.text_scale_percent, .inactive=!im_window_is_active(w), .accent_title_bars=app.accent_title_bars,
         .caption={.font=&probe.font,.font_size=im_type_ramp(IM_TYPE_CAPTION)->font_size,.kerning=true}
     };
@@ -197,6 +202,18 @@ int im_main(void) {
     if (!change(&w, false, false, true)) goto done;
     status = 12;
     if (!change(&w, false, false, false)) goto done;
+    static const uint32_t pixels[] = {0xffff0000u,0xff0000ffu,0xffff0000u,0xff0000ffu};
+    static const im_picture brand = {pixels,2,2,2};
+    status = 13;
+    probe.icon = &brand;
+    if (!im_window_invalidate(&w,0,0,WIDTH,HEIGHT) || !snapshot(&w,false) ||
+        probe.bar.layout.height != HEIGHT*IM_ONE || probe.bar.layout.parts[IM_TITLE_ICON].left != 16*IM_ONE ||
+        probe.bar.layout.parts[IM_TITLE_TEXT].left != 48*IM_ONE) goto done;
+    POINT center = {24,20};
+    if (!ClientToScreen(w.state->native,&center) ||
+        SendMessageW(w.state->native,WM_NCHITTEST,0,MAKELPARAM(center.x,center.y)) != HTSYSMENU) goto done;
+    status = 14;
+    if (!im_window_open(&other,true) || !snapshot(&w,true)) goto done;
     status = 0;
 done:
     if (other.state) im_window_close(&other);

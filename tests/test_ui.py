@@ -710,6 +710,60 @@ class Generated(unittest.TestCase):
                 "STATE KeyboardAcceleratorTextCollapsed: setters=0 anims=0",
                 "STATE KeyboardAcceleratorTextVisible: setters=1 anims=0",
             ],
+            "Title.Template (ContentControl)": [
+                "ELEM[0] parent=-1 IM_ELEM_CONTENT_PRESENTER name=-",
+            ],
+            "DefaultContentDialogStyle (ContentDialog)": [
+                "ELEM[0] parent=-1 IM_ELEM_BORDER name=Container",
+                "ELEM[1] parent=0 IM_ELEM_GRID name=LayoutRoot",
+                "ELEM[2] parent=1 IM_ELEM_RECTANGLE name=SmokeLayerBackground",
+                "ELEM[3] parent=1 IM_ELEM_BORDER name=BackgroundElement",
+                "ELEM[4] parent=3 IM_ELEM_SCALE_TRANSFORM name=ScaleTransform",
+                "ELEM[5] parent=3 IM_ELEM_GRID name=DialogSpace",
+                "ELEM[6] parent=5 IM_ELEM_ROW_DEFINITION name=-",
+                "ELEM[7] parent=5 IM_ELEM_ROW_DEFINITION name=-",
+                "ELEM[8] parent=5 IM_ELEM_SCROLL_VIEWER name=ContentScrollViewer",
+                "ELEM[9] parent=8 IM_ELEM_GRID name=-",
+                "ELEM[10] parent=9 IM_ELEM_ROW_DEFINITION name=-",
+                "ELEM[11] parent=9 IM_ELEM_ROW_DEFINITION name=-",
+                "ELEM[12] parent=9 IM_ELEM_CONTENT_CONTROL name=Title",
+                "ELEM[13] parent=9 IM_ELEM_CONTENT_PRESENTER name=Content",
+                "ELEM[14] parent=5 IM_ELEM_GRID name=CommandSpace",
+                "ELEM[15] parent=14 IM_ELEM_COLUMN_DEFINITION name=PrimaryColumn",
+                "ELEM[16] parent=14 IM_ELEM_COLUMN_DEFINITION name=FirstSpacer",
+                "ELEM[17] parent=14 IM_ELEM_COLUMN_DEFINITION name=SecondaryColumn",
+                "ELEM[18] parent=14 IM_ELEM_COLUMN_DEFINITION name=SecondSpacer",
+                "ELEM[19] parent=14 IM_ELEM_COLUMN_DEFINITION name=CloseColumn",
+                "ELEM[20] parent=14 IM_ELEM_BUTTON name=PrimaryButton",
+                "ELEM[21] parent=14 IM_ELEM_BUTTON name=SecondaryButton",
+                "ELEM[22] parent=14 IM_ELEM_BUTTON name=CloseButton",
+                "GROUP DialogShowingStates: states=3 transitions=2",
+                "STATE DialogHidden: setters=0 anims=0",
+                "STATE DialogShowing: setters=5 anims=0",
+                "STATE DialogShowingWithoutSmokeLayer: setters=5 anims=0",
+                "TRANSITION * -> DialogHidden dur=0ms anims=5",
+                "TRANSITION * -> DialogShowing dur=0ms anims=4",
+                "GROUP DialogSizingStates: states=2 transitions=0",
+                "STATE DefaultDialogSizing: setters=0 anims=0",
+                "STATE FullDialogSizing: setters=1 anims=0",
+                "GROUP ButtonsVisibilityStates: states=8 transitions=0",
+                "STATE AllVisible: setters=3 anims=0",
+                "STATE NoneVisible: setters=1 anims=0",
+                "STATE PrimaryVisible: setters=3 anims=0",
+                "STATE SecondaryVisible: setters=3 anims=0",
+                "STATE CloseVisible: setters=2 anims=0",
+                "STATE PrimaryAndSecondaryVisible: setters=2 anims=0",
+                "STATE PrimaryAndCloseVisible: setters=1 anims=0",
+                "STATE SecondaryAndCloseVisible: setters=1 anims=0",
+                "GROUP DefaultButtonStates: states=4 transitions=0",
+                "STATE NoDefaultButton: setters=0 anims=0",
+                "STATE PrimaryAsDefaultButton: setters=1 anims=0",
+                "STATE SecondaryAsDefaultButton: setters=1 anims=0",
+                "STATE CloseAsDefaultButton: setters=1 anims=0",
+                "GROUP DialogBorderStates: states=2 transitions=0",
+                "STATE NoBorder: setters=0 anims=0",
+                "STATE AccentColorBorder: setters=1 anims=0",
+            ],
         }
         self.assertEqual(blocks, expected_inventory)
 
@@ -3138,12 +3192,13 @@ class ReferenceHarness(unittest.TestCase):
             (syn_nuget / "runtimes-framework/win-x64/native/Microsoft.ui.xaml.dll").write_bytes(
                 f"FileVersion\x003.1.8.2608 (syn-{syn_commit})\x00".encode("utf-16-le")
             )
-            menu_targets = ("MenuFlyoutItem", "ToggleMenuFlyoutItem", "MenuFlyoutSubItem", "SplitMenuFlyoutItem",
-                            "MenuFlyoutSeparator", "MenuFlyoutPresenter", "RadioMenuFlyoutItem")
-            menu_styles = "".join(
+            control_targets = ("ContentControl", "ContentDialog", "MenuFlyoutItem", "ToggleMenuFlyoutItem",
+                               "MenuFlyoutSubItem", "SplitMenuFlyoutItem", "MenuFlyoutSeparator",
+                               "MenuFlyoutPresenter", "RadioMenuFlyoutItem")
+            control_styles = "".join(
                 f'<Style x:Key="Default{target}Style" TargetType="{target}"><Setter Property="Template">'
                 '<Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
-                for target in menu_targets
+                for target in control_targets
             )
             syn_gx_xml = (
                 '<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" '
@@ -3156,7 +3211,7 @@ class ReferenceHarness(unittest.TestCase):
                 '<Style x:Key="DefaultThumbStyle" TargetType="Thumb"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
                 '<Style x:Key="DefaultToolTipStyle" TargetType="ToolTip"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
                 '<Style x:Key="DefaultTitleBarStyle" TargetType="TitleBar"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
-                + menu_styles + '</ResourceDictionary>'
+                + control_styles + '</ResourceDictionary>'
             )
             syn_gx = syn_nuget / "lib/native/Microsoft.UI/Themes/generic.xaml"
             syn_gx.write_text(syn_gx_xml, encoding="utf-8")
@@ -3179,7 +3234,7 @@ class ReferenceHarness(unittest.TestCase):
                 "pin_only": ["PinOnlyStyle"],
                 "package_only": sorted(["DefaultListViewItemStyle", "DefaultListViewStyle", "DefaultTextBoxStyle",
                                         "DefaultThumbStyle", "DefaultTitleBarStyle", "DefaultToolTipStyle", "PkgOnlyStyle",
-                                        *(f"Default{target}Style" for target in menu_targets)]),
+                                        *(f"Default{target}Style" for target in control_targets)]),
             }
             syn_pkg["provenance_sha256"] = check_pkg.compute_provenance_sha256(syn_pkg)
             pkg_file.write_text(json.dumps(syn_pkg), encoding="utf-8")
@@ -3869,6 +3924,20 @@ class Drawing(unittest.TestCase):
         def _esc(val):
             return str(val).replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")
 
+        if ctrl_kind == "ContentDialog":
+            kv.append(f"title={_esc(props.get('Title', ''))}")
+            kv.append(f"dialog_name={_esc(props.get('Name', ''))}")
+            kv.append(f"dialog_full={int(props['FullSizeDesired'])}")
+            kv.append(f"dialog_secondary={int(props.get('IsSecondaryButtonEnabled', True))}")
+            kv.append("dialog_default=" + str(("None", "Primary", "Secondary", "Close").index(props["DefaultButton"])))
+            for name in ("Primary", "Secondary", "Close"):
+                kv.append("item=" + _esc(props.get(name + "ButtonText", "")))
+            for step in spec.get("script", []):
+                vk = {"Tab": 9, "Enter": 13, "Escape": 27, "Space": 32, "Left": 37, "Right": 39}[step["key"]]
+                flags = {"key": 0, "cancel-click": 512, "cancel-closing": 1024}[step["action"]]
+                if step.get("modifiers") == ["Shift"]:
+                    flags |= 256
+                kv.append(f"dialog_step={vk | flags}")
         if ctrl_kind == "MenuFlyout":
             keycodes = {"Tab": 9, "Enter": 13, "Escape": 27, "Space": 32, "Left": 37, "Up": 38,
                         "Right": 39, "Down": 40, "Home": 36, "End": 35, "N": 78}
@@ -10190,7 +10259,7 @@ class HostEngineInterface(unittest.TestCase):
         non_engine_ui = [
             "accent.c", "bidi.c", "breaks.c", "caret.c", "clip.c", "draw.c", "fallback.c", "font.c", "font_variable.c", "fontset.c",
             "glyphs.c", "gpos.c", "gradient.c", "gsub.c", "icon.c", "icon_data.c", "layer.c",
-            "paragraph.c", "path.c", "peer.c", "peer_events.c", "peer_name.c", "peer_patterns.c",
+            "paragraph.c", "path.c", "peer.c", "peer_events.c", "peer_name.c", "peer_patterns.c", "picture.c",
             "text.c", "theme.c", "theme_data.c", "transform.c",
         ]
         control_srcs = [
@@ -10896,8 +10965,8 @@ class ControlsContractTests(unittest.TestCase):
             _nc_mod.recover_scaffold(tr, "foreign_widget")
             self.assertFalse((tr / "ui" / "controls" / "foreign_widget.h").exists())
             self.assertEqual(foreign_g.read_text(encoding="utf-8"), "CONCURRENT FOREIGN BYTES\n")
-            # Reconciliation #3: unrelated test checking samples/gallery/<name>.c (absent from staged env)
-            # must fail baseline too and never earn false mutation proof.
+            # Reconciliation #3: checking the gallery file alone survives both mutations
+            # and must never earn false mutation proof.
             gallery_only_test = (
                 "import pathlib, unittest\n"
                 "class TestGalleryOnly(unittest.TestCase):\n"
@@ -11220,7 +11289,7 @@ class ControlsContractTests(unittest.TestCase):
             cwd=str(ROOT), capture_output=True, text=True, timeout=30,
         )
         self.assertEqual(rc.returncode, 0, rc.stdout + rc.stderr)
-        self.assertIn("391 items mapped, 46 required items answered", rc.stdout)
+        self.assertIn("391 items mapped, 55 required items answered", rc.stdout)
         import check_roadmap
         self.assertEqual(check_roadmap.generate_answers_doc(ROOT),
                          (ROOT / "docs/os-roadmap-answers.md").read_text(encoding="utf-8"))
@@ -11237,6 +11306,7 @@ class ControlsContractTests(unittest.TestCase):
                 "tests/test_control_tooltip.py",
                 "tests/test_control_title_bar.py", "tests/test_live.py", "tests/fixtures/test_windows.c",
                 "tests/fixtures/menu.c", "tests/test_control_menu.py",
+                "ui/controls/content_dialog.c", "tests/fixtures/content_dialog.c", "tests/test_control_content_dialog.py",
             ):
                 dst = tr / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)

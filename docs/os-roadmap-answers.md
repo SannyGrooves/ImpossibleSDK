@@ -1,8 +1,8 @@
 # OS Roadmap Answers and Section Mapping
 
-Every checklist item in `docs/os-roadmap/` is mapped below by stable item identity (`<file>::S<section>::<index>::<hash8>`) to its owning SDK section in `todo/`, and every item of `08-graphics-ui-TODO-19-fluent-component-library.md` §1, §3, §12 and §22 plus `08-graphics-ui-TODO-05-widget-library-core.md` §7 and §8 and `08-graphics-ui-TODO-06-widget-dialogs.md` §7 carries an explicit answer (`test`, `need`, or `reason`). Verified by `python3 tools/check_roadmap.py`.
+Every checklist item in `docs/os-roadmap/` is mapped below by stable item identity (`<file>::S<section>::<index>::<hash8>`) to its owning SDK section in `todo/`, and every item of `08-graphics-ui-TODO-19-fluent-component-library.md` §1, §3, §12, §14 and §22 plus `08-graphics-ui-TODO-05-widget-library-core.md` §7 and §8 and `08-graphics-ui-TODO-06-widget-dialogs.md` §7 carries an explicit answer (`test`, `need`, or `reason`). Verified by `python3 tools/check_roadmap.py`.
 
-## Detailed Answers (TODO-19 §1, §3, §12, §22 and TODO-05 §7, §8 and TODO-06 §7)
+## Detailed Answers (TODO-19 §1, §3, §12, §14, §22 and TODO-05 §7, §8 and TODO-06 §7)
 
 - `08-graphics-ui-TODO-05-widget-library-core.md::S7::1::93158be3` -> `D01 T01 §14` [test]: tools/check_control.py rejects raw hex colour literals in ui/controls/*.c; tested by planted fault in tests/test_ui.py.
 - `08-graphics-ui-TODO-05-widget-library-core.md::S7::2::6418bfa5` -> `D01 T01 §14` [reason]: CTRL_COLOR_* belonged to the legacy OS widget header; SDK controls use compiled WinUI theme tokens from D01 T01 §2/§14.
@@ -42,6 +42,15 @@ Every checklist item in `docs/os-roadmap/` is mapped below by stable item identi
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S12::7::7d4954c3` -> `D05 T01 §12` [test]: tests/fixtures/menu.c checks the context key, Shift-F10, right click and touch hold with their request counts and positions.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S12::8::ba5688f9` -> `D05 T01 §12` [reason]: The existing TODO-09 §1 context menu entry point belongs to Impossible OS. Its owner can keep that call and supply its command tree to im_menu_flyout_open.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S12::9::f732015b` -> `D05 T01 §12` [test]: tests/test_control_menu.py compiles the pinned styles and runs the menu implementation for D05 T01 §12.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S14::1::ffa39679` -> `D05 T01 §15` [test]: tests/fixtures/content_dialog.c checks all eight action combinations, their order and the default action.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S14::2::ce613ad3` -> `D05 T01 §15` [test]: ui/controls/content_dialog.c uses the pinned dialog resources and type ramp. The hosted popup shadow belongs to ui/popup.c.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S14::3::6ab660dc` -> `D05 T01 §15` [test]: tests/fixtures/content_dialog.c exercises modal focus, smoke, Enter, Escape and return to the opener.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S14::4::235b0cfc` -> `D05 T01 §15` [reason]: The host creates a window for ownerless prompts and gives it an im_dialog_window. The same frame serves both forms.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S14::5::68e3078f` -> `D05 T01 §15` [need]: D05 T03 §1 owns the message helper and the mapping from actions to answers.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S14::6::181c9aaf` -> `D05 T01 §15` [need]: D05 T03 §1 covers the seven message button sets. D05 T03 §4 and D05 T03 §5 cover opening and saving files.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S14::7::4168ac98` -> `D05 T01 §15` [need]: D05 T01 §43 owns the non-modal teaching tip and its action and close buttons.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S14::8::f8a8966d` -> `D05 T01 §15` [need]: D05 T01 §43 owns teaching tip positioning and dismissal when its target disappears.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S14::9::2ed9b571` -> `D05 T01 §15` [test]: tests/test_control_content_dialog.py verifies the dialog frame. The separate teaching tip ships in D05 T01 §43.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S22::1::2b22d84e` -> `D05 T01 §27` [test]: tests/test_control_title_bar.py exercises both buttons, the icon, labels, slots and physical caption insets.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S22::2::95a908a0` -> `D05 T01 §27` [test]: tests/test_control_title_bar.py verifies the 32 and 48 DIP heights independently of compact label layout.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S22::3::16f2eaca` -> `D05 T01 §27` [test]: tests/fixtures/test_windows.c checks native caption hit testing and tests/test_live.py exercises the system menu.
