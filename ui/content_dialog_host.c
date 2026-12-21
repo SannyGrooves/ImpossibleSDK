@@ -36,7 +36,7 @@ im_dialog_status im_content_dialog_show(im_content_dialog *d, im_dialog_window *
         return IM_DIALOG_INVALID;
     for (unsigned i=0; i<3; ++i)
         if (!valid_text(options->buttons[i].label)) return IM_DIALOG_INVALID;
-    *d=(im_content_dialog){.owner=window,.options=*options,.generation=d->generation+1,.token=d->token};
+    *d=(im_content_dialog){.owner=window,.options=*options,.hover=IM_DIALOG_ROOT,.generation=d->generation+1,.token=d->token};
     window->current=d;
     uint64_t generation=d->generation;
     d->focus=options->content_focusable ? IM_DIALOG_CONTENT : IM_DIALOG_ROOT;
@@ -59,7 +59,7 @@ static void finish(im_content_dialog *d, im_dialog_result result) {
     ++d->generation;
     d->owner->current=NULL;
     d->owner=NULL;
-    d->deferred=d->busy=false;
+    d->captured=d->deferred=d->busy=false;
     d->result=result;
     (void)notify(d,IM_DIALOG_CLOSED);
 }
@@ -99,6 +99,7 @@ static void advance(im_content_dialog *d, im_dialog_response response) {
 static bool request(im_content_dialog *d, im_dialog_event event, im_dialog_result result) {
     uint64_t generation=d->generation;
     d->result=result;
+    d->captured=false;
     d->busy=true;
     im_dialog_response response=notify(d,event);
     if (generation==d->generation) advance(d,response);

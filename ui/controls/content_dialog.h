@@ -52,13 +52,30 @@ typedef struct im_dialog_options {
     IM_CONTEXT void *ctx;
 } im_dialog_options;
 
+/* Logical owner size and desired sizes of the measured children, in 16.16 DIPs. */
+typedef struct im_dialog_measure {
+    im_palette palette;
+    im_fixed scale, width, height, desired_width, title_height, content_height, button_height;
+    bool full;
+} im_dialog_measure;
+
+typedef struct im_dialog_layout {
+    im_rect bounds, title, content, commands, buttons[3];
+    im_fixed scale, limit;
+} im_dialog_layout;
+
 /* Stable storage from initialization through the last callback, including reentrant destruction. */
 typedef struct im_content_dialog {
     im_dialog_window *owner;
+    im_dialog_layout layout;
+    im_fixed offset;
     im_dialog_options options;
     uint64_t generation, token;
     im_dialog_event stage;
-    im_dialog_button button, focus;
+    im_dialog_button button, focus, hover, pressed;
+    int64_t drag_y;
+    uint32_t pointer;
+    bool captured;
     im_dialog_result result;
     bool deferred, busy;
 } im_content_dialog;
@@ -69,6 +86,9 @@ void im_content_dialog_init(im_content_dialog *dialog);
 /* Open a modal dialog, leaving an existing dialog on this window unchanged. */
 im_dialog_status im_content_dialog_show(im_content_dialog *dialog, im_dialog_window *window,
                                        const im_dialog_options *options);
+
+/* Arrange measured children without changing the current viewport if sizing fails. */
+bool im_content_dialog_arrange(im_content_dialog *dialog, const im_dialog_measure *measure);
 
 /* Route modal input after the content has first refusal. An open dialog consumes owner shortcuts. */
 bool im_content_dialog_input(im_content_dialog *dialog, const im_input_event *event, bool content_handled);
