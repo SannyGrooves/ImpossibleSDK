@@ -1,6 +1,8 @@
 /* MenuFlyoutPresenter and MenuFlyoutItem geometry from the pinned WinUI styles (MIT). */
 #include "controls/menu.h"
 #include "unicode.h"
+#include "layer.h"
+#include "paragraph.h"
 
 #define DIP(x) ((x) * IM_ONE)
 
@@ -69,19 +71,19 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
                      im_menu_layout *layout, im_menu_row *rows) {
     const im_menu_item *path[16];
     if (!o || !layout || !rows || !o->font || !o->alloc.alloc || !o->alloc.realloc || !o->alloc.free ||
-        (unsigned)o->palette.theme > IM_CONTRAST || o->text_scale < 100 || o->text_scale > 300 ||
+        (unsigned)o->density > IM_MENU_COMPACT || (unsigned)o->palette.theme > IM_CONTRAST || o->text_scale < 100 || o->text_scale > 300 ||
         o->max_height <= 0 || count > SIZE_MAX / sizeof(*rows) || !valid_tree(items,count,path,0)) return false;
     const im_palette *pal = &o->palette;
     const im_fixed *border = im_value(pal, IM_VALUE_MenuFlyoutPresenterBorderThemeThickness);
     const im_fixed *padding = im_value(pal, IM_VALUE_MenuFlyoutPresenterThemePadding);
     const im_fixed *margin = im_value(pal, IM_VALUE_MenuFlyoutItemMargin);
-    const im_fixed *pad = im_value(pal, o->touch && !o->compact ? IM_VALUE_MenuFlyoutItemThemePadding :
+    const im_fixed *pad = im_value(pal, o->touch && o->density == IM_MENU_STANDARD ? IM_VALUE_MenuFlyoutItemThemePadding :
                                                                IM_VALUE_MenuFlyoutItemThemePaddingNarrow);
     const im_fixed *sep = im_value(pal, IM_VALUE_MenuFlyoutSeparatorThemePadding);
     im_fixed line = menu_style(o,false).line_height;
     if (line <= 0 || line > DIP(1024)) return false;
     im_fixed height = larger(line,DIP(16)) + pad[1] + pad[3] + margin[1] + margin[3];
-    if (o->touch) height = larger(height,DIP(40));
+    if (o->touch) height = larger(height,DIP(IM_TOUCH_MIN_DIP));
     im_fixed separator = sep[1] + im_value(pal, IM_VALUE_MenuFlyoutSeparatorHeight)[0] + sep[3];
     im_fixed top = border[1]+padding[1], bottom = border[3]+padding[3];
     int64_t extent = top + bottom;
@@ -105,7 +107,7 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
     im_fixed trailing = border[2] + padding[2] + margin[2] + pad[2];
     im_fixed arrow = sub ? im_value(pal, IM_VALUE_MenuFlyoutItemChevronMargin)[0]+DIP(12) : 0;
     im_fixed secondary = im_value(pal, IM_VALUE_SplitMenuFlyoutItemChevronButtonWidth)[0];
-    if (o->touch) secondary = larger(secondary,DIP(40));
+    if (o->touch) secondary = larger(secondary,DIP(IM_TOUCH_MIN_DIP));
     if (split) arrow = larger(arrow,secondary);
     int64_t fixed = (int64_t)text + trailing + arrow + (hint ? (int64_t)hint + DIP(24) : 0);
     if (fixed >= o->max_width || o->max_height <= top+bottom) return false;
@@ -114,7 +116,7 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
                  smaller(o->max_width,larger(minimum,(im_fixed)(fixed+label)));
     im_fixed h = smaller(o->max_height,larger(im_value(pal, IM_VALUE_MenuFlyoutThemeMinHeight)[0],(im_fixed)extent));
     im_fixed end = w-trailing, y = top;
-    *layout = (im_menu_layout){w,h,(im_fixed)extent,{border[0]+padding[0],top,w-border[2]-padding[2],h-bottom}};
+    *layout = (im_menu_layout){w,h,(im_fixed)extent,check,icon,{border[0]+padding[0],top,w-border[2]-padding[2],h-bottom}};
     for (size_t i = 0; i < count; ++i) {
         const im_menu_item *item = &items[i];
         im_menu_row r = {0};
@@ -535,4 +537,191 @@ im_peer_result im_menu_create_peer(im_menu *m, im_peer_tree *tree, im_peer_id pa
     if (result != IM_PEER_OK) (void)im_peer_remove(tree,root);
     else *out = root;
     return result;
+}
+
+const char *im_template_menu(void) {
+    return IM_MENU_TEMPLATE_KEY;
+}
+
+static im_fixed scale_dip(im_fixed value, im_fixed scale) {
+    int64_t v = (int64_t)value * scale / IM_ONE;
+    return v < INT32_MIN ? INT32_MIN : v > INT32_MAX ? INT32_MAX : (im_fixed)v;
+}
+
+static im_rect device_rect(im_rect r, im_fixed scale) {
+    return (im_rect){scale_dip(r.left,scale),scale_dip(r.top,scale),
+                     scale_dip(r.right,scale),scale_dip(r.bottom,scale)};
+}
+
+static im_rect translate(im_rect r, im_fixed x, im_fixed y) {
+    return (im_rect){r.left+x,r.top+y,r.right+x,r.bottom+y};
+}
+
+static im_radii corners(const im_surface *s, bool outer) {
+    im_fixed radius = scale_dip(im_value(&s->palette,outer ? IM_VALUE_OverlayCornerRadius :
+                                                           IM_VALUE_ControlCornerRadius)[0],s->scale);
+    return (im_radii){radius,radius,radius,radius};
+}
+
+static void im_state_menu(const im_menu *m, size_t i, im_engine_state *state, uint32_t now) {
+    static const im_engine_template_id ids[] = {
+        IM_ENGINE_TEMPLATE_MENU_ITEM, IM_ENGINE_TEMPLATE_MENU_TOGGLE, IM_ENGINE_TEMPLATE_MENU_RADIO,
+        IM_ENGINE_TEMPLATE_MENU_SUB_ITEM, IM_ENGINE_TEMPLATE_MENU_SPLIT, IM_ENGINE_TEMPLATE_MENU_SEPARATOR
+    };
+    const im_menu_item *item = &m->items[i];
+    im_engine_states_init(state,ids[item->kind],&m->options.palette);
+    im_engine_states_set_reduced_motion(state,m->options.reduced_motion,now);
+    const char *common = "Normal";
+    if (item->disabled) common = "Disabled";
+    else if (m->expanded == i) common = "SubMenuOpened";
+    else if (m->captured && m->pressed == i) {
+        common = item->kind != IM_MENU_SPLIT ? "Pressed" : m->secondary ? "SecondaryPressed" : "PrimaryPressed";
+    } else if (m->hover == i) {
+        common = item->kind != IM_MENU_SPLIT ? "PointerOver" : m->secondary ? "SecondaryPointerOver" : "PrimaryPointerOver";
+    }
+    im_engine_states_go_to(state,common,now);
+    if (item->kind == IM_MENU_TOGGLE || item->kind == IM_MENU_RADIO) {
+        im_engine_states_go_to(state,item->icon ? (item->checked ? "CheckedWithIcon" : "UncheckedWithIcon") :
+                                                   (item->checked ? "Checked" : "Unchecked"),now);
+    } else {
+        bool checks = m->layout.checks, icons = m->layout.icons;
+        im_engine_states_go_to(state,checks ? (icons ? "CheckAndIconPlaceholder" : "CheckPlaceholder") :
+                                              (icons ? "IconPlaceholder" : "NoPlaceholder"),now);
+    }
+    im_engine_states_go_to(state,m->options.touch && m->options.density == IM_MENU_STANDARD ? "DefaultPadding" : "NarrowPadding",now);
+    if (item->kind != IM_MENU_SPLIT && item->kind != IM_MENU_SUBMENU)
+        im_engine_states_go_to(state,item->hint && *item->hint ? "KeyboardAcceleratorTextVisible" :
+                                                                 "KeyboardAcceleratorTextCollapsed",now);
+}
+
+static bool menu_text(const im_menu_options *o, im_surface *s, im_rect r, const char *text, bool hint, uint32_t ink) {
+    if (!text || !*text || r.right <= r.left) return true;
+    im_text_style t = menu_style(o,hint);
+    size_t n = length(text);
+    im_para_run run = {.byte_end=(uint32_t)n,.font=t.font,.font_size=scale_dip(t.font_size,s->scale),
+                       .color=ink,.kerning=true};
+    im_para_style style = {.max_width=r.right-r.left,.line_height=scale_dip(t.line_height,s->scale),
+        .max_lines=1,.trim=IM_PARA_TRIM_CHAR_ELLIPSIS,.wrap=IM_PARA_NO_WRAP,
+        .align=o->rtl != hint ? IM_PARA_ALIGN_RIGHT : IM_PARA_ALIGN_LEFT,
+        .base_dir=o->rtl ? IM_BIDI_BASE_RTL : IM_BIDI_BASE_LTR};
+    im_paragraph para;
+    if (!im_paragraph_build(&para,o->alloc,text,n,&run,1,&style)) return false;
+    bool ok = im_paragraph_draw(s,o->alloc,&para,r.left,r.top+(r.bottom-r.top-para.height)/2);
+    im_paragraph_destroy(&para);
+    return ok;
+}
+
+static uint32_t state_color(const im_surface *s, const im_engine_state *state, const char *target,
+                            const char *property, enum im_brush_id fallback, uint32_t now) {
+    uint32_t base = im_brush_over(&s->palette,fallback,0,IM_ONE,s->scale);
+    return im_engine_states_sample_color(state,target,property,now,base);
+}
+
+static bool draw_row(const im_menu *m, size_t i, im_surface *s, im_fixed x, im_fixed y, uint32_t now) {
+    const im_menu_row *row = &m->rows[i];
+    const im_menu_item *item = &m->items[i];
+    const im_menu_options *o = &m->options;
+    im_rect bounds = translate(row->bounds,x,y);
+    if (item->kind == IM_MENU_SEPARATOR) {
+        const im_fixed *pad = im_value(&s->palette,IM_VALUE_MenuFlyoutSeparatorThemePadding);
+        bounds.left += pad[0];
+        bounds.top += pad[1];
+        bounds.right -= pad[2];
+        bounds.bottom -= pad[3];
+        im_fill(s,device_rect(bounds,s->scale),(im_radii){0},IM_BRUSH_MenuFlyoutSeparatorBackground);
+        return true;
+    }
+    im_engine_state state;
+    im_state_menu(m,i,&state,now);
+    bool split = item->kind == IM_MENU_SPLIT;
+    bool toggle = item->kind == IM_MENU_TOGGLE || item->kind == IM_MENU_RADIO;
+    im_radii radii = corners(s,false);
+    const im_fixed *margin = im_value(&s->palette,IM_VALUE_MenuFlyoutItemMargin);
+    for (unsigned part=0; part<(split ? 2u : 1u); ++part) {
+        im_rect area = translate(part ? row->secondary : row->primary,x,y);
+        if (area.left == bounds.left) area.left += margin[0];
+        if (area.right == bounds.right) area.right -= margin[2];
+        area.top += margin[1];
+        area.bottom -= margin[3];
+        const char *target = !split ? "LayoutRoot" : part ? "SecondaryButton" : "PrimaryButton";
+        uint32_t fill = state_color(s,&state,target,"Background",IM_BRUSH_MenuFlyoutItemBackground,now);
+        im_fill_argb(s,device_rect(area,s->scale),radii,fill);
+        if (s->palette.theme == IM_THEME_HIGH_CONTRAST && (m->hover == i || m->pressed == i))
+            im_stroke(s,device_rect(area,s->scale),radii,s->scale,IM_BRUSH_SystemControlForegroundBaseHighBrush);
+    }
+    if (split) {
+        im_fixed edge = x + (o->rtl ? row->secondary.right : row->secondary.left);
+        im_fixed h = im_value(&s->palette,IM_VALUE_SplitMenuFlyoutItemSeparatorHeight)[0];
+        im_fixed top = bounds.top + (bounds.bottom-bounds.top-h)/2;
+        im_rect divider = {edge,top,edge+IM_ONE,top+h};
+        im_fill(s,device_rect(divider,s->scale),(im_radii){0},IM_BRUSH_SplitMenuFlyoutItemButtonDividerBrush);
+    }
+    uint32_t text = state_color(s,&state,"TextBlock","Foreground",IM_BRUSH_MenuFlyoutItemForeground,now);
+    uint32_t hint = state_color(s,&state,"KeyboardAcceleratorTextBlock","Foreground",
+        toggle ? IM_BRUSH_ToggleMenuFlyoutItemKeyboardAcceleratorTextForeground :
+                 IM_BRUSH_MenuFlyoutItemKeyboardAcceleratorTextForeground,now);
+    if (!menu_text(o,s,device_rect(translate(row->label,x,y),s->scale),item->label,false,text) ||
+        !menu_text(o,s,device_rect(translate(row->hint,x,y),s->scale),item->hint,true,hint)) return false;
+    if (item->icon && !im_icon_draw(s,o->alloc,item->icon,IM_ICON_REGULAR,translate(row->icon,x,y),text,text,o->rtl))
+        return false;
+    if (toggle && item->checked) {
+        uint32_t ink = state_color(s,&state,"CheckGlyph","Foreground",IM_BRUSH_ToggleMenuFlyoutItemCheckGlyphForeground,now);
+        im_icon_id mark = item->kind == IM_MENU_TOGGLE ? IM_ICON_CHECKMARK : IM_ICON_CIRCLE_FILL;
+        if (!im_icon_draw(s,o->alloc,mark,IM_ICON_REGULAR,translate(row->check,x,y),ink,ink,false)) return false;
+    }
+    if (split || item->kind == IM_MENU_SUBMENU) {
+        uint32_t ink = state_color(s,&state,split ? "FlyoutButtonChevron" : "SubItemChevron","Foreground",
+                                   IM_BRUSH_MenuFlyoutSubItemChevron,now);
+        if (!im_icon_draw(s,o->alloc,o->rtl ? IM_ICON_CHEVRON_LEFT_SMALL : IM_ICON_CHEVRON_RIGHT_SMALL,
+                          IM_ICON_REGULAR,translate(row->chevron,x,y),ink,ink,false)) return false;
+    }
+    if (m->keyboard && m->focus == i) (void)im_engine_input_draw_button_focus(s,bounds);
+    return true;
+}
+
+static bool draw_edge(const im_menu *m, im_surface *s, im_rect v, bool down) {
+    if (down) v.top = v.bottom-DIP(16);
+    else v.bottom = v.top+DIP(16);
+    im_fill(s,device_rect(v,s->scale),(im_radii){0},IM_BRUSH_MenuFlyoutPresenterBackground);
+    v.left += (v.right-v.left-DIP(12))/2;
+    v.right = v.left+DIP(12);
+    v.top += DIP(2);
+    v.bottom -= DIP(2);
+    uint32_t ink = im_brush_over(&s->palette,IM_BRUSH_MenuFlyoutItemForeground,0,IM_ONE,s->scale);
+    return im_icon_draw(s,m->options.alloc,down ? IM_ICON_CHEVRON_DOWN_SMALL : IM_ICON_CHEVRON_UP_SMALL,
+                        IM_ICON_REGULAR,v,ink,ink,false);
+}
+
+bool im_menu_draw(const im_menu *m, im_surface *surface, im_fixed x, im_fixed y, uint32_t now) {
+    if (!m || !m->open || !surface || !surface->pixels || surface->scale <= 0 ||
+        x > INT32_MAX-m->layout.width || y > INT32_MAX-m->layout.height ||
+        y < INT32_MIN+m->offset) return false;
+    im_surface s = *surface;
+    s.palette = m->options.palette;
+    im_layer_ctx local;
+    bool own = !s.layers;
+    if (own && !im_layer_init(&local,&s,m->options.alloc,16u*1024u*1024u)) return false;
+    im_rect frame = {x,y,x+m->layout.width,y+m->layout.height};
+    im_rect v = translate(m->layout.viewport,x,y);
+    im_rect outer = device_rect(frame,s.scale);
+    im_radii radius = corners(&s,true);
+    im_fill(&s,outer,radius,IM_BRUSH_MenuFlyoutPresenterBackground);
+    im_stroke(&s,outer,radius,s.scale,IM_BRUSH_MenuFlyoutPresenterBorderBrush);
+    bool ok = im_layer_push_clip_rect(s.layers,device_rect(v,s.scale));
+    if (ok) {
+        for (size_t i=0; i<m->count && ok; ++i) {
+            im_rect b = m->rows[i].bounds;
+            if (b.bottom-m->offset <= m->layout.viewport.top) continue;
+            if (b.top-m->offset >= m->layout.viewport.bottom) break;
+            if ((int64_t)y-m->offset+b.bottom > INT32_MAX) { ok = false; break; }
+            ok = draw_row(m,i,&s,x,y-m->offset,now);
+        }
+        if (ok && limit(m) && v.bottom-v.top > DIP(32)) {
+            if (m->offset > 0) ok = draw_edge(m,&s,v,false);
+            if (ok && m->offset < limit(m)) ok = draw_edge(m,&s,v,true);
+        }
+        im_layer_pop_clip(s.layers);
+    }
+    if (own) im_layer_destroy(&local);
+    return ok;
 }

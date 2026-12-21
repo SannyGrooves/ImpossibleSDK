@@ -1,4 +1,5 @@
 #include "menu_flyout.h"
+#include "material.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,6 +69,9 @@ int main(int argc, char **argv) {
     CHECK(im_menu_measure(&o,items,5,&l,rows));
     CHECK(rows[2].secondary.right-rows[2].secondary.left>=D(40));
     CHECK(rows[2].bounds.bottom-rows[2].bounds.top>=D(40) && rows[0].bounds.bottom-rows[0].bounds.top>height);
+    o.density=IM_MENU_COMPACT;
+    CHECK(im_menu_measure(&o,items,5,&l,rows) && rows[0].bounds.bottom-rows[0].bounds.top>=D(40));
+    o.density=IM_MENU_STANDARD;
     o.text_scale=300;
     CHECK(im_menu_measure(&o,items,5,&l,rows) && l.width>width);
     im_menu menu={0};
@@ -75,6 +79,25 @@ int main(int argc, char **argv) {
     o.rtl=false; o.touch=false; o.text_scale=100;
     CHECK(im_menu_show(&menu,&o,items,5,rows,handle,NULL));
     CHECK(menu.focus==0);
+    uint32_t *canvas=calloc(800*500,sizeof(uint32_t));
+    CHECK(canvas);
+    im_surface surface={.pixels=canvas,.width=800,.height=500,.stride=800,.scale=IM_ONE,.palette=o.palette};
+    im_rect backdrop={0,0,menu.layout.width,menu.layout.height};
+    CHECK(im_material_draw(&surface,NULL,backdrop,(im_radii){0},IM_MATERIAL_ACRYLIC_BACKDROP,NULL,&o.palette,false,false));
+    CHECK(im_menu_draw(&menu,&surface,0,0,0));
+    CHECK(canvas[40*800+20]!=0 && !canvas[200*800+10]);
+    im_fixed sample_y=rows[0].bounds.top+D(8);
+    size_t sample=(sample_y/IM_ONE)*800+12;
+    uint32_t idle=canvas[sample];
+    im_input_event over={.kind=IM_INPUT_POINTER_MOVE,.dev_x=D(12),.dev_y=sample_y};
+    CHECK(im_menu_input(&menu,&over,IM_ONE));
+    CHECK(im_material_draw(&surface,NULL,backdrop,(im_radii){0},IM_MATERIAL_ACRYLIC_BACKDROP,NULL,&o.palette,false,false));
+    CHECK(im_menu_draw(&menu,&surface,0,0,200) && canvas[sample]!=idle);
+    over.kind=IM_INPUT_POINTER_LEAVE;
+    CHECK(im_menu_input(&menu,&over,IM_ONE) && menu.hover==SIZE_MAX);
+    CHECK(im_material_draw(&surface,NULL,backdrop,(im_radii){0},IM_MATERIAL_ACRYLIC_BACKDROP,NULL,&o.palette,false,false));
+    CHECK(im_menu_draw(&menu,&surface,0,0,400) && canvas[sample]==idle);
+
     im_input_event key={.kind=IM_INPUT_KEY_DOWN,.key=IM_VK_DOWN};
     CHECK(im_menu_input(&menu,&key,IM_ONE) && menu.focus==2);
     key.key=IM_VK_RIGHT;
@@ -141,6 +164,9 @@ int main(int argc, char **argv) {
     im_rect anchor={D(640),D(450),D(675),D(488)};
     CHECK(im_menu_flyout_open(&f,anchor,100));
     CHECK(f.depth==1 && manager.count==1 && command.observer_count==1);
+    CHECK(im_popup_open_progress(&manager,f.levels[0].popup,100)==0);
+    CHECK(im_popup_manager_paint(&manager,&surface,f.work,300) && f.levels[0].painted);
+    free(canvas);
     im_menu *view=&f.levels[0].menu;
     CHECK(tree.focused_peer==view->rows[0].peer && f.levels[0].bounds.right<=f.work.right);
     CHECK(im_command_set_label(&command,"Open document"));
@@ -165,7 +191,9 @@ int main(int argc, char **argv) {
     CHECK(tree.focused_peer==view->rows[2].peer);
     CHECK(im_menu_activate(view,0,false) && runs==1);
     CHECK(!f.depth && !manager.count && !command.observer_count && tree.focused_peer==root);
+    f.options.reduced_motion=true;
     CHECK(im_menu_flyout_open(&f,anchor,200));
+    CHECK(im_popup_open_progress(&manager,f.levels[0].popup,200)==IM_ONE);
     im_popup_id stale=f.levels[0].popup;
     old=view->rows[0].peer;
     im_command_set_handlers(&command,reopen,&f,NULL,NULL);

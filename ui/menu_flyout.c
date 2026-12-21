@@ -232,6 +232,16 @@ static bool action(im_menu *menu, im_menu_action act, size_t index, IM_CONTEXT v
     return true;
 }
 
+static void paint_level(im_surface *s, im_rect bounds, im_fixed progress, IM_CONTEXT void *ctx) {
+    im_menu_level *level = ctx;
+    level->painted = false;
+    if (s->scale <= 0 || progress <= 0) return;
+    int64_t x = (int64_t)bounds.left*IM_ONE/s->scale;
+    int64_t y = (int64_t)bounds.top*IM_ONE/s->scale;
+    if (x < INT32_MIN || x > INT32_MAX || y < INT32_MIN || y > INT32_MAX) return;
+    level->painted = im_menu_draw(&level->menu,s,(im_fixed)x,(im_fixed)y,level->owner->now_ms);
+}
+
 static im_popup_rect logical(im_rect rect) {
     return (im_popup_rect){rect.left/IM_ONE,rect.top/IM_ONE,rect.right/IM_ONE,rect.bottom/IM_ONE};
 }
@@ -247,6 +257,7 @@ static bool open_level(im_menu_flyout *f, const im_menu_item *source, size_t cou
     size_t d = f->depth;
     im_menu_level *level = &f->levels[d];
     if (level->items) return false;
+    level->painted = false;
     level->owner = f;
     level->depth = d;
     level->source = source;
@@ -279,7 +290,7 @@ static bool open_level(im_menu_flyout *f, const im_menu_item *source, size_t cou
         .parent_popup=d ? f->levels[d-1].popup : IM_POPUP_NONE,.light_dismiss=IM_LIGHT_DISMISS_SWALLOW,
         .dismiss_on_escape=true,.dismiss_on_focus_loss=true,.move_focus_in=true,.use_acrylic=true,
         .bounds=level->bounds,.initial_focus_peer=m->focus<count ? m->rows[m->focus].peer : IM_PEER_NONE,
-        .on_closed=closed,.user_ctx=level
+        .reduced_motion=options.reduced_motion,.paint_content=paint_level,.on_closed=closed,.user_ctx=level
     };
     if (!im_popup_mgr_open(f->manager,&desc,f->now_ms,&level->popup) ||
         !im_popup_mgr_is_open(f->manager,level->popup)) goto fail;

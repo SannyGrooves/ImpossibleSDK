@@ -573,7 +573,7 @@ bool im_popup_effective_bounds(const im_popup_manager *mgr, im_popup_id id, im_r
 im_fixed im_popup_open_progress(const im_popup_manager *mgr, im_popup_id id, uint32_t now_ms) {
     int32_t idx = popup_find_index(mgr, id);
     if (idx < 0) return 0;
-    if (mgr->reduced_motion) return IM_ONE;
+    if (mgr->reduced_motion || mgr->stack[idx].desc.reduced_motion) return IM_ONE;
     uint32_t dt = now_ms - mgr->stack[idx].opened_ms;
     if (dt > 0x7FFFFFFFu) dt = 0u;
     if (dt >= IM_POPUP_OPEN_DURATION_MS) return IM_ONE;

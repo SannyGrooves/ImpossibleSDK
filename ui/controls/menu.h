@@ -9,8 +9,16 @@
 extern "C" {
 #endif
 
+#ifndef IM_TOUCH_MIN_DIP
+#define IM_TOUCH_MIN_DIP 40
+#endif
+#define IM_THEME_HIGH_CONTRAST 2
+#define IM_MENU_STATES "Normal,PointerOver,Pressed,Disabled,NoPlaceholder,CheckPlaceholder,IconPlaceholder,CheckAndIconPlaceholder,DefaultPadding,NarrowPadding,KeyboardAcceleratorTextCollapsed,KeyboardAcceleratorTextVisible,Unchecked,Checked,UncheckedWithIcon,CheckedWithIcon,SubMenuOpened,PrimaryPointerOver,PrimaryPressed,SecondaryPointerOver,SecondaryPressed"
 #define IM_MENU_INVENTORY_ID "controls:MenuFlyout"
 #define IM_MENU_TEMPLATE_KEY "DefaultMenuFlyoutPresenterStyle"
+
+/* Name of the pinned presenter template. */
+const char *im_template_menu(void);
 
 /* A split item's primary action and submenu have separate hit regions. */
 typedef enum im_menu_kind {
@@ -28,6 +36,9 @@ typedef struct im_menu_item {
     size_t count;
 } im_menu_item;
 
+/* Compact rows use narrow padding even in a touch menu. */
+typedef enum im_menu_density { IM_MENU_STANDARD, IM_MENU_COMPACT } im_menu_density;
+
 /* Available work area in 16.16 DIPs. Text scale is a percentage independent of DPI. */
 typedef struct im_menu_options {
     im_allocator alloc;
@@ -35,7 +46,8 @@ typedef struct im_menu_options {
     im_palette palette;
     im_fixed max_width, max_height;
     unsigned text_scale;
-    bool rtl, compact, touch, reduced_motion;
+    im_menu_density density;
+    bool rtl, touch, reduced_motion;
 } im_menu_options;
 
 /* Rectangles are in unscrolled presenter coordinates. Absent parts are empty. */
@@ -47,6 +59,7 @@ typedef struct im_menu_row {
 /* Height is constrained to the work area. Extent includes the offscreen rows. */
 typedef struct im_menu_layout {
     im_fixed width, height, extent;
+    bool checks, icons;
     im_rect viewport;
 } im_menu_layout;
 
@@ -90,6 +103,9 @@ bool im_menu_show(im_menu *menu, const im_menu_options *options, const im_menu_i
 
 /* Invalidate outstanding timers and release the presenter's input state. */
 void im_menu_close(im_menu *menu);
+
+/* Paint a measured level at the given logical DIP origin. */
+bool im_menu_draw(const im_menu *menu, im_surface *surface, im_fixed x, im_fixed y, uint32_t now_ms);
 
 /* Dispatch one event in local device coordinates, with independent device scale. */
 bool im_menu_input(im_menu *menu, const im_input_event *event, im_fixed scale);
