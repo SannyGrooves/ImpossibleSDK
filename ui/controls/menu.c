@@ -418,6 +418,40 @@ static bool on_pen(const im_input_event *e) {
            !(e->pen_flags & (IM_PEN_FLAG_BARREL | IM_PEN_FLAG_ERASER));
 }
 
+/* A touch opening retains WinUI's inner minimum. On hover, arrange both
+   split buttons inside the viewport before choosing which one to highlight.
+   A press without hover still targets the button that was drawn. */
+static bool fit_split_buttons(im_menu *m) {
+    im_rect v = m->layout.viewport;
+    bool changed = false;
+    for (size_t i=0; i<m->count; ++i) {
+        if (m->items[i].kind!=IM_MENU_SPLIT) continue;
+        im_menu_row *r = &m->rows[i];
+        im_fixed shift = m->options.rtl ? v.left-r->bounds.left : v.right-r->bounds.right;
+        if (!shift) continue;
+        changed = true;
+        r->bounds.left = v.left;
+        r->bounds.right = v.right;
+        r->secondary.left += shift;
+        r->secondary.right += shift;
+        r->chevron.left += shift;
+        r->chevron.right += shift;
+        bool hint = r->hint.right>r->hint.left;
+        if (hint) {
+            r->hint.left += shift;
+            r->hint.right += shift;
+        }
+        if (m->options.rtl) {
+            r->primary.left = r->secondary.right;
+            r->label.left = larger(r->label.left,hint ? r->hint.right+DIP(24) : r->primary.left);
+        } else {
+            r->primary.right = r->secondary.left;
+            r->label.right = smaller(r->label.right,hint ? r->hint.left-DIP(24) : r->primary.right);
+        }
+    }
+    return changed;
+}
+
 static bool on_pointer(im_menu *m, const im_input_event *e, im_fixed x, im_fixed y) {
     if (m->captured && m->pointer != e->pointer_id) return false;
     if (e->kind == IM_INPUT_POINTER_CANCEL || (e->device == IM_DEVICE_PEN && !on_pen(e))) {
@@ -441,6 +475,11 @@ static bool on_pointer(im_menu *m, const im_input_event *e, im_fixed x, im_fixed
         if (e->kind == IM_INPUT_POINTER_UP) cancel_pointer(m);
         return false;
     }
+    if (m->options.touch && !touch && !m->captured && e->kind==IM_INPUT_POINTER_MOVE &&
+        fit_split_buttons(m)) {
+        uint64_t generation = m->generation;
+        if (!publish(m) || m->generation!=generation || !m->open) return false;
+    }
     im_rect visible = visible_viewport(m);
     int edge = y < visible.top ? -1 : y >= visible.bottom ? 1 : 0;
     if (edge != m->edge) {
@@ -455,21 +494,12 @@ static bool on_pointer(im_menu *m, const im_input_event *e, im_fixed x, im_fixed
     }
     size_t i = 0;
     while (i < m->count && !inside(m->rows[i].bounds,x,y+m->offset)) ++i;
-    bool secondary = false;
-    if (i<m->count && m->items[i].kind==IM_MENU_SPLIT) {
-        const im_menu_row *row = &m->rows[i];
-        /* The inner presenter can exceed the viewport. Keep the secondary
-           hit target at the visible trailing edge, including its inset. */
-        im_fixed shift = m->options.rtl ? v.left-row->bounds.left : v.right-row->bounds.right;
-        im_rect target = row->secondary;
-        target.left += shift;
-        target.right += shift;
-        secondary = inside(target,x,y+m->offset) || inside(row->secondary,x,y+m->offset);
-        if (touch) {
-            im_fixed edge_distance=m->options.rtl ? x-v.left : v.right-1-x;
-            secondary = secondary || edge_distance<DIP(IM_TOUCH_MIN_DIP);
-        } else if (!secondary && !inside(row->primary,x,y+m->offset)) i = m->count;
-    }
+    bool secondary = i < m->count && inside(m->rows[i].secondary,x,y+m->offset);
+    if (touch && i<m->count && m->items[i].kind==IM_MENU_SPLIT) {
+        im_fixed edge_distance=m->options.rtl ? x-v.left : v.right-1-x;
+        secondary = secondary || edge_distance<DIP(IM_TOUCH_MIN_DIP);
+    } else if (i < m->count && m->items[i].kind == IM_MENU_SPLIT && !secondary &&
+        !inside(m->rows[i].primary,x,y+m->offset)) i = m->count;
     if (e->kind == IM_INPUT_POINTER_UP) {
         bool invoke = m->captured && !m->panning && m->pressed == i && m->secondary == secondary;
         cancel_pointer(m);

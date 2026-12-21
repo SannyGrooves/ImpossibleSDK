@@ -191,16 +191,28 @@ int main(int argc, char **argv) {
     for (int rtl=0;rtl<=1;++rtl) for (int width=190;width<=208;width+=18) {
         hold.rtl=rtl;
         hold.max_width=D(width);
-        CHECK(im_menu_show(&held,&hold,&single,1,rows,handle,NULL));
         for (int pen=0;pen<2;++pen) {
+            CHECK(im_menu_show(&held,&hold,&single,1,rows,handle,NULL));
             im_input_event point={.device=pen ? IM_DEVICE_PEN : IM_DEVICE_MOUSE,.pointer_id=5,
                 .dev_x=rtl ? D(20) : D(width-20),.dev_y=D(20),.kind=IM_INPUT_POINTER_MOVE};
+            /* Without a hover, a press still belongs to the painted primary button. */
+            point.kind=IM_INPUT_POINTER_DOWN;
+            CHECK(im_menu_input(&held,&point,IM_ONE) && held.captured && !held.secondary);
+            point.kind=IM_INPUT_POINTER_CANCEL;
+            CHECK(im_menu_input(&held,&point,IM_ONE));
+            point.kind=IM_INPUT_POINTER_MOVE;
             CHECK(im_menu_input(&held,&point,IM_ONE) && held.hover==0 && held.secondary);
-            if (width==208) {
-                point.dev_x=rtl ? D(2) : D(width-2);
-                (void)im_menu_input(&held,&point,IM_ONE);
-                CHECK(held.hover==0 && held.secondary);
-            }
+            CHECK(point.dev_x>=rows[0].secondary.left && point.dev_x<rows[0].secondary.right);
+            CHECK(rows[0].chevron.left>=rows[0].secondary.left && rows[0].chevron.right<=rows[0].secondary.right);
+            CHECK(rows[0].secondary.left>=held.layout.viewport.left && rows[0].secondary.right<=held.layout.viewport.right);
+            uint32_t pixels[208*44];
+            for (size_t n=0;n<208*44;++n) pixels[n]=0xffffff;
+            im_surface shot={.pixels=pixels,.width=width,.height=44,.stride=208,.scale=IM_ONE,.palette=hold.palette};
+            CHECK(im_menu_draw(&held,&shot,0,0,0));
+            int divider=rtl ? rows[0].secondary.right/IM_ONE : rows[0].secondary.left/IM_ONE-1;
+            int sample=rtl ? 10 : width-10;
+            CHECK(pixels[22*208+divider]!=pixels[22*208+width/2]);
+            CHECK(pixels[22*208+sample]!=pixels[22*208+width/2]);
             point.kind=IM_INPUT_POINTER_DOWN;
             CHECK(im_menu_input(&held,&point,IM_ONE) && held.captured && held.secondary);
             expanded=0;
@@ -211,8 +223,8 @@ int main(int argc, char **argv) {
             CHECK(im_menu_input(&held,&point,IM_ONE) && held.captured && !held.secondary);
             point.kind=IM_INPUT_POINTER_CANCEL;
             CHECK(im_menu_input(&held,&point,IM_ONE));
+            im_menu_close(&held);
         }
-        im_menu_close(&held);
     }
     expanded=0;
     /* MenuFlyoutKeyPressProcess does not bind bare Home/End or typeahead. */
