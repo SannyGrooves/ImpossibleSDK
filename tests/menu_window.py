@@ -42,6 +42,13 @@ def check_rect(label, sdk, win):
             raise AssertionError(f"{label}.{key}: SDK {value/65536}, WinUI {win[key]}")
 
 
+def read_identity(label, data, peer):
+    inventory, automation_id, rest = data.split(b"\0", 2)
+    if inventory != b"controls:MenuFlyout" or automation_id.decode() != peer["AutomationId"]:
+        raise AssertionError(f"{label}: identity {inventory}, {automation_id}, WinUI {peer['AutomationId']}")
+    return rest
+
+
 def check_menu_dump(spec, data, record):
     cid = spec["id"]
     w, h, count = struct.unpack_from("<iiI", data)
@@ -49,6 +56,7 @@ def check_menu_dump(spec, data, record):
     root = record["automation"]
     if root["ControlType"] != "Menu":
         raise AssertionError(f"{cid}: unexpected presenter {root}")
+    data = read_identity(cid, data, root)
     check_rect(cid, (0, 0, w, h), root["Rect"])
     kinds = {item["control"] for item in spec["children"]}
     rows = [row for row in walk(record["layout"]) if row["Type"] in kinds]
@@ -56,6 +64,14 @@ def check_menu_dump(spec, data, record):
     if count != len(rows) or count != len(spec["children"]) or count != len(peers):
         raise AssertionError(f"{cid}: SDK {count}, WinUI {len(rows)} rows, {peers}")
     for i, (item, row, peer) in enumerate(zip(spec["children"], rows, peers, strict=True)):
+        data = read_identity(f"{cid}.{i}", data, peer)
+        toggle, expansion = struct.unpack_from("<ii", data)
+        data = data[8:]
+        actual = ({-1: None, 0: "Off", 1: "On", 2: "Indeterminate"}[toggle],
+                  {-1: None, 0: "Collapsed", 1: "Expanded"}[expansion])
+        target = peer.get("ToggleState"), peer.get("ExpandState")
+        if actual != target:
+            raise AssertionError(f"{cid}.{i}: SDK state {actual}, WinUI {target}")
         values = struct.unpack_from("<36i3I", data)
         boxes = [values[i:i+4] for i in range(0, 36, 4)]
         enabled, focused, mask = values[36:]
@@ -79,14 +95,7 @@ def check_menu_dump(spec, data, record):
                 continue
             if not shown or box[2] <= box[0] or box[3] <= box[1]:
                 raise AssertionError(f"{label}.{key}: SDK {box}, WinUI {expected}")
-            if index not in (5, 6):
-                check_rect(label + "." + key, box, expected)
-                continue
-            # Text occupies its measured ink slot within the available column.
-            right = (spec["flow_direction"] == "RightToLeft") != (index == 6)
-            x = box[2]/65536 - expected["Width"] if right else box[0]/65536
-            if abs(x - expected["X"]) > 1 or abs((box[3]+box[1])/131072 - expected["Y"] - expected["Height"]/2) > 1:
-                raise AssertionError(f"{label}.{key}: SDK {box}, WinUI {expected}")
+            check_rect(label + "." + key, box, expected)
         patterns = {0: [], 1: ["Invoke"], 2: ["Toggle"], 16: ["ExpandCollapse"],
                     17: ["ExpandCollapse", "Invoke"]}.get(mask)
         observed = role.decode(), name.decode(), enabled, focused, patterns

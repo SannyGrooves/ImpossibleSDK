@@ -53,6 +53,10 @@ public sealed class AutomationNode
     public string AutomationId { get; set; } = "";
     public bool IsEnabled { get; set; }
     public bool HasKeyboardFocus { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ToggleState { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExpandState { get; set; }
     public List<string> Patterns { get; set; } = new();
     public RectDto Rect { get; set; } = new();
     public List<AutomationNode> Children { get; set; } = new();
@@ -313,7 +317,7 @@ public static class Dump
             return synthetic;
         }
 
-        return WalkPeer(peer, frameOrigin, inv);
+        return WalkPeer(peer, frameOrigin, inv, targetRoot is MenuFlyoutPresenter);
     }
 
     private static (FrameworkElement Element, AutomationPeer Peer)? FindFirstPeerElement(DependencyObject root)
@@ -357,7 +361,7 @@ public static class Dump
         }
     }
 
-    private static AutomationNode WalkPeer(AutomationPeer peer, Point frameOrigin, double invScale)
+    private static AutomationNode WalkPeer(AutomationPeer peer, Point frameOrigin, double invScale, bool menu = false)
     {
         var rect = new RectDto();
         try
@@ -409,6 +413,13 @@ public static class Dump
             Rect = rect,
         };
 
+        if (menu)
+        {
+            if (patterns.Contains("Toggle"))
+                node.ToggleState = ((Microsoft.UI.Xaml.Automation.Provider.IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).ToggleState.ToString();
+            if (patterns.Contains("ExpandCollapse"))
+                node.ExpandState = ((Microsoft.UI.Xaml.Automation.Provider.IExpandCollapseProvider)peer.GetPattern(PatternInterface.ExpandCollapse)).ExpandCollapseState.ToString();
+        }
         var children = peer.GetChildren();
         if (children != null)
         {
@@ -416,7 +427,7 @@ public static class Dump
             {
                 if (child != null)
                 {
-                    node.Children.Add(WalkPeer(child, frameOrigin, invScale));
+                    node.Children.Add(WalkPeer(child, frameOrigin, invScale, menu));
                 }
             }
         }

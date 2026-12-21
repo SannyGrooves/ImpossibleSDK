@@ -319,6 +319,33 @@ int main(int argc, char **argv) {
     drag.kind=IM_INPUT_POINTER_WHEEL;
     drag.wheel_dy=120;
     CHECK(im_menu_input(&menu,&drag,D(2)) && !menu.offset);
+    /* Scroll to the last command and activate it through each input route. */
+    for (int touch=0; touch<2; ++touch) {
+        im_input_event scroll_event={.device=touch ? IM_DEVICE_TOUCH : IM_DEVICE_MOUSE,.pointer_id=3,
+                                     .dev_x=D(24),.dev_y=D(85),.wheel_dy=-120};
+        if (touch) {
+            scroll_event.kind=IM_INPUT_POINTER_DOWN;
+            CHECK(im_menu_input(&menu,&scroll_event,IM_ONE));
+        }
+        for (int n=0; n<3; ++n) {
+            scroll_event.kind=touch ? IM_INPUT_POINTER_MOVE : IM_INPUT_POINTER_WHEEL;
+            scroll_event.dev_y-=D(30);
+            CHECK(im_menu_input(&menu,&scroll_event,IM_ONE));
+        }
+        if (touch) {
+            scroll_event.kind=IM_INPUT_POINTER_UP;
+            (void)im_menu_input(&menu,&scroll_event,IM_ONE);
+        }
+        CHECK(menu.offset==menu.layout.extent-menu.layout.height && !menu.captured && !invoked);
+        scroll_event.dev_y=rows[4].bounds.bottom-menu.offset-D(10);
+        scroll_event.kind=IM_INPUT_POINTER_DOWN;
+        CHECK(im_menu_input(&menu,&scroll_event,IM_ONE) && menu.pressed==4);
+        scroll_event.kind=IM_INPUT_POINTER_UP;
+        CHECK(im_menu_input(&menu,&scroll_event,IM_ONE) && invoked==5);
+        invoked=0;
+        key.key=0x24;
+        CHECK(im_menu_input(&menu,&key,IM_ONE) && !menu.offset);
+    }
     im_peer_tree tree;
     im_peer_id root;
     CHECK(im_peer_tree_init(&tree,o.alloc)==IM_PEER_OK);

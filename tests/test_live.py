@@ -120,15 +120,17 @@ class LiveTestBinaryLookup(unittest.TestCase):
         spec = {"id": "open", "children": [{"control": "MenuFlyoutItem"}]}
         rect = dict(X=0, Y=0, Width=120, Height=32)
         row = dict(Type="MenuFlyoutItem", Visibility="Visible", Name="", Rect=rect, Children=[])
-        peer = dict(ControlType="MenuItem", Name="Open", Rect=rect, Children=[], IsEnabled=True,
+        peer = dict(ControlType="MenuItem", AutomationId="", Name="Open", Rect=rect, Children=[], IsEnabled=True,
                     HasKeyboardFocus=True, Patterns=["Invoke"])
-        root = dict(ControlType="Menu", Rect=rect, Children=[peer])
+        root = dict(ControlType="Menu", AutomationId="", Rect=rect, Children=[peer])
         record = dict(layout=row, automation=root, width=1, height=1)
         box = (0, 0, 120 << 16, 32 << 16)
         spec["flow_direction"] = "LeftToRight"
         empty = (0, 0, 0, 0)
-        def encode(boxes):
-            return struct.pack("<iiI36i3I", *box[2:], 1, *sum(boxes, ()), 1, 1, 1) + b"MenuItem\0Open\0"
+        def encode(boxes, mask=1, toggle=-1, expansion=-1):
+            identity = b"controls:MenuFlyout\0\0"
+            return (struct.pack("<iiI", *box[2:], 1) + identity * 2 +
+                    struct.pack("<ii36i3I", toggle, expansion, *sum(boxes, ()), 1, 1, mask) + b"MenuItem\0Open\0")
         boxes = [box, box, empty, empty, empty, box, empty, empty, box]
         dump = encode(boxes)
         text = dict(row, Name="TextBlock", Type="TextBlock")
@@ -148,9 +150,31 @@ class LiveTestBinaryLookup(unittest.TestCase):
             with self.subTest(missing=name), self.assertRaises(AssertionError):
                 check_menu_dump(mutated, encode(damaged), dict(record, layout=dict(row, Type=kind)))
         check_menu_dump(spec, dump, record)
+        for name, index in (("TextBlock", 5), ("KeyboardAcceleratorTextBlock", 6)):
+            baseline = boxes.copy()
+            baseline[index] = box
+            layout = dict(row, Children=[text] if index == 5 else [text, dict(text, Name=name)])
+            proof = dict(record, layout=layout)
+            check_menu_dump(spec, encode(baseline), proof)
+            for bad in ((0, 0, 110 << 16, 32 << 16), (0, 4 << 16, 120 << 16, 28 << 16)):
+                damaged = baseline.copy()
+                damaged[index] = bad
+                with self.subTest(part=name, box=bad), self.assertRaises(AssertionError):
+                    check_menu_dump(spec, encode(damaged), proof)
         for delta in (dict(HasKeyboardFocus=False), dict(Patterns=["Toggle"]), dict(Rect=dict(rect, X=3))):
             with self.subTest(delta=delta), self.assertRaises(AssertionError):
                 check_menu_dump(spec, dump, dict(record, automation=dict(root, Children=[dict(peer, **delta)])))
+        with self.assertRaisesRegex(AssertionError, "identity"):
+            check_menu_dump(spec, dump.replace(b"controls:MenuFlyout", b"wrong"), record)
+        for mask, pattern, key, value in ((2, "Toggle", "ToggleState", "On"), (16, "ExpandCollapse", "ExpandState", "Expanded")):
+            provider = dict(peer, Patterns=[pattern], **{key: value})
+            proof = dict(record, automation=dict(root, Children=[provider]))
+            check_menu_dump(spec, encode(boxes, mask, 1 if mask == 2 else -1, 1 if mask == 16 else -1), proof)
+            with self.assertRaisesRegex(AssertionError, "SDK state"):
+                check_menu_dump(spec, encode(boxes, mask, 0 if mask == 2 else -1, 0 if mask == 16 else -1), proof)
+        for field, value in (("AutomationId", "changed"), ("ToggleState", "On"), ("ExpandState", "Expanded")):
+            with self.subTest(field=field), self.assertRaises(AssertionError):
+                check_menu_dump(spec, dump, dict(record, automation=dict(root, Children=[dict(peer, **{field: value})])))
         ground = bytes([40, 50, 60, 255])
         self.assertEqual(composite_menu(record, bytes([20, 20, 20, 128]), 2, 1, ground),
                          bytes([40, 45, 50, 255]) + ground)
