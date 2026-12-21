@@ -617,6 +617,8 @@ A short text over an element, by pointer and by keyboard.
 
 ## 15. Content dialog
 
+> **Started:** 2026-12-21T09:06Z
+
 The one dialog frame, modal to its window.
 
 **Phase:** 3
@@ -634,6 +636,8 @@ The one dialog frame, modal to its window.
 
 **Corrected 2026-12-21:** The separate `reference/scripts/content_dialog.json` and `tests/state_matrix.json` paths do not exist. Follow `docs/control-contract.md` and carry both scripts and state cases in `reference/cases/content_dialog.json`. The live job must exercise every state at each required scale and theme and compare layout, pixels, ordered events, focus and automation.
 
+**Corrected 2026-12-21:** Keep the portable control and Window peer in `ui/controls/content_dialog.c` and its public header. Put popup hosting and per-window modality in `ui/content_dialog_host.c`. Register both in `ui/sources.json` and `parts.json`. Build and run C23 and C++23 callers from `tests/test_control_content_dialog.py`. Require IM_ROLE_WINDOW in `tools/check_control.py` and explicit §14 answers in `tools/check_roadmap.py`.
+
 **Build order:**
 
 1. Compile the template and lay it out in `ui/controls/content_dialog.c`. Done when: the rectangles equal real WinUI's dump.
@@ -643,19 +647,26 @@ The one dialog frame, modal to its window.
 - [ ] Compile into `ui/template_data.c` the template `ContentDialog` of `controls/dev/CommonStyles/ContentDialog_themeresources.xaml` (19 states in the groups DialogShowingStates 3, DialogSizingStates 2, ButtonsVisibilityStates 8, DefaultButtonStates 4, DialogBorderStates 2). Done when: the listing names every state and part, and an unknown property is refused. Cheaper substitute: drawing by hand.
 - [ ] Draw every state from the theme data in `ui/controls/content_dialog.c`, with its cases in `reference/cases/content_dialog.json`. Done when: frames equal real WinUI at 100, 150, 200 and 300 percent in light, dark and contrast. Cheaper substitute: one theme.
 - [ ] Lay out title, content, and up to three buttons with the default one in `ui/controls/content_dialog.c`. Done when: every state of the template matches, with and without full size. Cheaper substitute: two buttons.
-- [ ] Keep focus inside and return it in `ui/controls/content_dialog.c`. Done when: Tab cycles as in real WinUI. Cheaper substitute: leaving.
+- [ ] Keep focus inside and return it through the dialog host. Verify initial focus, forward and reverse Tab, skipping disabled actions, restoration on each close route and fallback when the opener disappears. Cheaper substitute: leaving.
 - [ ] Map Enter to the default and Escape to close, unless the content uses them in `ui/controls/content_dialog.c`. Done when: the script equals real WinUI. Cheaper substitute: always.
 - [ ] Let the program hold or refuse closing, also after a wait in `ui/controls/content_dialog.c`. Done when: a deferral script gives real WinUI's events. Cheaper substitute: closing at once.
-- [ ] Refuse a second dialog in the same window by name in `ui/controls/content_dialog.c`. Done when: the first stays. Cheaper substitute: two.
+- [ ] Refuse a second dialog in the same window by name in `ui/controls/content_dialog.c`. Done when: the second caller receives a named error and the first stays unchanged. Cheaper substitute: two.
 - [ ] Scroll content that is too tall and follow a changed window size in `ui/controls/content_dialog.c`. Done when: 320 to 548 units wide match. Cheaper substitute: cutting.
 - [ ] Handle Enter, Escape, Tab and arrows between buttons in `ui/controls/content_dialog.c`. Done when: the script `reference/cases/content_dialog.json` gives the events and focus real WinUI gives. Cheaper substitute: pointer only.
 - [ ] Give the automation peer in `ui/controls/content_dialog.c`: Window, modal, with its title as the name, with name, state and inventory id. Done when: the dump equals real WinUI's. Cheaper substitute: a name.
 - [ ] Mirror right to left, keep a 40 unit touch target and honour reduced animation in `ui/controls/content_dialog.c`. Done when: `tools/check_control.py content_dialog` passes every point of the contract. Cheaper substitute: left to right only.
 - [ ] Add the page `samples/gallery/content_dialog.c` and its state matrix in `reference/cases/content_dialog.json`. Done when: the page shows each state and the row passes. Cheaper substitute: a screenshot.
 - [ ] Answer each item of §14 of `docs/os-roadmap/08-graphics-ui-TODO-19-fluent-component-library.md` in `docs/os-roadmap-answers.md`. Done when: each has a test, a declared need or a reason. Cheaper substitute: a summary.
+- [ ] Expose show, hide and completion. Deliver exactly one Primary, Secondary or None result per successful show. Test separate cancellable button-click and closing deferrals, their event order, parameterised command execution, repeated activation and resumption at each stage. Cheaper substitute is one closing flag.
+- [ ] Cover the owner with smoke, block outside presses and owner shortcuts, allow simultaneous dialogs in different windows and restore interaction after dismissal. Test missing and disabled defaults, another focused button, content consuming Enter or Escape and enabled, disabled and missing close buttons. Cheaper substitute is swallowing Escape.
+- [ ] Destroy or replace the host from callbacks, replay stale or duplicate completions and inject invalid text, sizes, allocation and peer failures. Verify rollback, cleanup and retry. Cheaper substitute is one successful lifetime.
+- [ ] Resize the open dialog both ways with overflow at constrained heights. Keep the actions visible and reach the last content item by keyboard and pointer in a scrollable content child. Preserve the pinned outer viewer's disabled scrollbars. Test capture cancellation, touch, pen hover and leave, access keys, RTL, compact density, independent text scaling, Default theme and reduced motion. Cheaper substitute is one width.
+- [ ] Compare explicit accessible names, title fallback, titleless content, truncation, discoverable child actions and disabled invocation refusal with WinUI. Cheaper substitute is checking a role alone.
+- [ ] Compile the pinned button spacing GridLength. Test invalid inputs, read and write errors, locks and interrupted generation without losing valid output. Cheaper substitute is valid XAML alone.
+- [ ] Capture a real ShowAsync dialog and replay each case through the SDK executable. Compare the actual frames, bounds, ordered events, results, focus and automation in the live job. Plant a mismatch in each comparison. Cheaper substitute is comparing two stored records.
 - [ ] Commit: `controls: content dialog`
 
-**Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+**Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted. The pushed Build passes on Linux and Windows including every live comparison.
 
 ## 16. Info bar
 
