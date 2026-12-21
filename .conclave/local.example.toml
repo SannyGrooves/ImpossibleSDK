@@ -39,3 +39,10 @@ iso = ""
 image_index = 6
 # Machines it must not run beside.
 avoid = []
+
+[studio]
+# Read by SDK Studio (tools/studio/studio.py). The Impossible OS checkout; empty: IMPOSSIBLE_OS, else the folder
+# holding this clone or an impossible-os folder beside it.
+os = ""
+# The WSL distribution that runs the OS's own scripts for `studio os-pin` on Windows; empty: the default one.
+wsl_distro = ""

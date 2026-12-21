@@ -188,7 +188,7 @@ The menu section's own plan records that Calculator and Minesweeper both need po
 | Build and release | CMake, llvm-mingw cross builds, reproducible archives, installers and uninstallers |
 | Tooling and CI | Python 3.12+, `unittest`, GitHub Actions matrices, concurrency, caching |
 | OS bridge | Impossible OS PE loader, Win32 surface sections, QEMU smoke tests |
-| Fork upkeep | Git upstream sync and rebase, conflict resolution in generated files |
+| Fork upkeep | Git upstream sync and merge, conflict resolution in generated files |
 
 ### 6.2 Agent skills already available
 
@@ -245,7 +245,7 @@ No skill from a known publisher covers these. They are where the work is most sp
 ### 6.5 Project skills that would pay off
 
 - **sdk-os-bridge:** pin an SDK commit into the OS (`src/libs/impossible-sdk/`, `todo/imports.json`), regenerate OS needs from `abi/tiers.json`, and report which tier functions the OS implements.
-- **fork-sync:** fetch upstream, rebase the fork's own commits, regenerate `todo/implementation-plan.md` and other generated files instead of hand-merging them.
+- **fork-sync:** fetch upstream, merge it (now `studio sync`), regenerate `todo/implementation-plan.md` and other generated files instead of hand-merging them.
 - **ci-triage:** read a red Build by job and step, separate flaky desktop-timing failures from real regressions, and file the result.
 - **tier-function:** add a Windows function to a tier on purpose: the tiers entry, the import check, the OS need, the test.
 - **winui-control-port:** the control contract as a step-by-step skill: template values, states, peer, pixel comparison, `check_control.py`.

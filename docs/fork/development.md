@@ -38,7 +38,7 @@ Sizes: S is days, M is weeks, L is a month or more of focused work. Phases 4, 5 
 Steps:
 
 1. **Place the clones.** Recommended: keep both in WSL as siblings, `~/impossible/impossible-os` and `~/impossible/SDK`, which is the layout the SDK's own rules and `new_app.py` assume (an SDK clone beside the program or OS). If the Windows clone stays at `impossible-os/SDK`, add `SDK/` to the OS repository's `.git/info/exclude` so it can never be committed as an embedded repository (OS-9).
-2. **Add the upstream remote:** `git remote add upstream https://github.com/rizonesoft/ImpossibleSDK`, and the same for the OS fork. Sync rule: fetch upstream, rebase fork-only commits on top, regenerate generated files, run the Phase 1 check.
+2. **Add the upstream remote:** `git remote add upstream https://github.com/rizonesoft/ImpossibleSDK`, and the same for the OS fork. Sync rule: fetch upstream, merge it (the fork's commits are published, so never rebased), regenerate generated files, run the Phase 1 check (`studio sync`).
 3. **Python:** use 3.12 or newer everywhere (`python3` in WSL, `py -3.15` on Windows, never the 3.11 default) (FK-5). Install the test packages CI uses: `pillow==13.0.0`, `resvg-py==0.5.0` (FK-8).
 4. **Toolchain:** `python3 tools/bootstrap.py` then `python3 tools/bootstrap.py --check` in WSL, and once on Windows for the tests Windows must run (FK-4).
 5. **Enable GitHub Actions on the fork** (repository Settings, Actions). Public repositories get hosted runner minutes free, so six shards per full Build cost nothing (FK-1).
@@ -102,7 +102,7 @@ The web page follows the pattern of the OS fork's ISO Studio (a local page on 12
 | `studio plan` | Ready sections this machine can build, by phase | `todo-graph.py query ready` |
 | `studio ci` | Last Builds on fork and upstream, failing jobs and steps | GitHub REST API |
 | `studio os-pin <os>` | Stage the SDK at this commit into the OS tree, with ledger rows | copies, `imports.json` |
-| `studio sync` | Fetch upstream, rebase fork commits, regenerate the plan, check | `git`, `todo-graph.py plan` |
+| `studio sync` | Fetch upstream, merge it, regenerate the plan, check | `git`, `todo-graph.py plan` |
 | `studio serve` | The same views as a local web page on 127.0.0.1 | all of the above |
 
 `studio build --changed` implements the test cadence the SDK's AGENTS.md already asks for (targeted tests while building a section, full suite on CI) without having to remember which module covers what. `studio needs` turns OS-3 from a reading exercise into a list: for each of the 208 tier functions, the OS section that owns it and whether it is done.

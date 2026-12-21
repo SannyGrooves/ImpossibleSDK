@@ -1,6 +1,6 @@
 # This fork
 
-`SannyGrooves/ImpossibleSDK` is a fork of `rizonesoft/ImpossibleSDK`. It tracks upstream `main` and adds only fork-specific notes and tools. This folder records how the fork differs from upstream and how it is kept in step. It is outside `docs/guide/`, so the site build does not publish it. The plan behind it is `development.md` (Phase 0) at the repository root.
+`SannyGrooves/ImpossibleSDK` is a fork of `rizonesoft/ImpossibleSDK`. It tracks upstream `main` and adds only fork-specific notes and tools. This folder records how the fork differs from upstream and how it is kept in step. It is outside `docs/guide/`, so the site build does not publish it. The analysis is [report.md](report.md), the plan [development.md](development.md), the Phase 1 baseline [baseline.md](baseline.md), and the fork's own tool is SDK Studio ([studio.md](studio.md)).
 
 ## Remotes
 
@@ -13,10 +13,14 @@ The Impossible OS fork (`SannyGrooves/impossible-os`) has the same two remotes, 
 
 ## Keeping in step with upstream
 
-1. `git fetch upstream`
-2. `git rebase upstream/main` on `main`, so the fork's own commits stay on top.
-3. On a conflict in a generated file (`todo/implementation-plan.md`, the README's generated parts), take upstream's copy and regenerate: `py -3.15 scripts/todo-graph.py plan --sync`, `py -3.15 tools/site/build.py --sync`. Never merge a generated file by hand.
-4. Run the checks of Phase 1 (`development.md`) before pushing to `origin`.
+`py -3.15 tools/studio/studio.py sync` does the steps below; `--dry-run` only fetches and counts.
+
+1. `git fetch upstream`.
+2. `git merge --no-edit upstream/main` on a clean `main`. The fork's commits are already on its GitHub `main`, so they are merged with upstream, never rebased: a rebase would need a force-push.
+3. On a conflict in the generated plan (`todo/implementation-plan.md`), take upstream's copy and regenerate it with `scripts/todo-graph.py plan --sync`. Any other conflict undoes the merge and is settled by hand. Never merge a generated file by hand.
+4. `scripts/todo-graph.py validate --all` and `plan --check`, then the tests the merge touches (`studio build --changed --base <the commit before the merge>`), then push to `origin` once.
+
+Decision (2026-12-21): merge instead of the rebase this file first described, because the fork's commits are published and the house rules forbid a force-push. Reversal cost: low for future syncs; history already merged stays merged.
 
 README links, badges and `project.json` keep pointing upstream: they describe the project, and the fork's differences live here.
 
@@ -30,7 +34,9 @@ README links, badges and `project.json` keep pointing upstream: they describe th
 | Python | `py -3.15`; the `python` on PATH is 3.11, below the SDK's 3.12 minimum |
 | Test packages | `pillow 13.0.0`, `resvg-py 0.5.0` for Python 3.15 |
 | First build | `py -3.15 tools\build.py --no-test`: 356 steps, 11 programs, import checks passed |
-| WSL | Ubuntu 26.04 and 24.04 installed, not set up for the SDK yet |
+| WinUI references | `tools/winui/fetch.py`: `~/.cache/impossible-sdk/winui` and `~/.nuget/packages` |
+| Host C compiler | none on PATH; `build.py` names the pinned clang as `CC` for the tests that compile host programs |
+| WSL | Ubuntu 26.04: Python 3.14, git, QEMU, `/dev/kvm`; no `clang-19`, `ld.lld-19`, `nasm` for the OS |
 | Git identity | not set in this clone; set `user.name` and `user.email` before committing |
 
 Decision: this clone builds with the Windows toolchain, not in WSL. It lives on NTFS beside the OS checkout, and building from `/mnt/c` in WSL is slow. The `windows-latest` CI shards build the same way, and the `ubuntu-latest` shards prove the Linux half on every push. Reversal cost is low: clone into `~/impossible/SDK` in WSL and run `python3 tools/bootstrap.py` there.
