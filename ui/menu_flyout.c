@@ -61,8 +61,10 @@ static bool read_item(im_menu_level *level, size_t index) {
             if (link->label[0]) item.label = link->label;
         } else {
             uint64_t generation = f->generation;
+            uint64_t menu_generation = level->menu.generation;
             bool enabled = im_command_can_execute(command,link->binding.parameter);
-            if (generation != f->generation || !level->items || link->binding.command != command) return false;
+            if (generation != f->generation || menu_generation != level->menu.generation ||
+                !level->items || link->binding.command != command) return false;
             item.disabled |= !enabled || !command->exec_fn;
             item.checked = command->checked;
             item.icon = command->icon;
@@ -166,15 +168,30 @@ static void changed(im_command *cmd, uint32_t flags, IM_CONTEXT void *ctx) {
         im_menu_level *level = &f->levels[d];
         for (size_t i=0; i<level->count; ++i) {
             if (level->source+i != link->binding.item) continue;
-            if ((!read_item(level,i) || !refresh(level)) && generation == f->generation)
+            im_popup_id popup = level->popup;
+            if ((!read_item(level,i) || !refresh(level)) && generation == f->generation && level->popup == popup)
                 im_menu_flyout_close(f);
             return;
         }
     }
 }
 
+static bool contains_item(const im_menu_item *items, size_t count, const im_menu_item *item,
+                          const im_menu_item **path, unsigned depth) {
+    if (!items || depth >= IM_POPUP_MAX_OPEN || count > INT32_MAX || count > SIZE_MAX/sizeof(*items)) return false;
+    for (unsigned i=0; i<depth; ++i) if (path[i]==items) return false;
+    path[depth]=items;
+    for (size_t i=0; i<count; ++i) {
+        if (items+i==item) return items[i].kind!=IM_MENU_SEPARATOR;
+        if ((items[i].kind==IM_MENU_SPLIT || items[i].kind==IM_MENU_SUBMENU) &&
+            contains_item(items[i].children,items[i].count,item,path,depth+1)) return true;
+    }
+    return false;
+}
+
 static bool subscribe(im_menu_flyout *f) {
     if (!f->binding_count) return true;
+    const im_menu_item *path[IM_POPUP_MAX_OPEN];
     if (!f->bindings || f->binding_count > SIZE_MAX/sizeof(im_menu_link)) return false;
     im_allocator a = f->options.alloc;
     f->links = a.alloc(a.ctx,f->binding_count*sizeof(im_menu_link));
@@ -183,7 +200,8 @@ static bool subscribe(im_menu_flyout *f) {
         f->links[i] = (im_menu_link){.owner=f,.binding=f->bindings[i]};
     for (size_t i=0; i<f->binding_count; ++i) {
         im_menu_link *link = f->links+i;
-        if (!link->binding.item || lookup(f,link->binding.item)!=link) return false;
+        if (!link->binding.item || lookup(f,link->binding.item)!=link ||
+            !contains_item(f->source,f->count,link->binding.item,path,0)) return false;
         if (!link->binding.command) continue;
         link->observer = im_command_add_observer(link->binding.command,changed,link);
         if (!link->observer) return false;
@@ -213,6 +231,12 @@ static void closed(im_popup_id id, im_popup_close_reason reason, IM_CONTEXT void
     im_menu_flyout *f = level->owner;
     if (level->popup != id) return;
     (void)reason;
+    /* Restoring focus can synchronously close an ancestor before the
+       descendant gets its notification. Never resurrect the old branch. */
+    if (f->depth <= level->depth) {
+        release_level(level);
+        return;
+    }
     f->depth = level->depth;
     if (!f->depth) {
         ++f->generation;

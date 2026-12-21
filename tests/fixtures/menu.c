@@ -11,6 +11,32 @@ static void *allocate(void *ctx, size_t size) { (void)ctx; return malloc(size); 
 static void *resize(void *ctx, void *p, size_t old, size_t size) { (void)ctx; (void)old; return realloc(p,size); }
 static void release(void *ctx, void *p, size_t size) { (void)ctx; (void)size; free(p); }
 
+typedef struct failures {
+    size_t call, fail_at, live;
+} failures;
+
+static void *fault_alloc(void *ctx, size_t size) {
+    failures *f=ctx;
+    if (++f->call==f->fail_at) return NULL;
+    void *p=malloc(size);
+    if (p) ++f->live;
+    return p;
+}
+
+static void *fault_resize(void *ctx, void *p, size_t old, size_t size) {
+    failures *f=ctx;
+    (void)old;
+    if (!p) return fault_alloc(ctx,size);
+    return ++f->call==f->fail_at ? NULL : realloc(p,size);
+}
+
+static void fault_release(void *ctx, void *p, size_t size) {
+    failures *f=ctx;
+    (void)size;
+    if (p) --f->live;
+    free(p);
+}
+
 static size_t invoked, expanded;
 static bool handle(im_menu *menu, im_menu_action action, size_t index, void *ctx) {
     (void)ctx;
@@ -18,6 +44,12 @@ static bool handle(im_menu *menu, im_menu_action action, size_t index, void *ctx
     if (action == IM_MENU_EXECUTE) invoked = index+1;
     if (action == IM_MENU_DISMISS) im_menu_close(menu);
     return true;
+}
+
+static void close_parent(im_peer_tree *tree, const im_peer_event *ev, void *ctx) {
+    im_menu_flyout *f=ctx;
+    if (ev->kind==IM_PEER_EVENT_FOCUS_CHANGED && f->depth==2 && f->levels[0].rows &&
+        tree->focused_peer==f->levels[0].rows[0].peer) im_menu_flyout_close(f);
 }
 
 static int runs;
@@ -322,7 +354,38 @@ int main(int argc, char **argv) {
     key.mods=IM_INPUT_MOD_CTRL; key.key='J';
     CHECK(!im_menu_flyout_input(&f,&key,IM_ONE) && runs==5);
     im_menu_flyout_close(&f);
+    im_command_set_enabled(&toggle,true);
+    binding.item=&leaf;
+    CHECK(!im_menu_flyout_open(&f,anchor,300) && !toggle.observer_count && !f.links);
+    binding.item=&check;
     im_command_destroy(&toggle);
+    size_t failed=0;
+    for (size_t k=1; k<=64; ++k) {
+        failures fault={.fail_at=k};
+        f.options.alloc=(im_allocator){fault_alloc,fault_resize,fault_release,&fault};
+        CHECK(im_command_init_standard(&toggle,f.options.alloc,IM_STD_CMD_OPEN));
+        im_command_set_handlers(&toggle,execute,&runs,NULL,NULL);
+        CHECK(im_command_set_access_key(&toggle,"OP"));
+        binding.command=&toggle;
+        bool opened=im_menu_flyout_open(&f,anchor,300);
+        if (opened) im_menu_flyout_close(&f);
+        else ++failed;
+        CHECK(!toggle.observer_count && !f.links && !manager.count && !f.depth && tree.focused_peer==root);
+        im_command_destroy(&toggle);
+        CHECK(!fault.live);
+        if (fault.call<k) break;
+    }
+    CHECK(failed>=6);
+    f.options.alloc=o.alloc;
+    f.bindings=NULL; f.binding_count=0; f.source=top; f.count=3;
+    CHECK(im_menu_flyout_open(&f,anchor,500));
+    CHECK(im_menu_activate(view,0,true) && f.depth==2);
+    uint64_t listener;
+    CHECK(im_peer_add_listener(&tree,close_parent,&f,&listener)==IM_PEER_OK);
+    key=(im_input_event){.kind=IM_INPUT_KEY_DOWN,.key=IM_VK_ESCAPE};
+    CHECK(im_menu_flyout_input(&f,&key,IM_ONE));
+    CHECK(!manager.count && !f.depth && !view->open && tree.focused_peer==root);
+    CHECK(im_peer_remove_listener(&tree,listener)==IM_PEER_OK);
     im_popup_manager_destroy(&manager);
     im_peer_tree_destroy(&tree);
     free(data);
