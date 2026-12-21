@@ -154,6 +154,28 @@ int main(int argc, char **argv) {
     single.kind=IM_MENU_SPLIT;
     CHECK(im_menu_measure(&o,&single,1,&l,rows));
     CHECK(l.width==submenu_width && (rows[0].label.right+IM_ONE-1)/IM_ONE+24==rows[0].chevron.left/IM_ONE);
+    im_menu_options hold=o;
+    hold.touch=true;
+    hold.max_width=D(208);
+    CHECK(im_menu_measure(&hold,&single,1,&l,rows));
+    CHECK(l.width==D(208) && l.height==D(44));
+    CHECK(rows[0].bounds.right==D(241) && rows[0].secondary.left==D(199) && rows[0].secondary.right==D(237));
+    im_menu held;
+    im_menu_init(&held);
+    CHECK(im_menu_show(&held,&hold,&single,1,rows,handle,NULL));
+    CHECK(held.focus==SIZE_MAX);
+    for (int rtl=0; rtl<=1; ++rtl) {
+        hold.rtl=rtl;
+        if (rtl) CHECK(im_menu_show(&held,&hold,&single,1,rows,handle,NULL));
+        for (int k=0;k<2;++k) {
+            im_input_event tap={.device=IM_DEVICE_TOUCH,.kind=IM_INPUT_POINTER_DOWN,.pointer_id=4,
+                .dev_x=rtl ? D(41)-1 : D(167),.dev_y=k ? D(42)-1 : D(2)};
+            CHECK(im_menu_input(&held,&tap,IM_ONE) && held.captured && held.secondary);
+            tap.kind=IM_INPUT_POINTER_CANCEL;
+            CHECK(im_menu_input(&held,&tap,IM_ONE));
+        }
+        im_menu_close(&held);
+    }
     items[0].access_key=0xd800;
     CHECK(!im_menu_measure(&o,items,5,&l,rows));
     items[0].access_key=0x110000;

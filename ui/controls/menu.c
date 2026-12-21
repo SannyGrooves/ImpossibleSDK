@@ -114,7 +114,8 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
         if (item->hint && *item->hint)
             content = larger(content,whole_dip(hint_line)+(item->kind==IM_MENU_COMMAND ? DIP(4) : 0));
         im_fixed height = content + vertical;
-        if (o->touch) height = larger(height,DIP(IM_TOUCH_MIN_DIP));
+        /* A single target can also use the presenter padding for touch. */
+        if (o->touch) height = larger(height,DIP(IM_TOUCH_MIN_DIP)-(count==1 ? top+bottom : 0));
         rows[i]=(im_menu_row){.bounds.bottom=item->kind==IM_MENU_SEPARATOR ? separator : height};
         extent += rows[i].bounds.bottom;
         if (extent > INT32_MAX) return false;
@@ -135,7 +136,7 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
     im_fixed trailing = border[2] + padding[2] + margin[2] + pad[2];
     im_fixed arrow = sub ? im_value(pal, IM_VALUE_MenuFlyoutItemChevronMargin)[0]+DIP(12) : 0;
     im_fixed secondary = im_value(pal, IM_VALUE_SplitMenuFlyoutItemChevronButtonWidth)[0];
-    if (o->touch) secondary = larger(secondary,DIP(IM_TOUCH_MIN_DIP));
+    if (o->touch && count>1) secondary = larger(secondary,DIP(IM_TOUCH_MIN_DIP));
     /* The split buttons share the space behind the label and chevron.
        Only the minimum width of the background grid depends on the button widths. */
     int64_t fixed = (int64_t)text + trailing + arrow + (hint ? (int64_t)hint + DIP(24) : 0);
@@ -152,7 +153,9 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
     im_fixed w = fixed + label > o->max_width ? o->max_width :
                  smaller(o->max_width,larger(minimum,(im_fixed)(fixed+label)));
     im_fixed h = smaller(o->max_height,larger(im_value(pal, IM_VALUE_MenuFlyoutThemeMinHeight)[0],(im_fixed)extent));
-    im_fixed end = w-trailing, y = top;
+    /* The inner ScrollViewer keeps its minimum when the presenter clips it. */
+    im_fixed inner = o->touch ? larger(w,minimum) : w;
+    im_fixed end = inner-trailing, y = top;
     *layout = (im_menu_layout){w,h,(im_fixed)extent,check,icon,{border[0]+padding[0],top,w-border[2]-padding[2],h-bottom}};
     for (size_t i = 0; i < count; ++i) {
         const im_menu_item *item = &items[i];
@@ -160,7 +163,7 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
         im_fixed hint_margin = item->kind==IM_MENU_COMMAND ? DIP(4) : 0;
         im_fixed height = rows[i].bounds.bottom;
         im_fixed next = y + height;
-        r.bounds = (im_rect){layout->viewport.left,y,layout->viewport.right,next};
+        r.bounds = (im_rect){layout->viewport.left,y,inner-border[2]-padding[2],next};
         if (item->kind != IM_MENU_SEPARATOR) {
             im_fixed ink_top = y+margin[1]+pad[1];
             im_fixed ink_height = height-vertical;
@@ -188,6 +191,7 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
             if (item->kind == IM_MENU_SPLIT || item->kind == IM_MENU_SUBMENU)
                 r.chevron = (im_rect){end-DIP(12),ink_top,end,ink_top+ink_height-im_value(pal,IM_VALUE_MenuFlyoutItemChevronMargin)[3]};
             if (o->rtl) {
+                r.bounds = mirror(r.bounds,w);
                 r.primary = mirror(r.primary,w);
                 r.secondary = mirror(r.secondary,w);
                 r.check = mirror(r.check,w);
@@ -274,6 +278,7 @@ bool im_menu_show(im_menu *m, const im_menu_options *o, const im_menu_item *item
                    .generation=m->generation+1,.open=true,.focus=SIZE_MAX,.hover=SIZE_MAX,.pressed=SIZE_MAX,
                    .expanded=SIZE_MAX,.pending=SIZE_MAX,.delay_ms=400};
     m->focus = selectable(m,SIZE_MAX,1);
+    if (o->touch && m->focus<count && items[m->focus].kind==IM_MENU_SPLIT) m->focus=SIZE_MAX;
     if (m->focus != SIZE_MAX) reveal(m,m->focus);
     return true;
 }
@@ -423,6 +428,9 @@ static bool on_pointer(im_menu *m, const im_input_event *e, im_fixed x, im_fixed
     if (e->kind == IM_INPUT_POINTER_MOVE && m->captured && e->device == IM_DEVICE_TOUCH)
         return on_touch(m,y);
     im_rect v = m->layout.viewport;
+    bool touch = e->device==IM_DEVICE_TOUCH;
+    if (touch && m->count==1 && !limit(m) && y>=0 && y<m->layout.height)
+        y=larger(v.top,smaller(y,v.bottom-1));
     if (!inside(v,x,y)) {
         m->hover = m->pending = SIZE_MAX;
         m->edge = 0;
@@ -444,7 +452,10 @@ static bool on_pointer(im_menu *m, const im_input_event *e, im_fixed x, im_fixed
     size_t i = 0;
     while (i < m->count && !inside(m->rows[i].bounds,x,y+m->offset)) ++i;
     bool secondary = i < m->count && inside(m->rows[i].secondary,x,y+m->offset);
-    if (i < m->count && m->items[i].kind == IM_MENU_SPLIT && !secondary &&
+    if (touch && i<m->count && m->items[i].kind==IM_MENU_SPLIT) {
+        im_fixed edge_distance=m->options.rtl ? x-v.left : v.right-1-x;
+        secondary = secondary || edge_distance<DIP(IM_TOUCH_MIN_DIP);
+    } else if (i < m->count && m->items[i].kind == IM_MENU_SPLIT && !secondary &&
         !inside(m->rows[i].primary,x,y+m->offset)) i = m->count;
     if (e->kind == IM_INPUT_POINTER_UP) {
         bool invoke = m->captured && !m->panning && m->pressed == i && m->secondary == secondary;
@@ -604,10 +615,12 @@ im_peer_result im_menu_sync_peers(im_menu *m, im_fixed left, im_fixed top) {
             r.right -= margin[2];
             r.bottom -= margin[3];
         }
+        r.left = larger(visible.left,r.left);
+        r.right = smaller(visible.right,r.right);
         r.top = larger(visible.top,r.top-m->offset);
         r.bottom = smaller(visible.bottom,r.bottom-m->offset);
         uint32_t flags = row_flags(m,i);
-        if (r.bottom <= r.top) {
+        if (r.bottom <= r.top || r.right <= r.left) {
             flags |= IM_PEER_STATE_OFFSCREEN;
             r = (im_rect){0};
         } else {
