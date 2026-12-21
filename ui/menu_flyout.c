@@ -287,8 +287,13 @@ static bool action(im_menu *menu, im_menu_action act, size_t index, IM_CONTEXT v
         }
         im_rect anchor = level->bounds;
         im_rect row = menu->rows[index].bounds;
-        anchor.top += row.top - menu->offset;
-        anchor.bottom = anchor.top + (row.bottom-row.top);
+        im_rect v = menu->layout.viewport;
+        im_fixed top = row.top-menu->offset, bottom = row.bottom-menu->offset;
+        if (top < v.top) top = v.top;
+        if (bottom > v.bottom) bottom = v.bottom;
+        if (top >= bottom || anchor.top > INT32_MAX-bottom) return false;
+        anchor.bottom = anchor.top + bottom;
+        anchor.top += top;
         return open_level(f,source->children,source->count,anchor);
     }
     im_menu_link *link = lookup(f,source);

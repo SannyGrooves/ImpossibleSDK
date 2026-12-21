@@ -596,6 +596,32 @@ int main(int argc, char **argv) {
         im_menu_flyout_close(&f);
     }
     f.options.touch=false;
+    im_menu_item malformed[]={{.label="Invalid\xff"},{.label="Loop",.kind=IM_MENU_SUBMENU,.count=1}};
+    malformed[1].children=&malformed[1];
+    for (size_t k=0; k<3; ++k) {
+        f.source=k<2 ? &malformed[k] : NULL; f.count=k<2 ? 1 : 0;
+        CHECK(!im_menu_flyout_open(&f,anchor,3100) && !f.depth && !manager.count);
+        CHECK(!f.levels[0].items && !f.levels[0].rows && tree.focused_peer==root);
+        f.source=top; f.count=3;
+        CHECK(im_menu_flyout_open(&f,anchor,3200));
+        old=view->rows[0].peer;
+        CHECK(!im_menu_flyout_open(&f,anchor,3201) && f.depth==1 && tree.focused_peer==old);
+        im_menu_flyout_close(&f);
+    }
+    im_menu_item long_list[12];
+    for (size_t k=0; k<11; ++k) long_list[k]=leaf;
+    long_list[11]=middle;
+    f.source=long_list; f.count=12;
+    im_rect work=f.work;
+    f.work=(im_rect){0,D(32000),D(700),D(32767)};
+    im_rect bottom={D(200),D(32760),D(200),D(32760)};
+    CHECK(im_menu_flyout_open(&f,bottom,3300));
+    CHECK(im_peer_get_info(&tree,view->rows[11].peer,&info)==IM_PEER_OK && (info.state_flags&IM_PEER_STATE_OFFSCREEN));
+    CHECK(im_peer_expand(&tree,view->rows[11].peer)==IM_PEER_OK && f.depth==2);
+    CHECK(view->offset>0 && view->focus==11 && f.levels[1].bounds.top>=f.levels[0].bounds.top);
+    CHECK(im_peer_get_info(&tree,view->rows[11].peer,&info)==IM_PEER_OK && !(info.state_flags&IM_PEER_STATE_OFFSCREEN));
+    im_menu_flyout_close(&f);
+    f.work=work;
     f.source=top; f.count=3;
     im_popup_manager_destroy(&manager);
     im_peer_tree_destroy(&tree);

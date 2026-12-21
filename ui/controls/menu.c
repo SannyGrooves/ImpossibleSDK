@@ -239,6 +239,12 @@ bool im_menu_activate(im_menu *ctl, size_t index, bool secondary) {
     ctl->pending = SIZE_MAX;
     if (expand) {
         uint64_t generation = ctl->generation;
+        /* Automation can expand a row outside the visible viewport. Reveal
+           it before the popup owner translates the anchor to screen space. */
+        im_rect row = ctl->rows[index].bounds, v = ctl->layout.viewport;
+        if (row.top-ctl->offset < v.top || row.bottom-ctl->offset > v.bottom) {
+            if (!focus(ctl,index,true) || generation != ctl->generation || !enabled(ctl,index)) return false;
+        }
         if (!ctl->handler(ctl,IM_MENU_EXPAND,index,ctl->ctx)) return false;
         if (ctl->generation == generation) {
             ctl->expanded = index;
