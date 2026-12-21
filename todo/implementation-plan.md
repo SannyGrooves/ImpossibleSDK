@@ -61,7 +61,7 @@ Sections: 13 | Checklist items: 68
 
 ### Phase 3: All controls
 
-Sections: 123 | Checklist items: 1173
+Sections: 124 | Checklist items: 1179
 
 | Status | Reference   | Deliverable                                           | Needs                         | Items |
 | ------ | ----------- | ----------------------------------------------------- | ----------------------------- | ----- |
@@ -188,6 +188,7 @@ Sections: 123 | Checklist items: 1173
 | [x]    | D07 T01 §41 | Host local calendar date                              | windows-host                  | 5     |
 | [x]    | D07 T01 §42 | Windows host services for screensavers                | windows-host, display-session | 13    |
 | [ ]    | D07 T01 §43 | Physical keypad digits and held Shift                 | windows-host, display-session | 4     |
+| [ ]    | D07 T01 §44 | Clipboard publication loss and isolated contention    | windows-host                  | 6     |
 
 ### Phase 4: Formats and services
 
@@ -340,6 +341,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 101/278 verified sections, 56 ready to run now.
+Progress: 101/279 verified sections, 57 ready to run now.
 
-Checklist: 586/1994 items completed (includes Commit items).
+Checklist: 586/2000 items completed (includes Commit items).
