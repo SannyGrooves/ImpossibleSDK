@@ -480,6 +480,9 @@ struct im_node {
     enum im_brush_id focus_secondary_brush;
 };
 
+/* Apply the shared focus ring dimensions to real and virtual controls. */
+void im_node_init_focus_visual(im_node *node);
+
 /* Container Tab traversal mode matching WinUI KeyboardNavigationMode. */
 typedef enum im_tab_navigation {
     IM_TAB_NAV_LOCAL = 0,

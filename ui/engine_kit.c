@@ -97,6 +97,14 @@ bool im_engine_input_draw_focus_visual_rect(im_surface *surface, const im_node *
     return im_input_draw_focus_visual(surface, &row_node);
 }
 
+/* Draw the shared keyboard focus visual for a virtual button. */
+bool im_engine_input_draw_button_focus(im_surface *surface, im_rect logical_rect) {
+    im_node button = {.kind = IM_ELEM_BUTTON, .visibility = IM_VIS_VISIBLE,
+                      .focus_state = IM_FOCUS_KEYBOARD, .absolute_rect = logical_rect};
+    im_node_init_focus_visual(&button);
+    return im_input_draw_focus_visual(surface, &button);
+}
+
 void im_engine_resources_resolve_value(const im_node *node, const im_palette *window_palette,
                                        enum im_value_id id, im_fixed out[4]) {
     if (!out) return;

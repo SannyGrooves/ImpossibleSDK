@@ -824,8 +824,20 @@ static void cancel_mouse_leave(im_window *window, HWND handle) {
 static int native_button_at(HWND handle, POINT point) {
     TITLEBARINFOEX info = {.cbSize = sizeof(info)};
     SendMessageW(handle, WM_GETTITLEBARINFOEX, 0, (LPARAM)&info);
+    /* On extended frames the accessibility rectangles can end above
+       the glyph centers. DWM supplies the composed strip in window space.
+       Keep each accessible button's horizontal bounds and identity. */
+    RECT strip, outer;
+    bool composed = g_dwm_get_attr && SUCCEEDED(g_dwm_get_attr(handle, 5u, &strip, sizeof(strip))) &&
+                    strip.right > strip.left && strip.bottom > strip.top && GetWindowRect(handle, &outer);
+    if (composed && (point.x < outer.left + strip.left || point.x >= outer.left + strip.right))
+        return HTNOWHERE;
     for (int i = 2; i <= 5; ++i) {
         RECT r = info.rgrect[i];
+        if (composed) {
+            r.top = outer.top + strip.top;
+            r.bottom = outer.top + strip.bottom;
+        }
         if (point.x >= r.left && point.x < r.right && point.y >= r.top && point.y < r.bottom) {
             if (i == 2) return HTMINBUTTON;
             if (i == 3) return HTMAXBUTTON;
@@ -1389,7 +1401,7 @@ static void paint(im_window *window, HWND handle) {
         } else {
             /* DWM reads alpha in the glass strip. Ordinary canvases supply
                BGRX, while backdrop canvases already supply premultiplied BGRA. */
-            if (st->caption_test && !window->backdrop_active) {
+            if (!st->caption_fullscreen && st->caption_test && !window->backdrop_active) {
                 int glass = dip_to_px(st->caption_height, GetDpiForWindow(handle));
                 for (int y = single_rect.top; y < single_rect.bottom && y < glass; ++y) {
                     uint32_t *row = canvas.pixels + (size_t)y * canvas.width;
@@ -1559,13 +1571,13 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         goto done;
     }
 dispatch:
-    if (st && st->caption_test && g_dwm_proc &&
+    if (st && !st->caption_fullscreen && st->caption_test && g_dwm_proc &&
         (message == WM_NCHITTEST || message == WM_NCMOUSELEAVE ||
          (message >= WM_NCMOUSEMOVE && message <= WM_NCXBUTTONDBLCLK)) &&
         g_dwm_proc(handle, message, wide, longer, &result)) goto done;
     switch (message) {
     case WM_NCCALCSIZE: {
-        if (!st || !st->caption_test || !wide || !longer) {
+        if (!st || st->caption_fullscreen || !st->caption_test || !wide || !longer) {
             use_default = true;
             break;
         }
@@ -1828,7 +1840,7 @@ dispatch:
         /* DefWindowProc sees this part of the extended frame as client area.
            Route only caption context clicks to the native system menu. */
         POINT pt = {GET_X_LPARAM(longer), GET_Y_LPARAM(longer)};
-        if (st && st->caption_test && wide == HTCAPTION &&
+        if (st && !st->caption_fullscreen && st->caption_test && wide == HTCAPTION &&
             ScreenToClient(handle, &pt) && caption_hit(window, handle, pt.x, pt.y) == HTCAPTION)
             result = SendMessageW(handle, WM_SYSCOMMAND, SC_KEYMENU, VK_SPACE);
         else use_default = true;
@@ -1836,7 +1848,7 @@ dispatch:
     }
     case WM_NCHITTEST: {
         LRESULT hit = DefWindowProcW(handle, message, wide, longer);
-        if (hit == HTCLIENT && ((st && st->caption_test) || window->title_bar_height > 0)) {
+        if (hit == HTCLIENT && !(st && st->caption_fullscreen) && ((st && st->caption_test) || window->title_bar_height > 0)) {
             POINT pt = {GET_X_LPARAM(longer), GET_Y_LPARAM(longer)};
             int native = st && st->caption_test ? native_button_at(handle, pt) : HTNOWHERE;
             if (native != HTNOWHERE) hit = native;
@@ -2285,7 +2297,7 @@ dispatch:
         uint32_t my_gen = 0u;
         if (window->state == st && st && st->instance_id == sid) {
             st->current_dpi = dpi;
-            if (st->caption_test && !window->backdrop_active && g_dwm_extend) {
+            if (!st->caption_fullscreen && st->caption_test && !window->backdrop_active && g_dwm_extend) {
                 dwm_margins margins = {0, 0, dip_to_px(st->caption_height, dpi), 0};
                 (void)g_dwm_extend(handle, &margins);
                 if (window->state != st || st->instance_id != sid || st->closing) break;
@@ -2504,7 +2516,7 @@ bool im_window_set_backdrop(im_window *window, im_backdrop_kind backdrop) {
         return false;
     }
     HWND handle = window->state->native;
-    if (!apply_native_backdrop(handle, backdrop, window->state->caption_height)) {
+    if (!apply_native_backdrop(handle, backdrop, window->state->caption_fullscreen ? 0 : window->state->caption_height)) {
         return false;
     }
     window->backdrop = backdrop;
@@ -3274,7 +3286,8 @@ bool im_window_set_placement(im_window *window, const im_window_placement *place
 }
 
 bool im_window_caption_metrics(const im_window *window, im_caption_metrics *out) {
-    if (!out || !im_win_is_ui_thread() || !window_is_live(window) || !window->state->caption_test) return false;
+    if (!out || !im_win_is_ui_thread() || !window_is_live(window) || !window->state->caption_test ||
+        window->state->caption_fullscreen) return false;
     HWND handle = window->state->native;
     RECT buttons, outer, client;
     POINT pt = {0, 0};
@@ -3296,7 +3309,7 @@ bool im_window_set_caption(im_window *window, int height_dip, im_caption_test te
     if (!im_win_is_ui_thread() || !window_is_live(window) || height_dip < 0 || height_dip > 32767 ||
         ((test == NULL) != (height_dip == 0))) return false;
     im_window_state *st = window->state;
-    if (st->fullscreen || st->preview || st->changing_caption) return false;
+    if (st->fullscreen || st->preview || st->changing_caption || st->caption_fullscreen) return false;
     if (!st->caption_repair && st->caption_test == test && st->caption_height == height_dip) return true;
     HWND handle = st->native;
     uint64_t sid = st->instance_id;
@@ -3335,6 +3348,50 @@ bool im_window_set_caption(im_window *window, int height_dip, im_caption_test te
         if (!window_is_live(window) || window->state != st || st->instance_id != sid) return false;
         bool repainted = window_invalidate_full(window, handle);
         st->caption_repair = !restored || !resized || !repainted;
+    }
+    st->changing_caption = false;
+    window->last_error = ok ? IM_WINDOW_OK : IM_WINDOW_ERR_DRAW_FAILED;
+    return ok;
+}
+
+bool im_window_set_caption_fullscreen(im_window *window, bool enabled) {
+    if (!im_win_is_ui_thread() || !window_is_live(window)) return false;
+    im_window_state *st = window->state;
+    if (!st->caption_test || st->changing_caption || st->caption_repair) return false;
+    if (enabled == st->caption_fullscreen) return true;
+    HWND handle = st->native;
+    uint64_t sid = st->instance_id;
+    LONG_PTR style = GetWindowLongPtrW(handle, GWL_STYLE);
+    RECT before;
+    if ((style & (WS_MINIMIZE | WS_MAXIMIZE)) || !GetWindowRect(handle, &before)) return false;
+    RECT target = st->caption_restore_bounds;
+    LONG_PTR next = st->caption_restore_style;
+    if (enabled) {
+        MONITORINFO monitor = {.cbSize = sizeof(monitor)};
+        if (!GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &monitor)) return false;
+        st->caption_restore_bounds = before;
+        st->caption_restore_style = style;
+        target = monitor.rcMonitor;
+        next = (style & ~WS_OVERLAPPEDWINDOW) | WS_POPUP;
+    }
+    st->changing_caption = true;
+    bool ok = false;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        bool full = attempt ? !enabled : enabled;
+        RECT r = attempt ? before : target;
+        st->caption_fullscreen = full;
+        dwm_margins margins = caption_margins(handle, full ? 0 : st->caption_height, window->backdrop_active);
+        bool frame = SUCCEEDED(g_dwm_extend(handle, &margins));
+        if (!window_is_live(window) || window->state != st || st->instance_id != sid) return false;
+        bool styled = SetWindowLongPtrW(handle, GWL_STYLE, attempt ? style : next) != 0;
+        if (!window_is_live(window) || window->state != st || st->instance_id != sid) return false;
+        bool placed = SetWindowPos(handle, NULL, r.left, r.top, r.right-r.left, r.bottom-r.top,
+                                   SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE) != 0;
+        if (!window_is_live(window) || window->state != st || st->instance_id != sid) return false;
+        if (frame && styled && placed && window_invalidate_full(window, handle)) {
+            ok = attempt == 0;
+            break;
+        }
     }
     st->changing_caption = false;
     window->last_error = ok ? IM_WINDOW_OK : IM_WINDOW_ERR_DRAW_FAILED;

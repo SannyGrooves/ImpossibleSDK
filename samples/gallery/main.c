@@ -561,10 +561,20 @@ static void gallery_caption_action(im_title_part part, IM_CONTEXT void *ctx) {
 }
 
 static bool gallery_apply_caption(gallery_state *st, im_title_bar_options options, uint32_t now) {
-    if (!im_title_bar_update(&st->caption, &options, now)) return false;
-    int height = (int)(((int64_t)st->caption.layout.height + IM_ONE - 1) / IM_ONE);
-    if (!im_window_set_caption(st->window, height, height ? gallery_caption_hit : NULL)) {
-        st->caption_dirty = true;
+    im_title_layout next;
+    if (!im_title_bar_measure(&options, &next)) return false;
+    int height = (int)(((int64_t)next.height + IM_ONE - 1) / IM_ONE);
+    bool was_fullscreen = st->caption.options.fullscreen;
+    st->caption_dirty = true;
+    if (was_fullscreen != options.fullscreen &&
+        !im_window_set_caption_fullscreen(st->window, options.fullscreen)) return false;
+    if (!options.fullscreen && !im_window_set_caption(st->window, height, gallery_caption_hit)) {
+        if (was_fullscreen) (void)im_window_set_caption_fullscreen(st->window, true);
+        return false;
+    }
+    if (!im_title_bar_update(&st->caption, &options, now)) {
+        if (was_fullscreen != options.fullscreen)
+            (void)im_window_set_caption_fullscreen(st->window, was_fullscreen);
         return false;
     }
     st->caption_dirty = false;
@@ -709,8 +719,19 @@ static bool gallery_caption_walk(gallery_state *st) {
     im_title_bar_options mode = original;
     mode.pane = false;
     mode.content.present = false;
+    /* Refuse a frame transition and verify the previous layout is still live. */
+    im_window closed = {0};
+    st->window = &closed;
+    EXPECT(!gallery_apply_caption(st, mode, 99));
+    st->window = w;
+    EXPECT(bar->options.pane && bar->buttons[1].is_enabled && bar->layout.height == FX(48));
     EXPECT(gallery_apply_caption(st, mode, 100) && !st->caption_tips[1].is_open);
     EXPECT(bar->layout.height == FX(32) && !bar->layout.parts[IM_TITLE_CONTENT].right);
+    EVENT(.kind=IM_TOUCH_DOWN, .pointer_kind=IM_POINTER_KIND_TOUCH, .pointer_id=7,
+          .x=(int)(10LL * scale / IM_ONE), .y=(int)(35LL * scale / IM_ONE));
+    EXPECT(bar->buttons[0].pointer_pressed);
+    EVENT(.kind=IM_TOUCH_CANCEL, .pointer_kind=IM_POINTER_KIND_TOUCH, .pointer_id=7);
+    EXPECT(!bar->buttons[0].pointer_pressed);
     mode.tablet = true;
     EXPECT(gallery_apply_caption(st, mode, 110) && bar->layout.height == FX(48));
     EXPECT(on_gallery_uia_focus_request(w, &st->peers, bar->buttons[0].peer_id, st));
@@ -760,15 +781,21 @@ static void gallery_paint(im_window *window, im_canvas *canvas) {
     };
     im_allocator alloc = im_host_allocator(&st->host);
     if (st->show_caption) {
-        if (!st->caption_ready) st->caption_ready = im_window_set_caption(window, 48, gallery_caption_hit);
+        if (!st->caption_ready) {
+            st->caption_ready = im_window_set_caption(window, 48, gallery_caption_hit);
+            if (st->caption_ready && st->caption_probe)
+                st->caption_ready = im_window_set_client_size(window, window->width, window->height);
+        }
         st->caption_painted = st->caption_ready && gallery_caption_paint(st, &surf, now_ms);
         if (st->caption_painted && st->walk_caption) {
             st->walk_caption = false;
             st->walk_failed = !gallery_caption_walk(st);
         }
     }
-    im_button_draw(&st->button, &surf, scale_rect(st->n_button->absolute_rect, scale), alloc, now_ms);
-    im_toggle_draw(&st->toggle, &surf, scale_rect(st->n_toggle->absolute_rect, scale), alloc, now_ms);
+    if (!st->caption_probe) {
+        im_button_draw(&st->button, &surf, scale_rect(st->n_button->absolute_rect, scale), alloc, now_ms);
+        im_toggle_draw(&st->toggle, &surf, scale_rect(st->n_toggle->absolute_rect, scale), alloc, now_ms);
+    }
     im_textbox_draw(&st->textbox, &surf, scale_rect(st->n_textbox->absolute_rect, scale), now_ms);
     if (st->caption_painted && !st->textbox.focused) {
         size_t length;
@@ -781,7 +808,7 @@ static void gallery_paint(im_window *window, im_canvas *canvas) {
             st->caption_painted = im_icon_draw(&surf, alloc, IM_ICON_SEARCH, IM_ICON_REGULAR, glyph, color, color, false);
         }
     }
-    im_listview_draw(&st->listview, &surf, scale_rect(st->n_listview->absolute_rect, scale), now_ms);
+    if (!st->caption_probe) im_listview_draw(&st->listview, &surf, scale_rect(st->n_listview->absolute_rect, scale), now_ms);
     if (st->caption_ready)
         for (int i = 0; i < 2; ++i) im_tooltip_paint(&st->caption_tips[i], &surf, now_ms);
     im_frame_on_painted(&st->sched, paint_gen, now_ms);
@@ -819,6 +846,11 @@ static bool gallery_event(im_window *window, const im_event *wev) {
         bool captured = bar->buttons[0].pointer_pressed || bar->buttons[1].pointer_pressed;
         bool hovered = bar->buttons[0].pointer_over || bar->buttons[1].pointer_over;
         bool inside = pointer && iev.dev_y >= 0 && iev.dev_y < (int64_t)bar->layout.height * st->router.scale / IM_ONE;
+        if (pointer && !inside && iev.device == IM_DEVICE_TOUCH && iev.dev_x >= 0 && iev.dev_y >= 0) {
+            im_title_part target = im_title_bar_hit(bar, (im_fixed)((int64_t)iev.dev_x * IM_ONE / st->router.scale),
+                                                    (im_fixed)((int64_t)iev.dev_y * IM_ONE / st->router.scale), iev.device);
+            inside = target == IM_TITLE_BACK || target == IM_TITLE_PANE;
+        }
         bool tab = iev.kind == IM_INPUT_KEY_DOWN && iev.key == IM_VK_TAB &&
                    !(iev.mods & (IM_INPUT_MOD_ALT | IM_INPUT_MOD_CTRL));
         bool reverse = (iev.mods & IM_INPUT_MOD_SHIFT) != 0;
@@ -842,6 +874,8 @@ static bool gallery_event(im_window *window, const im_event *wev) {
                                 (!pointer && (bar->focus != IM_TITLE_OUTSIDE || enter || back)))) {
             if (iev.kind == IM_INPUT_POINTER_DOWN && inside && !captured)
                 (void)im_focus_set(&st->focus, NULL, IM_FOCUS_PROGRAMMATIC);
+            im_button_state back_before = im_button_visual_state(&bar->buttons[0]);
+            im_button_state pane_before = im_button_visual_state(&bar->buttons[1]);
             bool handled = im_title_bar_input(bar, &iev, st->router.scale);
             if (!window->state) return handled;
             if (tab) gallery_tip_focus(st, bar->focus, iev.timestamp_ms);
@@ -850,8 +884,11 @@ static bool gallery_event(im_window *window, const im_event *wev) {
                               st->focus.focused == st->n_textbox && bar->focus == IM_TITLE_OUTSIDE;
                 (void)im_print(search ? "AfterBack=TextBox:CaptionSearch\n" : "AfterBack=Other\n");
             }
-            (void)im_window_invalidate(window, 0, 0, 4096, 256);
-            if (handled || (pointer && captured)) return handled;
+            bool repaint = iev.kind != IM_INPUT_POINTER_MOVE ||
+                           back_before != im_button_visual_state(&bar->buttons[0]) ||
+                           pane_before != im_button_visual_state(&bar->buttons[1]);
+            if (repaint) (void)im_window_invalidate(window, 0, 0, 4096, 256);
+            if (handled || (pointer && captured)) return handled && repaint;
         }
         if (iev.kind == IM_INPUT_POINTER_DOWN && bar->focus != IM_TITLE_OUTSIDE) {
             im_input_event lost = {.kind = IM_INPUT_FOCUS_LOST, .timestamp_ms = iev.timestamp_ms};

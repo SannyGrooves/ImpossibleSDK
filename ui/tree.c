@@ -155,13 +155,10 @@ im_node *im_tree_create_node(im_tree *tree, im_element_kind kind, const char *na
     node->tab_navigation = IM_TAB_NAV_LOCAL;
     node->xy_focus_navigation = IM_XY_FOCUS_AUTO;
     node->focus_state = IM_FOCUS_UNFOCUSED;
-    node->use_system_focus_visuals = true;
+    im_node_init_focus_visual(node);
     if (kind == IM_ELEM_BUTTON) {
         node->corner_radius = (im_radii){ 4 * IM_ONE, 4 * IM_ONE, 4 * IM_ONE, 4 * IM_ONE };
     }
-    node->focus_visual_margin = (im_thickness){ -3 * IM_ONE, -3 * IM_ONE, -3 * IM_ONE, -3 * IM_ONE };
-    node->focus_visual_primary_thickness = (im_thickness){ 2 * IM_ONE, 2 * IM_ONE, 2 * IM_ONE, 2 * IM_ONE };
-    node->focus_visual_secondary_thickness = (im_thickness){ 1 * IM_ONE, 1 * IM_ONE, 1 * IM_ONE, 1 * IM_ONE };
     node->opacity = IM_ONE;
     node->base_opacity = IM_ONE;
     node->transition_opacity = IM_ONE;
@@ -2422,4 +2419,12 @@ im_node *im_tree_instantiate_template(im_tree *tree, const im_palette *palette, 
         im_template_elements,
         im_template_props,
         name);
+}
+
+/* Apply the shared focus ring dimensions to real and virtual controls. */
+void im_node_init_focus_visual(im_node *node) {
+    node->use_system_focus_visuals = true;
+    node->focus_visual_margin = (im_thickness){ -3 * IM_ONE, -3 * IM_ONE, -3 * IM_ONE, -3 * IM_ONE };
+    node->focus_visual_primary_thickness = (im_thickness){ 2 * IM_ONE, 2 * IM_ONE, 2 * IM_ONE, 2 * IM_ONE };
+    node->focus_visual_secondary_thickness = (im_thickness){ 1 * IM_ONE, 1 * IM_ONE, 1 * IM_ONE, 1 * IM_ONE };
 }

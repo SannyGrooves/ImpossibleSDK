@@ -176,6 +176,7 @@ static bool arrange(const im_title_bar_options *o, im_title_layout *layout) {
         x += lesser(end - x, m);
         im_fixed w = lesser(end - x, im_value(p, i == IM_TITLE_BACK ?
             IM_VALUE_TitleBarBackButtonWidth : IM_VALUE_TitleBarPaneToggleButtonWidth)[0]);
+        if (w < IM_TOUCH_MIN_DIP * IM_ONE) break;
         r[i] = place(x, w, h - 2 * m, h);
         x += w;
         x += lesser(end - x, m);
@@ -226,6 +227,13 @@ static bool arrange(const im_title_bar_options *o, im_title_layout *layout) {
     return true;
 }
 
+bool im_title_bar_measure(const im_title_bar_options *options, im_title_layout *out) {
+    im_title_layout layout = {0};
+    if (!options || !out || !arrange(options, &layout)) return false;
+    *out = layout;
+    return true;
+}
+
 static void im_state_title_bar(im_title_bar *bar, uint32_t now) {
     const im_title_bar_options *o = &bar->options;
     static const char *const names[IM_TITLE_PART_COUNT][3] = {
@@ -253,6 +261,7 @@ static void set_focus(im_title_bar *bar, im_title_part part, uint32_t now) {
     if (bar->focus != part && (unsigned)bar->focus <= IM_TITLE_PANE)
         im_button_on_focus_lost(&bar->buttons[bar->focus], now);
     bar->focus = part;
+    if (part == IM_TITLE_OUTSIDE) bar->keyboard_focus = false;
     im_peer_tree *tree = bar->tree;
     if (!tree) return;
     if ((unsigned)part <= IM_TITLE_PANE)
@@ -365,6 +374,7 @@ im_title_part im_title_bar_hit(const im_title_bar *bar, im_fixed x, im_fixed y, 
 bool im_title_bar_focus(im_title_bar *bar, im_title_part part, uint32_t now) {
     if (!bar || (unsigned)part > IM_TITLE_PANE || !bar->buttons[part].is_enabled ||
         !im_title_bar_tooltip(bar, part)) return false;
+    bar->keyboard_focus = false;
     set_focus(bar, part, now);
     return true;
 }
@@ -390,13 +400,16 @@ static bool on_key(im_title_bar *bar, const im_input_event *ev) {
     if (ev->kind == IM_INPUT_KEY_DOWN && ev->key == IM_VK_TAB && !(ev->mods & IM_INPUT_MOD_CTRL)) {
         int step = ev->mods & IM_INPUT_MOD_SHIFT ? -1 : 1;
         int i = bar->focus <= IM_TITLE_PANE ? (int)bar->focus : (step > 0 ? -1 : 2);
-        cancel(bar, ev->timestamp_ms);
+        /* Move directly between buttons. Do not publish an intermediate
+           focus-loss event while traversal still needs the control. */
         for (i += step; i >= 0 && i < 2; i += step) {
             if (bar->buttons[i].is_enabled) {
+                bar->keyboard_focus = true;
                 set_focus(bar, (im_title_part)i, ev->timestamp_ms);
                 return true;
             }
         }
+        cancel(bar, ev->timestamp_ms);
         return false;
     }
     if (bar->focus > IM_TITLE_PANE) return false;
@@ -410,6 +423,9 @@ static bool on_pen(const im_input_event *ev) {
 }
 
 static bool on_pointer(im_title_bar *bar, const im_input_event *ev, im_fixed scale) {
+    for (int i = 0; i < 2; ++i)
+        if (bar->buttons[i].pointer_pressed && bar->buttons[i].active_pointer_id != ev->pointer_id)
+            return false;
     if (ev->device == IM_DEVICE_PEN && !on_pen(ev)) {
         cancel(bar, ev->timestamp_ms);
         return false;
@@ -420,7 +436,6 @@ static bool on_pointer(im_title_bar *bar, const im_input_event *ev, im_fixed sca
     for (int i = 0; i < 2; ++i) {
         im_button *b = &bar->buttons[i];
         if (b->pointer_pressed) {
-            if (b->active_pointer_id != ev->pointer_id) return false;
             part = (im_title_part)i;
         } else if (part != (im_title_part)i) {
             im_button_set_hover(b, false, ev->timestamp_ms);
@@ -432,7 +447,10 @@ static bool on_pointer(im_title_bar *bar, const im_input_event *ev, im_fixed sca
     bool handled = im_button_handle_event(&bar->buttons[part], ev, bounds, scale, NULL, ev->timestamp_ms, NULL);
     /* Focus listeners can cancel the press or destroy the bar synchronously.
        Publish focus last so no pending press is armed after the callback. */
-    if (handled && ev->kind == IM_INPUT_POINTER_DOWN) set_focus(bar, part, ev->timestamp_ms);
+    if (handled && ev->kind == IM_INPUT_POINTER_DOWN) {
+        bar->keyboard_focus = false;
+        set_focus(bar, part, ev->timestamp_ms);
+    }
     return handled;
 }
 
@@ -527,8 +545,9 @@ im_peer_result im_title_bar_create_peer(im_title_bar *bar, im_peer_tree *tree, i
         (void)im_peer_remove(tree, bar->peer);
         return result;
     }
-    if ((unsigned)bar->focus <= IM_TITLE_PANE) set_focus(bar, bar->focus, 0);
     *out_id = bar->peer;
+    /* Focus notification can release the whole control synchronously. */
+    if ((unsigned)bar->focus <= IM_TITLE_PANE) set_focus(bar, bar->focus, 0);
     return IM_PEER_OK;
 }
 
@@ -587,10 +606,8 @@ static bool draw_button(const im_title_bar *bar, im_surface *s, int i, im_rect r
     im_fill(s, r, corners, background[i][state]);
     if (o->palette.theme == IM_CONTRAST)
         im_stroke(s, r, corners, s->scale, IM_BRUSH_SystemControlForegroundBaseHighBrush);
-    if (bar->focus == (im_title_part)i && !o->inactive) {
-        im_stroke(s, r, corners, pixels(3 * IM_ONE, s->scale), IM_BRUSH_SystemControlFocusVisualSecondaryBrush);
-        im_stroke(s, r, corners, pixels(2 * IM_ONE, s->scale), IM_BRUSH_SystemControlFocusVisualPrimaryBrush);
-    }
+    if (bar->keyboard_focus && bar->focus == (im_title_part)i && !o->inactive)
+        (void)im_engine_input_draw_button_focus(s, bar->layout.parts[i]);
     enum im_brush_id fg = o->inactive && state == IM_REST ? IM_BRUSH_TitleBarDeactivatedForegroundBrush :
                          foreground[i][state];
     if (o->accent_title_bars && !o->inactive && o->palette.theme != IM_CONTRAST && state != IM_DISABLED)
@@ -606,12 +623,16 @@ static bool draw_button(const im_title_bar *bar, im_surface *s, int i, im_rect r
                         IM_ICON_REGULAR, r, color, color, o->flow_rtl);
 }
 
+static im_fixed part_opacity(const im_title_bar_options *o) {
+    return o->inactive ? im_value(&o->palette, IM_VALUE_TitleBarDeactivatedOpacity)[0] : IM_ONE;
+}
+
 static bool draw_slot(const im_title_bar_options *o, im_title_part part, im_surface *surface, im_rect bounds) {
     if (!o->draw_slot) return true;
     im_layer_ctx local;
     bool own = !surface->layers;
     if (own && !im_layer_init(&local, surface, o->alloc, 16u * 1024u * 1024u)) return false;
-    im_fixed alpha = o->inactive ? im_value(&o->palette, IM_VALUE_TitleBarDeactivatedOpacity)[0] : IM_ONE;
+    im_fixed alpha = part_opacity(o);
     uint8_t opacity = (uint8_t)((alpha * 255 + IM_ONE / 2) / IM_ONE);
     bool pushed = im_layer_push(surface->layers, bounds, opacity, true, (im_radii){0}) != IM_LAYER_ERR;
     bool ok = pushed && o->draw_slot(part, surface, bounds, o->slot_ctx);
@@ -643,8 +664,9 @@ bool im_title_bar_draw(const im_title_bar *bar, im_surface *surface) {
         } else if (i == IM_TITLE_LEFT || i == IM_TITLE_CONTENT || i == IM_TITLE_RIGHT) {
             if (!draw_slot(o, (im_title_part)i, &s, r)) return false;
         } else if (i == IM_TITLE_ICON) {
-            uint32_t color = im_brush_over(&o->palette, fg, 0, r.bottom, s.scale);
-            im_fixed opacity = o->inactive && !contrast ? im_value(&o->palette, IM_VALUE_TitleBarDeactivatedOpacity)[0] : IM_ONE;
+            enum im_brush_id ink = accent ? IM_BRUSH_TextOnAccentFillColorPrimaryBrush : IM_BRUSH_TitleBarForegroundBrush;
+            uint32_t color = im_brush_over(&o->palette, ink, 0, r.bottom, s.scale);
+            im_fixed opacity = part_opacity(o);
             if (!im_icon_draw_ex(&s, o->alloc, o->icon, IM_ICON_REGULAR, bar->layout.parts[i], color, color, NULL, NULL,
                                  opacity, IM_ONE, o->flow_rtl, false)) return false;
         } else if (i == IM_TITLE_TEXT) {

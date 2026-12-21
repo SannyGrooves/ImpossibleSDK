@@ -2192,6 +2192,7 @@ public partial class App : Application
                 if (!nativeScaleMatch) throw new InvalidOperationException("Hosted caption requires native scale");
                 captureTarget.VerticalAlignment = VerticalAlignment.Top;
                 captureTarget.HorizontalAlignment = HorizontalAlignment.Left;
+                canvas.Background = new SolidColorBrush(ground);
                 window.ExtendsContentIntoTitleBar = true;
                 window.AppWindow.ResizeClient(new Windows.Graphics.SizeInt32(logicalW, 452));
                 window.SetTitleBar(element);
@@ -2352,6 +2353,7 @@ public partial class App : Application
                 entry["caption"] = captionFrame;
                 window.SetTitleBar(null);
                 window.ExtendsContentIntoTitleBar = false;
+                canvas.Background = null;
             }
             results.Add(entry);
         }

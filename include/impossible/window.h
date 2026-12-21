@@ -342,6 +342,9 @@ typedef struct im_caption_metrics {
    On failure the previous hit test remains installed. Retry even with the previous arguments to repair the frame. */
 bool im_window_set_caption(im_window *window, int height_dip, im_caption_test test);
 
+/* Present a normal captioned window across its monitor. Pass false to restore its frame and bounds. */
+bool im_window_set_caption_fullscreen(im_window *window, bool enabled);
+
 /* Query the current native insets for an extended caption after layout, activation or a DPI change. */
 bool im_window_caption_metrics(const im_window *window, im_caption_metrics *out);
 

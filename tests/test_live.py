@@ -75,6 +75,20 @@ def _sfnt_ascent_px(font_path: Path, px_size: float) -> float:
 
 
 class LiveTestBinaryLookup(unittest.TestCase):
+    def test_hosted_caption_checks_client_and_native_order(self):
+        from caption_window import check_button_hits, check_client
+        rect = (10, 0, 148, 32)
+        check_button_hits(lambda x,y: (8,9,20)[(x-10)//46], rect, 0, 0)
+        with self.assertRaisesRegex(AssertionError, "minimize"):
+            check_button_hits(lambda x,y: (9,8,20)[(x-10)//46], rect, 0, 0)
+        frame = bytes([243,243,243,255])*160*120
+        check_client(frame, frame, 160, 120, 2, 2, 156, 48)
+        bad = bytearray(frame)
+        bad[4*(90*160+57)] = 0
+        for fault in (bad, frame + bytes(4*160)):
+            with self.assertRaises(AssertionError):
+                check_client(frame, fault, 160, 120, 2, 2, 156, 48)
+
     def test_caption_buttons_require_each_native_glyph(self):
         from caption_window import compare_buttons
         width, height = 138, 32
@@ -4201,14 +4215,16 @@ class LiveReference(unittest.TestCase):
                     x, y, stride = caption["x"], caption["y"], caption["width"]
                     self.assertTrue(0 <= x <= stride - w and 0 <= y <= caption["height"] - h)
                     hosted = b"".join(frame[4*(row*stride+x):4*(row*stride+x+w)] for row in range(y, y+h))
-                    from caption_window import capture_gallery, compare_buttons
+                    from caption_window import capture_gallery, compare_buttons, check_client
                     sdk = capture_gallery(_sample_binary("gallery.exe"))
                     self.assertEqual(sdk["dpi"], 96)
                     self.assertEqual(sdk["client_width"], w)
                     self.assertEqual((sdk["width"], sdk["x"], sdk["y"]), (stride, x, y))
                     self.assertEqual(sdk["buttons"], (l, t, r, b))
                     self.assertEqual(len(sdk["pixels"]), stride * sdk["height"] * 4)
-                    self.assertGreaterEqual(sdk["height"], y + h)
+                    self.assertEqual(sdk["height"], caption["height"])
+                    self.compare_bgra_buffers(cid + " full window", frame, sdk["pixels"])
+                    check_client(frame, sdk["pixels"], stride, caption["height"], x, y, w, h)
                     sdk_strip = b"".join(sdk["pixels"][4*(row*stride+x):4*(row*stride+x+w)]
                                          for row in range(y, y+h))
                     self.compare_bgra_buffers(cid + " SDK window", hosted, sdk_strip)

@@ -16,7 +16,9 @@ typedef struct im_window_state {
     HCURSOR cursor;
     im_caption_test caption_test;
     int caption_height;
-    bool changing_caption, caption_repair;
+    bool changing_caption, caption_repair, caption_fullscreen;
+    RECT caption_restore_bounds;
+    LONG_PTR caption_restore_style;
     unsigned caption_faults; /* Per-window test injection. */
     HWND host_parent;
     const struct im_window_host_ops *host_ops;

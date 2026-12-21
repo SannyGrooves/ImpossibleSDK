@@ -43,10 +43,10 @@ title: "TODO-01 -- Controls"
 | 9 | §9 | Text box fields and multi-line text | §2, §12, §4, §5, D01 T02 §4 | [ ] |
 | 10 | §10 | Number box | §9 | [ ] |
 | 11 | §11 | Combo box | §2, §3, §9 | [ ] |
-| 12 | §12 | Menu flyout and context menu | §2, §3, §4 | [ ] |
+| 12 | §12 | Menu flyout and context menu | §3, §5 | [ ] |
 | 13 | §13 | Command bar and tool bar | §6, §12 | [ ] |
 | 14 | §14 | Tooltips | §3 | [x] |
-| 15 | §15 | Content dialog | §3, §6 | [ ] |
+| 15 | §15 | Content dialog | §3, §5, D01 T01 §7 | [ ] |
 | 16 | §16 | Info bar | §6 | [ ] |
 | 17 | §17 | Tab view | §6, §12, §20, D07 T01 §7 | [ ] |
 | 18 | §18 | Navigation view | §2, §12, §44 | [ ] |
@@ -133,7 +133,7 @@ Content larger than its place, moved by wheel, touch, keys and code, as ScrollPr
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** yes
-**Requested-by:** `impossible/watcher` `1797724556309956-ebced1`, `1797724608047555-3a1203`, blocked since 2026-12-20 (prerequisite for `D05 T01 §12` menus; Minesweeper blocked on menus and dialogs, plus 3 open app sections waiting on scroll)
+**Requested-by:** `impossible/watcher` `1797724556309956-ebced1`, `1797724608047555-3a1203`, blocked since 2026-12-20 (3 open app sections waiting on scroll, originally also scheduled ahead of menus)
 **Fidelity:** real WinUI at the commit in `tools/winui/pin.json`, drawn by `reference/`; the limits are in `tests/test_ui.py`.
 **Job:** the user moves through content larger than its place.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
@@ -214,7 +214,7 @@ One command behind a button, menu item, key and access key; and lists that tell 
 **Phase:** 3
 **Needs:** none
 **Surface:** no
-**Requested-by:** `impossible/watcher` `1797724556309956-ebced1`, blocked since 2026-12-20 (prerequisite for `D05 T01 §12` menus and `D05 T01 §6` buttons; Minesweeper blocked on menus and dialogs)
+**Requested-by:** `impossible/watcher` `1797724556309956-ebced1`, blocked since 2026-12-20 (prerequisite for `D05 T01 §6` buttons, originally also scheduled ahead of menus)
 
 **Threat model:** Platforms: portable C11 and C++23 (`ui/command.h`, `ui/command.c`, `ui/accelerator.h`, `ui/accelerator.c`, `ui/access_key.h`, `ui/access_key.c`, `ui/list.h`, `ui/list.c`, `ui/list_view_model.h`, `ui/list_view_model.c`, `ui/selection_model.h`, `ui/selection_model.c`, `ui/strings/commands.h`) built on Linux, Windows (mingw-clang), and Impossible OS with zero OS calls, zero floating point, and zero libc; Python 3.10+ for `tests/test_ui.py` and `tests/test_live.py`. Re-entrancy and lifetime: listeners and command callbacks may unregister listeners, disable/destroy commands, mutate lists, or change selection mid-dispatch; defended by tombstone-safe listener iteration (`dispatch_depth` + deferred compaction), generation-counted item/selection identity, and re-entrancy guards so no use-after-free or skipped/double notification occurs. Hostile or edge inputs: NULL pointers, out-of-range indices, move-to-same-index or move-out-of-bounds, empty/duplicate access-key sequences, prefix-ambiguous access keys (e.g. `"A"` vs `"AB"`), disabled/hidden/non-interactive scopes, integer overflow on capacity growth, and allocator OOM (transactional: failed insert/move/replace/listener-add/selection-grow leaves state unchanged and leaks zero bytes). Incremental loading re-entrancy: a slow source requested once per page when scrolling near the end must suppress duplicate overlapping requests while a load is in flight and resume cleanly on completion or failure without leaking or losing items. Legal/clean-room boundary: all standard command labels live in `ui/strings/commands.h` (our own concise English wording, never copied Microsoft strings) and icons use only `IM_ICON_*` from `ui/icon_data.h`.
 
@@ -275,7 +275,7 @@ The single-part buttons beyond the standard one, with icon and text content.
 **Phase:** 3
 **Needs:** windows-host, display-session
 **Surface:** yes
-**Requested-by:** `impossible/watcher` `1797724556309956-ebced1`, blocked since 2026-12-20 (prerequisite for `D05 T01 §15` dialogs; Minesweeper blocked on menus and dialogs)
+**Requested-by:** `impossible/watcher` `1797724556309956-ebced1`, blocked since 2026-12-20 (originally scheduled ahead of dialogs)
 **Fidelity:** real WinUI at the commit in `tools/winui/pin.json`, drawn by `reference/`; the limits are in `tests/test_ui.py`.
 **Job:** the user starts an action, holds it, or switches it on.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
@@ -492,6 +492,8 @@ One menu for context menus, drop-down buttons, menu bars and the system menu.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
 **Chrome:** none of its own; the gallery window hosts it.
 
+**Corrected 2026-12-21:** The operator ordered menus after the Title bar to free Calculator and Minesweeper. Use the command execution and observer API already in `ui/command.h` lines 152 to 158. Exercise live changes and observer teardown without waiting for the rest of §4. The pinned `MenuFlyout_themeresources.xaml` at line 290 requires vertical scrolling within the presenter. Implement and test that viewport here, including wheel, touch and keyboard access to the last item. The general ScrollView in §2 remains separate.
+
 **Build order:**
 
 1. Compile the template and lay it out in `ui/controls/menu.c`. Done when: the rectangles equal real WinUI's dump.
@@ -607,6 +609,8 @@ The one dialog frame, modal to its window.
 **Job:** the user answers before going on.
 **Treatment:** WinUI's own states, sizes, timings and focus visual; Selawik or Segoe text in the same rectangle.
 **Chrome:** none of its own; the gallery window hosts it.
+
+**Corrected 2026-12-21:** The operator ordered dialogs after menus for Calculator and Minesweeper. The pinned `ContentDialog_themeresources.xaml` at lines 256 to 258 uses ordinary Button for all three actions. Use D01 T01 §7 directly. Keep the content viewport at line 232 and test scrolling and resize here. The repeat, toggle and hyperlink variants in §6 remain separate.
 
 **Build order:**
 

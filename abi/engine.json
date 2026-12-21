@@ -78,6 +78,12 @@
       "params": ["im_surface *", "const im_node *", "im_rect"]
     },
     {
+      "name": "im_engine_input_draw_button_focus",
+      "category": "input",
+      "return_type": "bool",
+      "params": ["im_surface *", "im_rect"]
+    },
+    {
       "name": "im_engine_resources_resolve_value",
       "category": "resources",
       "return_type": "void",

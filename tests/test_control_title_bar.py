@@ -80,6 +80,11 @@ static void request(im_title_part part, void *ctx) { ((int *)ctx)[part]++; }
 static void *allocate(void *ctx, size_t size) { (void)ctx; return malloc(size); }
 static void *resize(void *ctx, void *p, size_t old, size_t size) { (void)ctx; (void)old; return realloc(p,size); }
 static void release(void *ctx, void *p, size_t size) { (void)ctx; (void)size; free(p); }
+static void destroy_focused(im_peer_tree *tree,const im_peer_event *event,void *ctx) {
+    (void)tree;
+    if (event->kind==IM_PEER_EVENT_FOCUS_CHANGED && event->peer!=IM_PEER_NONE)
+        im_title_bar_destroy(ctx);
+}
 static void cancel_focus(im_peer_tree *tree,const im_peer_event *event,void *ctx) {
     (void)tree;
     if (event->kind==IM_PEER_EVENT_FOCUS_CHANGED && event->peer!=IM_PEER_NONE) {
@@ -102,6 +107,11 @@ int main(int argc, char **argv) {
                               .text_scale=100, .icon=IM_ICON_BACK, .name="Workspace"};
     CHECK(im_title_bar_update(&b,&o,0));
     CHECK(b.layout.height == D(32));
+    o.width=D(210);
+    CHECK(im_title_bar_update(&b,&o,0));
+    CHECK(!b.buttons[0].is_enabled && !b.buttons[1].is_enabled);
+    o.width=D(800);
+    CHECK(im_title_bar_update(&b,&o,0));
     CHECK(b.layout.parts[IM_TITLE_BACK].left == D(2));
     o.left_inset = D(7);
     CHECK(im_title_bar_update(&b,&o,0) && b.layout.parts[IM_TITLE_BACK].left == D(9));
@@ -114,7 +124,7 @@ int main(int argc, char **argv) {
     CHECK(im_title_bar_hit(&b,D(42),D(12),IM_DEVICE_MOUSE)==IM_TITLE_DRAG);
     CHECK(im_title_bar_hit(&b,D(104),D(16),IM_DEVICE_MOUSE)==IM_TITLE_ICON);
     im_input_event e = {.kind=IM_INPUT_KEY_DOWN,.key=IM_VK_TAB};
-    CHECK(im_title_bar_input(&b,&e,IM_ONE) && b.focus==IM_TITLE_BACK);
+    CHECK(im_title_bar_input(&b,&e,IM_ONE) && b.focus==IM_TITLE_BACK && b.keyboard_focus);
     CHECK(im_title_bar_activate(&b) && counts[0]==1);
     e.mods=IM_INPUT_MOD_CTRL;
     CHECK(!im_title_bar_input(&b,&e,IM_ONE) && b.focus==IM_TITLE_BACK);
@@ -130,13 +140,17 @@ int main(int argc, char **argv) {
     CHECK(im_title_bar_input(&b,&e,IM_ONE) && b.buttons[0].space_pressed);
     e=(im_input_event){.kind=IM_INPUT_POINTER_DOWN,.device=IM_DEVICE_MOUSE,.dev_x=D(56),.dev_y=D(10)};
     CHECK(im_title_bar_input(&b,&e,IM_ONE) && b.focus==IM_TITLE_PANE);
-    CHECK(!b.buttons[0].space_pressed && counts[0]==2);
+    CHECK(!b.keyboard_focus && !b.buttons[0].space_pressed && counts[0]==2);
     e.kind=IM_INPUT_POINTER_CANCEL;
     CHECK(im_title_bar_input(&b,&e,IM_ONE));
     e=(im_input_event){.kind=IM_INPUT_POINTER_DOWN,.device=IM_DEVICE_TOUCH,.dev_x=D(12),.dev_y=D(76)};
+    e.pointer_id=1;
     CHECK(im_title_bar_input(&b,&e,D(2)));
+    im_input_event stray={.kind=IM_INPUT_POINTER_MOVE,.device=IM_DEVICE_PEN,.pointer_id=2,
+        .pointer_valid_mask=IM_POINTER_HAS_PEN_FLAGS,.pen_flags=IM_PEN_FLAG_BARREL};
+    CHECK(!im_title_bar_input(&b,&stray,D(2)) && b.buttons[0].pointer_pressed);
     e.kind=IM_INPUT_POINTER_UP;
-    CHECK(im_title_bar_input(&b,&e,D(2)) && counts[0]==3);
+    CHECK(im_title_bar_input(&b,&e,D(2)) && counts[0]==3 && !b.keyboard_focus);
     e=(im_input_event){.kind=IM_INPUT_POINTER_DOWN,.device=IM_DEVICE_PEN,.dev_x=D(56),.dev_y=D(10),
         .pointer_valid_mask=IM_POINTER_HAS_PEN_FLAGS,.pen_flags=IM_PEN_FLAG_BARREL};
     CHECK(!im_title_bar_input(&b,&e,IM_ONE));
@@ -227,6 +241,16 @@ int main(int argc, char **argv) {
     CHECK(!im_title_bar_update(&b,&o,4) && b.options.width==D(800));
     im_peer_tree tree;
     CHECK(im_peer_tree_init(&tree,a)==IM_PEER_OK);
+    im_title_bar late;
+    im_title_bar_init(&late);
+    im_title_bar_options early={.width=D(500),.text_scale=100,.back=true};
+    CHECK(im_title_bar_update(&late,&early,0) && im_title_bar_focus(&late,IM_TITLE_BACK,1));
+    uint64_t destroy_token;
+    CHECK(im_peer_add_listener(&tree,destroy_focused,&late,&destroy_token)==IM_PEER_OK);
+    im_peer_id published=IM_PEER_NONE;
+    CHECK(im_title_bar_create_peer(&late,&tree,IM_PEER_NONE,&published)==IM_PEER_OK);
+    CHECK(published!=IM_PEER_NONE && !im_peer_is_alive(&tree,published));
+    CHECK(im_peer_remove_listener(&tree,destroy_token)==IM_PEER_OK);
     im_peer_id id;
     CHECK(im_title_bar_create_peer(&b,&tree,IM_PEER_NONE,&id)==IM_PEER_OK);
     im_peer_info info;
@@ -357,6 +381,41 @@ int main(int argc, char **argv) {
                 for(int j=r.left/IM_ONE*scales[i]/IM_ONE;j<r.right/IM_ONE*scales[i]/IM_ONE;++j)
                     if (surface.pixels[y*w+j]!=0xf3f3f3u) ++ink;
             CHECK(ink>8);
+        }
+        if (!i) {
+            uint32_t *plain=malloc((size_t)w*h*4);
+            CHECK(plain);
+            memcpy(plain,surface.pixels,(size_t)w*h*4);
+            im_input_event tab={.kind=IM_INPUT_KEY_DOWN,.key=IM_VK_TAB};
+            CHECK(im_title_bar_input(&b,&tab,IM_ONE) && b.focus==IM_TITLE_BACK);
+            im_surface expected=surface;
+            expected.palette=o.palette;
+            expected.pixels=plain;
+            CHECK(im_engine_input_draw_button_focus(&expected,b.layout.parts[IM_TITLE_BACK]));
+            CHECK(memcmp(plain,surface.pixels,(size_t)w*h*4));
+            for (int k=0;k<w*h;++k) surface.pixels[k]=0xf3f3f3u;
+            CHECK(im_title_bar_draw(&b,&surface) && !memcmp(plain,surface.pixels,(size_t)w*h*4));
+            im_input_event leave={.kind=IM_INPUT_FOCUS_LOST};
+            im_title_bar_input(&b,&leave,IM_ONE);
+            im_title_bar_options icon_only={.width=D(800),.text_scale=100,.alloc=a,.icon=IM_ICON_BACK,.inactive=true};
+            for (int theme=IM_DARK;theme<=IM_CONTRAST;++theme) {
+                icon_only.palette.theme=(im_theme)theme;
+                icon_only.palette.slot[IM_SLOT_COLOR_WINDOW_TEXT]=0xffffffffu;
+                icon_only.palette.slot[IM_SLOT_COLOR_BUTTON_TEXT]=0xffffffffu;
+                expected.palette=icon_only.palette;
+                CHECK(im_title_bar_update(&b,&icon_only,9));
+                for (int k=0;k<w*h;++k) plain[k]=surface.pixels[k]=0xff777777u;
+                im_rect icon=b.layout.parts[IM_TITLE_ICON];
+                uint32_t ink=im_brush_over(&expected.palette,IM_BRUSH_TitleBarForegroundBrush,0,icon.bottom,IM_ONE);
+                im_fixed alpha=im_value(&expected.palette,IM_VALUE_TitleBarDeactivatedOpacity)[0];
+                CHECK((ink>>24)>0 && alpha==IM_ONE/2);
+                CHECK(im_icon_draw_ex(&expected,a,IM_ICON_BACK,IM_ICON_REGULAR,icon,ink,ink,NULL,NULL,alpha,IM_ONE,false,false));
+                CHECK(im_title_bar_draw(&b,&surface) && !memcmp(plain,surface.pixels,(size_t)w*h*4));
+            }
+            free(plain);
+            CHECK(im_title_bar_update(&b,&o,10));
+            for (int k=0;k<w*h;++k) surface.pixels[k]=0xf3f3f3u;
+            CHECK(im_title_bar_draw(&b,&surface));
         }
         im_button header;
         im_button_init(&header,IM_BUTTON,&o.palette);

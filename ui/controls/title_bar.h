@@ -83,6 +83,7 @@ typedef struct im_title_bar {
     im_engine_state states;
     im_button buttons[2];
     im_title_part focus;
+    bool keyboard_focus;
     im_peer_tree *tree;
     im_peer_id peer;
     void (*request)(im_title_part part, IM_CONTEXT void *ctx);
@@ -97,6 +98,9 @@ void im_title_bar_init(im_title_bar *bar);
 
 /* Release peers and captures before releasing the control or its borrowed data. */
 void im_title_bar_destroy(im_title_bar *bar);
+
+/* Preview the proposed layout without publishing peers or changing input routing. */
+bool im_title_bar_measure(const im_title_bar_options *options, im_title_layout *out);
 
 /* Measure and arrange all parts. Invalid input leaves the prior layout intact. */
 bool im_title_bar_update(im_title_bar *bar, const im_title_bar_options *options, uint32_t now);

@@ -23,6 +23,30 @@ def wait_for(child, read, what, seconds=5):
     raise AssertionError(f"SDK caption: {what} (child status {child.poll()})")
 
 
+def check_button_hits(hit, rect, x, y):
+    left, top, right, bottom = rect
+    for i, (name, code) in enumerate((("minimize", 8), ("maximize", 9), ("close", 20))):
+        cx = left + (2*i + 1)*(right - left)//6 - x
+        cy = (top + bottom)//2 - y
+        actual = hit(cx, cy)
+        if actual != code:
+            raise AssertionError(f"{name} returned {actual} at {cx},{cy}, expected {code}")
+
+
+def check_client(reference, actual, width, height, x, y, client_width, strip):
+    """Both fixtures present an empty light client below the caption."""
+    if len(actual) != width * height * 4 or len(reference) != len(actual):
+        raise AssertionError("hosted window dimensions differ")
+    if y + strip >= height - x or x < 0 or x + client_width > width:
+        raise AssertionError("missing hosted client area")
+    for row in range(y + strip, height - x):
+        start = 4 * (row * width + x)
+        end = start + client_width * 4
+        for channel in range(3):
+            if reference[start+channel:end:4] != actual[start+channel:end:4]:
+                raise AssertionError(f"client differs below caption on row {row}")
+
+
 def compare_buttons(reference, actual, stride, rect):
     """Compare the ink of each of the three Windows buttons on the light frame."""
     left, top, right, bottom = rect
@@ -210,7 +234,8 @@ def capture_gallery(program):
             if c.windll.dwmapi.DwmGetWindowAttribute(hwnd, 5, c.byref(buttons), c.sizeof(buttons)):
                 return None
             x, y = origin.x - outer.left, origin.y - outer.top
-            if y > x + 2 or buttons.right <= buttons.left or not client.right:
+            if (y > x + 2 or buttons.right <= buttons.left or not client.right or
+                    client.bottom != round(452 * user.GetDpiForWindow(hwnd) / 96)):
                 return None
             return outer.right - outer.left, outer.bottom - outer.top, origin, client.right, x, y, buttons
 
@@ -241,6 +266,7 @@ def capture_gallery(program):
 
         if hit(px(20), px(16)) != 1 or hit(px(210), px(22)) != 2:
             raise AssertionError("SDK Back and drag area must return HTCLIENT and HTCAPTION")
+        check_button_hits(hit, (buttons.left, buttons.top, buttons.right, buttons.bottom), x, y)
         native = {hit(column, row) for row in range(0, px(32), 5) for column in range(buttons.left - x, buttons.right - x, 6)}
         if not {8, 9, 20} <= native:
             raise AssertionError(f"missing native buttons {native}, rect {buttons.left} {buttons.right} origin {origin.x} {origin.y} offset {x} {y} width {width}")

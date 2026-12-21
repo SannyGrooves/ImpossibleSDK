@@ -941,6 +941,20 @@ static int test_frame_and_icons(void) {
     CHECK(saw_min, "native minimise button");
     CHECK(saw_max, "native maximise button for snap layouts");
     CHECK(saw_close, "native close button");
+    RECT restored_client, full_client;
+    MONITORINFO display = {.cbSize = sizeof(display)};
+    CHECK(GetMonitorInfoW(MonitorFromWindow(ha, MONITOR_DEFAULTTONEAREST), &display), "caption monitor");
+    CHECK(im_window_set_caption_fullscreen(&wa, true), "enter borderless presentation");
+    CHECK(!(GetWindowLongPtrW(ha, GWL_STYLE) & WS_CAPTION) && !im_window_caption_metrics(&wa, &metrics),
+          "fullscreen has no Windows or extended caption");
+    CHECK(GetClientRect(ha, &full_client) && full_client.right == display.rcMonitor.right - display.rcMonitor.left &&
+          full_client.bottom == display.rcMonitor.bottom - display.rcMonitor.top, "fullscreen fills monitor");
+    CHECK(SendMessageW(ha, WM_NCHITTEST, 0, MAKELPARAM(display.rcMonitor.right - 20, display.rcMonitor.top + 14)) == HTCLIENT,
+          "fullscreen has no native button hits");
+    CHECK(im_window_set_caption_fullscreen(&wa, false) && im_window_caption_metrics(&wa, &metrics),
+          "restore caption reservation");
+    CHECK(GetClientRect(ha, &restored_client) && restored_client.right == caption_client.right &&
+          restored_client.bottom == caption_client.bottom, "restore exact client size");
     LPARAM drag = MAKELPARAM(caption_top.x + dpi_a * 2 / 3, cy);
     SendMessageW(ha, WM_NCLBUTTONDBLCLK, HTCAPTION, drag);
     CHECK(im_window_get_state(&wa) == IM_WINDOW_MAXIMIZED, "double click maximises extended caption");

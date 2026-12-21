@@ -197,6 +197,9 @@ bool im_engine_input_draw_focus_visual(im_surface *surface, const im_node *node)
 /* Draw the WinUI system focus visual at logical_rect using node's focus-visual styling (e.g. a virtualized ListView row). */
 bool im_engine_input_draw_focus_visual_rect(im_surface *surface, const im_node *node, im_rect logical_rect);
 
+/* Draw the shared keyboard focus visual for a virtual button. */
+bool im_engine_input_draw_button_focus(im_surface *surface, im_rect logical_rect);
+
 /* Resolve a 4-component numeric/thickness/radius value for node and window_palette into out[4]. */
 void im_engine_resources_resolve_value(const im_node *node, const im_palette *window_palette,
                                        enum im_value_id id, im_fixed out[4]);
