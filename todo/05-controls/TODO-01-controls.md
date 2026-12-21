@@ -1009,7 +1009,11 @@ A row of stars.
 
 ## 27. Title bar
 
-> **Started:** 2026-12-20T23:36Z
+> **Started:** 2026-12-21T01:39Z
+
+**Corrected 2026-12-21:** re-planned with `todo-graph.py replan`; the build first began at 2026-12-20T23:36Z; its review chain is kept as `docs/reviews/05-controls/D05-T01-s27-chain1.md`.
+
+**Corrected 2026-12-21:** The first round omitted the required design lens because I left out `--surface`. Its receipt cannot meet the stamp schedule. Keep the original record and all repairs in 604a248. Review the full Title bar implementation from 8486c51 through the new candidate, including the native SDK and WinUI windows, with the design lens. The hosted comparison must check each native button separately because the background of the entire strip can hide a missing button.
 
 The top of a window, drawn by the program.
 
@@ -1047,7 +1051,7 @@ The top of a window, drawn by the program.
 - [ ] Add the page `samples/gallery/title_bar.c` and its state matrix in `reference/cases/title_bar.json`. Done when: the page shows each state and the row passes. Cheaper substitute: a screenshot.
 - [x] Answer each item of §22 of `docs/os-roadmap/08-graphics-ui-TODO-19-fluent-component-library.md` in `docs/os-roadmap-answers.md`. Done when: each has a test, a declared need or a reason. Cheaper substitute: a summary.
 - [ ] Extend the frame through an opt-in public host API in `include/impossible/window.h` and `src/window.c` per roadmap §22. Done when: hosted input proves one caption, correct insets, selective hit testing, resize, minimise, maximise, restore, close veto, system-menu selection and cancellation and native snap availability. Cheaper substitute: returning HTCAPTION across the strip.
-- [ ] Register a hosted WinUI title bar in `reference/App.xaml.cs` per the control contract. Done when: live CI compares whole-window captures, caption bounds and real input transitions and fails for missing captures, skipped interactions and planted native routing faults. Cheaper substitute: an element bitmap.
+- [ ] Register a hosted WinUI title bar in `reference/App.xaml.cs` per the control contract. Done when: live CI compares whole-window SDK and WinUI captures, caption bounds, each native button and real input transitions from Search. Missing captures, a missing button, skipped interactions and planted native routing faults fail. Cheaper substitute: an element bitmap.
 - [x] Implement nested drag overrides and icon routing in `ui/controls/title_bar.c` per TitleBar.idl lines 47 to 63. Done when: explicit recomputation and automatic refresh handle insertion, movement, disablement, removal, DPI changes, nullable overrides and icon system menu without stale hits. Cheaper substitute: fixed exclusion rectangles.
 - [ ] Expose the properties, template settings and events from TitleBar.idl lines 12 to 34 in `ui/controls/title_bar.h`. Done when: imported C and C++ callers change both headers, icon, labels, content and button properties at runtime, verify tooltips, accessible child names and focus order and receive exactly one Back or PaneToggle request per keyboard, pointer or automation invocation and none when disabled or hidden. Cheaper substitute: outer peer only.
 - [x] Derive compact mode and height independently in `ui/controls/title_bar.c` per TitleBar.cpp lines 163 to 189 and 433 to 439. Done when: shrinking and expanding across the measured threshold hides and restores both labels, adding and removing each slot selects the pinned heights and all spacing clears the caption buttons. Cheaper substitute: forcing states.
