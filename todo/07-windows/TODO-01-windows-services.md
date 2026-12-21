@@ -73,7 +73,7 @@ title: "TODO-01 -- Windows Services"
 | 39 | §39 | All stored-reference controls on the visual test page | §33 | [ ] |
 | 40 | §40 | System regional number settings on the Windows host | §3 | [x] |
 | 41 | §41 | Host local calendar date | -- | [x] |
-| 42 | §42 | Windows host services for screensavers | §1, §4, §34, §36, §41 | [ ] |
+| 42 | §42 | Windows host services for screensavers | §1, §4, §34, §36, §41 | [x] |
 | 43 | §43 | Physical keypad digits and held Shift | §1, §35 | [ ] |
 
 ## 1. Several windows and pop-up windows
@@ -1249,9 +1249,12 @@ Screensavers D01 T01 §4 needs reusable host services through the SDK import bou
 - [x] Check lifecycle failures in `tests/test_screensaver_host.py`. Done when: injected create, positioning, focus, initial paint, presentation and repaint failures report errors and unwind cleanly before immediate reopen. Verify no premature show or white erase and correct resize and exposure repaint. Cheaper substitute: a successful open only.
 - [x] Provide portable fakes under `tests/fixtures/`. Done when: shared behaviour tests exercise refusal and recovery on Windows and Linux without needing a display on Linux. Cheaper substitute: native testing only.
 - [x] Declare imports in `abi/tiers.json`, verify the existing Windows source registrations in `parts.json` and document the API. Done when: a rebuilt imported executable calls every new service, passes at its declared tier, fails below each applicable tier and preserves existing lower-tier consumers and Screensavers receives the API names and exact green commit to pin. Cheaper substitute: internal-only tests.
-- [ ] Commit: `win: expose host services for screensavers`
+- [x] Commit: `win: expose host services for screensavers`
 
 **Test checkpoint:** Rebuild the SDK archives. Run `python3 -m unittest tests.test_screensaver_host tests.test_thread tests.test_boundary -v` with private desktop lifecycle tests, plus real pointer and cursor tests in the hosted Windows CI input fixture `tests/fixtures/test_ci_input.c`. Verify the imported consumer and all Build jobs on the adoption commit.
+
+> **Verified:** 2026-12-21 | §42 | 104bfe06cc0de7c7c8483a9b2a9ee43c2b13e098
+> **Review:** `docs/reviews/d07-t01-s42.json`
 
 ## 43. Physical keypad digits and held Shift
 

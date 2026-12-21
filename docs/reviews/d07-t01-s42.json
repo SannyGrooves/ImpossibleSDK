@@ -1,0 +1,106 @@
+{
+  "ref": "D07 T01 \u00a742",
+  "title": "Windows host services for screensavers",
+  "implementation_sha": "104bfe06cc0de7c7c8483a9b2a9ee43c2b13e098",
+  "date": "2026-12-21",
+  "reviews": [
+    {
+      "round": 1,
+      "report": "docs/reviews/07-windows/D07-T01-s42.md",
+      "verdict": "fixed",
+      "writer_model": "gpt-6"
+    }
+  ],
+  "checks": [
+    "Ninja archive check then python3 -m unittest tests.test_screensaver_host tests.test_thread tests.test_boundary -v -> Ran 26 tests in 607.803s, OK on 104bfe0",
+    "https://github.com/rizonesoft/ImpossibleSDK/actions/runs/50694468721 on 104bfe06cc0de7c7c8483a9b2a9ee43c2b13e098 -> passed all 7 jobs (4 Windows, 2 Ubuntu, live)",
+    "Windows 156428987621 test_ci_input -> TOUCH_OK, FULLSCREEN_CURSOR_OK, CI_INPUT_ALL_OK",
+    "python3 tools/check_parts.py and header_check.py, site --check -> 12 parts, 88 headers, 104 pages passed on the merged host implementation, imports passed on 104bfe0",
+    "python3 scripts/todo-graph.py validate and plan --check -> valid, plan current"
+  ],
+  "completion": {
+    "report": "docs/reviews/07-windows/D07-T01-s42.md",
+    "verdict": "reconciled",
+    "candidate": "104bfe06cc0de7c7c8483a9b2a9ee43c2b13e098",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "filed": [],
+    "writer_model": "gpt-6"
+  },
+  "rounds_spent": 1,
+  "round_cap": 33,
+  "plan": {
+    "report": "docs/reviews/07-windows/D07-T01-s42.md",
+    "candidate": "ce40759c7474a04e45ac48c39a470da5f076107f",
+    "reviewer": "astra",
+    "model": "gpt-6.3-astra",
+    "effort": "medium",
+    "lenses": [
+      "plan"
+    ],
+    "writer_model": "gpt-6"
+  },
+  "schedule_sha": "ce40759c7474a04e45ac48c39a470da5f076107f",
+  "schedule": {
+    "policy": "three-pass",
+    "pass_cap": 33,
+    "blocking": [
+      "P1",
+      "P2"
+    ],
+    "finding_classes": true,
+    "recurrence_cap": 3,
+    "replan_cap": 2,
+    "threat_model": true,
+    "plan": {
+      "effort": "medium",
+      "lenses": [
+        "plan"
+      ]
+    },
+    "rounds": [
+      {
+        "effort": "medium",
+        "lenses": [
+          "adversarial",
+          "integration",
+          "source-defect",
+          "consistency",
+          "quality",
+          "optimization",
+          "design"
+        ]
+      }
+    ],
+    "completion": {
+      "effort": "low",
+      "lenses": [
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "reconciliation": {
+      "effort": "low",
+      "lenses": [
+        "adversarial",
+        "integration",
+        "plan-delivery",
+        "record"
+      ]
+    },
+    "lenses": {
+      "thread-safety": "Which state is reached from two threads (UI, worker, callback, timer) without one lock or atomic owning it, and which lock order, wait, cancellation or teardown can deadlock or run after its owner is gone?",
+      "memory-safety": "Which pointer, reference, view, handle or iterator can outlive what it refers to, and which size, index or cast is trusted unchecked?"
+    }
+  },
+  "passes_spent": 4,
+  "pass_cap": 33,
+  "writer_model": "gpt-6",
+  "reconciliations": [
+    {
+      "run": "2026-12-20T23:26:54Z",
+      "candidate": "104bfe06cc0de7c7c8483a9b2a9ee43c2b13e098",
+      "writer_model": "gpt-6"
+    }
+  ]
+}

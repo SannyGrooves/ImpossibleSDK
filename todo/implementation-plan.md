@@ -186,7 +186,7 @@ Sections: 123 | Checklist items: 1158
 | [ ]    | D07 T01 §39 | All stored-reference controls on the visual test page | third-party                   | 3     |
 | [x]    | D07 T01 §40 | System regional number settings on the Windows host   | windows-host, display-session | 3     |
 | [x]    | D07 T01 §41 | Host local calendar date                              | windows-host                  | 5     |
-| [ ]    | D07 T01 §42 | Windows host services for screensavers                | windows-host, display-session | 13    |
+| [x]    | D07 T01 §42 | Windows host services for screensavers                | windows-host, display-session | 13    |
 | [ ]    | D07 T01 §43 | Physical keypad digits and held Shift                 | windows-host, display-session | 4     |
 
 ### Phase 4: Formats and services
@@ -340,6 +340,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 98/278 verified sections, 56 ready to run now.
+Progress: 99/278 verified sections, 55 ready to run now.
 
-Checklist: 538/1979 items completed (includes Commit items).
+Checklist: 539/1979 items completed (includes Commit items).
