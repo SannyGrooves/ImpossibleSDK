@@ -61,7 +61,7 @@ Sections: 13 | Checklist items: 68
 
 ### Phase 3: All controls
 
-Sections: 124 | Checklist items: 1179
+Sections: 125 | Checklist items: 1184
 
 | Status | Reference   | Deliverable                                           | Needs                         | Items |
 | ------ | ----------- | ----------------------------------------------------- | ----------------------------- | ----- |
@@ -149,6 +149,7 @@ Sections: 124 | Checklist items: 1179
 | [ ]    | D05 T02 §21 | Layout panel and monochrome overlay                   | windows-host, display-session | 5     |
 | [ ]    | D05 T02 §23 | Pop-up and tooltip store polish                       | windows-host, display-session | 2     |
 | [ ]    | D05 T02 §24 | WinUI flyout event timing in the live probe           | windows-host, display-session | 4     |
+| [ ]    | D05 T02 §25 | Menu presenter fallback and opening focus             | windows-host, display-session | 5     |
 | [ ]    | D05 T03 §1  | Message box                                           | windows-host, display-session | 9     |
 | [ ]    | D05 T03 §2  | Text input dialog                                     | windows-host, display-session | 8     |
 | [ ]    | D05 T03 §7  | Colour dialog                                         | windows-host, display-session | 7     |
@@ -341,6 +342,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 101/279 verified sections, 57 ready to run now.
+Progress: 101/280 verified sections, 58 ready to run now.
 
-Checklist: 586/2000 items completed (includes Commit items).
+Checklist: 586/2005 items completed (includes Commit items).
