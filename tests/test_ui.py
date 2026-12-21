@@ -2158,7 +2158,9 @@ class ReferenceHarness(unittest.TestCase):
         source = (ROOT / "reference/Menu.cs").read_text(encoding="utf-8")
         self.assertNotIn("KeyboardAccelerators.Add", source)
         self.assertIn("AccessKeyInvoked +=", source)
-        self.assertIn("AccessKeyScopeOwner", source)
+        self.assertIn('anchor.AccessKey = "M"', source)
+        script = (ROOT / "reference/Script.cs").read_text(encoding="utf-8")
+        self.assertIn("item.AccessKeyDisplayRequested +=", script)
 
     def _ref_modules(self):
         sys.path.insert(0, str(ROOT / "reference"))

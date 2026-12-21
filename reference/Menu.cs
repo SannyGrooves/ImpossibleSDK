@@ -118,7 +118,7 @@ public partial class App
                 var item = menu.Items.OfType<MenuFlyoutItem>().Single(item => item.AccessKey == "N");
                 int invocations = 0;
                 item.AccessKeyInvoked += (_, _) => ++invocations;
-                Script.InvokeMenuAccessN(window, item);
+                await Script.InvokeMenuAccessNAsync(window, item);
                 await WaitForDismissal();
                 if (invocations != 1 || events.Clicks != 1)
                     throw new InvalidOperationException($"{spec.Id} observed {invocations} access invocations and {events.Clicks} clicks");
@@ -159,13 +159,13 @@ public partial class App
             item.FlowDirection = flow;
             menu.Items.Add(item);
         }
-        // A programmatic flyout lives outside the owner's visual tree. Assign
-        // the focused row and its siblings to the same native access-key scope.
+        // WinUI looks for access keys in the root before entering access mode.
+        // The opener owns the flyout and exposes a distinct key at the root.
         if (menu.Items.Any(item => !string.IsNullOrEmpty(item.AccessKey)))
         {
+            anchor.AccessKey = "M";
             anchor.IsAccessKeyScope = true;
             anchor.Flyout = menu;
-            foreach (var item in menu.Items) item.AccessKeyScopeOwner = anchor;
         }
         if (menu.Items.Count == 0) throw new InvalidOperationException("Empty menu");
         var opened = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -254,11 +254,15 @@ public static class Script
         SendKeyChord(WindowNative.GetWindowHandle(window), (ushort)vk, false, "menu_key");
     }
 
-    internal static void InvokeMenuAccessN(Window window, MenuFlyoutItem item)
+    internal static async Task InvokeMenuAccessNAsync(Window window, MenuFlyoutItem item)
     {
         if (!item.IsLoaded || !item.IsEnabled || item.AccessKey != "N")
             throw new InvalidOperationException("Expected the visible N command");
-        SendKeyChord(WindowNative.GetWindowHandle(window), (ushort)VirtualKey.N, false, "menu_access_n", menuAccess: true);
+        var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        item.AccessKeyDisplayRequested += (_, _) => ready.TrySetResult(true);
+        SendKeyChord(WindowNative.GetWindowHandle(window), (ushort)VirtualKey.Menu, false, "menu_access_n");
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        SendMenuKey(window, "N");
     }
 
     internal static async Task OpenSubmenuAsync(Window window, Button anchor, MenuFlyoutSubItem owner, MenuFlyoutItemBase neighbour, bool click)
@@ -381,7 +385,7 @@ public static class Script
         }
     }
 
-    internal static void SendKeyChord(IntPtr hwnd, ushort vk, bool ctrl, string step, bool shift = false, bool caption = false, bool menuAccess = false)
+    internal static void SendKeyChord(IntPtr hwnd, ushort vk, bool ctrl, string step, bool shift = false, bool caption = false)
     {
         const ushort VK_SHIFT = 0x10;
         const ushort VK_CONTROL = 0x11;
@@ -399,12 +403,6 @@ public static class Script
             }
         };
         var downKeys = new System.Collections.Generic.List<ushort>(3);
-        if (menuAccess)
-        {
-            if (caption || ctrl || shift || vk != (ushort)VirtualKey.N || step != "menu_access_n")
-                throw new InvalidOperationException("Unexpected menu chord");
-            downKeys.Add((ushort)VirtualKey.Menu);
-        }
         if (caption)
         {
             if (ctrl || shift || (vk != (ushort)VirtualKey.Left && vk != (ushort)VirtualKey.Space))

@@ -697,11 +697,14 @@ static bool menu_script(HANDLE out, im_menu_options options, im_menu_item *items
         if (i && keys[i-1]==-2) {
             im_input_event chord={.kind=IM_INPUT_KEY_DOWN,.mods=IM_INPUT_MOD_ALT,.key=IM_VK_MENU};
             if (!slot || !im_menu_flyout_input(&flyout,&chord,IM_ONE)) { ok=false; break; }
+            chord.kind=IM_INPUT_KEY_UP;
+            chord.mods=0;
+            if (!im_menu_flyout_input(&flyout,&chord,IM_ONE) || !flyout.depth ||
+                !im_access_key_is_active(&flyout.levels[0]->access)) { ok=false; break; }
+            chord.kind=IM_INPUT_KEY_DOWN;
             chord.key='N';
             if (!im_menu_flyout_input(&flyout,&chord,IM_ONE)) { ok=false; break; }
             chord.kind=IM_INPUT_KEY_UP;
-            (void)im_menu_flyout_input(&flyout,&chord,IM_ONE);
-            chord.key=IM_VK_MENU;
             (void)im_menu_flyout_input(&flyout,&chord,IM_ONE);
         } else if (i && keys[i-1]<=0) {
             im_menu_level *parent=flyout.levels[0];
