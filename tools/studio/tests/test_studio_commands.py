@@ -344,6 +344,12 @@ class Doctor(unittest.TestCase):
         self.assertEqual(got["upstream"][1], "warn")
         self.assertIn("set-url --push", got["upstream"][3])
 
+    def test_a_missing_identity_is_a_warning(self):
+        none = lambda *a: subprocess.CompletedProcess(a, 1, "", "")
+        self.assertEqual(doctor.check_identity(git=none)[1], "warn")
+        some = lambda *a: subprocess.CompletedProcess(a, 0, "T\n", "")
+        self.assertEqual(doctor.check_identity(git=some)[1], "ok")
+
     def test_a_missing_reviewer_is_a_warning_and_the_summary_counts(self):
         self.assertEqual(doctor.check_reviewer(which=lambda n: None)[1], "warn")
         out = doctor.text([("a", "ok", "fine", None), ("b", "fail", "broken", "fix it"), ("c", "warn", "meh", None)])
@@ -359,10 +365,11 @@ class Doctor(unittest.TestCase):
 
 
 class FakeGit:
-    """git answers keyed by the first arguments; every call is recorded."""
+    """git answers keyed by the first arguments; every call is recorded. An identity is set unless overridden."""
 
     def __init__(self, answers):
-        self.answers, self.calls = answers, []
+        self.answers = {("config", "user.name"): "T\n", ("config", "user.email"): "t@example.invalid\n", **answers}
+        self.calls = []
 
     def __call__(self, *args, **_):
         self.calls.append(args)
@@ -386,6 +393,13 @@ class Sync(unittest.TestCase):
         self.assertEqual(sync.sync(dry_run=True, git=git, out=out.append, graph=self.graph([])), 0)
         self.assertIn("3 commit(s) the fork lacks", out[0])
         self.assertFalse(any(c[0] == "merge" for c in git.calls))
+
+    def test_a_missing_identity_stops_the_merge_with_a_clear_word(self):
+        git = FakeGit({("rev-list",): "2\t0\n", ("config", "user.email"): (1, "")})
+        out = []
+        self.assertEqual(sync.sync(git=git, out=out.append, graph=self.graph([])), 1)
+        self.assertFalse(any(c[0] == "merge" for c in git.calls))
+        self.assertIn("git identity", out[-1])
 
     def test_uncommitted_work_stops_the_merge(self):
         git = FakeGit({("status",): " M tools/x.py\n", ("rev-list",): "2\t0\n"})

@@ -32,6 +32,11 @@ def sync(dry_run=False, git=_git, out=print, graph=None):
     out(f"sync: upstream has {behind} commit(s) the fork lacks; the fork has {ahead} of its own")
     if dry_run or behind == 0:
         return 0
+    who = [git("config", name).stdout.strip() for name in ("user.name", "user.email")]
+    if not all(who):
+        out("sync: the merge commit needs a git identity; set user.name and user.email "
+            "(git config user.name ..., git config user.email ...) and run sync again")
+        return 1
     if dirty:
         out("sync: the working tree has uncommitted changes; commit or set them aside first:")
         for path in dirty[:20]:

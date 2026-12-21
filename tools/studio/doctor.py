@@ -113,6 +113,15 @@ def check_remotes(git=None):
     return out
 
 
+def check_identity(git=None):
+    git = git or (lambda *a: run(["git", "-C", str(ROOT), *a], timeout=30))
+    name, email = (git("config", key).stdout.strip() for key in ("user.name", "user.email"))
+    if name and email:
+        return ("git identity", "ok", f"{name} <{email}>", None)
+    return ("git identity", "warn", "user.name or user.email not set: commits and studio sync's merge need them",
+            "git config user.name \"Your Name\"; git config user.email you@example.com")
+
+
 def check_reviewer(which=shutil.which):
     found = [name for name in ("codex", "agy") if which(name)]
     if found:
@@ -133,7 +142,7 @@ def checks(os_path=None):
     out = [check_python(), check_host(), check_toolchain(), check_test_packages(), check_host_compiler()]
     out += check_winui()
     out += check_remotes()
-    out += [check_reviewer(), check_os(os_path)]
+    out += [check_identity(), check_reviewer(), check_os(os_path)]
     return out
 
 
