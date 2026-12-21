@@ -1,0 +1,83 @@
+#ifndef IMPOSSIBLE_UI_CONTROL_CONTENT_DIALOG_H
+#define IMPOSSIBLE_UI_CONTROL_CONTENT_DIALOG_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "peer.h"
+#include "engine.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Inventory identity, template key and complete pinned state list. */
+#define IM_CONTENT_DIALOG_INVENTORY_ID "controls:ContentDialog"
+#define IM_CONTENT_DIALOG_TEMPLATE_KEY "DefaultContentDialogStyle"
+#define IM_CONTENT_DIALOG_STATES "DialogHidden,DialogShowing,DialogShowingWithoutSmokeLayer,DefaultDialogSizing,FullDialogSizing,AllVisible,NoneVisible,PrimaryVisible,SecondaryVisible,CloseVisible,PrimaryAndSecondaryVisible,PrimaryAndCloseVisible,SecondaryAndCloseVisible,NoDefaultButton,PrimaryAsDefaultButton,SecondaryAsDefaultButton,CloseAsDefaultButton,NoBorder,AccentColorBorder"
+#ifndef IM_TOUCH_MIN_DIP
+#define IM_TOUCH_MIN_DIP 40
+#endif
+#define IM_THEME_HIGH_CONTRAST 2
+
+/* One slot per window. Its storage outlives the active show and callbacks. */
+typedef struct im_dialog_window {
+    struct im_content_dialog *current;
+} im_dialog_window;
+
+typedef enum im_dialog_button { IM_DIALOG_PRIMARY, IM_DIALOG_SECONDARY, IM_DIALOG_CLOSE } im_dialog_button;
+typedef enum im_dialog_result { IM_DIALOG_RESULT_NONE, IM_DIALOG_RESULT_PRIMARY, IM_DIALOG_RESULT_SECONDARY } im_dialog_result;
+typedef enum im_dialog_status { IM_DIALOG_OK, IM_DIALOG_ALREADY_OPEN, IM_DIALOG_INVALID, IM_DIALOG_FAILED } im_dialog_status;
+typedef enum im_dialog_event { IM_DIALOG_OPENED, IM_DIALOG_CLICK, IM_DIALOG_CLOSING, IM_DIALOG_CLOSED } im_dialog_event;
+typedef enum im_dialog_response { IM_DIALOG_ALLOW, IM_DIALOG_CANCEL, IM_DIALOG_DEFER } im_dialog_response;
+
+/* A missing or empty label hides this action. The caller owns the command and its parameter. */
+typedef struct im_dialog_action {
+    const char *label;
+    struct im_command *command;
+    IM_CONTEXT void *parameter;
+    bool disabled;
+} im_dialog_action;
+
+/* Text and callback storage must remain valid through the Closed notification. */
+typedef struct im_dialog_options {
+    const char *title, *content, *accessible_name;
+    im_dialog_action buttons[3];
+    im_dialog_response (*notify)(struct im_content_dialog *, im_dialog_event, im_dialog_result,
+                                 uint64_t token, IM_CONTEXT void *ctx);
+    IM_CONTEXT void *ctx;
+} im_dialog_options;
+
+/* Stable storage from initialization through the last callback, including reentrant destruction. */
+typedef struct im_content_dialog {
+    im_dialog_window *owner;
+    im_dialog_options options;
+    uint64_t generation, token;
+    im_dialog_event stage;
+    im_dialog_button button;
+    im_dialog_result result;
+    bool deferred, busy;
+} im_content_dialog;
+
+/* Initialize once before the first show. Reuse the same storage after closing. */
+void im_content_dialog_init(im_content_dialog *dialog);
+
+/* Open a modal dialog, leaving an existing dialog on this window unchanged. */
+im_dialog_status im_content_dialog_show(im_content_dialog *dialog, im_dialog_window *window,
+                                       const im_dialog_options *options);
+
+/* Request a button action. Click and Closing may each independently defer or cancel. */
+bool im_content_dialog_activate(im_content_dialog *dialog, im_dialog_button button);
+
+/* Dismiss without invoking an action. Closing can still cancel or defer. */
+bool im_content_dialog_hide(im_content_dialog *dialog);
+
+/* Resolve exactly one deferred stage on the owning UI thread using its notification token. */
+bool im_content_dialog_complete(im_content_dialog *dialog, uint64_t token, bool allow);
+
+/* Abort pending work and deliver None once when the host goes away. */
+void im_content_dialog_destroy(im_content_dialog *dialog);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

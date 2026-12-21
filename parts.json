@@ -38,6 +38,7 @@
         "ui/check_box.c",
         "ui/clip.c",
         "ui/command.c",
+        "ui/content_dialog_host.c",
         "ui/controls/button.c",
         "ui/controls/listview.c",
         "ui/controls/menu.c",

@@ -10,6 +10,7 @@
     "check_box.c",
     "clip.c",
     "command.c",
+    "content_dialog_host.c",
     "controls/button.c",
     "controls/listview.c",
     "controls/menu.c",

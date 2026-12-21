@@ -58,3 +58,26 @@ class DialogTemplates(unittest.TestCase):
                 self.assertEqual(list(output.parent.iterdir()), [output])
             resource.write_generated(output, "next")
             self.assertTrue(resource.generated_matches(output, "next"))
+
+
+class DialogBehaviour(unittest.TestCase):
+    def test_dialog(self):
+        import json
+        import shutil
+        import tempfile
+        sys.path.insert(0, str(ROOT / "tools"))
+        import private_desktop
+
+        cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+        self.assertIsNotNone(cc)
+        sources = json.loads((ROOT / "ui/sources.json").read_text(encoding="utf-8"))["portable"]
+        unicode_dir = ROOT / "parts/unicode"
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / ("dialog.exe" if os.name == "nt" else "dialog")
+            command = [cc, "-I", str(ROOT), "-I", str(ROOT / "ui"), "-I", str(unicode_dir),
+                       *(str(ROOT / "ui" / path) for path in sources),
+                       str(unicode_dir / "unicode.c"), str(unicode_dir / "unicode_data.c"),
+                       str(ROOT / "tests/fixtures/content_dialog.c"), "-o", str(exe)]
+            for cmd in (command, [str(exe)]):
+                result = private_desktop.run(cmd, capture_output=True, text=True, timeout=120)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
