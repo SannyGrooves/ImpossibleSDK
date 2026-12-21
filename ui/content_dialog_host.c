@@ -3,6 +3,7 @@
 #include "command.h"
 #include "popup.h"
 #include "text.h"
+#include "access_key_utf8.h"
 
 static bool valid_text(const char *text) {
     if (!text) return true;
@@ -120,8 +121,11 @@ im_dialog_status im_content_dialog_show(im_content_dialog *d, im_dialog_window *
     if ((unsigned)options->default_button>IM_DIALOG_DEFAULT_CLOSE) return IM_DIALOG_INVALID;
     if (!valid_text(options->title) || !valid_text(options->content) || !valid_text(options->accessible_name))
         return IM_DIALOG_INVALID;
-    for (unsigned i=0; i<3; ++i)
-        if (!valid_text(options->buttons[i].label)) return IM_DIALOG_INVALID;
+    for (unsigned i=0; i<3; ++i) {
+        char encoded[4];
+        uint32_t key=options->buttons[i].access_key;
+        if (!valid_text(options->buttons[i].label) || (key && !access_key_utf8(key,encoded))) return IM_DIALOG_INVALID;
+    }
     *d=(im_content_dialog){.owner=window,.options=*options,.hover=IM_DIALOG_ROOT,.generation=d->generation+1,.token=d->token};
     window->current=d;
     uint64_t generation=d->generation;

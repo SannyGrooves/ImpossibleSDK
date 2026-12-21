@@ -70,14 +70,34 @@ class DialogBehaviour(unittest.TestCase):
 
         cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
         self.assertIsNotNone(cc)
+        cxx = os.environ.get("CXX") or shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
+        self.assertIsNotNone(cxx)
         sources = json.loads((ROOT / "ui/sources.json").read_text(encoding="utf-8"))["portable"]
         unicode_dir = ROOT / "parts/unicode"
         with tempfile.TemporaryDirectory() as td:
             exe = Path(td) / ("dialog.exe" if os.name == "nt" else "dialog")
-            command = [cc, "-I", str(ROOT), "-I", str(ROOT / "ui"), "-I", str(unicode_dir),
+            cpp = Path(td) / "consumer.cpp"
+            obj = Path(td) / "consumer.o"
+            cpp.write_text("""
+#include "controls/content_dialog.h"
+
+extern "C" bool dialog_cpp_consumer() {
+    im_dialog_window owner{};
+    im_content_dialog d{};
+    im_dialog_options options{};
+    options.buttons[IM_DIALOG_PRIMARY].label = "Yes";
+    im_content_dialog_init(&d);
+    if (im_content_dialog_show(&d, &owner, &options) != IM_DIALOG_OK) return false;
+    if (!im_content_dialog_activate(&d, IM_DIALOG_PRIMARY)) return false;
+    return !owner.current && d.result == IM_DIALOG_RESULT_PRIMARY;
+}
+""", encoding="utf-8")
+            consumer = [cxx, "-std=c++23", "-Wall", "-Wextra", "-Werror", "-I", str(ROOT / "ui"),
+                        "-I", str(unicode_dir), "-c", str(cpp), "-o", str(obj)]
+            command = [cc, "-std=c23", str(obj), "-I", str(ROOT), "-I", str(ROOT / "ui"), "-I", str(unicode_dir),
                        *(str(ROOT / "ui" / path) for path in sources),
                        str(unicode_dir / "unicode.c"), str(unicode_dir / "unicode_data.c"),
                        str(ROOT / "samples/gallery/content_dialog.c"), str(ROOT / "tests/fixtures/content_dialog.c"), "-o", str(exe)]
-            for cmd in (command, [str(exe), str(ROOT / "fonts/selawk.ttf"), str(ROOT / "fonts/selawksb.ttf")]):
+            for cmd in (consumer, command, [str(exe), str(ROOT / "fonts/selawk.ttf"), str(ROOT / "fonts/selawksb.ttf")]):
                 result = private_desktop.run(cmd, capture_output=True, text=True, timeout=120)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

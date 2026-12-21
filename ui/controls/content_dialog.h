@@ -41,6 +41,7 @@ typedef struct im_dialog_action {
     struct im_command *command;
     IM_CONTEXT void *parameter;
     bool disabled;
+    uint32_t access_key; /* One Unicode scalar, or zero for no Alt shortcut. */
 } im_dialog_action;
 
 /* Text and callback storage must remain valid through the Closed notification. */

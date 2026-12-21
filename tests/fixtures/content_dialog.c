@@ -45,6 +45,35 @@ static bool query(const im_command *cmd, void *parameter, void *ctx) {
     return !im_content_dialog_hide(d);
 }
 
+static int access_keys(void) {
+    im_dialog_window owner={0};
+    im_content_dialog d={0};
+    events e={0};
+    im_dialog_options options={.notify=observe,.ctx=&e,
+        .buttons={{.label="First",.access_key='F',.disabled=true},{.label="Next",.access_key='n'}}};
+    im_input_event key={.kind=IM_INPUT_KEY_DOWN,.key='N',.mods=IM_INPUT_MOD_ALT};
+    CHECK(im_content_dialog_show(&d,&owner,&options)==IM_DIALOG_OK);
+    CHECK(im_content_dialog_input(&d,&key,true) && d.owner);
+    key.key_repeat=true;
+    CHECK(im_content_dialog_input(&d,&key,false) && d.owner);
+    key.key_repeat=false;
+    key.key='F';
+    CHECK(im_content_dialog_input(&d,&key,false) && d.owner);
+    key.key='N';
+    CHECK(im_content_dialog_input(&d,&key,false) && !d.owner && e.answer==IM_DIALOG_RESULT_SECONDARY);
+    options.buttons[1].access_key=0x110000;
+    CHECK(im_content_dialog_show(&d,&owner,&options)==IM_DIALOG_INVALID);
+    options.buttons[1].access_key=0x03a3;
+    options.content="\xc0\x80";
+    CHECK(im_content_dialog_show(&d,&owner,&options)==IM_DIALOG_INVALID && !owner.current);
+    options.content="Details";
+    CHECK(im_content_dialog_show(&d,&owner,&options)==IM_DIALOG_OK);
+    key.kind=IM_INPUT_TEXT;
+    key.codepoint=0x03c3;
+    CHECK(im_content_dialog_input(&d,&key,false) && !d.owner && e.answer==IM_DIALOG_RESULT_SECONDARY);
+    return 0;
+}
+
 static int keys(void) {
     im_dialog_window owner={0};
     im_content_dialog dialog={0};
@@ -194,7 +223,7 @@ static int automation(void) {
     im_dialog_measure measure={.width=D(450),.height=D(400),.content_height=D(40)};
     events e={0};
     im_dialog_options spec={.measure=&measure,.content="First line\nSecond line",.notify=observe,.ctx=&e,
-        .buttons={{.label="First"},{.label="Second",.disabled=true}}};
+        .buttons={{.label="First",.access_key='F'},{.label="Second",.disabled=true}}};
     im_content_dialog d={0};
     fail.fail_at=fail.call+1;
     CHECK(im_content_dialog_show(&d,&owner,&spec)==IM_DIALOG_FAILED);
@@ -209,6 +238,7 @@ static int automation(void) {
     size_t size;
     CHECK(im_peer_compute_name(&tree,d.peer,text,sizeof(text),&size)==IM_PEER_OK && !strcmp(text,"First line..."));
     CHECK(tree.focused_peer==d.actions[0] && im_peer_invoke(&tree,d.actions[1])==IM_PEER_ERR_DISABLED);
+    CHECK(im_peer_get_info(&tree,d.actions[0],&info)==IM_PEER_OK && info.access_key && !strcmp(info.access_key,"F"));
     e.closing=IM_DIALOG_CANCEL;
     CHECK(im_peer_window_close(&tree,d.peer)!=IM_PEER_OK && manager.count==1 && owner.current==&d);
     e.closing=IM_DIALOG_ALLOW;
@@ -290,13 +320,17 @@ static int render(char **paths) {
     return 0;
 }
 
+extern bool dialog_cpp_consumer(void);
+
 int main(int argc, char **argv) {
+    CHECK(dialog_cpp_consumer());
     CHECK(argc==3 && !render(argv+1));
     CHECK(!strcmp(im_template_content_dialog(),IM_CONTENT_DIALOG_TEMPLATE_KEY));
     CHECK(!strcmp(im_template_content_dialog(),im_templates[IM_TEMPLATE_CONTENT_DIALOG].key));
     CHECK(!automation());
     CHECK(!geometry());
     CHECK(!keys());
+    CHECK(!access_keys());
     im_dialog_window owner={0}, other={0};
     events e={0}, second={0};
     im_content_dialog a,b;

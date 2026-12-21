@@ -4,6 +4,8 @@
 #include "paragraph.h"
 #include "layer.h"
 #include "transform.h"
+#include "access_key_utf8.h"
+#include "unicode.h"
 
 const char *im_template_content_dialog(void) {
     return IM_CONTENT_DIALOG_TEMPLATE_KEY;
@@ -49,6 +51,9 @@ bool im_content_dialog_create_peer(im_content_dialog *d) {
         im_peer_id child;
         if (im_peer_create(tree,d->peer,&action,&child)!=IM_PEER_OK || generation!=d->generation) return false;
         d->actions[i]=child;
+        char encoded[4];
+        size_t n=access_key_utf8(d->options.buttons[i].access_key,encoded);
+        if (n && (im_peer_set_access_key(tree,child,encoded,n)!=IM_PEER_OK || generation!=d->generation)) return false;
     }
     return d->focus>=IM_DIALOG_CONTENT || im_peer_set_focus(tree,d->actions[d->focus])==IM_PEER_OK;
 }
@@ -245,6 +250,13 @@ static bool on_key(im_content_dialog *d, const im_input_event *event) {
     return true;
 }
 
+static uint32_t folded_key(uint32_t scalar) {
+    uint32_t result;
+    size_t n=0;
+    if (im_unicode_casefold(IM_CASEFOLD_SIMPLE,&scalar,1,&result,1,&n)!=IM_UNICODE_OK || n!=1) return scalar;
+    return result;
+}
+
 bool im_content_dialog_input(im_content_dialog *d, const im_input_event *event, bool content_handled) {
     if (!d || !d->owner || !event) return false;
     if (d->busy || content_handled) return true;
@@ -254,6 +266,18 @@ bool im_content_dialog_input(im_content_dialog *d, const im_input_event *event, 
     }
     if (event->kind<=IM_INPUT_POINTER_WHEEL || event->kind==IM_INPUT_POINTER_LEAVE)
         on_pointer(d,event);
+    if ((event->kind==IM_INPUT_KEY_DOWN || event->kind==IM_INPUT_TEXT) &&
+        (event->mods & (IM_INPUT_MOD_CTRL|IM_INPUT_MOD_ALT))==IM_INPUT_MOD_ALT) {
+        uint32_t cp=event->kind==IM_INPUT_TEXT ? event->codepoint : (uint32_t)event->key;
+        if (!cp || event->key_repeat) return true;
+        uint64_t generation=d->generation;
+        for (unsigned i=0;i<3;++i) {
+            uint32_t key=d->options.buttons[i].access_key;
+            if (key && folded_key(key)==folded_key(cp) &&
+                (im_content_dialog_activate(d,(im_dialog_button)i) || generation!=d->generation)) break;
+        }
+        return true;
+    }
     if (event->kind!=IM_INPUT_KEY_DOWN) return true;
     return on_key(d,event);
 }
