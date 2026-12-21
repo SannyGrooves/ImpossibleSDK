@@ -215,6 +215,10 @@ void im_menu_close(im_menu *m) {
     if (tree) (void)im_peer_remove(tree,peer);
 }
 
+static bool publish(im_menu *m) {
+    return !m->tree || im_menu_sync_peers(m,m->peer_left,m->peer_top) == IM_PEER_OK;
+}
+
 bool im_menu_activate(im_menu *ctl, size_t index, bool secondary) {
     if (!ctl || !ctl->open || !enabled(ctl,index)) return false;
     im_menu_kind kind = ctl->items[index].kind;
@@ -224,7 +228,10 @@ bool im_menu_activate(im_menu *ctl, size_t index, bool secondary) {
     if (expand) {
         uint64_t generation = ctl->generation;
         if (!ctl->handler(ctl,IM_MENU_EXPAND,index,ctl->ctx)) return false;
-        if (ctl->generation == generation) ctl->expanded = index;
+        if (ctl->generation == generation) {
+            ctl->expanded = index;
+            return publish(ctl);
+        }
         return true;
     }
     return ctl->handler(ctl,IM_MENU_EXECUTE,index,ctl->ctx);
@@ -374,7 +381,7 @@ static bool on_pointer(im_menu *m, const im_input_event *e, im_fixed x, im_fixed
     return i < m->count;
 }
 
-bool im_menu_input(im_menu *m, const im_input_event *event, im_fixed scale) {
+static bool dispatch(im_menu *m, const im_input_event *event, im_fixed scale) {
     if (!m || !m->open || !event || scale <= 0) return false;
     if (event->kind == IM_INPUT_KEY_DOWN || event->kind == IM_INPUT_TEXT) return on_key(m,event);
     if (event->kind == IM_INPUT_FOCUS_LOST) return m->handler(m,IM_MENU_DISMISS,m->focus,m->ctx);
@@ -389,6 +396,15 @@ bool im_menu_input(im_menu *m, const im_input_event *event, im_fixed scale) {
     return on_pointer(m,event,(im_fixed)x,(im_fixed)y);
 }
 
+bool im_menu_input(im_menu *m, const im_input_event *event, im_fixed scale) {
+    if (!m) return false;
+    im_fixed before = m->offset;
+    uint64_t generation = m->generation;
+    bool handled = dispatch(m,event,scale);
+    if (m->generation==generation && m->offset!=before && !publish(m)) return false;
+    return handled;
+}
+
 bool im_menu_tick(im_menu *m, uint64_t generation, uint32_t now_ms) {
     if (!m || !m->open || generation != m->generation || now_ms-m->due > INT32_MAX) return false;
     if (m->edge) {
@@ -396,7 +412,7 @@ bool im_menu_tick(im_menu *m, uint64_t generation, uint32_t now_ms) {
         scroll(m,(int64_t)m->offset+m->edge*DIP(12));
         m->due = now_ms + 60;
         if (old == m->offset) m->edge = 0;
-        return old != m->offset;
+        return old != m->offset && publish(m);
     }
     return m->pending != SIZE_MAX && im_menu_activate(m,m->pending,true);
 }
@@ -436,7 +452,10 @@ static im_peer_result collapse(im_peer_tree *tree, im_peer_id id, IM_CONTEXT voi
     if (m->expanded != index) return IM_PEER_OK;
     uint64_t generation = m->generation;
     if (!m->handler(m,IM_MENU_COLLAPSE,index,m->ctx)) return IM_PEER_ERR_INVALID;
-    if (generation == m->generation) m->expanded = SIZE_MAX;
+    if (generation == m->generation) {
+        m->expanded = SIZE_MAX;
+        if (!publish(m)) return IM_PEER_ERR_REMOVED;
+    }
     return IM_PEER_OK;
 }
 
@@ -470,6 +489,8 @@ im_peer_result im_menu_sync_peers(im_menu *m, im_fixed left, im_fixed top) {
     if (left > INT32_MAX-m->layout.width || top > INT32_MAX-m->layout.height) return IM_PEER_ERR_OUT_OF_RANGE;
     im_peer_tree *tree = m->tree;
     uint64_t generation = m->generation;
+    m->peer_left = left;
+    m->peer_top = top;
     im_rect bounds = {left,top,left+m->layout.width,top+m->layout.height};
     im_peer_result result = im_peer_set_bounds(tree,m->peer,bounds);
     for (size_t i=0; result==IM_PEER_OK && i<m->count; ++i) {

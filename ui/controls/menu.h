@@ -90,7 +90,7 @@ struct im_menu {
     im_peer_id peer;
     im_menu_handler handler;
     IM_CONTEXT void *ctx;
-    im_fixed offset, pointer_y, pointer_x;
+    im_fixed offset, pointer_y, pointer_x, peer_left, peer_top;
     uint32_t pointer, due, delay_ms;
     uint64_t generation;
     int edge;

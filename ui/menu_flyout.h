@@ -29,7 +29,9 @@ typedef struct im_menu_level {
     im_menu_row *rows;
     size_t count;
     size_t depth;
-    bool painted;
+    bool painted, departing;
+    im_input_event next_hover;
+    uint32_t close_due;
 } im_menu_level;
 
 /* Keep the instance and source tree alive through the last callback. Initialize to zero.

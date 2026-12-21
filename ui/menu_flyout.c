@@ -150,6 +150,7 @@ static void release_level(im_menu_level *level) {
     im_menu_item *items = level->items;
     im_menu_row *rows = level->rows;
     size_t count = level->count;
+    level->departing = false;
     level->count = 0;
     level->popup = IM_POPUP_NONE;
     level->items = NULL;
@@ -173,7 +174,15 @@ static void closed(im_popup_id id, im_popup_close_reason reason, IM_CONTEXT void
         parent->expanded = SIZE_MAX;
         parent->pending = SIZE_MAX;
     }
+    size_t depth = f->depth;
+    uint64_t generation = f->generation;
     release_level(level);
+    if (depth && f->generation == generation && f->depth == depth) {
+        im_menu_level *parent = &f->levels[depth-1];
+        parent->departing = false;
+        if (parent->menu.tree)
+            (void)im_menu_sync_peers(&parent->menu,parent->bounds.left,parent->bounds.top);
+    }
 }
 
 void im_menu_flyout_close(im_menu_flyout *f) {
@@ -343,6 +352,23 @@ bool im_menu_flyout_input(im_menu_flyout *f, const im_input_event *e, im_fixed s
         if (x < INT32_MIN || x > INT32_MAX || y < INT32_MIN || y > INT32_MAX) return false;
         local.dev_x = (im_fixed)x;
         local.dev_y = (im_fixed)y;
+        if (e->kind == IM_INPUT_POINTER_MOVE && e->device != IM_DEVICE_TOUCH && !level->menu.captured) {
+            /* CascadingMenuHelper keeps the child alive across the path
+               from the owner row into its popup, including a flipped popup. */
+            for (size_t i=0; i<level->depth; ++i) f->levels[i].departing = false;
+            im_menu *parent = &level->menu;
+            if (level->depth+1 < f->depth && parent->expanded < parent->count) {
+                im_rect r = parent->rows[parent->expanded].bounds;
+                if (x >= r.left && x < r.right && y+parent->offset >= r.top && y+parent->offset < r.bottom) {
+                    level->departing = false;
+                } else {
+                    if (!level->departing) level->close_due = e->timestamp_ms + parent->delay_ms;
+                    level->departing = true;
+                    level->next_hover = local;
+                }
+                return true;
+            }
+        }
     }
     return im_menu_input(&level->menu,&local,IM_ONE);
 }
@@ -353,6 +379,16 @@ bool im_menu_flyout_tick(im_menu_flyout *f, im_popup_id id, uint32_t now_ms) {
         im_menu_level *level = &f->levels[i];
         if (level->popup == id) {
             f->now_ms = now_ms;
+            if (level->departing && i+1 < f->depth && now_ms-level->close_due <= INT32_MAX) {
+                im_input_event hover = level->next_hover;
+                level->departing = false;
+                if (!im_popup_mgr_close(f->manager,f->levels[i+1].popup,IM_POPUP_CLOSE_PROGRAMMATIC)) return false;
+                if (level->popup != id || f->depth != i+1) return true;
+                (void)im_menu_input(&level->menu,&hover,IM_ONE);
+                if (level->popup != id) return true;
+                (void)im_menu_tick(&level->menu,level->menu.generation,now_ms);
+                return true;
+            }
             return im_menu_tick(&level->menu,level->menu.generation,now_ms);
         }
     }

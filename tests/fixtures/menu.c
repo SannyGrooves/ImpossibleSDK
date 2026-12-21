@@ -250,6 +250,50 @@ int main(int argc, char **argv) {
         trigger.mods=IM_INPUT_MOD_SHIFT;
     }
     CHECK(context.requests==4 && tree.focused_peer==root);
+    im_menu_item leaf={.label="Open"};
+    im_menu_item middle={.label="Type",.kind=IM_MENU_SUBMENU,.children=&leaf,.count=1};
+    im_menu_item top[]={{.label="New",.kind=IM_MENU_SUBMENU,.children=&middle,.count=1},
+                        {.label="Close",.access_key='C'}, {.label="Copy"}};
+    f.bindings=NULL; f.binding_count=0; f.source=top; f.count=3;
+    anchor=(im_rect){D(300),D(90),D(300),D(90)};
+    for (int rtl=0; rtl<=1; ++rtl) {
+        f.options.rtl=rtl!=0;
+        CHECK(im_menu_flyout_open(&f,anchor,100));
+        key=(im_input_event){.kind=IM_INPUT_KEY_DOWN,.key=rtl ? IM_VK_LEFT : IM_VK_RIGHT};
+        CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==2);
+        CHECK(im_peer_get_info(&tree,view->rows[0].peer,&info)==IM_PEER_OK && (info.state_flags&IM_PEER_STATE_EXPANDED));
+        CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==3);
+        key.key=rtl ? IM_VK_RIGHT : IM_VK_LEFT;
+        CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==2);
+        CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==1 && tree.focused_peer==view->rows[0].peer);
+        CHECK(im_peer_get_info(&tree,view->rows[0].peer,&info)==IM_PEER_OK && !(info.state_flags&IM_PEER_STATE_EXPANDED));
+        im_rect parent=f.levels[0].bounds;
+        im_popup_id pid=f.levels[0].popup;
+        move=(im_input_event){.kind=IM_INPUT_POINTER_MOVE,.device=IM_DEVICE_MOUSE,
+            .dev_x=parent.left+D(44),.dev_y=parent.top+D(16),.timestamp_ms=100};
+        CHECK(im_menu_flyout_input(&f,&move,IM_ONE));
+        CHECK(!im_menu_flyout_tick(&f,pid,499) && f.depth==1);
+        CHECK(im_menu_flyout_tick(&f,pid,500) && f.depth==2);
+        im_rect popup=f.levels[1].bounds;
+        move.dev_y=parent.top+D(39);
+        move.dev_x=rtl ? parent.left+D(4) : parent.right-D(4);
+        move.timestamp_ms=520;
+        CHECK(im_menu_flyout_input(&f,&move,IM_ONE) && f.depth==2);
+        CHECK(tree.focused_peer==f.levels[1].rows[0].peer);
+        move.dev_x=popup.left+D(20); move.dev_y=popup.top+D(16); move.timestamp_ms=565;
+        CHECK(im_menu_flyout_input(&f,&move,IM_ONE));
+        CHECK(!im_menu_flyout_tick(&f,pid,960) && f.depth==2);
+        move.dev_x=parent.left+D(44); move.dev_y=parent.top+D(50); move.timestamp_ms=1000;
+        CHECK(im_menu_flyout_input(&f,&move,IM_ONE));
+        CHECK(!im_menu_flyout_tick(&f,pid,1399) && f.depth==2);
+        CHECK(im_menu_flyout_tick(&f,pid,1400) && f.depth==1 && view->focus==1);
+        CHECK(tree.focused_peer==view->rows[1].peer);
+        letter=(im_input_event){.kind=IM_INPUT_TEXT,.codepoint='c'};
+        CHECK(im_menu_flyout_input(&f,&letter,IM_ONE) && view->focus==2);
+        CHECK(im_menu_flyout_input(&f,&letter,IM_ONE) && view->focus==1);
+        key.key=IM_VK_TAB;
+        CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && !f.depth && tree.focused_peer==root);
+    }
     im_popup_manager_destroy(&manager);
     im_peer_tree_destroy(&tree);
     free(data);
