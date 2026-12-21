@@ -1,6 +1,7 @@
 /* Modal lifetime and result ordering from pinned WinUI ContentDialog_Partial.cpp (MIT). */
 #include "controls/content_dialog.h"
 #include "command.h"
+#include "popup.h"
 #include "text.h"
 
 static bool valid_text(const char *text) {
@@ -27,6 +28,114 @@ static im_dialog_response notify(im_content_dialog *d, im_dialog_event event) {
     return d->options.notify ? d->options.notify(d,event,d->result,d->token,d->options.ctx) : IM_DIALOG_ALLOW;
 }
 
+static bool automation_close(void *ctx) {
+    im_content_dialog *d=ctx;
+    uint64_t generation=d->generation;
+    return im_content_dialog_hide(d) && generation!=d->generation;
+}
+
+static void popup_closed(im_popup_id id, im_popup_close_reason reason, void *ctx) {
+    (void)reason;
+    im_content_dialog *d=ctx;
+    if (id==d->popup) {
+        d->popup=IM_POPUP_NONE;
+        im_content_dialog_destroy(d);
+    }
+}
+
+static im_peer_result invoke(im_peer_tree *tree, im_peer_id peer, void *ctx) {
+    im_content_dialog *d=ctx;
+    if (d->owner && d->tree==tree)
+        for (unsigned i=0;i<3;++i)
+            if (d->actions[i]==peer)
+                return im_content_dialog_activate(d,(im_dialog_button)i) ? IM_PEER_OK : IM_PEER_ERR_DISABLED;
+    return IM_PEER_ERR_REMOVED;
+}
+
+/* Popup::TruncateAutomationName limits fallback content to one line and twenty words. */
+static char *content_name(im_allocator alloc, const char *text, size_t *bytes) {
+    size_t end=0, words=0, i=0;
+    bool space=true;
+    for (;text[i];++i) {
+        char c=text[i];
+        if (c=='\n' || c=='\r') break;
+        bool blank=c==' ' || c=='\t' || c=='\v' || c=='\f';
+        if (space && !blank && ++words>20) {
+            i=end;
+            break;
+        }
+        if (!space && blank) end=i;
+        space=blank;
+    }
+    if (!text[i]) return NULL;
+    *bytes=i+4;
+    char *name=alloc.alloc(alloc.ctx,*bytes);
+    if (!name) return NULL;
+    for (size_t j=0;j<i;++j) name[j]=text[j];
+    name[i]=name[i+1]=name[i+2]='.';
+    name[i+3]=0;
+    return name;
+}
+
+bool im_content_dialog_resize_popup(im_content_dialog *d) {
+    return d && d->owner && d->popup &&
+           im_popup_mgr_set_overlay_bounds(d->owner->manager,d->popup,d->layout.bounds);
+}
+
+static bool host_open(im_content_dialog *d, im_popup_manager *manager) {
+    uint64_t generation=d->generation;
+    im_peer_tree *tree=manager->peer_tree;
+    if (!tree || !im_content_dialog_arrange(d,d->options.measure)) return false;
+    const char *name=d->options.accessible_name;
+    if (!name || !*name) name=d->options.title;
+    size_t bytes=0;
+    char *shortened=NULL;
+    im_allocator alloc=tree->alloc;
+    if (!name && d->options.content) {
+        name=d->options.content;
+        shortened=content_name(alloc,name,&bytes);
+        if (bytes && !shortened) return false;
+        if (shortened) name=shortened;
+    }
+    im_popup_desc desc={.modal=true,.move_focus_in=true,.trap_focus=true,.draw_overlay=true,
+        .title_utf8=name,.bounds=d->layout.bounds,.inventory_id=IM_CONTENT_DIALOG_INVENTORY_ID,
+        .reduced_motion=d->options.reduced_motion,.request_close=automation_close,.on_closed=popup_closed,
+        .fallback_focus_peer=manager->peer_parent,.user_ctx=d};
+    im_popup_id id=IM_POPUP_NONE;
+    bool opened=im_popup_mgr_open(manager,&desc,0,&id);
+    if (shortened) {
+        /* The peer owns its copy. Do not retain the temporary name in the popup descriptor. */
+        for (uint32_t i=0;i<manager->count;++i)
+            if (manager->stack[i].id==id) manager->stack[i].desc.title_utf8=NULL;
+        alloc.free(alloc.ctx,shortened,bytes);
+    }
+    if (!opened) return false;
+    if (generation!=d->generation) {
+        (void)im_popup_mgr_close(manager,id,IM_POPUP_CLOSE_PROGRAMMATIC);
+        return false;
+    }
+    d->popup=id;
+    d->tree=tree;
+    for (uint32_t i=0;i<manager->count;++i)
+        if (manager->stack[i].id==id) d->peer=manager->stack[i].peer_id;
+    if (!d->peer) return false;
+    static const im_peer_pattern_ops ops={.invoke=invoke};
+    for (unsigned i=0;i<3;++i) {
+        const char *label=d->options.buttons[i].label;
+        if (!label || !*label) continue;
+        bool enabled=im_content_dialog_enabled(d,(im_dialog_button)i);
+        if (generation!=d->generation) return false;
+        im_peer_desc action={.role=IM_ROLE_BUTTON,.class_name="Button",.inventory_id="controls:Button",
+            .explicit_name=label,.bounds=d->layout.buttons[i],.pattern_mask=IM_PAT_INVOKE,.pattern_ctx=d,
+            .pattern_ops=&ops,.state_flags=IM_PEER_STATE_CONTROL_ELEMENT|IM_PEER_STATE_CONTENT_ELEMENT|
+                (enabled ? IM_PEER_STATE_ENABLED|IM_PEER_STATE_KEYBOARD_FOCUSABLE : 0)};
+        im_peer_id child;
+        if (im_peer_create(tree,d->peer,&action,&child)!=IM_PEER_OK || generation!=d->generation) return false;
+        d->actions[i]=child;
+    }
+    return d->focus>=IM_DIALOG_CONTENT || im_peer_set_focus(tree,d->actions[d->focus])==IM_PEER_OK;
+}
+
 im_dialog_status im_content_dialog_show(im_content_dialog *d, im_dialog_window *window,
                                        const im_dialog_options *options) {
     if (!d || !window || !options) return IM_DIALOG_INVALID;
@@ -51,12 +160,31 @@ im_dialog_status im_content_dialog_show(im_content_dialog *d, im_dialog_window *
             }
         }
     }
-    (void)notify(d,IM_DIALOG_OPENED);
+    if (window->manager && !host_open(d,window->manager)) {
+        if (d->generation==generation) {
+            im_popup_id id=d->popup;
+            d->popup=IM_POPUP_NONE;
+            if (id) (void)im_popup_mgr_close(window->manager,id,IM_POPUP_CLOSE_PROGRAMMATIC);
+            if (generation==d->generation) {
+                window->current=NULL;
+                d->owner=NULL;
+                d->tree=NULL;
+            }
+        }
+        return IM_DIALOG_FAILED;
+    }
+    if (generation==d->generation) (void)notify(d,IM_DIALOG_OPENED);
     return IM_DIALOG_OK;
 }
 
 static void finish(im_content_dialog *d, im_dialog_result result) {
-    ++d->generation;
+    uint64_t generation=++d->generation;
+    im_popup_id id=d->popup;
+    d->popup=IM_POPUP_NONE;
+    d->tree=NULL;
+    d->busy=true;
+    if (id) (void)im_popup_mgr_close(d->owner->manager,id,IM_POPUP_CLOSE_PROGRAMMATIC);
+    if (generation!=d->generation) return;
     d->owner->current=NULL;
     d->owner=NULL;
     d->captured=d->deferred=d->busy=false;

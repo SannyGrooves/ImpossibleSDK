@@ -22,6 +22,7 @@ extern "C" {
 /* One slot per window. Its storage outlives the active show and callbacks. */
 typedef struct im_dialog_window {
     struct im_content_dialog *current;
+    struct im_popup_manager *manager;
 } im_dialog_window;
 
 typedef enum im_dialog_button { IM_DIALOG_PRIMARY, IM_DIALOG_SECONDARY, IM_DIALOG_CLOSE, IM_DIALOG_CONTENT, IM_DIALOG_ROOT } im_dialog_button;
@@ -45,6 +46,8 @@ typedef struct im_dialog_action {
 typedef struct im_dialog_options {
     const char *title, *content, *accessible_name;
     im_dialog_action buttons[3];
+    const struct im_dialog_measure *measure; /* Initial size for a popup-backed window. */
+    bool reduced_motion;
     im_dialog_default default_button;
     bool content_focusable, rtl;
     im_dialog_response (*notify)(struct im_content_dialog *, im_dialog_event, im_dialog_result,
@@ -68,6 +71,9 @@ typedef struct im_dialog_layout {
 typedef struct im_content_dialog {
     im_dialog_window *owner;
     im_dialog_layout layout;
+    uint32_t popup;
+    im_peer_id peer, actions[3];
+    im_peer_tree *tree;
     im_fixed offset;
     im_dialog_options options;
     uint64_t generation, token;
@@ -89,6 +95,9 @@ im_dialog_status im_content_dialog_show(im_content_dialog *dialog, im_dialog_win
 
 /* Arrange measured children without changing the current viewport if sizing fails. */
 bool im_content_dialog_arrange(im_content_dialog *dialog, const im_dialog_measure *measure);
+
+/* Synchronize a hosted popup with its newly arranged dialog bounds. */
+bool im_content_dialog_resize_popup(im_content_dialog *dialog);
 
 /* Route modal input after the content has first refusal. An open dialog consumes owner shortcuts. */
 bool im_content_dialog_input(im_content_dialog *dialog, const im_input_event *event, bool content_handled);

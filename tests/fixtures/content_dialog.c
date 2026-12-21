@@ -1,4 +1,6 @@
 #include "command.h"
+#include "popup.h"
+#include <stdlib.h>
 #include "controls/content_dialog.h"
 #include <stdio.h>
 #include <string.h>
@@ -148,7 +150,90 @@ static int geometry(void) {
     return 0;
 }
 
+typedef struct failures {
+    size_t call, fail_at, live;
+} failures;
+
+static void *fault_alloc(void *ctx, size_t size) {
+    failures *f=ctx;
+    if (++f->call==f->fail_at) return NULL;
+    void *p=malloc(size);
+    if (p) ++f->live;
+    return p;
+}
+
+static void *fault_resize(void *ctx, void *p, size_t old, size_t size) {
+    failures *f=ctx;
+    (void)old;
+    if (!p) return fault_alloc(ctx,size);
+    return ++f->call==f->fail_at ? NULL : realloc(p,size);
+}
+
+static void fault_release(void *ctx, void *p, size_t size) {
+    failures *f=ctx;
+    (void)size;
+    if (p) --f->live;
+    free(p);
+}
+
+static int automation(void) {
+    failures fail={0};
+    im_allocator alloc={fault_alloc,fault_resize,fault_release,&fail};
+    im_peer_tree tree;
+    CHECK(im_peer_tree_init(&tree,alloc)==IM_PEER_OK);
+    im_peer_desc anchor={.role=IM_ROLE_BUTTON,.state_flags=IM_PEER_STATE_ENABLED|IM_PEER_STATE_KEYBOARD_FOCUSABLE};
+    im_peer_id root, opener;
+    CHECK(im_peer_create(&tree,IM_PEER_NONE,&anchor,&root)==IM_PEER_OK);
+    CHECK(im_peer_create(&tree,root,&anchor,&opener)==IM_PEER_OK);
+    CHECK(im_peer_set_focus(&tree,opener)==IM_PEER_OK);
+    im_popup_manager manager;
+    im_popup_manager_init(&manager,alloc,1024*1024,&tree,root);
+    im_dialog_window owner={.manager=&manager};
+    im_dialog_measure measure={.width=D(450),.height=D(400),.content_height=D(40)};
+    events e={0};
+    im_dialog_options spec={.measure=&measure,.content="First line\nSecond line",.notify=observe,.ctx=&e,
+        .buttons={{.label="First"},{.label="Second",.disabled=true}}};
+    im_content_dialog d={0};
+    fail.fail_at=fail.call+1;
+    CHECK(im_content_dialog_show(&d,&owner,&spec)==IM_DIALOG_FAILED);
+    CHECK(!owner.current && !manager.count && !e.n && tree.live_count==2);
+    CHECK(im_content_dialog_show(&d,&owner,&spec)==IM_DIALOG_OK);
+    im_peer_window_info window;
+    im_peer_info info;
+    CHECK(im_peer_get_info(&tree,d.peer,&info)==IM_PEER_OK && info.role==IM_ROLE_WINDOW);
+    CHECK(!strcmp(info.inventory_id,IM_CONTENT_DIALOG_INVENTORY_ID));
+    CHECK(im_peer_window_get(&tree,d.peer,&window)==IM_PEER_OK && window.is_modal);
+    char text[128];
+    size_t size;
+    CHECK(im_peer_compute_name(&tree,d.peer,text,sizeof(text),&size)==IM_PEER_OK && !strcmp(text,"First line..."));
+    CHECK(tree.focused_peer==d.actions[0] && im_peer_invoke(&tree,d.actions[1])==IM_PEER_ERR_DISABLED);
+    e.closing=IM_DIALOG_CANCEL;
+    CHECK(im_peer_window_close(&tree,d.peer)!=IM_PEER_OK && manager.count==1 && owner.current==&d);
+    e.closing=IM_DIALOG_ALLOW;
+    /* The Invoke implementation returns REMOVED when the action destroys its own provider. */
+    CHECK(im_peer_invoke(&tree,d.actions[0])==IM_PEER_ERR_REMOVED && !owner.current && !manager.count);
+    CHECK(e.answer==IM_DIALOG_RESULT_PRIMARY && !strcmp(e.log,"OCBCA"));
+    CHECK(tree.focused_peer==opener && tree.live_count==2);
+    spec.title="Confirm";
+    spec.buttons[1].disabled=false;
+    spec.accessible_name="Explicit";
+    CHECK(im_content_dialog_show(&d,&owner,&spec)==IM_DIALOG_OK);
+    CHECK(im_peer_compute_name(&tree,d.peer,text,sizeof(text),&size)==IM_PEER_OK && !strcmp(text,"Explicit"));
+    im_input_event tab={.kind=IM_INPUT_KEY_DOWN,.key=9};
+    CHECK(im_content_dialog_input(&d,&tab,false) && tree.focused_peer==d.actions[1]);
+    measure.width=D(320);
+    CHECK(im_content_dialog_arrange(&d,&measure));
+    CHECK(im_peer_get_info(&tree,d.actions[1],&info)==IM_PEER_OK && info.bounds.right==D(295));
+    CHECK(im_peer_remove(&tree,opener)==IM_PEER_OK);
+    CHECK(im_content_dialog_hide(&d) && tree.focused_peer==root);
+    im_popup_manager_destroy(&manager);
+    im_peer_tree_destroy(&tree);
+    CHECK(!fail.live);
+    return 0;
+}
+
 int main(void) {
+    CHECK(!automation());
     CHECK(!geometry());
     CHECK(!keys());
     im_dialog_window owner={0}, other={0};

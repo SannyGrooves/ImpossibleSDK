@@ -64,7 +64,19 @@ bool im_content_dialog_arrange(im_content_dialog *d, const im_dialog_measure *m)
     d->hover=IM_DIALOG_ROOT;
     d->layout=l;
     scroll_by(d,0);
+    if (d->tree) {
+        uint64_t generation=d->generation;
+        if (!im_content_dialog_resize_popup(d) || d->generation!=generation) return false;
+        for (int i=0;i<3;++i)
+            if (d->actions[i] && (im_peer_set_bounds(d->tree,d->actions[i],l.buttons[i])!=IM_PEER_OK ||
+                                  generation!=d->generation)) return false;
+    }
     return true;
+}
+
+static void set_focus(im_content_dialog *d, im_dialog_button target) {
+    d->focus=target;
+    if (d->tree) (void)im_peer_set_focus(d->tree,target<IM_DIALOG_CONTENT ? d->actions[target] : d->peer);
 }
 
 static void move_focus(im_content_dialog *d, bool reverse, bool tab) {
@@ -78,7 +90,7 @@ static void move_focus(im_content_dialog *d, bool reverse, bool tab) {
         bool available=next==IM_DIALOG_CONTENT || im_content_dialog_enabled(d,next);
         if (generation!=d->generation) return;
         if (available) {
-            d->focus=next;
+            set_focus(d,next);
             return;
         }
     }
@@ -135,7 +147,7 @@ static void pointer_input(im_content_dialog *d, const im_input_event *e) {
         d->captured=true;
         d->pointer=e->pointer_id;
         d->pressed=target;
-        if (target!=IM_DIALOG_CONTENT) d->focus=target;
+        if (target!=IM_DIALOG_CONTENT) set_focus(d,target);
     } else if (e->kind==IM_INPUT_POINTER_UP && d->captured) {
         d->captured=false;
         if (d->pressed==target) (void)im_content_dialog_activate(d,target);
