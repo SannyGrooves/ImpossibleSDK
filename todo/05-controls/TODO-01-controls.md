@@ -43,7 +43,7 @@ title: "TODO-01 -- Controls"
 | 9 | §9 | Text box fields and multi-line text | §2, §12, §4, §5, D01 T02 §4 | [ ] |
 | 10 | §10 | Number box | §9 | [ ] |
 | 11 | §11 | Combo box | §2, §3, §9 | [ ] |
-| 12 | §12 | Menu flyout and context menu | §3, §5 | [ ] |
+| 12 | §12 | Menu flyout and context menu | §3, §5 | [x] |
 | 13 | §13 | Command bar and tool bar | §6, §12 | [ ] |
 | 14 | §14 | Tooltips | §3 | [x] |
 | 15 | §15 | Content dialog | §3, §5, D01 T01 §7 | [ ] |
@@ -532,9 +532,12 @@ One menu for context menus, drop-down buttons, menu bars and the system menu.
 - [x] Mirror right to left, keep a 40 unit touch target and honour reduced animation in `ui/controls/menu.c`. Done when: `tools/check_control.py menu` passes every point of the contract. Cheaper substitute: left to right only.
 - [x] Add the page `samples/gallery/menu.c` and its state matrix in `reference/cases/menu.json`. Done when: the page shows each state and the row passes. Cheaper substitute: a screenshot.
 - [x] Answer each item of §12 of `docs/os-roadmap/08-graphics-ui-TODO-19-fluent-component-library.md` in `docs/os-roadmap-answers.md`. Done when: each has a test, a declared need or a reason. Cheaper substitute: a summary.
-- [ ] Commit: `controls: menu flyout and context menu`
+- [x] Commit: `controls: menu flyout and context menu`
 
 **Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted. Compare SDK output with committed WinUI captures and require the candidate's live job to pass against fresh captures.
+
+> **Verified:** 2026-12-21 | §12 | d29201a3319d63a267227e94b88d361e815499da
+> **Review:** `docs/reviews/d05-t01-s12.json`
 
 ## 13. Command bar and tool bar
 
