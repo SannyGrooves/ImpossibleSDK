@@ -87,6 +87,18 @@ static void reopen(im_command *cmd, void *parameter, void *ctx) {
     if (im_menu_flyout_open(f,anchor,250)) ++runs;
 }
 
+static bool replace_on_query(const im_command *cmd, void *parameter, void *ctx) {
+    (void)cmd;
+    (void)parameter;
+    im_menu_flyout *f=ctx;
+    if (f->depth==1) {
+        im_rect anchor=f->levels[0].bounds;
+        im_menu_flyout_close(f);
+        return im_menu_flyout_open(f,anchor,2700);
+    }
+    return true;
+}
+
 static void execute(im_command *cmd, void *parameter, void *ctx) {
     if (parameter==ctx && cmd->enabled) ++runs;
 }
@@ -396,6 +408,9 @@ int main(int argc, char **argv) {
         letter=(im_input_event){.kind=IM_INPUT_TEXT,.codepoint='c'};
         CHECK(im_menu_flyout_input(&f,&letter,IM_ONE) && view->focus==2);
         CHECK(im_menu_flyout_input(&f,&letter,IM_ONE) && view->focus==1);
+        key.key=rtl ? IM_VK_RIGHT : IM_VK_LEFT;
+        (void)im_menu_flyout_input(&f,&key,IM_ONE);
+        CHECK(f.depth==1 && tree.focused_peer==view->rows[1].peer);
         key.key=IM_VK_TAB;
         CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==1 && tree.focused_peer==view->rows[1].peer);
         key.key=IM_VK_ESCAPE;
@@ -526,8 +541,69 @@ int main(int argc, char **argv) {
     pen.kind=IM_INPUT_POINTER_UP;
     CHECK(!im_menu_flyout_input(&f,&pen,IM_ONE) && f.depth==1);
     im_menu_flyout_close(&f);
+    CHECK(im_command_init_standard(&toggle,o.alloc,IM_STD_CMD_OPEN));
+    im_command_set_handlers(&toggle,execute,&runs,replace_on_query,&f);
+    binding=(im_menu_binding){.item=&middle,.command=&toggle,.parameter=&runs};
+    f.bindings=&binding; f.binding_count=1;
+    CHECK(im_menu_flyout_open(&f,anchor,2000));
+    root_popup=f.levels[0].popup;
+    old=view->rows[0].peer;
+    pen.kind=IM_INPUT_POINTER_MOVE;
+    pen.timestamp_ms=2100;
+    CHECK(im_menu_flyout_input(&f,&pen,IM_ONE) && view->pending==0);
+    (void)im_menu_flyout_tick(&f,root_popup,2600);
+    CHECK(f.depth==1 && manager.count==1 && f.levels[0].popup!=root_popup);
+    CHECK(tree.focused_peer==view->rows[0].peer && !im_peer_is_alive(&tree,old));
+    CHECK(!view->captured && !f.levels[1].items && toggle.observer_count==1);
+    CHECK(!im_menu_flyout_tick(&f,root_popup,3000) && f.depth==1);
+    im_menu_flyout_close(&f);
+    CHECK(!toggle.observer_count);
+    im_command_destroy(&toggle);
+    f.bindings=NULL; f.binding_count=0;
+    f.options.touch=true;
+    f.source=&items[2]; f.count=1;
+    for (int part=0; part<=1; ++part) {
+        CHECK(im_menu_flyout_open(&f,anchor,3000));
+        im_rect b=f.levels[0].bounds;
+        im_rect region=part ? view->rows[0].secondary : view->rows[0].primary;
+        im_input_event tap={.kind=IM_INPUT_POINTER_DOWN,.device=IM_DEVICE_TOUCH,.pointer_id=78,
+            .dev_x=b.left+(region.left+region.right)/2,.dev_y=b.top+(region.top+region.bottom)/2};
+        invoked=0;
+        CHECK(im_menu_flyout_input(&f,&tap,IM_ONE) && view->captured);
+        tap.kind=IM_INPUT_POINTER_UP;
+        CHECK(im_menu_flyout_input(&f,&tap,IM_ONE) && !view->captured);
+        CHECK(part ? (!invoked && f.depth==2) : (invoked==1 && !f.depth));
+        im_menu_flyout_close(&f);
+    }
+    f.options.touch=false;
+    f.source=top; f.count=3;
     im_popup_manager_destroy(&manager);
     im_peer_tree_destroy(&tree);
+    /* Fail each allocation during presenter, row and popup peer publication. */
+    failed=0;
+    for (size_t k=1; k<=128; ++k) {
+        failures fault={0};
+        im_allocator peers={fault_alloc,fault_resize,fault_release,&fault};
+        CHECK(im_peer_tree_init(&tree,peers)==IM_PEER_OK);
+        CHECK(im_peer_create(&tree,IM_PEER_NONE,&owner,&root)==IM_PEER_OK);
+        CHECK(im_peer_set_focus(&tree,root)==IM_PEER_OK);
+        im_popup_manager_init(&manager,o.alloc,1024*1024,&tree,root);
+        fault.fail_at=fault.call+k;
+        bool opened=im_menu_flyout_open(&f,anchor,3000);
+        bool hit=fault.call>=fault.fail_at;
+        fault.fail_at=0;
+        if (opened) im_menu_flyout_close(&f);
+        else ++failed;
+        CHECK(!manager.count && !f.depth && !view->open && tree.focused_peer==root);
+        CHECK(im_peer_get_info(&tree,root,&info)==IM_PEER_OK && !info.child_count);
+        CHECK(im_menu_flyout_open(&f,anchor,3100) && tree.focused_peer==view->rows[0].peer);
+        im_menu_flyout_close(&f);
+        im_popup_manager_destroy(&manager);
+        im_peer_tree_destroy(&tree);
+        CHECK(!fault.live);
+        if (!hit) break;
+    }
+    CHECK(failed>=3);
     free(data);
     return 0;
 }

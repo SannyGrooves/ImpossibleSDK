@@ -18,6 +18,7 @@ typedef struct im_menu_binding {
     IM_CONTEXT void *parameter;
 } im_menu_binding;
 
+/* Window-owned popup chain shared by the presenter levels. */
 typedef struct im_menu_flyout im_menu_flyout;
 
 /* Stable storage for one level. Work area, anchor and popup bounds are in logical DIPs. */

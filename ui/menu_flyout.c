@@ -269,6 +269,8 @@ static bool action(im_menu *menu, im_menu_action act, size_t index, IM_CONTEXT v
     if (act == IM_MENU_DISMISS || act == IM_MENU_COLLAPSE) {
         size_t d = level->depth;
         if (act == IM_MENU_COLLAPSE && menu->expanded != SIZE_MAX && f->depth > d+1) ++d;
+        /* Only a submenu has an owner to collapse on the return arrow. */
+        if (act == IM_MENU_COLLAPSE && !d) return false;
         return im_popup_mgr_close(f->manager,f->levels[d].popup,IM_POPUP_CLOSE_ESCAPE);
     }
     if (index >= level->count) return false;

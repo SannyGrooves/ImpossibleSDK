@@ -2982,6 +2982,13 @@ class ReferenceHarness(unittest.TestCase):
             (syn_nuget / "runtimes-framework/win-x64/native/Microsoft.ui.xaml.dll").write_bytes(
                 f"FileVersion\x003.1.8.2608 (syn-{syn_commit})\x00".encode("utf-16-le")
             )
+            menu_targets = ("MenuFlyoutItem", "ToggleMenuFlyoutItem", "MenuFlyoutSubItem", "SplitMenuFlyoutItem",
+                            "MenuFlyoutSeparator", "MenuFlyoutPresenter", "RadioMenuFlyoutItem")
+            menu_styles = "".join(
+                f'<Style x:Key="Default{target}Style" TargetType="{target}"><Setter Property="Template">'
+                '<Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
+                for target in menu_targets
+            )
             syn_gx_xml = (
                 '<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" '
                 'xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">'
@@ -2993,7 +3000,7 @@ class ReferenceHarness(unittest.TestCase):
                 '<Style x:Key="DefaultThumbStyle" TargetType="Thumb"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
                 '<Style x:Key="DefaultToolTipStyle" TargetType="ToolTip"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
                 '<Style x:Key="DefaultTitleBarStyle" TargetType="TitleBar"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
-                '</ResourceDictionary>'
+                + menu_styles + '</ResourceDictionary>'
             )
             syn_gx = syn_nuget / "lib/native/Microsoft.UI/Themes/generic.xaml"
             syn_gx.write_text(syn_gx_xml, encoding="utf-8")
@@ -3014,7 +3021,9 @@ class ReferenceHarness(unittest.TestCase):
             syn_pkg["template_diffs"] = {
                 "changed": ["DefaultButtonStyle"],
                 "pin_only": ["PinOnlyStyle"],
-                "package_only": ["DefaultListViewItemStyle", "DefaultListViewStyle", "DefaultTextBoxStyle", "DefaultThumbStyle", "DefaultTitleBarStyle", "DefaultToolTipStyle", "PkgOnlyStyle"],
+                "package_only": sorted(["DefaultListViewItemStyle", "DefaultListViewStyle", "DefaultTextBoxStyle",
+                                        "DefaultThumbStyle", "DefaultTitleBarStyle", "DefaultToolTipStyle", "PkgOnlyStyle",
+                                        *(f"Default{target}Style" for target in menu_targets)]),
             }
             syn_pkg["provenance_sha256"] = check_pkg.compute_provenance_sha256(syn_pkg)
             pkg_file.write_text(json.dumps(syn_pkg), encoding="utf-8")

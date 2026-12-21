@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 #ifndef IM_TOUCH_MIN_DIP
+/* Minimum touch target for each menu action, in logical pixels. */
 #define IM_TOUCH_MIN_DIP 40
 #endif
 #define IM_THEME_HIGH_CONTRAST 2
