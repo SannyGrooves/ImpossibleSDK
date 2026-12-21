@@ -152,6 +152,19 @@ static int keys(void) {
     CHECK(im_content_dialog_enabled(&dialog,IM_DIALOG_PRIMARY));
     im_content_dialog_destroy(&dialog);
     im_command_destroy(&command);
+    options.buttons[0].command=NULL;
+    CHECK(im_content_dialog_show(&dialog,&owner,&options)==IM_DIALOG_OK);
+    key.key=32;
+    CHECK(im_content_dialog_input(&dialog,&key,false) && owner.current);
+    key.key=27;
+    CHECK(im_content_dialog_input(&dialog,&key,false) && owner.current);
+    key.key=32;
+    key.kind=IM_INPUT_KEY_UP;
+    CHECK(im_content_dialog_input(&dialog,&key,false) && owner.current);
+    key.kind=IM_INPUT_KEY_DOWN;
+    CHECK(im_content_dialog_input(&dialog,&key,false) && owner.current);
+    key.kind=IM_INPUT_KEY_UP;
+    CHECK(im_content_dialog_input(&dialog,&key,false) && !owner.current && e.answer==IM_DIALOG_RESULT_PRIMARY);
     return 0;
 }
 
@@ -197,6 +210,9 @@ static int geometry(void) {
     m.width=D(600);
     m.height=D(850);
     CHECK(im_content_dialog_arrange(&d,&m) && d.offset==D(135));
+    m.scale=D(9);
+    CHECK(!im_content_dialog_arrange(&d,&m) && d.layout.scale==IM_ONE);
+    m.scale=IM_ONE;
     m.button_height=INT32_MAX;
     CHECK(!im_content_dialog_arrange(&d,&m) && d.layout.bounds.left==D(26));
     m.button_height=D(32);
@@ -269,6 +285,25 @@ static void fault_release(void *ctx, void *p, size_t size) {
     free(p);
 }
 
+typedef struct dialog_listener {
+    im_content_dialog *dialog;
+    im_peer_id opener, remove;
+    bool restored, completed;
+} dialog_listener;
+
+static void reenter(im_peer_tree *tree, const im_peer_event *ev, void *ctx) {
+    dialog_listener *probe=ctx;
+    if (ev->kind==IM_PEER_EVENT_FOCUS_CHANGED && tree->focused_peer==probe->opener) {
+        probe->restored=true;
+        probe->completed=im_content_dialog_complete(probe->dialog,probe->dialog->token,true);
+    }
+    if (ev->property==IM_PEER_PROP_BOUNDING_RECT && probe->remove) {
+        im_peer_id child=probe->remove;
+        probe->remove=0;
+        (void)im_peer_remove(tree,child);
+    }
+}
+
 static int automation(size_t fault, size_t *calls) {
     failures fail={0};
     im_allocator alloc={fault_alloc,fault_resize,fault_release,&fail};
@@ -315,6 +350,48 @@ static int automation(size_t fault, size_t *calls) {
     CHECK(im_peer_invoke(&tree,d.actions[0])==IM_PEER_ERR_REMOVED && !owner.current && !manager.count);
     CHECK(e.answer==IM_DIALOG_RESULT_PRIMARY && !strcmp(e.log,"OCBCA"));
     CHECK(tree.focused_peer==opener && tree.live_count==2);
+    if (!fault) {
+        im_command command;
+        im_command_init(&command,alloc);
+        char marker='X';
+        events sequence={.click=IM_DIALOG_DEFER};
+        im_command_set_handlers(&command,execute,&sequence,NULL,NULL);
+        im_dialog_options bound=spec;
+        bound.ctx=&sequence;
+        bound.buttons[0].command=&command;
+        bound.buttons[0].parameter=&marker;
+        dialog_listener probe={.dialog=&d,.opener=opener};
+        uint64_t subscription;
+        CHECK(im_peer_add_listener(&tree,reenter,&probe,&subscription)==IM_PEER_OK);
+        CHECK(im_content_dialog_show(&d,&owner,&bound)==IM_DIALOG_OK);
+        CHECK(im_content_dialog_activate(&d,IM_DIALOG_PRIMARY) && d.deferred);
+        im_content_dialog_destroy(&d);
+        CHECK(probe.restored && !probe.completed && !strcmp(sequence.log,"OBA"));
+        CHECK(!command.observer_count && !owner.current);
+        im_command_set_enabled(&command,false);
+        CHECK(im_content_dialog_show(&d,&owner,&bound)==IM_DIALOG_OK);
+        CHECK(im_peer_invoke(&tree,d.actions[0])==IM_PEER_ERR_DISABLED);
+        im_command_set_enabled(&command,true);
+        CHECK(im_peer_get_info(&tree,d.actions[0],&info)==IM_PEER_OK);
+        CHECK(info.effective_state_flags & IM_PEER_STATE_ENABLED);
+        CHECK(im_peer_invoke(&tree,d.actions[0])==IM_PEER_OK && d.deferred);
+        CHECK(im_content_dialog_complete(&d,d.token,false));
+        im_command_set_enabled(&command,false);
+        CHECK(im_peer_invoke(&tree,d.actions[0])==IM_PEER_ERR_DISABLED);
+        im_command_destroy(&command);
+        CHECK(!im_content_dialog_enabled(&d,IM_DIALOG_PRIMARY));
+        im_dialog_layout previous=d.layout;
+        im_dialog_measure resized=measure;
+        resized.width=D(600);
+        probe.remove=d.actions[1];
+        d.captured=true;
+        CHECK(!im_content_dialog_arrange(&d,&resized) && !probe.remove);
+        CHECK(d.captured && d.layout.bounds.left==previous.bounds.left);
+        CHECK(im_peer_get_info(&tree,d.peer,&info)==IM_PEER_OK && info.bounds.left==previous.bounds.left);
+        CHECK(im_peer_get_info(&tree,d.actions[0],&info)==IM_PEER_OK && info.bounds.left==previous.buttons[0].left);
+        CHECK(im_peer_remove_listener(&tree,subscription)==IM_PEER_OK);
+        im_content_dialog_destroy(&d);
+    }
     spec.content="1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20   last";
     CHECK(im_content_dialog_show(&d,&owner,&spec)==IM_DIALOG_OK);
     CHECK(im_peer_compute_name(&tree,d.peer,text,sizeof(text),&size)==IM_PEER_OK);

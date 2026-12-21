@@ -74,6 +74,45 @@ bool im_content_dialog_resize_popup(im_content_dialog *d) {
            im_popup_mgr_set_overlay_bounds(d->owner->manager,d->popup,d->layout.bounds);
 }
 
+static void disconnect_actions(im_content_dialog *d) {
+    for (unsigned i=0;i<3;++i) {
+        if (d->observers[i]) {
+            im_command_remove_observer(d->options.buttons[i].command,d->observers[i]);
+            d->observers[i]=0;
+        }
+    }
+}
+
+static void command_changed(im_command *command, uint32_t changes, void *ctx) {
+    im_content_dialog *d=ctx;
+    if (!(changes & (IM_CMD_CHANGED_ENABLED|IM_CMD_CHANGED_CAN_EXECUTE|IM_CMD_CHANGED_DESTROYED))) return;
+    if (changes & IM_CMD_CHANGED_DESTROYED) {
+        for (unsigned i=0;i<3;++i) {
+            im_dialog_action *action=&d->options.buttons[i];
+            if (action->command!=command) continue;
+            action->command=NULL;
+            action->disabled=true;
+            d->observers[i]=0;
+        }
+    }
+    if (d->updating_actions) return;
+    uint64_t generation=d->generation;
+    d->updating_actions=true;
+    for (unsigned i=0;i<3;++i) {
+        im_dialog_action *action=&d->options.buttons[i];
+        if (!d->actions[i]) continue;
+        bool enabled=!action->disabled && (!action->command ||
+            im_command_can_execute(action->command,action->parameter));
+        if (generation!=d->generation) return;
+        uint32_t flags=IM_PEER_STATE_CONTROL_ELEMENT|IM_PEER_STATE_CONTENT_ELEMENT;
+        if (enabled && !action->disabled && (!action->command || action->command->enabled))
+            flags|=IM_PEER_STATE_ENABLED|IM_PEER_STATE_KEYBOARD_FOCUSABLE;
+        (void)im_peer_set_state_flags(d->tree,d->actions[i],flags);
+        if (generation!=d->generation) return;
+    }
+    d->updating_actions=false;
+}
+
 static bool host_open(im_content_dialog *d, im_popup_manager *manager) {
     uint64_t generation=d->generation;
     im_peer_tree *tree=manager->peer_tree;
@@ -111,7 +150,14 @@ static bool host_open(im_content_dialog *d, im_popup_manager *manager) {
     for (uint32_t i=0;i<manager->count;++i)
         if (manager->stack[i].id==id) d->peer=manager->stack[i].peer_id;
     if (!d->peer) return false;
-    return im_content_dialog_create_peer(d);
+    if (!im_content_dialog_create_peer(d) || d->generation!=generation) return false;
+    for (unsigned i=0;i<3;++i) {
+        im_command *command=d->options.buttons[i].command;
+        if (!command || !d->actions[i]) continue;
+        d->observers[i]=im_command_add_observer(command,command_changed,d);
+        if (!d->observers[i]) return false;
+    }
+    return true;
 }
 
 im_dialog_status im_content_dialog_show(im_content_dialog *d, im_dialog_window *window,
@@ -143,6 +189,7 @@ im_dialog_status im_content_dialog_show(im_content_dialog *d, im_dialog_window *
     }
     if (window->manager && !host_open(d,window->manager)) {
         if (d->generation==generation) {
+            disconnect_actions(d);
             im_popup_id id=d->popup;
             d->popup=IM_POPUP_NONE;
             if (id) (void)im_popup_mgr_close(window->manager,id,IM_POPUP_CLOSE_PROGRAMMATIC);
@@ -160,9 +207,12 @@ im_dialog_status im_content_dialog_show(im_content_dialog *d, im_dialog_window *
 
 static void finish(im_content_dialog *d, im_dialog_result result) {
     uint64_t generation=++d->generation;
+    disconnect_actions(d);
     im_popup_id id=d->popup;
     d->popup=IM_POPUP_NONE;
     d->tree=NULL;
+    /* Removing the popup can restore focus and reenter the deferral API. */
+    d->deferred=false;
     d->busy=true;
     if (id) (void)im_popup_mgr_close(d->owner->manager,id,IM_POPUP_CLOSE_PROGRAMMATIC);
     if (generation!=d->generation) return;
@@ -208,7 +258,7 @@ static void advance(im_content_dialog *d, im_dialog_response response) {
 static bool request(im_content_dialog *d, im_dialog_event event, im_dialog_result result) {
     uint64_t generation=d->generation;
     d->result=result;
-    d->captured=false;
+    d->captured=d->space_pressed=false;
     d->busy=true;
     im_dialog_response response=notify(d,event);
     if (generation==d->generation) advance(d,response);

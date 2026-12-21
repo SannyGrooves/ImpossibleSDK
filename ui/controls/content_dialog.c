@@ -66,9 +66,37 @@ static void scroll_by(im_content_dialog *d, int64_t amount) {
     d->offset=clamp(d->offset+amount,0,d->layout.limit);
 }
 
+static bool publish_bounds(im_content_dialog *d, const im_dialog_layout *next) {
+    uint64_t generation=d->generation;
+    d->arranging=true;
+    im_dialog_layout previous=d->layout;
+    d->layout=*next;
+    bool ok=im_content_dialog_resize_popup(d);
+    if (generation!=d->generation) return false;
+    for (unsigned i=0;ok && i<3;++i) {
+        if (!d->actions[i]) continue;
+        ok=im_peer_set_bounds(d->tree,d->actions[i],next->buttons[i])==IM_PEER_OK;
+        if (generation!=d->generation) return false;
+    }
+    /* A notification can remove even a child whose bounds were already set. */
+    for (unsigned i=0;i<3;++i)
+        if (d->actions[i] && !im_peer_is_alive(d->tree,d->actions[i])) ok=false;
+    if (!ok) {
+        d->layout=previous;
+        (void)im_content_dialog_resize_popup(d);
+        if (generation!=d->generation) return false;
+        for (unsigned i=0;i<3;++i) {
+            if (d->actions[i]) (void)im_peer_set_bounds(d->tree,d->actions[i],previous.buttons[i]);
+            if (generation!=d->generation) return false;
+        }
+    }
+    d->arranging=false;
+    return ok;
+}
+
 bool im_content_dialog_arrange(im_content_dialog *d, const im_dialog_measure *m) {
     if (!d || !d->owner || !m || (unsigned)m->palette.theme>IM_CONTRAST ||
-        m->scale<0 || m->width<=0 || m->height<=0 || m->desired_width<0 || m->title_height<0 ||
+        d->arranging || m->scale<0 || m->scale>8*IM_ONE || m->width<=0 || m->height<=0 || m->desired_width<0 || m->title_height<0 ||
         m->content_height<0 || m->button_height<0) return false;
     const im_palette *p=&m->palette;
     const im_fixed *pad=im_value(p,IM_VALUE_ContentDialogPadding);
@@ -119,21 +147,16 @@ bool im_content_dialog_arrange(im_content_dialog *d, const im_dialog_measure *m)
         }
     }
     l.scale=m->scale ? m->scale : IM_ONE;
+    if (d->tree && !publish_bounds(d,&l)) return false;
+    d->layout=l;
     d->captured=false;
     d->hover=IM_DIALOG_ROOT;
-    d->layout=l;
     scroll_by(d,0);
-    if (d->tree) {
-        uint64_t generation=d->generation;
-        if (!im_content_dialog_resize_popup(d) || d->generation!=generation) return false;
-        for (int i=0;i<3;++i)
-            if (d->actions[i] && (im_peer_set_bounds(d->tree,d->actions[i],l.buttons[i])!=IM_PEER_OK ||
-                                  generation!=d->generation)) return false;
-    }
     return true;
 }
 
 static void set_focus(im_content_dialog *d, im_dialog_button target) {
+    d->space_pressed=false;
     d->focus=target;
     if (d->tree) (void)im_peer_set_focus(d->tree,target<IM_DIALOG_CONTENT ? d->actions[target] : d->peer);
 }
@@ -235,12 +258,20 @@ static bool on_key(im_content_dialog *d, const im_input_event *event) {
     case 0x25: case 0x27:
         if (d->focus<IM_DIALOG_CONTENT) move_focus(d,(event->key==0x25)!=d->options.rtl,false);
         break;
-    case 13: case 32:
+    case 32:
+        if (!event->key_repeat && d->focus<IM_DIALOG_CONTENT &&
+            im_content_dialog_enabled(d,d->focus)) d->space_pressed=true;
+        break;
+    case 13:
         if (d->focus<IM_DIALOG_CONTENT) (void)im_content_dialog_activate(d,d->focus);
-        else if (event->key==13 && d->options.default_button)
+        else if (d->options.default_button)
             (void)im_content_dialog_activate(d,(im_dialog_button)(d->options.default_button-1));
         break;
     case 27: {
+        if (d->space_pressed || d->captured) {
+            d->space_pressed=d->captured=false;
+            break;
+        }
         uint64_t generation=d->generation;
         if (!im_content_dialog_activate(d,IM_DIALOG_CLOSE) && generation==d->generation)
             (void)im_content_dialog_hide(d);
@@ -262,8 +293,13 @@ bool im_content_dialog_input(im_content_dialog *d, const im_input_event *event, 
     /* Session cleanup still applies when a child consumes the notification. */
     if (event->kind==IM_INPUT_FOCUS_LOST ||
         (event->kind==IM_INPUT_POINTER_CANCEL && (!d->captured || event->pointer_id==d->pointer))) {
-        d->captured=false;
+        d->captured=d->space_pressed=false;
         d->hover=IM_DIALOG_ROOT;
+        return true;
+    }
+    if (event->kind==IM_INPUT_KEY_UP && event->key==32 && d->space_pressed) {
+        d->space_pressed=false;
+        if (!content_handled && !d->busy) (void)im_content_dialog_activate(d,d->focus);
         return true;
     }
     if (d->busy || content_handled) return true;
@@ -379,8 +415,8 @@ static bool draw_panel(im_content_dialog *d, im_surface *s, const im_dialog_pain
         if (!l->buttons[i].right) continue;
         bool enabled=im_content_dialog_enabled(d,(im_dialog_button)i);
         if (d->generation!=generation) return false;
-        im_button_state state=!enabled ? IM_DISABLED : d->hover!=i ? IM_REST :
-            d->captured && d->pressed==i ? IM_PRESSED : IM_HOVER;
+        bool down=(d->space_pressed && d->focus==i) || (d->captured && d->pressed==i && d->hover==i);
+        im_button_state state=!enabled ? IM_DISABLED : down ? IM_PRESSED : d->hover==i ? IM_HOVER : IM_REST;
         bool accent=visual_default(d)==i+1;
         im_rect action=pixels(l->buttons[i],scale);
         im_draw_button(s,action,accent ? IM_BUTTON_ACCENT : IM_BUTTON,state);

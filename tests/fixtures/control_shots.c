@@ -850,6 +850,10 @@ static bool inspect_dialog(im_content_dialog *d) {
         im_input_event key={.kind=IM_INPUT_KEY_DOWN,.key=(uint32_t)(shot->flags&255),
             .mods=(shot->flags&256) ? IM_INPUT_MOD_SHIFT : 0};
         if (!im_content_dialog_input(d,&key,false)) return false;
+        if (key.key==32) {
+            key.kind=IM_INPUT_KEY_UP;
+            if (!im_content_dialog_input(d,&key,false)) return false;
+        }
         if (shot->flags & (512|1024)) {
             if (!d->deferred || !im_content_dialog_complete(d,d->token,false)) return false;
             dialog_record(shot,shot->flags&512 ? 11 : 12);

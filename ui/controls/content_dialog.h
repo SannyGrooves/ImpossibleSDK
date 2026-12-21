@@ -79,7 +79,7 @@ typedef struct im_dialog_layout {
 typedef struct im_content_dialog {
     im_dialog_window *owner;
     im_dialog_layout layout;
-    uint32_t popup;
+    uint32_t popup, observers[3];
     im_peer_id peer, actions[3];
     im_peer_tree *tree;
     im_fixed offset;
@@ -89,9 +89,9 @@ typedef struct im_content_dialog {
     im_dialog_button button, focus, hover, pressed;
     int64_t drag_y;
     uint32_t pointer;
-    bool captured;
+    bool captured, space_pressed;
     im_dialog_result result;
-    bool deferred, busy;
+    bool deferred, busy, updating_actions, arranging;
 } im_content_dialog;
 
 /* The generated template registry key for the pinned dialog. */
