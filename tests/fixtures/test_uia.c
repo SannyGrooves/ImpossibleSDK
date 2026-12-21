@@ -862,18 +862,22 @@ static IUIAutomationNotificationEventHandlerVtbl g_ev_notify_vtbl = {
     ev_not_qi, ev_not_addref, ev_not_release, ev_not_handle
 };
 
-static IUIAutomationElement *find_by_aid(IUIAutomation *uia, IUIAutomationElement *root, const wchar_t *aid) {
+static IUIAutomationElement *find_string(IUIAutomation *uia, IUIAutomationElement *root, PROPERTYID prop, const wchar_t *aid) {
     VARIANT v; VariantInit(&v);
     v.vt = VT_BSTR;
     v.bstrVal = SysAllocString(aid);
     IUIAutomationCondition *cond = NULL;
-    IUIAutomation_CreatePropertyCondition(uia, UIA_AutomationIdPropertyId, v, &cond);
+    IUIAutomation_CreatePropertyCondition(uia, prop, v, &cond);
     VariantClear(&v);
     if (!cond) return NULL;
     IUIAutomationElement *el = NULL;
     IUIAutomationElement_FindFirst(root, TreeScope_Descendants, cond, &el);
     IUIAutomationCondition_Release(cond);
     return el;
+}
+
+static IUIAutomationElement *find_by_aid(IUIAutomation *uia, IUIAutomationElement *root, const wchar_t *aid) {
+    return find_string(uia, root, UIA_AutomationIdPropertyId, aid);
 }
 
 typedef struct client_thread_ctx {
@@ -1571,7 +1575,36 @@ static BOOL CALLBACK enum_pid_hwnd_proc(HWND h, LPARAM lp) {
     return TRUE;
 }
 
-static int run_mode_gallery_spawn(const char *gallery_path) {
+static bool check_caption_buttons(IUIAutomation *uia, IUIAutomationElement *root) {
+    const wchar_t *names[] = {L"Go back", L"Toggle navigation"};
+    for (int i = 0; i < 2; ++i) {
+        IUIAutomationElement *button = NULL;
+        for (int n = 0; n < 40 && !button; ++n) {
+            button = find_string(uia, root, UIA_NamePropertyId, names[i]);
+            if (!button) Sleep(50);
+        }
+        if (!button) {
+            fprintf(stderr, "missing caption button %ls\n", names[i]);
+            return false;
+        }
+        BOOL focused = FALSE;
+        IUIAutomationInvokePattern *invoke = NULL;
+        bool ok = SUCCEEDED(IUIAutomationElement_SetFocus(button)) &&
+                  SUCCEEDED(IUIAutomationElement_get_CurrentHasKeyboardFocus(button, &focused)) && focused &&
+                  SUCCEEDED(IUIAutomationElement_GetCurrentPatternAs(button, UIA_InvokePatternId,
+                            &IID_IUIAutomationInvokePattern, (void **)&invoke)) && invoke &&
+                  SUCCEEDED(IUIAutomationInvokePattern_Invoke(invoke));
+        if (invoke) IUIAutomationInvokePattern_Release(invoke);
+        IUIAutomationElement_Release(button);
+        if (!ok) {
+            fprintf(stderr, "caption focus or invocation failed for %ls (focused=%d)\n", names[i], (int)focused);
+            return false;
+        }
+    }
+    return true;
+}
+
+static int run_mode_gallery_spawn(const char *gallery_path, bool caption) {
     int wlen = MultiByteToWideChar(CP_UTF8, 0, gallery_path, -1, NULL, 0);
     CHECK(wlen > 0 && wlen < 1024, "gallery path utf8");
     wchar_t wcmd[1024];
@@ -1580,7 +1613,8 @@ static int run_mode_gallery_spawn(const char *gallery_path) {
     STARTUPINFOW si = {0};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi = {0};
-    CHECK(CreateProcessW(wcmd, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi), "launch gallery.exe");
+    wchar_t args[] = L"gallery.exe --title-bar";
+    CHECK(CreateProcessW(wcmd, caption ? args : NULL, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi), "launch gallery.exe");
 
     HWND hwnd = NULL;
     for (int i = 0; i < 100 && !hwnd; i++) {
@@ -1595,7 +1629,13 @@ static int run_mode_gallery_spawn(const char *gallery_path) {
             IUIAutomation *uia = NULL;
             if (SUCCEEDED(CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia)) && uia) {
                 IUIAutomationElement *root = NULL;
-                if (SUCCEEDED(IUIAutomation_ElementFromHandle(uia, hwnd, &root)) && root) {
+                HRESULT result = IUIAutomation_ElementFromHandle(uia, hwnd, &root);
+                if (SUCCEEDED(result) && root && caption) {
+                    if (check_caption_buttons(uia, root)) {
+                        printf("CAPTION_UIA_OK buttons=2\n");
+                        rc = 0;
+                    }
+                } else if (SUCCEEDED(result) && root) {
                     /* Walk exact direct children of gallery root via ControlViewWalker and verify exact sequence,
                        exact count (4 SDK peers excluding Win32 non-client TitleBar), non-empty rects, and focus readback. */
                     static const wchar_t *k_gal_ids[4] = {
@@ -1642,7 +1682,6 @@ static int run_mode_gallery_spawn(const char *gallery_path) {
                         tree_exact = false;
                     }
                     if (walker) IUIAutomationTreeWalker_Release(walker);
-                    IUIAutomationElement_Release(root);
                     if (sdk_count == 4 && tree_exact && focus_readback_ok) {
                         printf("GALLERY_UIA_OK children=%d\n", sdk_count);
                         rc = 0;
@@ -1651,6 +1690,7 @@ static int run_mode_gallery_spawn(const char *gallery_path) {
                                 sdk_count, (int)tree_exact, (int)focus_readback_ok);
                     }
                 }
+                if (root) IUIAutomationElement_Release(root);
                 IUIAutomation_Release(uia);
             }
             CoUninitialize();
@@ -1886,13 +1926,14 @@ static int run_mode_fault_injection(void) {
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        fprintf(stderr, "usage: test_uia --mode <idle|client-full|gallery-client|lifetime-stress|fault-injection>\n");
+        fprintf(stderr, "usage: test_uia --mode <idle|client-full|gallery-spawn|caption-spawn|lifetime-stress|fault-injection>\n");
         return 2;
     }
     const char *mode = (argc >= 3 && strcmp(argv[1], "--mode") == 0) ? argv[2] : argv[1];
     if (strcmp(mode, "idle") == 0) return run_mode_idle();
     if (strcmp(mode, "client-full") == 0) return run_mode_client_full();
-    if (strcmp(mode, "gallery-spawn") == 0 && argc >= 4) return run_mode_gallery_spawn(argv[3]);
+    if (strcmp(mode, "gallery-spawn") == 0 && argc >= 4) return run_mode_gallery_spawn(argv[3], false);
+    if (strcmp(mode, "caption-spawn") == 0 && argc >= 4) return run_mode_gallery_spawn(argv[3], true);
     if (strcmp(mode, "lifetime-stress") == 0) return run_mode_lifetime_stress();
     if (strcmp(mode, "fault-injection") == 0) return run_mode_fault_injection();
     fprintf(stderr, "unknown mode: %s\n", mode);

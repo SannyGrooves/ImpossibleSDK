@@ -75,6 +75,28 @@ def _sfnt_ascent_px(font_path: Path, px_size: float) -> float:
 
 
 class LiveTestBinaryLookup(unittest.TestCase):
+    def test_caption_buttons_require_each_native_glyph(self):
+        from caption_window import compare_buttons
+        width, height = 138, 32
+        white = b"\xff" * 4
+        frame = bytearray(white * width * height)
+        for x in (23, 69, 115):
+            for y in range(12, 22):
+                k = (y * width + x) * 4
+                frame[k:k+4] = bytes(4)
+        rect = (0, 0, width, height)
+        compare_buttons(frame, frame, width, rect)
+        for x in (23, 69, 115):
+            changed = frame.copy()
+            for y in range(12, 22):
+                k = (y * width + x) * 4
+                changed[k:k+4] = white
+            with self.assertRaisesRegex(AssertionError, "native button"):
+                compare_buttons(frame, changed, width, rect)
+            with self.assertRaisesRegex(AssertionError, "native button"):
+                compare_buttons(changed, frame, width, rect)
+
+
     def test_finds_windows_build_and_explicit_impossible_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -4179,7 +4201,7 @@ class LiveReference(unittest.TestCase):
                     x, y, stride = caption["x"], caption["y"], caption["width"]
                     self.assertTrue(0 <= x <= stride - w and 0 <= y <= caption["height"] - h)
                     hosted = b"".join(frame[4*(row*stride+x):4*(row*stride+x+w)] for row in range(y, y+h))
-                    from caption_window import capture_gallery
+                    from caption_window import capture_gallery, compare_buttons
                     sdk = capture_gallery(_sample_binary("gallery.exe"))
                     self.assertEqual(sdk["dpi"], 96)
                     self.assertEqual(sdk["client_width"], w)
@@ -4195,6 +4217,7 @@ class LiveReference(unittest.TestCase):
                     def button_pixels(data):
                         return b"".join(data[4*(row*stride+l):4*(row*stride+r)] for row in range(t,b))
                     self.compare_bgra_buffers(cid + " native buttons", button_pixels(frame), button_pixels(sdk["pixels"]))
+                    compare_buttons(frame, sdk["pixels"], stride, caption["buttons"])
                     def focus_at(name):
                         return [e["Focused"] for e in case["script_log"]["Events"] if e["Event"] == name]
                     self.assertEqual(focus_at("CaptionSearchFocused"), ["TextBox:CaptionSearch"])

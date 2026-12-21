@@ -338,7 +338,8 @@ typedef struct im_caption_metrics {
     unsigned dpi;
 } im_caption_metrics;
 
-/* Extend the top-level frame into the client, retaining native caption buttons. Pass zero and NULL to restore it. */
+/* Extend the top-level frame into the client, retaining native caption buttons. Pass zero and NULL to restore it.
+   On failure the previous hit test remains installed. Retry even with the previous arguments to repair the frame. */
 bool im_window_set_caption(im_window *window, int height_dip, im_caption_test test);
 
 /* Query the current native insets for an extended caption after layout, activation or a DPI change. */

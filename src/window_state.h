@@ -16,7 +16,8 @@ typedef struct im_window_state {
     HCURSOR cursor;
     im_caption_test caption_test;
     int caption_height;
-    bool changing_caption;
+    bool changing_caption, caption_repair;
+    unsigned caption_faults; /* Per-window test injection. */
     HWND host_parent;
     const struct im_window_host_ops *host_ops;
     bool preview, fullscreen, hide_cursor;
@@ -201,6 +202,7 @@ void im_win_test_reset_closing_invalidates(void);
 int im_win_test_closing_invalidates(void);
 void im_win_test_reset_full_invalidates(im_window *window);
 int im_win_test_full_invalidates(const im_window *window);
+enum { IM_FAIL_EXTEND = 1, IM_FAIL_FRAME = 2, IM_FAIL_RESTORE = 4 };
 void im_win_test_fail_next_invalidate(int fail_count);
 void im_win_test_fail_next_post(int fail_count);
 void im_win_test_set_before_show_hook(void (*hook)(im_window *window, HWND hwnd, void *user), void *user);

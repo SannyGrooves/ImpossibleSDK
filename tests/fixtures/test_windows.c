@@ -896,6 +896,19 @@ static int test_frame_and_icons(void) {
 
     POINT before_caption = {0, 0};
     ClientToScreen(ha, &before_caption);
+    for (unsigned fault = 0; fault < 4; ++fault) {
+        wa.state->caption_faults = fault == 0 ? IM_FAIL_EXTEND : fault == 1 ? IM_FAIL_FRAME :
+                                   fault == 2 ? IM_FAIL_FRAME | IM_FAIL_RESTORE : 0;
+        if (fault == 3) im_win_test_fail_next_invalidate(1);
+        CHECK(!im_window_set_caption(&wa, 48, probe_caption), "caption installation failure reaches caller");
+        CHECK(!wa.state->caption_test && !wa.state->caption_height, "failed caption restores routing");
+        CHECK(wa.state->caption_repair == (fault == 2), "remember failed native rollback");
+        POINT unchanged = {0};
+        ClientToScreen(ha, &unchanged);
+        CHECK(unchanged.y == before_caption.y, "failed caption restores native origin");
+        CHECK(im_window_set_caption(&wa, 0, NULL) && !wa.state->caption_repair, "retry old caption repairs frame");
+        CHECK(!wa.state->caption_faults && !wb.state->caption_test, "fault injection isolated to owner");
+    }
     CHECK(im_window_set_caption(&wa, 48, probe_caption), "enable extended caption");
     POINT caption_top = {0, 0};
     ClientToScreen(ha, &caption_top);

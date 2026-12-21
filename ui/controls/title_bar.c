@@ -134,6 +134,10 @@ static bool measure(const im_title_bar_options *o, const char *text, im_fixed *w
     return im_text_layout_measure(o->alloc, text, length(text), &style, width, &height) && *width >= 0;
 }
 
+static bool expanded_height(const im_title_bar_options *o) {
+    return o->content.present || o->left.present || o->right.present || o->tablet;
+}
+
 static bool arrange(const im_title_bar_options *o, im_title_layout *layout) {
     if (o->width < 0 || o->left_inset < 0 || o->right_inset < 0 ||
         o->left_inset > o->width - o->right_inset || (unsigned)o->palette.theme > IM_CONTRAST ||
@@ -147,8 +151,7 @@ static bool arrange(const im_title_bar_options *o, im_title_layout *layout) {
     if (!measure(o, o->title, &title) || !measure(o, o->subtitle, &subtitle)) return false;
 
     const im_palette *p = &o->palette;
-    bool tall = o->content.present || o->left.present || o->right.present || o->tablet;
-    im_fixed h = im_value(p, tall ? IM_VALUE_TitleBarExpandedHeight : IM_VALUE_TitleBarCompactHeight)[0];
+    im_fixed h = im_value(p, expanded_height(o) ? IM_VALUE_TitleBarExpandedHeight : IM_VALUE_TitleBarCompactHeight)[0];
     if (title || subtitle) {
         im_text_style text = caption_style(o);
         if (text.line_height > h) h = text.line_height;
@@ -240,7 +243,7 @@ static void im_state_title_bar(im_title_bar *bar, uint32_t now) {
         unsigned state = r.right <= r.left ? 0u : o->inactive ? 2u : 1u;
         im_engine_states_go_to(&bar->states, names[i][state], now);
     }
-    im_engine_states_go_to(&bar->states, bar->layout.height == im_value(&o->palette, IM_VALUE_TitleBarExpandedHeight)[0] ?
+    im_engine_states_go_to(&bar->states, expanded_height(o) ?
                            "ExpandedHeight" : "CompactHeight", now);
     im_engine_states_go_to(&bar->states, bar->layout.compact ? "Compact" : "Expanded", now);
     im_engine_states_go_to(&bar->states, !o->density && o->back == o->pane ? "DefaultSpacing" : "NegativeInsetSpacing", now);
@@ -357,6 +360,13 @@ im_title_part im_title_bar_hit(const im_title_bar *bar, im_fixed x, im_fixed y, 
     im_rect content = r[IM_TITLE_CONTENT];
     if (inside(content, x, y) && interactive(bar, x - content.left, y - content.top)) return IM_TITLE_CLIENT;
     return IM_TITLE_DRAG;
+}
+
+bool im_title_bar_focus(im_title_bar *bar, im_title_part part, uint32_t now) {
+    if (!bar || (unsigned)part > IM_TITLE_PANE || !bar->buttons[part].is_enabled ||
+        !im_title_bar_tooltip(bar, part)) return false;
+    set_focus(bar, part, now);
+    return true;
 }
 
 bool im_title_bar_activate(im_title_bar *ctl) {

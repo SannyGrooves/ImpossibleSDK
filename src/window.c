@@ -3297,7 +3297,7 @@ bool im_window_set_caption(im_window *window, int height_dip, im_caption_test te
         ((test == NULL) != (height_dip == 0))) return false;
     im_window_state *st = window->state;
     if (st->fullscreen || st->preview || st->changing_caption) return false;
-    if (st->caption_test == test && st->caption_height == height_dip) return true;
+    if (!st->caption_repair && st->caption_test == test && st->caption_height == height_dip) return true;
     HWND handle = st->native;
     uint64_t sid = st->instance_id;
     dwm_probe_once();
@@ -3306,26 +3306,38 @@ bool im_window_set_caption(im_window *window, int height_dip, im_caption_test te
     im_caption_test old_test = st->caption_test;
     dwm_margins margins = caption_margins(handle, height_dip, window->backdrop_active);
     st->changing_caption = true;
-    bool extended = SUCCEEDED(g_dwm_extend(handle, &margins));
+    unsigned faults = st->caption_faults;
+    st->caption_faults = 0;
+    bool extended = !(faults & IM_FAIL_EXTEND) && SUCCEEDED(g_dwm_extend(handle, &margins));
     if (!window_is_live(window) || window->state != st || st->instance_id != sid) return false;
     if (!extended) {
         st->changing_caption = false;
+        window->last_error = IM_WINDOW_ERR_DRAW_FAILED;
         return false;
     }
     st->caption_test = test;
     st->caption_height = height_dip;
-    bool ok = SetWindowPos(handle, NULL, 0, 0, 0, 0,
-                           SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED) != 0;
+    UINT flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+    uint32_t seq = st->invalidate_fail_seq;
+    bool ok = SetWindowPos(handle, NULL, 0, 0, 0, 0, flags) != 0 && !(faults & IM_FAIL_FRAME);
     if (!window_is_live(window) || window->state != st || st->instance_id != sid) return false;
+    ok = ok && seq == st->invalidate_fail_seq && window_invalidate_full(window, handle);
+    st->caption_repair = false;
     if (!ok) {
+        /* A frame change can already have sent WM_NCCALCSIZE. Recalculate
+           the old client area even when restoring the glass margins fails. */
         st->caption_test = old_test;
         st->caption_height = old_height;
         margins = caption_margins(handle, old_height, window->backdrop_active);
-        (void)g_dwm_extend(handle, &margins);
+        bool restored = !(faults & IM_FAIL_RESTORE) && SUCCEEDED(g_dwm_extend(handle, &margins));
         if (!window_is_live(window) || window->state != st || st->instance_id != sid) return false;
+        bool resized = SetWindowPos(handle, NULL, 0, 0, 0, 0, flags) != 0;
+        if (!window_is_live(window) || window->state != st || st->instance_id != sid) return false;
+        bool repainted = window_invalidate_full(window, handle);
+        st->caption_repair = !restored || !resized || !repainted;
     }
     st->changing_caption = false;
-    if (ok) (void)window_invalidate_full(window, handle);
+    window->last_error = ok ? IM_WINDOW_OK : IM_WINDOW_ERR_DRAW_FAILED;
     return ok;
 }
 

@@ -12,6 +12,7 @@
 #include "controls/textbox.h"
 #include "controls/toggle.h"
 #include "controls/title_bar.h"
+#include "controls/tooltip.h"
 #include "draw.h"
 #include "focus.h"
 #include "font.h"
@@ -58,6 +59,8 @@ typedef struct gallery_state {
     bool caption_probe, caption_reported;
     bool show_caption, caption_dirty, caption_ready, caption_painted, walk_caption, walk_failed;
     im_title_bar caption;
+    im_tooltip_service tips;
+    im_tooltip caption_tips[2];
     im_title_region search_region;
     const char *last_action;
 
@@ -185,6 +188,11 @@ static void on_gallery_focus_changed(im_node *old_n, im_node *new_n, im_focus_st
     gallery_schedule_timers(st, now_ms);
 }
 
+static void gallery_tip_focus(gallery_state *st, im_title_part part, uint32_t now) {
+    for (int i = 0; i < 2; ++i)
+        (void)im_tooltip_on_owner_focus(&st->caption_tips[i], part == (im_title_part)i, now);
+}
+
 static bool on_gallery_uia_focus_request(struct im_window *window, struct im_peer_tree *tree,
                                          uint64_t peer_id, IM_CONTEXT void *ctx) {
     (void)window;
@@ -196,6 +204,24 @@ static bool on_gallery_uia_focus_request(struct im_window *window, struct im_pee
     else if (peer_id == st->p_toggle) target = st->n_toggle;
     else if (peer_id == st->p_textbox) target = st->n_textbox;
     else if (peer_id == st->p_listview) target = st->n_listview;
+    if (st->caption_ready && peer_id && tree == &st->peers) {
+        uint32_t now = gallery_now_ms(st);
+        for (int i = 0; i < 2; ++i) {
+            if (peer_id != st->caption.buttons[i].peer_id) continue;
+            if (!st->caption.buttons[i].is_enabled) return false;
+            (void)im_focus_set(&st->focus, NULL, IM_FOCUS_PROGRAMMATIC);
+            if (!im_title_bar_focus(&st->caption, (im_title_part)i, now) ||
+                tree->focused_peer != peer_id || st->caption.focus != (im_title_part)i) return false;
+            gallery_tip_focus(st, st->caption.focus, now);
+            (void)im_window_invalidate(window, 0, 0, 4096, 256);
+            return true;
+        }
+        if (target) {
+            im_input_event lost = {.kind=IM_INPUT_FOCUS_LOST, .timestamp_ms=now};
+            (void)im_title_bar_input(&st->caption, &lost, st->router.scale);
+            gallery_tip_focus(st, IM_TITLE_OUTSIDE, now);
+        }
+    }
     if (!target) return false;
     return im_focus_set(&st->focus, target, IM_FOCUS_PROGRAMMATIC);
 }
@@ -220,6 +246,13 @@ static void gallery_schedule_timers(gallery_state *st, uint32_t now_ms) {
     bool animating = im_engine_states_is_animating(&st->button.sm, now_ms) ||
                      im_engine_states_is_animating(&st->toggle.sm, now_ms) ||
                      im_engine_states_is_animating(&st->textbox.sm, now_ms);
+    if (st->caption_ready) {
+        for (int i = 0; i < 2; ++i) {
+            im_tooltip *tip = &st->caption_tips[i];
+            animating |= tip->is_pending || (tip->is_open && (tip->opened_by_keyboard ||
+                          im_tooltip_open_progress(tip, now_ms) < IM_ONE));
+        }
+    }
     uint32_t btn_delay = 0u;
     bool has_btn = im_button_next_delay_ms(&st->button, now_ms, &btn_delay);
     bool blink_dirty = false;
@@ -351,6 +384,12 @@ static bool gallery_init_ui(gallery_state *st, im_window *window) {
     st->n_listview->absolute_rect = (im_rect){ FX(24), FX(176), FX(324), FX(376) };
 
     if (st->show_caption) {
+        im_node_set_tab_index(st->n_textbox, 0);
+        im_tooltip_service_init(&st->tips);
+        for (int i = 0; i < 2; ++i) {
+            im_tooltip_init(&st->caption_tips[i], &app.palette, &st->tips);
+            im_tooltip_set_allocator(&st->caption_tips[i], alloc);
+        }
         st->root->absolute_rect = (im_rect){0, 0, FX(720), FX(452)};
         for (uint32_t i = 0; i < st->root->child_count; ++i) {
             im_node *n = st->root->children[i];
@@ -452,7 +491,10 @@ static void gallery_destroy_ui(gallery_state *st) {
     if (st->window) {
         im_uia_detach(st->window);
     }
-    if (st->show_caption) im_title_bar_destroy(&st->caption);
+    if (st->show_caption) {
+        for (int i = 0; i < 2; ++i) im_tooltip_destroy(&st->caption_tips[i]);
+        im_title_bar_destroy(&st->caption);
+    }
     im_button_destroy(&st->button);
     im_toggle_destroy(&st->toggle);
     if (st->has_textbox) {
@@ -518,6 +560,33 @@ static void gallery_caption_action(im_title_part part, IM_CONTEXT void *ctx) {
     (void)im_window_invalidate(st->window, 0, 0, 4096, 256);
 }
 
+static bool gallery_apply_caption(gallery_state *st, im_title_bar_options options, uint32_t now) {
+    if (!im_title_bar_update(&st->caption, &options, now)) return false;
+    int height = (int)(((int64_t)st->caption.layout.height + IM_ONE - 1) / IM_ONE);
+    if (!im_window_set_caption(st->window, height, height ? gallery_caption_hit : NULL)) {
+        st->caption_dirty = true;
+        return false;
+    }
+    st->caption_dirty = false;
+    for (int i = 0; i < 2; ++i) {
+        im_tooltip *tip = &st->caption_tips[i];
+        im_button *button = &st->caption.buttons[i];
+        (void)im_tooltip_on_pointer_press(tip, now);
+        tip->is_enabled = button->is_enabled;
+        tip->owner_rect = st->caption.layout.parts[i];
+        tip->work_area = st->root->absolute_rect;
+        im_tooltip_set_reduced_motion(tip, options.reduced_motion);
+        im_tooltip_set_text(tip, &st->font, button->label, button->label_len);
+    }
+    st->n_textbox->absolute_rect = st->caption.layout.parts[IM_TITLE_CONTENT];
+    if (st->p_textbox) {
+        if (st->caption.peer && im_peer_reparent(&st->peers, st->p_textbox, st->caption.peer) != IM_PEER_OK)
+            return false;
+        (void)im_peer_set_bounds(&st->peers, st->p_textbox, st->n_textbox->absolute_rect);
+    }
+    return true;
+}
+
 static bool gallery_caption_paint(gallery_state *st, im_surface *surface, uint32_t now) {
     if (!st->has_font) return false;
     im_caption_metrics m;
@@ -543,14 +612,7 @@ static bool gallery_caption_paint(gallery_state *st, im_surface *surface, uint32
         old->subtitle != options.subtitle || old->text_scale != options.text_scale ||
         old->reduced_motion != options.reduced_motion || old->accent_title_bars != options.accent_title_bars ||
         st->caption_dirty) {
-        if (!im_title_bar_update(&st->caption, &options, now)) return false;
-        st->caption_dirty = false;
-        st->n_textbox->absolute_rect = st->caption.layout.parts[IM_TITLE_CONTENT];
-        if (st->p_textbox) {
-            if (st->caption.peer && im_peer_reparent(&st->peers, st->p_textbox, st->caption.peer) != IM_PEER_OK)
-                return false;
-            (void)im_peer_set_bounds(&st->peers, st->p_textbox, st->n_textbox->absolute_rect);
-        }
+        if (!gallery_apply_caption(st, options, now)) return false;
     }
     if (!im_title_bar_draw(&st->caption, surface)) return false;
     if (st->caption_probe && !st->caption_reported) {
@@ -589,13 +651,20 @@ static bool gallery_caption_walk(gallery_state *st) {
         EXPECT(!im_input_captured_node(&st->router, 0) && !st->button.pointer_pressed && !st->button_clicks);
     }
     EVENT(.kind=IM_KEY_DOWN, .key=IM_VK_TAB, .mods=IM_INPUT_MOD_SHIFT);
-    EXPECT(bar->focus == IM_TITLE_PANE && !st->focus.focused);
+    EXPECT(st->focus.focused == st->n_textbox);
+    EVENT(.kind=IM_KEY_DOWN, .key=IM_VK_TAB, .mods=IM_INPUT_MOD_SHIFT);
+    EXPECT(bar->focus == IM_TITLE_PANE && !st->focus.focused && st->caption_tips[1].is_open);
+    EVENT(.kind=IM_KEY_DOWN, .key=IM_VK_TAB);
+    EXPECT(st->focus.focused == st->n_textbox && !st->caption_tips[1].is_open);
     EVENT(.kind=IM_KEY_DOWN, .key=IM_VK_TAB);
     EXPECT(st->focus.focused == st->n_button && bar->focus == IM_TITLE_OUTSIDE);
     EVENT(.kind=IM_POINTER_MOVE, .x=x, .y=y);
     EXPECT(bar->buttons[0].pointer_over);
+    /* A recent keyboard tip can permit immediate reshow. */
+    (void)im_tooltip_step_timers(&st->caption_tips[0], st->caption_tips[0].pending_since_ms + st->tips.initial_delay_ms);
+    EXPECT(st->caption_tips[0].is_open && st->caption_tips[0].placed_rect.right > 0);
     EVENT(.kind=IM_POINTER_LEAVE);
-    EXPECT(!bar->buttons[0].pointer_over);
+    EXPECT(!bar->buttons[0].pointer_over && !st->caption_tips[0].is_open);
     const im_event interruptions[] = {
         {.kind=IM_POINTER_CANCEL}, {.kind=IM_WINDOW_FOCUS_LOST},
         {.kind=IM_DPI_CHANGED, .dpi=(int)(scale*96/IM_ONE)}, {.kind=IM_WINDOW_ACTIVE_CHANGED, .active=false}
@@ -612,13 +681,50 @@ static bool gallery_caption_walk(gallery_state *st) {
     x = (int)(((int64_t)slot.left + slot.right) * scale / (2LL * IM_ONE * IM_ONE));
     EXPECT(slot.right > slot.left && gallery_caption_hit(w,x,y,(unsigned)((int64_t)scale*96/IM_ONE)) == IM_CAPTION_CLIENT);
     EVENT(.kind=IM_POINTER_DOWN, .x=x, .y=y);
-    EVENT(.kind=IM_POINTER_UP, .x=x, .y=y);
+    EXPECT(im_input_captured_node(&st->router, 0) == st->n_textbox);
+    EVENT(.kind=IM_POINTER_MOVE, .x=bx, .y=by);
+    EVENT(.kind=IM_POINTER_UP, .x=bx, .y=by);
+    EXPECT(!im_input_captured_node(&st->router, 0));
     EVENT(.kind=IM_TEXT_INPUT, .codepoint='Q');
+    EVENT(.kind=IM_TEXT_INPUT, .codepoint='Z');
+    EVENT(.kind=IM_KEY_DOWN, .key=IM_VK_LEFT, .mods=IM_INPUT_MOD_SHIFT);
+    uint32_t start, selected;
+    im_textbox_selection_utf16(&st->textbox, &start, &selected);
+    EXPECT(start == 1 && selected == 1);
+    EVENT(.kind=IM_KEY_DOWN, .key=0x08);
     size_t length;
     EXPECT(st->textbox.focused && gallery_streq(im_textbox_text(&st->textbox,&length),"Q"));
     EVENT(.kind=IM_KEY_DOWN, .key=IM_VK_LEFT, .mods=IM_INPUT_MOD_ALT);
     EXPECT(st->last_action && gallery_streq(st->last_action,"Back requested") && st->textbox.focused);
     EXPECT(bar->focus == IM_TITLE_OUTSIDE && st->peers.focused_peer == st->p_textbox);
+    for (int i=0; i<2; ++i) {
+        im_peer_id id = bar->buttons[i].peer_id;
+        EXPECT(on_gallery_uia_focus_request(w, &st->peers, id, st));
+        EXPECT(st->peers.focused_peer == id && bar->focus == (im_title_part)i && st->caption_tips[i].is_open);
+        st->last_action = NULL;
+        EXPECT(im_peer_invoke(&st->peers, id) == IM_PEER_OK);
+        EXPECT(gallery_streq(st->last_action, i ? "Navigation requested" : "Back requested"));
+    }
+    im_title_bar_options original = bar->options;
+    im_title_bar_options mode = original;
+    mode.pane = false;
+    mode.content.present = false;
+    EXPECT(gallery_apply_caption(st, mode, 100) && !st->caption_tips[1].is_open);
+    EXPECT(bar->layout.height == FX(32) && !bar->layout.parts[IM_TITLE_CONTENT].right);
+    mode.tablet = true;
+    EXPECT(gallery_apply_caption(st, mode, 110) && bar->layout.height == FX(48));
+    EXPECT(on_gallery_uia_focus_request(w, &st->peers, bar->buttons[0].peer_id, st));
+    mode.back_disabled = true;
+    EXPECT(gallery_apply_caption(st, mode, 120) && !st->caption_tips[0].is_open);
+    EXPECT(!on_gallery_uia_focus_request(w, &st->peers, bar->buttons[0].peer_id, st));
+    mode.tablet = false;
+    EXPECT(gallery_apply_caption(st, mode, 130) && bar->layout.height == FX(32));
+    mode.fullscreen = true;
+    im_caption_metrics m;
+    EXPECT(gallery_apply_caption(st, mode, 140) && !bar->layout.height && !im_window_caption_metrics(w,&m));
+    EXPECT(gallery_apply_caption(st, original, 150) && bar->layout.height == FX(48));
+    EXPECT(im_window_caption_metrics(w,&m) && m.right_inset > 0);
+    EXPECT(gallery_caption_hit(w,x,y,m.dpi) == IM_CAPTION_CLIENT);
 #undef EVENT
 #undef EXPECT
     if (!errors) (void)im_print("gallery --walk-caption: ok\n");
@@ -676,6 +782,8 @@ static void gallery_paint(im_window *window, im_canvas *canvas) {
         }
     }
     im_listview_draw(&st->listview, &surf, scale_rect(st->n_listview->absolute_rect, scale), now_ms);
+    if (st->caption_ready)
+        for (int i = 0; i < 2; ++i) im_tooltip_paint(&st->caption_tips[i], &surf, now_ms);
     im_frame_on_painted(&st->sched, paint_gen, now_ms);
     gallery_schedule_timers(st, now_ms);
 }
@@ -687,11 +795,13 @@ static bool gallery_event(im_window *window, const im_event *wev) {
     if (st->caption_ready && wev->kind == IM_WINDOW_ACTIVE_CHANGED && !wev->active) {
         im_input_event lost = {.kind = IM_INPUT_FOCUS_LOST, .timestamp_ms = wev->timestamp_ms};
         (void)im_title_bar_input(bar, &lost, st->router.scale);
+        gallery_tip_focus(st, IM_TITLE_OUTSIDE, wev->timestamp_ms);
         return false;
     }
     if (st->caption_ready && wev->kind == IM_POINTER_LEAVE) {
         bool repaint = im_button_set_hover(&bar->buttons[0], false, wev->timestamp_ms);
         repaint |= im_button_set_hover(&bar->buttons[1], false, wev->timestamp_ms);
+        for (int i = 0; i < 2; ++i) repaint |= im_tooltip_on_pointer_leave(&st->caption_tips[i], wev->timestamp_ms);
         if (repaint) (void)im_window_invalidate(window, 0, 0, 4096, 256);
         if (st->last_hovered) {
             gallery_clear_hover_on(st, st->last_hovered, wev->timestamp_ms);
@@ -708,14 +818,25 @@ static bool gallery_event(im_window *window, const im_event *wev) {
         bool client_capture = pointer && im_input_captured_node(&st->router, iev.pointer_id);
         bool captured = bar->buttons[0].pointer_pressed || bar->buttons[1].pointer_pressed;
         bool hovered = bar->buttons[0].pointer_over || bar->buttons[1].pointer_over;
-        bool inside = pointer && iev.dev_y >= 0 && iev.dev_y < 48 * st->router.scale;
+        bool inside = pointer && iev.dev_y >= 0 && iev.dev_y < (int64_t)bar->layout.height * st->router.scale / IM_ONE;
         bool tab = iev.kind == IM_INPUT_KEY_DOWN && iev.key == IM_VK_TAB &&
                    !(iev.mods & (IM_INPUT_MOD_ALT | IM_INPUT_MOD_CTRL));
         bool reverse = (iev.mods & IM_INPUT_MOD_SHIFT) != 0;
-        bool enter = tab && (!st->focus.focused || (reverse ? st->focus.focused == st->n_button :
+        bool enter = tab && (!st->focus.focused || (reverse ? st->focus.focused == st->n_textbox :
                                                                st->focus.focused == st->n_listview));
         bool back = iev.kind == IM_INPUT_KEY_DOWN && (iev.mods & IM_INPUT_MOD_ALT) &&
                     !(iev.mods & (IM_INPUT_MOD_CTRL | IM_INPUT_MOD_SHIFT)) && iev.key == IM_VK_LEFT;
+        for (int i = 0; i < 2; ++i) {
+            im_tooltip *tip = &st->caption_tips[i];
+            bool changed = false;
+            if (iev.kind == IM_INPUT_POINTER_MOVE && (inside || tip->is_open || tip->is_pending))
+                changed = im_tooltip_on_pointer_move(tip, (im_fixed)((int64_t)iev.dev_x * IM_ONE / st->router.scale),
+                                                    (im_fixed)((int64_t)iev.dev_y * IM_ONE / st->router.scale), iev.timestamp_ms);
+            if (iev.kind == IM_INPUT_POINTER_DOWN || iev.kind == IM_INPUT_FOCUS_LOST || iev.kind == IM_INPUT_DPI_CHANGED)
+                changed = im_tooltip_on_pointer_press(tip, iev.timestamp_ms);
+            if (iev.kind == IM_INPUT_KEY_DOWN) changed = im_tooltip_on_key_down(tip, iev.key, iev.timestamp_ms);
+            if (changed) (void)im_window_invalidate(window, 0, 0, 4096, 256);
+        }
         if (enter) (void)im_focus_set(&st->focus, NULL, IM_FOCUS_PROGRAMMATIC);
         if (!client_capture && ((pointer && (inside || captured || hovered)) ||
                                 (!pointer && (bar->focus != IM_TITLE_OUTSIDE || enter || back)))) {
@@ -723,6 +844,7 @@ static bool gallery_event(im_window *window, const im_event *wev) {
                 (void)im_focus_set(&st->focus, NULL, IM_FOCUS_PROGRAMMATIC);
             bool handled = im_title_bar_input(bar, &iev, st->router.scale);
             if (!window->state) return handled;
+            if (tab) gallery_tip_focus(st, bar->focus, iev.timestamp_ms);
             if (back && st->caption_probe) {
                 bool search = st->peers.focused_peer == st->p_textbox && st->textbox.focused &&
                               st->focus.focused == st->n_textbox && bar->focus == IM_TITLE_OUTSIDE;
@@ -759,6 +881,13 @@ static void gallery_tick(im_window *window) {
     rep = r1 || r2 || im_engine_states_is_animating(&st->button.sm, now_ms) ||
           im_engine_states_is_animating(&st->toggle.sm, now_ms) ||
           im_engine_states_is_animating(&st->textbox.sm, now_ms);
+    if (st->caption_ready) {
+        for (int i = 0; i < 2; ++i) {
+            im_tooltip *tip = &st->caption_tips[i];
+            rep |= im_tooltip_step_timers(tip, now_ms);
+            rep |= tip->is_open && now_ms - tip->opened_ms <= 100u;
+        }
+    }
     if (rep && !st->use_virtual_clock) {
         (void)im_window_invalidate(window, 0, 0, 4096, 4096);
     } else {

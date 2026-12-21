@@ -3,6 +3,7 @@ import ctypes as c
 from ctypes import wintypes as w
 import os
 import subprocess
+import sys
 import time
 
 
@@ -22,7 +23,22 @@ def wait_for(child, read, what, seconds=5):
     raise AssertionError(f"SDK caption: {what} (child status {child.poll()})")
 
 
-def capture_frame(hwnd, width, height):
+def compare_buttons(reference, actual, stride, rect):
+    """Compare the ink of each of the three Windows buttons on the light frame."""
+    left, top, right, bottom = rect
+    for i, name in enumerate(("minimize", "maximize", "close")):
+        x0 = left + (right - left) * i // 3
+        x1 = left + (right - left) * (i + 1) // 3
+        def ink(frame):
+            return {(x, y) for y in range(top + 2, bottom - 1)
+                    for x in range(x0 + 4, x1 - 4)
+                    for k in (4 * (y * stride + x),) if max(frame[k:k+3]) < 180}
+        a, b = ink(reference), ink(actual)
+        if min(len(a), len(b)) < 6 or len(a & b) < 0.7 * len(a | b):
+            raise AssertionError(f"native button {name}: pixels {len(a)}, {len(b)}, overlap {len(a & b)}")
+
+
+def capture_frame(hwnd, width, height, screen_rect=None):
     user, gdi = c.windll.user32, c.windll.gdi32
     gdi.CreateCompatibleDC.restype = gdi.CreateDIBSection.restype = gdi.SelectObject.restype = w.HANDLE
     dc = w.HDC(gdi.CreateCompatibleDC(None))
@@ -37,7 +53,32 @@ def capture_frame(hwnd, width, height):
         if not bitmap or not bits:
             raise c.WinError()
         previous = w.HANDLE(gdi.SelectObject(dc, bitmap))
-        if not previous or not user.PrintWindow(hwnd, dc, 2) or not gdi.GdiFlush():
+        if not previous:
+            raise c.WinError()
+        if screen_rect is None:
+            copied = user.PrintWindow(hwnd, dc, 2)
+        else:
+            # Only the foreground window on the dedicated live desktop. PrintWindow
+            # draws the client over the system glyphs on an extended frame.
+            user.GetForegroundWindow.restype = w.HWND
+            if user.GetForegroundWindow() != hwnd.value:
+                raise AssertionError("gallery lost foreground before capture")
+            user.GetDC.restype = w.HDC
+            source = w.HDC(user.GetDC(None))
+            if not source:
+                raise c.WinError()
+            try:
+                visible = w.RECT()
+                if c.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, c.byref(visible), c.sizeof(visible)):
+                    raise AssertionError("missing visible frame")
+                copied = gdi.BitBlt(dc, visible.left - screen_rect.left, visible.top - screen_rect.top,
+                                    visible.right - visible.left, visible.bottom - visible.top,
+                                    source, visible.left, visible.top, 0xCC0020)
+            finally:
+                user.ReleaseDC(None, source)
+            if user.GetForegroundWindow() != hwnd.value:
+                raise AssertionError("gallery lost foreground during capture")
+        if not copied or not gdi.GdiFlush():
             raise c.WinError()
         return c.string_at(bits, width * height * 4)
     finally:
@@ -48,10 +89,80 @@ def capture_frame(hwnd, width, height):
         gdi.DeleteDC(dc)
 
 
+def drag_caption(child, hwnd, origin, drag_x, search_x, y, max_x, max_y):
+    """Exercise actual pointer capture on the live desktop, with focus and ownership checks."""
+    user = c.windll.user32
+    user.GetForegroundWindow.restype = user.WindowFromPoint.restype = w.HWND
+
+    def position():
+        pt, pid = w.POINT(), w.DWORD()
+        user.GetWindowThreadProcessId(hwnd, c.byref(pid))
+        if (pid.value != child.pid or user.GetForegroundWindow() != hwnd.value or
+                not user.ClientToScreen(hwnd, c.byref(pt))):
+            raise AssertionError("caption probe lost its foreground window")
+        return pt.x, pt.y
+
+    def move(x, y):
+        position()
+        if user.WindowFromPoint(w.POINT(x, y)) != hwnd.value or not user.SetCursorPos(x, y):
+            raise AssertionError("caption pointer target obscured")
+
+    def drag(x, delta):
+        left, top = position()
+        move(left + x, top + y)
+        time.sleep(0.1)
+        position()
+        user.mouse_event(2, 0, 0, 0, 0)
+        try:
+            time.sleep(0.1)
+            for step in range(1, 5):
+                move(left + x + delta * step // 4, top + y)
+                time.sleep(0.08)
+        finally:
+            user.mouse_event(4, 0, 0, 0, 0)
+        time.sleep(0.15)
+        return position()
+
+    before = (origin.x, origin.y)
+    if drag(drag_x, 32) != (origin.x + 32, origin.y) or drag(drag_x, -32) != before:
+        raise AssertionError("dragging the native caption did not move the window out and back")
+    if drag(search_x, 24) != before:
+        raise AssertionError("Search moved its owner")
+
+    def snap_windows():
+        found = set()
+
+        @c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+        def visit(handle, _):
+            other, rect, name = w.HWND(handle), w.RECT(), c.create_unicode_buffer(128)
+            if (handle != hwnd.value and user.IsWindowVisible(other) and user.GetWindowRect(other, c.byref(rect))
+                    and user.GetClassNameW(other, name, len(name)) and
+                    name.value in ("XamlExplorerHostIslandWindow", "Windows.UI.Core.CoreWindow") and
+                    rect.left <= max_x <= rect.right and abs(rect.top - max_y) < 96 and
+                    rect.right - rect.left >= 150 and rect.bottom - rect.top >= 64):
+                found.add(handle)
+            return True
+        user.EnumWindows(visit, 0)
+        return found
+
+    old = snap_windows()
+    move(max_x, max_y)
+    try:
+        version = sys.getwindowsversion()
+        if version.product_type == 1 and version.build >= 22000:
+            wait_for(child, lambda: snap_windows() - old, "native Snap Layouts flyout absent")
+            print("caption: native Snap Layouts flyout observed")
+        else:
+            print("caption: native Maximize hit verified, Windows 11 shell observation outstanding")
+    finally:
+        move(origin.x + drag_x, origin.y + y)
+
+
 def capture_gallery(program):
     if os.name != "nt":
         raise RuntimeError("the caption probe requires Windows")
-    if os.environ.get("IMPOSSIBLE_DISPLAY") not in ("vm", "desktop"):
+    live = os.environ.get("IMPOSSIBLE_DISPLAY") in ("vm", "desktop")
+    if not live:
         import private_desktop
         current, active = private_desktop.current_desktop_name(), private_desktop.input_desktop_name()
         if not current or not active or current == active:
@@ -110,7 +221,10 @@ def capture_gallery(program):
         if not dpi or not 0 < width <= 4096 or not 48 <= height <= 4096:
             raise AssertionError(f"unexpected SDK frame {width}x{height} at {user.GetDpiForWindow(hwnd)} dpi")
         time.sleep(0.25)
-        pixels = capture_frame(hwnd, width, height)
+        outer = w.RECT()
+        if not user.GetWindowRect(hwnd, c.byref(outer)):
+            raise c.WinError()
+        pixels = capture_frame(hwnd, width, height, outer if live else None)
 
         # The probe uses the light theme. Fully transparent dark glyphs on
         # extended glass can leave a white silhouette with the correct shape.
@@ -131,8 +245,13 @@ def capture_gallery(program):
         if not {8, 9, 20} <= native:
             raise AssertionError(f"missing native buttons {native}, rect {buttons.left} {buttons.right} origin {origin.x} {origin.y} offset {x} {y} width {width}")
         search = next(column for column in range(px(220), client_width - px(150), 4) if hit(column, px(20)) == 1)
-        post(0x201, 1, (px(20) << 16) | (search + 8))
-        post(0x202, 0, (px(20) << 16) | (search + 8))
+        if live:
+            drag_caption(child, hwnd, origin, px(210), search + 8, px(20),
+                         outer.left + (buttons.left + buttons.right) // 2,
+                         outer.top + (buttons.top + buttons.bottom) // 2)
+        else:
+            post(0x201, 1, (px(20) << 16) | (search + 8))
+            post(0x202, 0, (px(20) << 16) | (search + 8))
         post(0x104, 0x25, 0x20000001)  # WM_SYSKEYDOWN, Alt+Left
         post(0x105, 0x25, 0xE0000001)
         drag = ((origin.y + px(22)) & 65535) << 16 | ((origin.x + px(210)) & 65535)

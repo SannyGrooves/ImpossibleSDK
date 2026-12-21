@@ -313,6 +313,22 @@ int main(int argc, char **argv) {
     CHECK(im_title_bar_update(&b,&o,8) && b.layout.height==D(48));
     o.tablet=false;
     CHECK(im_title_bar_update(&b,&o,8) && b.layout.height==D(32));
+    /* HeightGroup depends on slots and tablet mode even when larger text
+       makes a plain caption exactly as tall as the expanded template. */
+    im_state_machine height_state;
+    o.text_scale=300;
+    o.caption.line_height=D(16);
+    CHECK(im_title_bar_update(&b,&o,8) && b.layout.height==D(48));
+    memcpy(&height_state,b.states.opaque,sizeof(height_state));
+    CHECK(!strcmp(im_states_current(&height_state,8),"CompactHeight"));
+    o.tablet=true;
+    o.caption.line_height=D(20);
+    CHECK(im_title_bar_update(&b,&o,8) && b.layout.height==D(60));
+    memcpy(&height_state,b.states.opaque,sizeof(height_state));
+    CHECK(!strcmp(im_states_current(&height_state,8),"ExpandedHeight"));
+    o.tablet=false;
+    o.text_scale=150;
+    o.caption.line_height=im_type_ramp(IM_TYPE_CAPTION)->line_height;
     o.left=(im_title_slot){true,D(64),D(32)};
     CHECK(im_title_bar_update(&b,&o,8) && b.layout.height==D(48));
     o.left.present=false; o.right=o.left; o.right.present=true;

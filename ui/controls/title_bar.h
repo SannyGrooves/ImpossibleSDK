@@ -110,6 +110,9 @@ const char *im_title_bar_tooltip(const im_title_bar *bar, im_title_part part);
 /* Classify a logical point for native, caption, icon or client routing. */
 im_title_part im_title_bar_hit(const im_title_bar *bar, im_fixed x, im_fixed y, im_pointer_device device);
 
+/* Move keyboard or automation focus to a visible enabled caption button. */
+bool im_title_bar_focus(im_title_bar *bar, im_title_part part, uint32_t now);
+
 /* Invoke the focused Back or Pane button through the same path as Enter. */
 bool im_title_bar_activate(im_title_bar *ctl);
 

@@ -156,6 +156,10 @@ class UIAutomationBridgeTests(unittest.TestCase):
                                      capture_output=True, text=True, timeout=60, check=False)
             self.assertEqual(rg.returncode, 0, f"gallery-spawn failed rc={rg.returncode}: {rg.stdout}{rg.stderr}")
             self.assertIn("GALLERY_UIA_OK", rg.stdout, rg.stdout + rg.stderr)
+            caption = private_desktop.run([str(exe), "--mode", "caption-spawn", gal_arg],
+                                          capture_output=True, text=True, timeout=60, check=False)
+            self.assertEqual(caption.returncode, 0, caption.stdout + caption.stderr)
+            self.assertIn("CAPTION_UIA_OK buttons=2", caption.stdout)
 
     def test_planted_mutations_are_caught(self):
         if not _windows_host_available():

@@ -25,7 +25,11 @@ public partial class App
     }
 
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out CaptionRect rect);
-    [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+    [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr target, int x, int y, int width, int height,
+                                                               IntPtr source, int sx, int sy, uint mode);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, uint attr, out CaptionRect value, int size);
     [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr dc);
     [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
@@ -56,8 +60,21 @@ public partial class App
             bitmap = CreateDIBSection(dc, ref info, 0, out var bits, IntPtr.Zero, 0);
             if (bitmap == IntPtr.Zero || bits == IntPtr.Zero) throw new InvalidOperationException("Caption bitmap unavailable");
             previous = SelectObject(dc, bitmap);
-            if (previous == IntPtr.Zero || !PrintWindow(hwnd, dc, 2) || !GdiFlush())
-                throw new InvalidOperationException("Whole-window capture failed");
+            // Capture the composed window. PrintWindow omits the system glyphs
+            // when the client extends into the non-client area.
+            if (previous == IntPtr.Zero || GetForegroundWindow() != hwnd ||
+                DwmGetWindowAttribute(hwnd, 9, out var visible, Marshal.SizeOf<CaptionRect>()) < 0)
+                throw new InvalidOperationException("Caption window unavailable");
+            var screen = GetDC(IntPtr.Zero);
+            if (screen == IntPtr.Zero) throw new InvalidOperationException("Missing display DC");
+            try
+            {
+                if (!BitBlt(dc, visible.Left - r.Left, visible.Top - r.Top, visible.Right - visible.Left,
+                            visible.Bottom - visible.Top, screen, visible.Left, visible.Top, 0xCC0020) ||
+                    !GdiFlush() || GetForegroundWindow() != hwnd)
+                    throw new InvalidOperationException("Whole-window capture failed");
+            }
+            finally { ReleaseDC(IntPtr.Zero, screen); }
             Marshal.Copy(bits, pixels, 0, count);
         }
         finally
