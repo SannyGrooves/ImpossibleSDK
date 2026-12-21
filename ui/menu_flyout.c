@@ -5,6 +5,8 @@ typedef struct im_menu_link {
     im_menu_flyout *owner;
     im_menu_binding binding;
     uint32_t observer;
+    im_menu_level *level;
+    size_t index;
     char label[IM_COMMAND_MAX_LABEL];
     char hint[32];
 } im_menu_link;
@@ -68,8 +70,7 @@ static bool read_item(im_menu_level *level, size_t index) {
                 append(link->label,command->label)[0] = 0;
                 item.label = link->label;
             }
-            if (command->access_key[0])
-                im_utf8_decode(command->access_key,sizeof(command->access_key),&item.access_key);
+            if (command->access_key[0]) item.access_key = 0;
             if (command->key_count) {
                 shortcut(link,command->keys[0]);
                 if (link->hint[0]) item.hint = link->hint;
@@ -77,6 +78,44 @@ static bool read_item(im_menu_level *level, size_t index) {
         }
     }
     level->items[index] = item;
+    return true;
+}
+
+/* The resolver only selects an item. Running application code after dispatch
+   lets an action close and reopen this level without replacing a busy table. */
+static void chord_selected(im_accelerator_invoked_args *args, IM_CONTEXT void *ctx) {
+    im_menu_link *link = ctx;
+    link->level->selected = link->index;
+    args->handled = true;
+}
+
+static void access_selected(im_node *node, im_command *cmd, bool scope, IM_CONTEXT void *ctx) {
+    (void)node;
+    (void)cmd;
+    (void)scope;
+    im_menu_link *link = ctx;
+    link->level->selected = link->index;
+}
+
+static bool bind_keys(im_menu_level *level) {
+    im_menu_flyout *f = level->owner;
+    im_accelerator_table_destroy(&level->accelerators);
+    im_access_key_destroy(&level->access);
+    im_accelerator_table_init(&level->accelerators,f->options.alloc);
+    im_access_key_init(&level->access,f->options.alloc);
+    for (size_t i=0; i<level->count; ++i) {
+        im_menu_link *link = lookup(f,level->source+i);
+        if (!link || level->items[i].disabled || level->items[i].kind==IM_MENU_SEPARATOR) continue;
+        im_command *cmd = link->binding.command;
+        if (!cmd) continue;
+        link->level = level;
+        link->index = i;
+        for (uint32_t k=0; k<cmd->key_count; ++k)
+            if (!im_accelerator_add(&level->accelerators,cmd->keys[k],NULL,NULL,NULL,NULL,chord_selected,link))
+                return false;
+        if (cmd->access_key[0] && !im_access_key_register(&level->access,NULL,NULL,cmd->access_key,false,
+                                                         NULL,NULL,access_selected,link)) return false;
+    }
     return true;
 }
 
@@ -96,7 +135,7 @@ static bool refresh(im_menu_level *level) {
         m->layout = layout;
     }
     a.free(a.ctx,rows,size);
-    if (!ok) return false;
+    if (!ok || !bind_keys(level)) return false;
     im_menu_flyout *f = level->owner;
     int64_t x = level->bounds.left, y = level->bounds.top;
     if (x + layout.width > f->work.right) x = f->work.right - layout.width;
@@ -162,6 +201,8 @@ static void release_level(im_menu_level *level) {
     level->popup = IM_POPUP_NONE;
     level->items = NULL;
     level->rows = NULL;
+    im_accelerator_table_destroy(&level->accelerators);
+    im_access_key_destroy(&level->access);
     im_menu_close(&level->menu);
     if (items) a.free(a.ctx,items,count*sizeof(*items));
     if (rows) a.free(a.ctx,rows,count*sizeof(*rows));
@@ -290,6 +331,7 @@ static bool open_level(im_menu_flyout *f, const im_menu_item *source, size_t cou
     if (width < options.max_width) options.max_width = (im_fixed)width;
     if (height < options.max_height) options.max_height = (im_fixed)height;
     if (!im_menu_show(m,&options,level->items,count,level->rows,action,level)) goto fail;
+    if (!bind_keys(level)) goto fail;
     im_popup_monitor monitor = {logical(f->work),96};
     im_popup_rect placed;
     im_popup_placement preferred = !d ? IM_POPUP_BELOW : options.rtl ? IM_POPUP_LEFT : IM_POPUP_RIGHT;
@@ -337,6 +379,24 @@ bool im_menu_flyout_input(im_menu_flyout *f, const im_input_event *e, im_fixed s
         return true;
     }
     im_menu_level *level = &f->levels[f->depth-1];
+    level->selected = SIZE_MAX;
+    if (e->kind == IM_INPUT_KEY_DOWN && !e->key_repeat) {
+        im_key_chord chord = {e->key,e->mods & (IM_INPUT_MOD_SHIFT|IM_INPUT_MOD_CTRL|IM_INPUT_MOD_ALT)};
+        (void)im_accelerator_resolve(&level->accelerators,NULL,chord,e->key_repeat,false);
+        if (level->selected != SIZE_MAX) return im_menu_activate(&level->menu,level->selected,false);
+    }
+    if ((e->kind == IM_INPUT_KEY_DOWN || e->kind == IM_INPUT_TEXT) && level->access.count &&
+        ((e->mods & IM_INPUT_MOD_ALT) || im_access_key_is_active(&level->access))) {
+        uint32_t cp = e->kind == IM_INPUT_TEXT ? e->codepoint : (uint32_t)e->key;
+        if (cp >= 32 && !e->key_repeat) {
+            if (!im_access_key_is_active(&level->access)) (void)im_access_key_enter(&level->access,NULL);
+            im_access_key_result result = im_access_key_on_char(&level->access,cp);
+            if (level->selected != SIZE_MAX) return im_menu_activate(&level->menu,level->selected,false);
+            if (result.outcome != IM_AK_OUTCOME_NO_MATCH && result.handled) return true;
+        }
+        (void)im_access_key_exit(&level->access);
+    }
+    if (e->kind == IM_INPUT_POINTER_DOWN) (void)im_access_key_on_pointer_down(&level->access);
     im_input_event local = *e;
     if (e->kind <= IM_INPUT_POINTER_WHEEL) {
         int64_t x = (int64_t)e->dev_x*IM_ONE/scale, y = (int64_t)e->dev_y*IM_ONE/scale;

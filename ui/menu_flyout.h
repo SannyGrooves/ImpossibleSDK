@@ -2,6 +2,8 @@
 #pragma once
 #include "controls/menu.h"
 #include "command.h"
+#include "access_key.h"
+#include "accelerator.h"
 #include "popup.h"
 #include "gesture.h"
 
@@ -21,6 +23,9 @@ typedef struct im_menu_flyout im_menu_flyout;
 /* Stable storage for one level. Work area, anchor and popup bounds are in logical DIPs. */
 typedef struct im_menu_level {
     im_menu menu;
+    im_accelerator_table accelerators;
+    im_access_key_manager access;
+    size_t selected;
     im_menu_flyout *owner;
     im_popup_id popup;
     im_rect bounds;
