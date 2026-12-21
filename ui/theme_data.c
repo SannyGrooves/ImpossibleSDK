@@ -6699,6 +6699,8 @@ const int32_t im_theme_values[3][IM_VALUE_COUNT][4] = {
     {2097152}, /* TreeViewItemContentHeight */
     {2097152}, /* TreeViewItemMinHeight */
     {32768}, /* WindowCaptionButtonStrokeWidth */
+    {3145728}, /* AppBarExpandButtonThemeWidthGridLength */
+    {524288}, /* ContentDialogButtonSpacing */
 },
 { /* light */
     {0, 0, 0, 0}, /* AppBarBottomBorderThemeThickness */
@@ -7163,6 +7165,8 @@ const int32_t im_theme_values[3][IM_VALUE_COUNT][4] = {
     {2097152}, /* TreeViewItemContentHeight */
     {2097152}, /* TreeViewItemMinHeight */
     {32768}, /* WindowCaptionButtonStrokeWidth */
+    {3145728}, /* AppBarExpandButtonThemeWidthGridLength */
+    {524288}, /* ContentDialogButtonSpacing */
 },
 { /* contrast */
     {0, 131072, 0, 0}, /* AppBarBottomBorderThemeThickness */
@@ -7627,6 +7631,8 @@ const int32_t im_theme_values[3][IM_VALUE_COUNT][4] = {
     {2097152}, /* TreeViewItemContentHeight */
     {2097152}, /* TreeViewItemMinHeight */
     {196608}, /* WindowCaptionButtonStrokeWidth */
+    {3145728}, /* AppBarExpandButtonThemeWidthGridLength */
+    {524288}, /* ContentDialogButtonSpacing */
 },
 };
 
@@ -10080,6 +10086,8 @@ const char *const im_value_names[IM_VALUE_COUNT] = {
     "TreeViewItemContentHeight",
     "TreeViewItemMinHeight",
     "WindowCaptionButtonStrokeWidth",
+    "AppBarExpandButtonThemeWidthGridLength",
+    "ContentDialogButtonSpacing",
 };
 
 const im_type_ramp_style im_theme_type_ramp[IM_TYPE_RAMP_COUNT] = {
