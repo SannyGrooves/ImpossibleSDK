@@ -278,10 +278,10 @@ public partial class App : Application
     }
 
     // CaptionTextBlockStyle sets XamlAutoFontFamily locally, overriding the
-    // font requested by the case. Apply the fixture font to the styled caption parts.
+    // font requested by the case. Apply the fixture font to both label parts.
     private static void ApplyCaptionFont(DependencyObject root, FontFamily family)
     {
-        if (root is TextBlock { Name: "PART_TitleText" or "PART_SubtitleText" or "KeyboardAcceleratorTextBlock" } label)
+        if (root is TextBlock { Name: "PART_TitleText" or "PART_SubtitleText" } label)
             label.FontFamily = family;
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); ++i)
             ApplyCaptionFont(VisualTreeHelper.GetChild(root, i), family);

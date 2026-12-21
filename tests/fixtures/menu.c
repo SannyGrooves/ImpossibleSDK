@@ -145,6 +145,17 @@ int main(int argc, char **argv) {
     CHECK(l.width==D(98) && l.viewport.right-l.viewport.left==D(96));
     CHECK(l.height==D(36) && rows[0].label.left==D(16) && rows[0].label.top==D(9));
     CHECK(rows[0].label.right>D(50) && rows[0].label.right<D(51));
+    /* The shortcut uses the same Selawik face at caption size. The two
+       separately rounded columns determine the mirrored label origin. */
+    single.hint="Ctrl+O";
+    o.rtl=true;
+    CHECK(im_menu_measure(&o,&single,1,&l,rows));
+    CHECK(l.width==D(127) && l.height==D(38));
+    CHECK(rows[0].label.left>D(76) && rows[0].label.left<D(77) && rows[0].label.top==D(10));
+    CHECK(rows[0].hint.top==D(13) && rows[0].hint.bottom-rows[0].hint.top==
+          im_font_scale_units(&font,font.hhea_height,D(12)));
+    single.hint=NULL;
+    o.rtl=false;
     o.palette.theme=IM_CONTRAST;
     CHECK(im_menu_measure(&o,&single,1,&l,rows) && l.width==D(100));
     o.palette.theme=IM_LIGHT;
@@ -217,7 +228,7 @@ int main(int argc, char **argv) {
     items[1].hint="Ctrl+O";
     CHECK(im_menu_measure(&o,items,5,&l,rows));
     /* The caption is centered inside the space remaining below its top margin. */
-    CHECK(rows[0].hint.top-rows[0].label.top==D(2) && rows[1].hint.top-rows[1].label.top==D(1));
+    CHECK(rows[0].hint.top-rows[0].label.top==D(3) && rows[1].hint.top-rows[1].label.top==D(1));
     items[1].hint=NULL;
     o.density=IM_MENU_STANDARD;
     o.rtl=true;

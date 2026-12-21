@@ -101,7 +101,8 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
     const im_fixed *sep = im_value(pal, IM_VALUE_MenuFlyoutSeparatorThemePadding);
     im_fixed line = menu_style(o,false).line_height;
     if (line <= 0 || line > DIP(1024)) return false;
-    im_fixed hint_line = (im_fixed)((int64_t)im_type_ramp(IM_TYPE_CAPTION)->line_height*o->text_scale/100);
+    im_fixed hint_line = menu_style(o,true).line_height;
+    if (hint_line <= 0 || hint_line > DIP(1024)) return false;
     im_fixed vertical = pad[1]+pad[3]+margin[1]+margin[3];
     im_fixed separator = sep[1] + im_value(pal, IM_VALUE_MenuFlyoutSeparatorHeight)[0] + sep[3];
     im_fixed top = border[1]+padding[1], bottom = border[3]+padding[3];

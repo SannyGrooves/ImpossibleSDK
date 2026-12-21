@@ -1,4 +1,4 @@
-<!-- page: group="Impossible UI" order=1 sources=ui/button.h,ui/check_box.c,ui/engine.h,ui/peer.h,ui/controls/button.h,ui/controls/toggle.h,ui/controls/textbox.h,ui/controls/listview.h,ui/sources.json,ui/draw.c,tests/test_ui.py,reference/App.xaml.cs,tests/reference/cases.json,tests/fixtures/control_shots.c,tools/winui/resources.py,reference/Menu.cs,tests/menu_window.py reviewed=2026-12-21 -->
+<!-- page: group="Impossible UI" order=1 sources=ui/button.h,ui/check_box.c,ui/engine.h,ui/peer.h,ui/controls/button.h,ui/controls/toggle.h,ui/controls/textbox.h,ui/controls/listview.h,ui/sources.json,ui/draw.c,tests/test_ui.py,reference/App.xaml.cs,tests/reference/cases.json,tests/fixtures/control_shots.c,tools/winui/resources.py,reference/Menu.cs,tests/menu_window.py,ui/controls/menu.c reviewed=2026-12-21 -->
 # How a control is compared
 
 How do we know it looks like Windows 11? A small program draws the same control with real WinUI 3, and the tests compare the two pixel by pixel.
@@ -9,7 +9,7 @@ The standard and the accent button, at rest, hovered, pressed and disabled, dark
 
 The live comparison checks each ListView label against the requested font family before storing a frame. The control fixture calls `im_draw_check_box` for the two-state CheckBox indicator. It uses the theme's size, stroke and glyph colours for normal, hover, pressed and disabled states. The local tests check the disabled mark against its fill and the indicator position in both reading directions.
 
-For menus, `reference/Menu.cs` sets the shortcut font before WinUI measures the shared column. The WinUI caption style otherwise chooses its own font. The live comparison checks the font and all four edges of the label and shortcut rectangles in both reading directions. It also checks the ordered focus and command events and the state of each automation peer.
+For menus, `reference/Menu.cs` sets the shortcut font before WinUI measures the shared column. The WinUI caption style otherwise chooses its own font. The SDK measures the label and shortcut at their respective body and caption sizes using the supplied font’s metrics. The live comparison checks the font and all four edges of the label and shortcut rectangles in both reading directions. It also checks the ordered focus and command events and the state of each automation peer.
 
 The `live` job of `build.yml` compares fresh WinUI captures with the stored ones on each Build. Run `IMPOSSIBLE_DISPLAY=desktop python3 reference/run.py --update-store` to atomically refresh `tests/reference/`.
 

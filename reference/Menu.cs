@@ -48,8 +48,11 @@ public partial class App
             command.KeyboardAcceleratorTextOverride = hint.GetString();
             // The presenter measures the shortcut to establish a shared minimum
             // before Opened. Apply the case font before that first measurement.
-            command.ApplyTemplate();
-            ApplyCaptionFont(command, command.FontFamily);
+            var caption = new Style(typeof(TextBlock)) {
+                BasedOn = (Style)Current.Resources["CaptionTextBlockStyle"]
+            };
+            caption.Setters.Add(new Setter(TextBlock.FontFamilyProperty, command.FontFamily));
+            command.Resources["CaptionTextBlockStyle"] = caption;
         }
         return item;
     }
