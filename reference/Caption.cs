@@ -129,13 +129,21 @@ public partial class App
             bool full = mode == "fullscreen";
             if (full)
             {
+                // The custom non-client extension retains a one-pixel top frame
+                // even after its XAML control collapses. Release both before
+                // handing the entire monitor to the fullscreen presenter.
+                window.SetTitleBar(null);
+                window.ExtendsContentIntoTitleBar = false;
                 control.Visibility = Visibility.Collapsed;
                 window.AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
             }
             else
             {
                 if (window.AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+                {
                     window.AppWindow.SetPresenter(originalPresenter);
+                    window.ExtendsContentIntoTitleBar = true;
+                }
                 control.Visibility = Visibility.Visible;
                 control.Content = mode == "tall" ? original : mode == "tablet" ? new Microsoft.UI.Xaml.Controls.Grid() : null;
                 window.SetTitleBar(control);

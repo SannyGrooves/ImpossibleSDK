@@ -113,6 +113,8 @@ class LiveTestBinaryLookup(unittest.TestCase):
         from caption_window import check_fullscreen
         frame = bytes([243, 243, 243, 255])*800
         check_fullscreen(frame, frame, 800)
+        with self.assertRaisesRegex(AssertionError, "WinUI.*40 pixels"):
+            check_fullscreen(bytes([255])*160 + frame[160:], frame, 800)
         for bad in (frame[:-4], bytes(4)+frame[4:], frame[:-4]+bytes(4)):
             with self.assertRaises(AssertionError):
                 check_fullscreen(frame, bad, 800)
@@ -156,6 +158,17 @@ class LiveTestBinaryLookup(unittest.TestCase):
         two = (data[:-4] + struct.pack("<I", 2) + child("Button", "", "Left", 1) +
                child("Edit", "CaptionSearch", "Search", 4 | (1 << 19)))
         check_caption_dump("bar", two, dict(case, automation=dict(peer, Children=[button, edit])))
+        viewport = dict(peer, ControlType="Pane", Name="", AutomationId="ContentElement", Patterns=["Scroll"])
+        hint = dict(peer, ControlType="Text", Name="Search", AutomationId="PlaceholderTextContentPresenter",
+                    Patterns=["Text"])
+        search = (two[:-4] + struct.pack("<I", 2) + child("Pane", "ContentElement", "", 1 << 7) +
+                  child("Text", "PlaceholderTextContentPresenter", "Search", 1 << 19))
+        def search_case(children):
+            return dict(case, automation=dict(peer, Children=[button, dict(edit, Children=children)]))
+        check_caption_dump("bar", search, search_case([viewport, hint]))
+        for wrong in ([dict(viewport, Patterns=[]), hint], [hint, viewport], [viewport], [viewport, dict(hint, Name="")]):
+            with self.assertRaises(AssertionError):
+                check_caption_dump("bar", search, search_case(wrong))
         image = dict(peer, ControlType="Image", Name="")
         text = dict(peer, ControlType="Text", Name="Calculator", AutomationId="PART_TitleText")
         nested = two[:-4] + struct.pack("<I", 2) + child("Image", "", "", 0) + child("Text", "PART_TitleText", "Calculator", 0)
@@ -4320,6 +4333,8 @@ class LiveReference(unittest.TestCase):
             kv.append("caption_accent=1")
         if case is not None:
             kv.append("caption_dump=1")
+            if spec.get("script"):
+                kv.append("caption_hosted=1")
         kv.extend([f"left_inset={insets[0]}", f"right_inset={insets[1]}"])
         source = Path(tmp) / "shot.txt"
         source.write_text("\n".join(kv) + "\n", encoding="utf-8")
@@ -4452,8 +4467,10 @@ class LiveReference(unittest.TestCase):
                         return [e["Focused"] for e in case["script_log"]["Events"] if e["Event"] == name]
                     self.assertEqual(focus_at("CaptionSearchFocused"), ["TextBox:CaptionSearch"])
                     self.assertEqual(len(focus_at("CaptionAfterBack")), 1)
-                    self.assertEqual(sdk["events"][:3], [peer["ControlType"] + "=" + peer["Name"],
-                                                    f"Enabled={peer['IsEnabled']}", f"Focused={peer['HasKeyboardFocus']}"])
+                    initial = case["idle_automation"]
+                    self.assertEqual(sdk["events"][:3], [initial["ControlType"] + "=" + initial["Name"],
+                                                        f"Enabled={initial['IsEnabled']}", f"Focused={initial['HasKeyboardFocus']}"])
+                    self.assertFalse(peer["HasKeyboardFocus"], "Search took focus from the title bar")
                     self.compare_caption(tmp, cid, spec, hosted_pixels, w, h, ["FF000000"] * 7,
                                          (case["left_inset"], case["right_inset"]), case)
                     from caption_window import caption_acceptance

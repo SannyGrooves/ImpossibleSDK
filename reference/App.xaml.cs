@@ -2305,10 +2305,15 @@ public partial class App : Application
                 }
             }
 
-            if (element is TitleBar caption) ApplyCaptionFont(caption, caption.FontFamily);
+            if (element is TitleBar caption)
+            {
+                ApplyCaptionFont(caption, caption.FontFamily);
+                caption.UpdateLayout();
+            }
             // Capture the idle frame on both hosts before moving focus into Search.
             // Pair the SDK idle render with automation before the script moves focus.
             var idleCaption = hostedCaption ? Dump.DumpAutomation(innerFrame, element, 1.0, 1.0) : null;
+            if (idleCaption != null) await ReadCaptionProviders(window, idleCaption);
             var captionFrame = hostedCaption ? await CaptureCaptionAsync(window, (TitleBar)element, folder, spec.Id) : null;
             ScriptResultDto? scriptResult = null;
             if (spec.Script != null && spec.Script.Count > 0)
@@ -2327,6 +2332,7 @@ public partial class App : Application
             double dumpAutoLogicalScale = nativeScaleMatch || scaleMode == "render-target" ? 1.0 : scale;
             LayoutNode layoutDump = Dump.DumpLayout(innerFrame, dumpLayoutScale, includeDesiredSize: spec.LayoutAtScale, includeTextLines: spec.DumpTextLines);
             AutomationNode automationDump = Dump.DumpAutomation(innerFrame, element, dumpAutoLogicalScale, dumpLayoutScale);
+            if (element is TitleBar) await ReadCaptionProviders(window, automationDump);
 
             var entry = new Dictionary<string, object?>
             {

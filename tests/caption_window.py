@@ -67,7 +67,7 @@ def check_caption_dump(cid, data, case):
         tail = tail[4:]
         if arity != len(child["Children"]):
             raise AssertionError(f"{cid}: peer {i} has {arity} direct children, WinUI {child}")
-        patterns = {0: [], 1: ["Invoke"], 1 << 19: ["Text"], 4 | (1 << 19): ["Text", "Value"]}.get(mask)
+        patterns = {0: [], 1: ["Invoke"], 1 << 7: ["Scroll"], 1 << 19: ["Text"], 4 | (1 << 19): ["Text", "Value"]}.get(mask)
         observed = kind, aid, label, enabled, focused, patterns
         # Built-in buttons have localized Windows names and independent SDK wording.
         # Require both and identify their functions by the template part IDs.
@@ -361,8 +361,16 @@ def check_fullscreen(reference, actual, count):
     if not count or len(reference) != 4*count or len(actual) != len(reference):
         raise AssertionError("missing fullscreen frame")
     for k in range(3):
-        if reference[k] < 224 or reference[k::4] != bytes([reference[k]])*count or actual[k::4] != reference[k::4]:
-            raise AssertionError(f"fullscreen client or leftover caption differs in channel {k}")
+        background = reference[4*(count//2)+k]
+        if background < 224:
+            raise AssertionError(f"fullscreen WinUI client is not light in channel {k}: {background}")
+        for host, frame in (("WinUI", reference), ("SDK", actual)):
+            channel = frame[k::4]
+            different = count - channel.count(background)
+            if different:
+                first = next(i for i, v in enumerate(channel) if v != background)
+                raise AssertionError(f"fullscreen {host} has {different} pixels outside the client color in channel {k}, "
+                                     f"first at {first}: {channel[first]} instead of {background}")
 
 
 def check_caption_trace(sdk, caption, trace):

@@ -605,6 +605,7 @@ static bool emit_peer_children(HANDLE out, im_peer_tree *tree, const im_peer_inf
         if (im_peer_get_info(tree, id, &info) != IM_PEER_OK || info.parent != parent->id ||
             im_peer_compute_name(tree, id, name, sizeof(name), &len) != IM_PEER_OK) return false;
         const char *role = info.role == IM_ROLE_EDIT ? "Edit" : info.role == IM_ROLE_BUTTON ? "Button" :
+                           info.role == IM_ROLE_PANE ? "Pane" :
                            info.role == IM_ROLE_IMAGE ? "Image" : info.role == IM_ROLE_TEXT ? "Text" : NULL;
         const char *aid = info.automation_id ? info.automation_id : "";
         uint32_t flags[] = { !!(info.effective_state_flags & IM_PEER_STATE_ENABLED),
@@ -641,6 +642,11 @@ static bool inspect_caption(im_title_bar *bar) {
     return ok && emit_peer_children(out, tree, &info);
 }
 
+/* A window with the caption as its sole control enters the bar before a slot takes focus. */
+static bool inspect_hosted_caption(im_title_bar *bar) {
+    return im_peer_set_focus(bar->tree,bar->peer)==IM_PEER_OK && inspect_caption(bar);
+}
+
 /* Render a single control described by a UTF-8 key=value spec file (--control-file <path>). */
 static int emit_control_file(HANDLE out) {
     wchar_t wpath[512];
@@ -667,7 +673,7 @@ static int emit_control_file(HANDLE out) {
     int is_checked = 0;
     int shadow_elev = 32;
     int back = 0, pane = 0, left_header = 0, right_header = 0, icon = 0, inactive = 0;
-    int left_inset = 0, right_inset = 0, caption_dump = 0, caption_accent = 0;
+    int left_inset = 0, right_inset = 0, caption_dump = 0, caption_hosted = 0, caption_accent = 0;
     char content[256] = "";
     char on_content[128] = "On";
     char off_content[128] = "Off";
@@ -711,6 +717,7 @@ static int emit_control_file(HANDLE out) {
         else if (str_eq_c(k, "icon")) { if (!parse_int_c(v, &icon) || icon < 0 || icon > 1) return 3; }
         else if (str_eq_c(k, "inactive")) { if (!parse_int_c(v, &inactive) || inactive < 0 || inactive > 1) return 3; }
         else if (str_eq_c(k, "caption_accent")) { if (!str_eq_c(v, "1")) return 3; caption_accent = 1; }
+        else if (str_eq_c(k, "caption_hosted")) { if (!str_eq_c(v, "1")) return 3; caption_hosted = 1; }
         else if (str_eq_c(k, "caption_dump")) { if (!str_eq_c(v, "1")) return 3; caption_dump = 1; }
         else if (str_eq_c(k, "left_inset")) { if (!parse_int_c(v, &left_inset) || left_inset < 0 || left_inset > 2400) return 3; }
         else if (str_eq_c(k, "right_inset")) { if (!parse_int_c(v, &right_inset) || right_inset < 0 || right_inset > 2400) return 3; }
@@ -862,7 +869,7 @@ static int emit_control_file(HANDLE out) {
             .accent_title_bars = caption_accent != 0, .caption = {.kerning = true}, .text_scale = 100
         };
         im_engine_state actual;
-        if (!gallery_page_title_bar(&s, font_ptr, alloc, &options, &actual, caption_dump ? inspect_caption : NULL)) return 1;
+        if (!gallery_page_title_bar(&s, font_ptr, alloc, &options, &actual, caption_dump ? (caption_hosted ? inspect_hosted_caption : inspect_caption) : NULL)) return 1;
         if (!str_eq_c(state_s, "Normal")) {
             /* This fixture links the kit provider. Read the actual machine after drawing. */
             im_state_machine sm;

@@ -363,7 +363,10 @@ public static class Dump
         try
         {
             var b = peer.GetBoundingRectangle();
-            if (!b.IsEmpty && !double.IsInfinity(b.X) && !double.IsInfinity(b.Y) && !double.IsInfinity(b.Width) && !double.IsInfinity(b.Height))
+            // UIA returns the all-zero rectangle for a fully clipped element.
+            // It has no screen position to translate into frame coordinates.
+            if (!b.IsEmpty && (b.X != 0 || b.Y != 0 || b.Width != 0 || b.Height != 0) &&
+                !double.IsInfinity(b.X) && !double.IsInfinity(b.Y) && !double.IsInfinity(b.Width) && !double.IsInfinity(b.Height))
             {
                 rect = new RectDto
                 {

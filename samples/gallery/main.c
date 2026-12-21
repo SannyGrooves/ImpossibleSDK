@@ -580,6 +580,10 @@ static bool gallery_apply_caption(gallery_state *st, im_title_bar_options option
             (void)im_window_set_caption_fullscreen(st->window, was_fullscreen);
         return false;
     }
+    /* In the standalone caption window the bar owns initial focus until
+       the user navigates into a slot. The full gallery has other controls. */
+    if (st->caption_probe && !st->caption_reported &&
+        im_peer_set_focus(&st->peers,st->caption.peer) != IM_PEER_OK) return false;
     st->caption_dirty = false;
     for (int i = 0; i < 2; ++i) {
         im_tooltip *tip = &st->caption_tips[i];
