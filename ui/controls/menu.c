@@ -72,6 +72,15 @@ static im_rect mirror(im_rect r, im_fixed w) {
     return (im_rect){w-r.right,r.top,w-r.left,r.bottom};
 }
 
+static im_fixed whole_dip(im_fixed v) {
+    if (v > INT32_MAX-IM_ONE+1) return INT32_MAX;
+    return (v+IM_ONE-1) & ~(IM_ONE-1);
+}
+
+static im_fixed centered_offset(im_fixed available, im_fixed desired) {
+    return ((available-whole_dip(desired)+IM_ONE)/(2*IM_ONE))*IM_ONE;
+}
+
 static bool default_padding(const im_menu_options *o) {
     return o->density == IM_MENU_STANDARD || (o->density == IM_MENU_AUTO && o->touch);
 }
@@ -92,8 +101,8 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
     const im_fixed *sep = im_value(pal, IM_VALUE_MenuFlyoutSeparatorThemePadding);
     im_fixed line = menu_style(o,false).line_height;
     if (line <= 0 || line > DIP(1024)) return false;
-    im_fixed height = larger(line,DIP(16)) + pad[1] + pad[3] + margin[1] + margin[3];
-    if (o->touch) height = larger(height,DIP(IM_TOUCH_MIN_DIP)+margin[1]+margin[3]);
+    im_fixed hint_line = (im_fixed)((int64_t)im_type_ramp(IM_TYPE_CAPTION)->line_height*o->text_scale/100);
+    im_fixed vertical = pad[1]+pad[3]+margin[1]+margin[3];
     im_fixed separator = sep[1] + im_value(pal, IM_VALUE_MenuFlyoutSeparatorHeight)[0] + sep[3];
     im_fixed top = border[1]+padding[1], bottom = border[3]+padding[3];
     int64_t extent = top + bottom;
@@ -101,15 +110,24 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
     im_fixed label = 0, hint = 0;
     for (size_t i = 0; i < count; ++i) {
         const im_menu_item *item = &items[i];
-        extent += item->kind == IM_MENU_SEPARATOR ? separator : height;
+        im_fixed content = larger(whole_dip(line),DIP(16));
+        if (item->hint && *item->hint)
+            content = larger(content,whole_dip(hint_line)+(item->kind==IM_MENU_COMMAND ? DIP(4) : 0));
+        im_fixed height = content + vertical;
+        if (o->touch) height = larger(height,DIP(IM_TOUCH_MIN_DIP));
+        rows[i]=(im_menu_row){.bounds.bottom=item->kind==IM_MENU_SEPARATOR ? separator : height};
+        extent += rows[i].bounds.bottom;
         if (extent > INT32_MAX) return false;
         if (item->kind == IM_MENU_SEPARATOR) continue;
         check |= item->kind == IM_MENU_TOGGLE || item->kind == IM_MENU_RADIO;
         icon |= item->icon != IM_ICON_NONE;
         sub |= item->kind == IM_MENU_SUBMENU || item->kind == IM_MENU_SPLIT;
         split |= item->kind == IM_MENU_SPLIT;
-        if (!measure_text(o,item->label,false,&label) || !measure_text(o,item->hint,true,&hint)) return false;
+        if (!measure_text(o,item->label,false,&rows[i].label.right) || !measure_text(o,item->hint,true,&hint)) return false;
+        label = larger(label,rows[i].label.right);
     }
+    hint = whole_dip(hint);
+    label = whole_dip(label);
     im_fixed col = im_value(pal, IM_VALUE_MenuFlyoutItemPlaceholderThemeThickness)[0];
     im_fixed x = border[0] + padding[0] + margin[0] + pad[0];
     im_fixed text = x + (check && icon ? im_value(pal, IM_VALUE_MenuFlyoutItemDoublePlaceholderThemeThickness)[0] :
@@ -118,12 +136,19 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
     im_fixed arrow = sub ? im_value(pal, IM_VALUE_MenuFlyoutItemChevronMargin)[0]+DIP(12) : 0;
     im_fixed secondary = im_value(pal, IM_VALUE_SplitMenuFlyoutItemChevronButtonWidth)[0];
     if (o->touch) secondary = larger(secondary,DIP(IM_TOUCH_MIN_DIP));
-    if (split) arrow = larger(arrow,secondary);
+    /* The split buttons share the space behind the label and chevron.
+       Only the minimum width of the background grid depends on the button widths. */
     int64_t fixed = (int64_t)text + trailing + arrow + (hint ? (int64_t)hint + DIP(24) : 0);
     if (fixed >= o->max_width || o->max_height <= top+bottom) return false;
     im_fixed minimum = im_value(pal,o->touch ? IM_VALUE_FlyoutThemeTouchMinWidth : IM_VALUE_FlyoutThemeMinWidth)[0];
     /* The presenter binds the inner ScrollViewer minimum to FlyoutContentMinWidth. */
     minimum += border[0]+padding[0]+padding[2]+border[2];
+    if (split) {
+        im_fixed primary = o->touch ? DIP(IM_TOUCH_MIN_DIP) : IM_ONE;
+        im_fixed controls = border[0]+padding[0]+margin[0]+primary+secondary+margin[2]+padding[2]+border[2];
+        if (controls > o->max_width) return false;
+        minimum = larger(minimum,controls);
+    }
     im_fixed w = fixed + label > o->max_width ? o->max_width :
                  smaller(o->max_width,larger(minimum,(im_fixed)(fixed+label)));
     im_fixed h = smaller(o->max_height,larger(im_value(pal, IM_VALUE_MenuFlyoutThemeMinHeight)[0],(im_fixed)extent));
@@ -132,10 +157,14 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
     for (size_t i = 0; i < count; ++i) {
         const im_menu_item *item = &items[i];
         im_menu_row r = {0};
-        im_fixed next = y + (item->kind == IM_MENU_SEPARATOR ? separator : height);
+        im_fixed hint_margin = item->kind==IM_MENU_COMMAND ? DIP(4) : 0;
+        im_fixed height = rows[i].bounds.bottom;
+        im_fixed next = y + height;
         r.bounds = (im_rect){layout->viewport.left,y,layout->viewport.right,next};
         if (item->kind != IM_MENU_SEPARATOR) {
-            im_fixed middle = y + (next-y)/2;
+            im_fixed ink_top = y+margin[1]+pad[1];
+            im_fixed ink_height = height-vertical;
+            im_fixed middle = ink_top + ink_height/2;
             r.primary = r.bounds;
             if (item->kind == IM_MENU_SPLIT) {
                 r.primary = (im_rect){r.bounds.left+margin[0],y+margin[1],
@@ -143,18 +172,21 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
                 r.secondary = (im_rect){r.primary.right,r.primary.top,r.bounds.right-margin[2],r.primary.bottom};
             }
             if (item->kind == IM_MENU_TOGGLE || item->kind == IM_MENU_RADIO)
-                r.check = (im_rect){x,middle-DIP(6),x+DIP(12),middle+DIP(6)};
+                r.check = (im_rect){x,ink_top,x+DIP(12),ink_top+ink_height};
             if (item->icon) {
                 im_fixed ix = x + (check ? col : 0);
                 r.icon = (im_rect){ix,middle-DIP(8),ix+DIP(16),middle+DIP(8)};
             }
-            r.label = (im_rect){text,middle-line/2,end-arrow-(hint ? hint+DIP(24) : 0),middle+(line-line/2)};
+            im_fixed natural = rows[i].label.right;
+            im_fixed room = end-arrow-(hint ? hint+DIP(24) : 0)-text;
+            im_fixed label_top = ink_top + centered_offset(ink_height,line);
+            r.label = (im_rect){text,label_top,text+smaller(room,natural),label_top+line};
             if (item->hint && *item->hint) {
-                r.hint = (im_rect){end-arrow-hint,r.label.top,end-arrow,r.label.bottom};
-                if (item->kind == IM_MENU_COMMAND) r.hint.top += DIP(4);
+                im_fixed hint_top = ink_top+hint_margin+centered_offset(ink_height-hint_margin,hint_line);
+                r.hint = (im_rect){end-arrow-hint,hint_top,end-arrow,hint_top+hint_line};
             }
             if (item->kind == IM_MENU_SPLIT || item->kind == IM_MENU_SUBMENU)
-                r.chevron = (im_rect){end-DIP(12),middle-DIP(6),end,middle+DIP(6)};
+                r.chevron = (im_rect){end-DIP(12),ink_top,end,ink_top+ink_height-im_value(pal,IM_VALUE_MenuFlyoutItemChevronMargin)[3]};
             if (o->rtl) {
                 r.primary = mirror(r.primary,w);
                 r.secondary = mirror(r.secondary,w);
@@ -563,7 +595,15 @@ im_peer_result im_menu_sync_peers(im_menu *m, im_fixed left, im_fixed top) {
     for (size_t i=0; result==IM_PEER_OK && i<m->count; ++i) {
         if (m->generation != generation || m->tree != tree) return IM_PEER_ERR_REMOVED;
         im_peer_id id = m->rows[i].peer;
-        im_rect r = m->rows[i].bounds;
+        if (m->items[i].kind==IM_MENU_SEPARATOR) continue;
+        im_rect r = m->rows[i].primary;
+        if (m->items[i].kind != IM_MENU_SPLIT) {
+            const im_fixed *margin = im_value(&m->options.palette,IM_VALUE_MenuFlyoutItemMargin);
+            r.left += margin[0];
+            r.top += margin[1];
+            r.right -= margin[2];
+            r.bottom -= margin[3];
+        }
         r.top = larger(visible.top,r.top-m->offset);
         r.bottom = smaller(visible.bottom,r.bottom-m->offset);
         uint32_t flags = row_flags(m,i);
@@ -617,10 +657,11 @@ im_peer_result im_menu_create_peer(im_menu *m, im_peer_tree *tree, im_peer_id pa
     m->peer = root;
     for (size_t i=0; i<m->count; ++i) {
         im_menu_kind kind = m->items[i].kind;
-        uint32_t patterns = kind == IM_MENU_SEPARATOR ? 0 : kind == IM_MENU_SUBMENU ? IM_PAT_EXPAND_COLLAPSE :
+        if (kind == IM_MENU_SEPARATOR) continue;
+        uint32_t patterns = kind == IM_MENU_SUBMENU ? IM_PAT_EXPAND_COLLAPSE :
             kind == IM_MENU_SPLIT ? IM_PAT_EXPAND_COLLAPSE|IM_PAT_INVOKE :
             kind == IM_MENU_TOGGLE || kind == IM_MENU_RADIO ? IM_PAT_TOGGLE : IM_PAT_INVOKE;
-        im_peer_desc child = {.role=kind == IM_MENU_SEPARATOR ? IM_ROLE_SEPARATOR : IM_ROLE_MENUITEM,
+        im_peer_desc child = {.role=IM_ROLE_MENUITEM,
             .state_flags=row_flags(m,i),.inventory_id=IM_MENU_INVENTORY_ID,.class_name=classes[kind],
             .explicit_name=m->items[i].label,.pattern_mask=patterns,.pattern_ctx=m,.pattern_ops=&ops};
         im_peer_id id;
@@ -752,7 +793,7 @@ static bool draw_row(const im_menu *m, size_t i, im_surface *s, im_fixed x, im_f
             im_stroke(s,device_rect(area,s->scale),radii,s->scale,IM_BRUSH_SystemControlForegroundBaseHighBrush);
     }
     if (split) {
-        im_fixed edge = x + (o->rtl ? row->secondary.right : row->secondary.left);
+        im_fixed edge = x + (o->rtl ? row->secondary.right : row->secondary.left-IM_ONE);
         im_fixed h = im_value(&s->palette,IM_VALUE_SplitMenuFlyoutItemSeparatorHeight)[0];
         im_fixed top = bounds.top + (bounds.bottom-bounds.top-h)/2;
         im_rect divider = {edge,top,edge+IM_ONE,top+h};

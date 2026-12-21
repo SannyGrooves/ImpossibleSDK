@@ -783,6 +783,10 @@ static bool inspect_menu(im_menu *menu) {
               im_peer_get_info(&tree,root,&presenter)==IM_PEER_OK && write_menu_identity(out,&presenter);
     for (size_t i=0; ok && i<menu->count; ++i) {
         im_menu_row *row = &menu->rows[i];
+        if (menu->items[i].kind==IM_MENU_SEPARATOR) {
+            ok=row->peer==IM_PEER_NONE && write_all(out,&row->bounds,sizeof(row->bounds));
+            continue;
+        }
         im_peer_info info;
         char text[256];
         size_t len;

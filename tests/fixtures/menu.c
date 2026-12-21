@@ -143,9 +143,17 @@ int main(int argc, char **argv) {
     im_menu_item single={.label="Open"};
     CHECK(im_menu_measure(&o,&single,1,&l,rows));
     CHECK(l.width==D(98) && l.viewport.right-l.viewport.left==D(96));
+    CHECK(l.height==D(36) && rows[0].label.left==D(16) && rows[0].label.top==D(9));
+    CHECK(rows[0].label.right>D(50) && rows[0].label.right<D(51));
     o.palette.theme=IM_CONTRAST;
     CHECK(im_menu_measure(&o,&single,1,&l,rows) && l.width==D(100));
     o.palette.theme=IM_LIGHT;
+    single=(im_menu_item){.label="Open",.kind=IM_MENU_SUBMENU,.children=&child,.count=1};
+    CHECK(im_menu_measure(&o,&single,1,&l,rows));
+    im_fixed submenu_width=l.width;
+    single.kind=IM_MENU_SPLIT;
+    CHECK(im_menu_measure(&o,&single,1,&l,rows));
+    CHECK(l.width==submenu_width && (rows[0].label.right+IM_ONE-1)/IM_ONE+24==rows[0].chevron.left/IM_ONE);
     items[0].access_key=0xd800;
     CHECK(!im_menu_measure(&o,items,5,&l,rows));
     items[0].access_key=0x110000;
@@ -176,7 +184,8 @@ int main(int argc, char **argv) {
     CHECK(normal_height==rows[0].bounds.bottom-rows[0].bounds.top+D(8));
     items[1].hint="Ctrl+O";
     CHECK(im_menu_measure(&o,items,5,&l,rows));
-    CHECK(rows[0].hint.top-rows[0].label.top==D(4) && rows[1].hint.top==rows[1].label.top);
+    /* The caption is centered inside the space remaining below its top margin. */
+    CHECK(rows[0].hint.top-rows[0].label.top==D(2) && rows[1].hint.top-rows[1].label.top==D(1));
     items[1].hint=NULL;
     o.density=IM_MENU_STANDARD;
     o.rtl=true;
@@ -396,6 +405,12 @@ int main(int argc, char **argv) {
     CHECK(im_menu_flyout_open(&f,anchor,100));
     CHECK(f.depth==1 && manager.count==1 && command.observer_count==1);
     CHECK(im_popup_open_progress(&manager,f.levels[0]->popup,100)==0);
+    im_menu_level *first=f.levels[0];
+    CHECK(first->rows[3].peer==IM_PEER_NONE);
+    CHECK(im_peer_get_info(&tree,first->menu.peer,&info)==IM_PEER_OK && info.child_count==4);
+    CHECK(im_peer_get_info(&tree,first->rows[0].peer,&info)==IM_PEER_OK);
+    CHECK(info.bounds.left==first->bounds.left+first->rows[0].bounds.left+D(4));
+    CHECK(info.bounds.top==first->bounds.top+first->rows[0].bounds.top+D(2));
     CHECK(im_popup_manager_paint(&manager,&surface,f.work,300) && f.levels[0]->painted);
     free(canvas);
     im_menu *view=&f.levels[0]->menu;

@@ -63,9 +63,18 @@ def check_menu_dump(spec, data, record):
     kinds = {item["control"] for item in spec["children"]}
     rows = [row for row in walk(record["layout"]) if row["Type"] in kinds]
     peers = [peer for peer in walk(root) if peer["ControlType"] in ("MenuItem", "Separator")]
-    if count != len(rows) or count != len(spec["children"]) or count != len(peers):
+    separators = sum(item["control"] == "MenuFlyoutSeparator" for item in spec["children"])
+    if count != len(rows) or count != len(spec["children"]) or count-separators != len(peers):
         raise AssertionError(f"{cid}: SDK {count}, WinUI {len(rows)} rows, {peers}")
-    for i, (item, row, peer) in enumerate(zip(spec["children"], rows, peers, strict=True)):
+    peers = iter(peers)
+    for i, (item, row) in enumerate(zip(spec["children"], rows, strict=True)):
+        if row["Type"] != item["control"]:
+            raise AssertionError(f"{cid}.{i}: wrong item type {row['Type']}")
+        if item["control"] == "MenuFlyoutSeparator":
+            check_rect(f"{cid}.{i}", struct.unpack_from("<4i", data), row["Rect"])
+            data = data[16:]
+            continue
+        peer = next(peers)
         data = read_identity(f"{cid}.{i}", data, peer)
         toggle, expansion = struct.unpack_from("<ii", data)
         data = data[8:]
@@ -79,8 +88,6 @@ def check_menu_dump(spec, data, record):
         enabled, focused, mask = values[36:]
         role, name, data = data[156:].split(b"\0", 2)
         label = f"{cid}.{i}"
-        if row["Type"] != item["control"]:
-            raise AssertionError(f"{label}: wrong item type {row['Type']}")
         check_rect(label, boxes[0], row["Rect"])
         check_rect(label + ".peer", boxes[8], peer["Rect"])
         props = {node["Name"]: node["Rect"] for node in walk(row) if node["Visibility"] == "Visible"}
@@ -97,6 +104,10 @@ def check_menu_dump(spec, data, record):
                 continue
             if not shown or box[2] <= box[0] or box[3] <= box[1]:
                 raise AssertionError(f"{label}.{key}: SDK {box}, WinUI {expected}")
+            # TransformToVisual reports logical coordinates relative to the RTL
+            # presenter. UI Automation and the SDK report physical left edges.
+            if spec["flow_direction"] == "RightToLeft":
+                box = (w-box[2], box[1], w-box[0], box[3])
             check_rect(label + "." + key, box, expected)
         patterns = {0: [], 1: ["Invoke"], 2: ["Toggle"], 16: ["ExpandCollapse"],
                     17: ["ExpandCollapse", "Invoke"]}.get(mask)
