@@ -1,5 +1,8 @@
 """WinUI menu flyout contract."""
+import json
 import os
+import shutil
+import tempfile
 from pathlib import Path
 import sys
 import unittest
@@ -7,6 +10,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools/winui"))
 import templates
+sys.path.insert(0, str(ROOT / "tools"))
+import private_desktop
 
 
 class MenuTemplates(unittest.TestCase):
@@ -50,3 +55,20 @@ class MenuTemplates(unittest.TestCase):
         root = templates.parse_xaml('<Style TargetType="MenuFlyoutItem"><Setter Property="Bogus" Value="0"/></Style>', "menu.xaml")
         with self.assertRaisesRegex(templates.TemplateError, "unknown property"):
             templates.Compiler().compile_style(root)
+
+
+class MenuBehaviour(unittest.TestCase):
+    def test_menu(self):
+        cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+        self.assertIsNotNone(cc)
+        manifest = json.loads((ROOT / "ui/sources.json").read_text(encoding="utf-8"))
+        sources = [str(ROOT / "ui" / name) for name in manifest["portable"]]
+        unicode_dir = ROOT / "parts/unicode"
+        sources.extend(str(unicode_dir / name) for name in ("unicode.c", "unicode_data.c"))
+        with tempfile.TemporaryDirectory() as td:
+            exe = Path(td) / ("menu.exe" if os.name == "nt" else "menu")
+            command = [cc, "-I", str(ROOT), "-I", str(ROOT / "ui"), "-I", str(unicode_dir),
+                       *sources, str(ROOT / "tests/fixtures/menu.c"), "-o", str(exe)]
+            for cmd in (command, [str(exe), str(ROOT / "fonts/selawk.ttf")]):
+                result = private_desktop.run(cmd, capture_output=True, text=True, timeout=120)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

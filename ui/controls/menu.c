@@ -1,0 +1,527 @@
+/* MenuFlyoutPresenter and MenuFlyoutItem geometry from the pinned WinUI styles (MIT). */
+#include "controls/menu.h"
+#include "unicode.h"
+
+#define DIP(x) ((x) * IM_ONE)
+
+static im_fixed larger(im_fixed a, im_fixed b) { return a > b ? a : b; }
+static im_fixed smaller(im_fixed a, im_fixed b) { return a < b ? a : b; }
+
+static size_t length(const char *s) {
+    size_t n = 0;
+    if (s) while (s[n]) ++n;
+    return n;
+}
+
+static bool valid_text(const char *s) {
+    size_t n = length(s);
+    if (n > UINT32_MAX) return false;
+    for (size_t i = 0; i < n;) {
+        uint32_t cp;
+        size_t used = im_utf8_decode(s + i, n - i, &cp);
+        if (!used || (cp == 0xfffdu && used != 3)) return false;
+        i += used;
+    }
+    return true;
+}
+
+/* The popup manager can host at most 16 simultaneous levels. Check the
+   complete branch before publishing a root, including currently hidden nodes. */
+static bool valid_tree(const im_menu_item *items, size_t count, const im_menu_item **path, unsigned depth) {
+    if (depth >= 16 || !items || !count || count > SIZE_MAX / sizeof(*items) || count > INT32_MAX) return false;
+    for (unsigned i = 0; i < depth; ++i) if (path[i] == items) return false;
+    path[depth] = items;
+    for (size_t i = 0; i < count; ++i) {
+        const im_menu_item *item = &items[i];
+        if ((unsigned)item->kind > IM_MENU_SEPARATOR || (unsigned)item->icon >= IM_ICON_COUNT ||
+            !valid_text(item->label) || !valid_text(item->hint) ||
+            (item->kind != IM_MENU_SEPARATOR && (!item->label || !*item->label))) return false;
+        if (item->kind == IM_MENU_SPLIT || item->kind == IM_MENU_SUBMENU) {
+            if (!valid_tree(item->children, item->count, path, depth + 1)) return false;
+        } else if (item->children || item->count) return false;
+    }
+    return true;
+}
+
+static im_text_style menu_style(const im_menu_options *o, bool hint) {
+    const im_type_ramp_style *r = im_type_ramp(hint ? IM_TYPE_CAPTION : IM_TYPE_BODY);
+    im_fixed size = (im_fixed)((int64_t)r->font_size * o->text_scale / 100);
+    im_fixed height = o->font->hhea_height ? im_font_scale_units(o->font, o->font->hhea_height, size)
+                                          : (im_fixed)((int64_t)r->line_height * o->text_scale / 100);
+    return (im_text_style){.font=o->font, .font_size=size, .line_height=height, .kerning=true, .wrap=IM_TEXT_NO_WRAP};
+}
+
+static bool measure_text(const im_menu_options *o, const char *text, bool hint, im_fixed *width) {
+    if (!text || !*text) return true;
+    im_text_style style = menu_style(o, hint);
+    im_fixed w, h;
+    if (!im_text_layout_measure(o->alloc, text, length(text), &style, &w, &h) || w < 0 || h < 0) return false;
+    *width = larger(*width, w);
+    return true;
+}
+
+static im_rect mirror(im_rect r, im_fixed w) {
+    if (r.right <= r.left) return (im_rect){0};
+    return (im_rect){w-r.right,r.top,w-r.left,r.bottom};
+}
+
+bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t count,
+                     im_menu_layout *layout, im_menu_row *rows) {
+    const im_menu_item *path[16];
+    if (!o || !layout || !rows || !o->font || !o->alloc.alloc || !o->alloc.realloc || !o->alloc.free ||
+        (unsigned)o->palette.theme > IM_CONTRAST || o->text_scale < 100 || o->text_scale > 300 ||
+        o->max_height <= 0 || count > SIZE_MAX / sizeof(*rows) || !valid_tree(items,count,path,0)) return false;
+    const im_palette *pal = &o->palette;
+    const im_fixed *border = im_value(pal, IM_VALUE_MenuFlyoutPresenterBorderThemeThickness);
+    const im_fixed *padding = im_value(pal, IM_VALUE_MenuFlyoutPresenterThemePadding);
+    const im_fixed *margin = im_value(pal, IM_VALUE_MenuFlyoutItemMargin);
+    const im_fixed *pad = im_value(pal, o->touch && !o->compact ? IM_VALUE_MenuFlyoutItemThemePadding :
+                                                               IM_VALUE_MenuFlyoutItemThemePaddingNarrow);
+    const im_fixed *sep = im_value(pal, IM_VALUE_MenuFlyoutSeparatorThemePadding);
+    im_fixed line = menu_style(o,false).line_height;
+    if (line <= 0 || line > DIP(1024)) return false;
+    im_fixed height = larger(line,DIP(16)) + pad[1] + pad[3] + margin[1] + margin[3];
+    if (o->touch) height = larger(height,DIP(40));
+    im_fixed separator = sep[1] + im_value(pal, IM_VALUE_MenuFlyoutSeparatorHeight)[0] + sep[3];
+    im_fixed top = border[1]+padding[1], bottom = border[3]+padding[3];
+    int64_t extent = top + bottom;
+    bool check = false, icon = false, sub = false, split = false;
+    im_fixed label = 0, hint = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const im_menu_item *item = &items[i];
+        extent += item->kind == IM_MENU_SEPARATOR ? separator : height;
+        if (extent > INT32_MAX) return false;
+        if (item->kind == IM_MENU_SEPARATOR) continue;
+        check |= item->kind == IM_MENU_TOGGLE || item->kind == IM_MENU_RADIO;
+        icon |= item->icon != IM_ICON_NONE;
+        sub |= item->kind == IM_MENU_SUBMENU || item->kind == IM_MENU_SPLIT;
+        split |= item->kind == IM_MENU_SPLIT;
+        if (!measure_text(o,item->label,false,&label) || !measure_text(o,item->hint,true,&hint)) return false;
+    }
+    im_fixed col = im_value(pal, IM_VALUE_MenuFlyoutItemPlaceholderThemeThickness)[0];
+    im_fixed x = border[0] + padding[0] + margin[0] + pad[0];
+    im_fixed text = x + (check && icon ? im_value(pal, IM_VALUE_MenuFlyoutItemDoublePlaceholderThemeThickness)[0] :
+                                      check || icon ? col : 0);
+    im_fixed trailing = border[2] + padding[2] + margin[2] + pad[2];
+    im_fixed arrow = sub ? im_value(pal, IM_VALUE_MenuFlyoutItemChevronMargin)[0]+DIP(12) : 0;
+    im_fixed secondary = im_value(pal, IM_VALUE_SplitMenuFlyoutItemChevronButtonWidth)[0];
+    if (o->touch) secondary = larger(secondary,DIP(40));
+    if (split) arrow = larger(arrow,secondary);
+    int64_t fixed = (int64_t)text + trailing + arrow + (hint ? (int64_t)hint + DIP(24) : 0);
+    if (fixed >= o->max_width || o->max_height <= top+bottom) return false;
+    im_fixed minimum = im_value(pal,o->touch ? IM_VALUE_FlyoutThemeTouchMinWidth : IM_VALUE_FlyoutThemeMinWidth)[0];
+    im_fixed w = fixed + label > o->max_width ? o->max_width :
+                 smaller(o->max_width,larger(minimum,(im_fixed)(fixed+label)));
+    im_fixed h = smaller(o->max_height,larger(im_value(pal, IM_VALUE_MenuFlyoutThemeMinHeight)[0],(im_fixed)extent));
+    im_fixed end = w-trailing, y = top;
+    *layout = (im_menu_layout){w,h,(im_fixed)extent,{border[0]+padding[0],top,w-border[2]-padding[2],h-bottom}};
+    for (size_t i = 0; i < count; ++i) {
+        const im_menu_item *item = &items[i];
+        im_menu_row r = {0};
+        im_fixed next = y + (item->kind == IM_MENU_SEPARATOR ? separator : height);
+        r.bounds = (im_rect){layout->viewport.left,y,layout->viewport.right,next};
+        if (item->kind != IM_MENU_SEPARATOR) {
+            im_fixed middle = y + (next-y)/2;
+            r.primary = r.bounds;
+            if (item->kind == IM_MENU_SPLIT) {
+                r.secondary = r.bounds;
+                r.secondary.left = r.primary.right = r.bounds.right - secondary;
+            }
+            if (item->kind == IM_MENU_TOGGLE || item->kind == IM_MENU_RADIO)
+                r.check = (im_rect){x,middle-DIP(6),x+DIP(12),middle+DIP(6)};
+            if (item->icon) {
+                im_fixed ix = x + (check ? col : 0);
+                r.icon = (im_rect){ix,middle-DIP(8),ix+DIP(16),middle+DIP(8)};
+            }
+            r.label = (im_rect){text,middle-line/2,end-arrow-(hint ? hint+DIP(24) : 0),middle+(line-line/2)};
+            if (item->hint && *item->hint)
+                r.hint = (im_rect){end-arrow-hint,r.label.top,end-arrow,r.label.bottom};
+            if (item->kind == IM_MENU_SPLIT || item->kind == IM_MENU_SUBMENU)
+                r.chevron = (im_rect){end-DIP(12),middle-DIP(6),end,middle+DIP(6)};
+            if (o->rtl) {
+                r.primary = mirror(r.primary,w);
+                r.secondary = mirror(r.secondary,w);
+                r.check = mirror(r.check,w);
+                r.icon = mirror(r.icon,w);
+                r.label = mirror(r.label,w);
+                r.hint = mirror(r.hint,w);
+                r.chevron = mirror(r.chevron,w);
+            }
+        }
+        rows[i] = r;
+        y = next;
+    }
+    return true;
+}
+
+static bool enabled(const im_menu *m, size_t index) {
+    return index < m->count && !m->items[index].disabled && m->items[index].kind != IM_MENU_SEPARATOR;
+}
+
+static size_t selectable(const im_menu *m, size_t from, int direction) {
+    for (size_t i = 0; i < m->count; ++i) {
+        if (direction > 0) from = from >= m->count-1 ? 0 : from+1;
+        else from = !from || from >= m->count ? m->count-1 : from-1;
+        if (enabled(m,from)) return from;
+    }
+    return SIZE_MAX;
+}
+
+static im_fixed limit(const im_menu *m) {
+    return larger(0,m->layout.extent-m->layout.height);
+}
+
+static void scroll(im_menu *m, int64_t offset) {
+    m->offset = offset <= 0 ? 0 : offset >= limit(m) ? limit(m) : (im_fixed)offset;
+}
+
+static bool focus(im_menu *m, size_t index, bool keyboard) {
+    if (!enabled(m,index)) return false;
+    m->keyboard = keyboard;
+    im_rect r = m->rows[index].bounds;
+    im_rect v = m->layout.viewport;
+    if (keyboard) {
+        im_fixed edge = limit(m) && v.bottom-v.top >= r.bottom-r.top+DIP(32) ? DIP(16) : 0;
+        if (r.top - m->offset < v.top+edge) scroll(m,r.top-v.top-edge);
+        else if (r.bottom - m->offset > v.bottom-edge) scroll(m,(int64_t)r.bottom-v.bottom+edge);
+    }
+    if (m->focus == index) return true;
+    m->focus = index;
+    return m->handler(m,IM_MENU_FOCUS,index,m->ctx);
+}
+
+bool im_menu_show(im_menu *m, const im_menu_options *o, const im_menu_item *items,
+                  size_t count, im_menu_row *rows, im_menu_handler handler, IM_CONTEXT void *ctx) {
+    im_menu_layout layout;
+    if (!m || m->open || !handler || !im_menu_measure(o,items,count,&layout,rows)) return false;
+    *m = (im_menu){.options=*o,.items=items,.count=count,.rows=rows,.layout=layout,.handler=handler,.ctx=ctx,
+                   .generation=m->generation+1,.open=true,.focus=SIZE_MAX,.hover=SIZE_MAX,.pressed=SIZE_MAX,
+                   .expanded=SIZE_MAX,.pending=SIZE_MAX,.delay_ms=400};
+    m->focus = selectable(m,SIZE_MAX,1);
+    return true;
+}
+
+void im_menu_close(im_menu *m) {
+    if (!m) return;
+    im_peer_tree *tree = m->tree;
+    im_peer_id peer = m->peer;
+    *m = (im_menu){.generation=m->generation+1};
+    if (tree) (void)im_peer_remove(tree,peer);
+}
+
+bool im_menu_activate(im_menu *m, size_t index, bool secondary) {
+    if (!m || !m->open || !enabled(m,index)) return false;
+    im_menu_kind kind = m->items[index].kind;
+    bool expand = kind == IM_MENU_SUBMENU || (secondary && kind == IM_MENU_SPLIT);
+    if (secondary && !expand) return false;
+    m->pending = SIZE_MAX;
+    if (expand) {
+        uint64_t generation = m->generation;
+        if (!m->handler(m,IM_MENU_EXPAND,index,m->ctx)) return false;
+        if (m->generation == generation) m->expanded = index;
+        return true;
+    }
+    return m->handler(m,IM_MENU_EXECUTE,index,m->ctx);
+}
+
+static uint32_t fold(uint32_t c) {
+    size_t n = 0;
+    uint32_t out;
+    if (im_unicode_casefold(IM_CASEFOLD_SIMPLE,&c,1,&out,1,&n) != IM_UNICODE_OK || n != 1) return c;
+    return out;
+}
+
+static bool on_key(im_menu *m, const im_input_event *e) {
+    int key = e->kind == IM_INPUT_KEY_DOWN ? e->key : 0;
+    m->pending = SIZE_MAX;
+    m->edge = 0;
+    if (key == IM_VK_ESCAPE || key == IM_VK_MENU || key == IM_VK_TAB)
+        return m->handler(m,IM_MENU_DISMISS,m->focus,m->ctx);
+    if (key == IM_VK_UP || key == IM_VK_DOWN || key == 0x23 || key == 0x24) {
+        int direction = key == IM_VK_UP || key == 0x23 ? -1 : 1;
+        return focus(m,selectable(m,key == 0x23 || key == 0x24 ? SIZE_MAX : m->focus,direction),true);
+    }
+    if (key == IM_VK_RETURN || key == IM_VK_SPACE)
+        return !e->key_repeat && im_menu_activate(m,m->focus,false);
+    if (key == IM_VK_LEFT || key == IM_VK_RIGHT) {
+        if ((key == IM_VK_RIGHT) != m->options.rtl) return im_menu_activate(m,m->focus,true);
+        return m->handler(m,IM_MENU_COLLAPSE,m->focus,m->ctx);
+    }
+    uint32_t cp = e->kind == IM_INPUT_TEXT ? e->codepoint : (uint32_t)key;
+    if (cp < 32 || (e->mods & IM_INPUT_MOD_CTRL)) return false;
+    bool access = (e->mods & IM_INPUT_MOD_ALT) != 0;
+    if (!access && e->kind != IM_INPUT_TEXT) return false;
+    size_t index = m->focus;
+    for (size_t i = 0; i < m->count; ++i) {
+        index = index >= m->count-1 ? 0 : index+1;
+        if (!enabled(m,index)) continue;
+        const im_menu_item *item = &m->items[index];
+        if (access) {
+            if (fold(item->access_key) == fold(cp)) return im_menu_activate(m,index,false);
+        } else {
+            uint32_t first;
+            im_utf8_decode(item->label,length(item->label),&first);
+            if (fold(first) == fold(cp)) return focus(m,index,true);
+        }
+    }
+    return false;
+}
+
+static void cancel_pointer(im_menu *m) {
+    m->captured = m->panning = false;
+    m->pressed = m->hover = m->pending = SIZE_MAX;
+    m->edge = 0;
+}
+
+static bool inside(im_rect r, im_fixed x, im_fixed y) {
+    return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+}
+
+static bool on_touch(im_menu *m, im_fixed y) {
+    int64_t delta = (int64_t)m->pointer_y-y;
+    if (!m->panning && delta < DIP(4) && delta > -DIP(4)) return false;
+    scroll(m,m->offset+delta);
+    m->pointer_y = y;
+    m->panning = true;
+    m->pressed = m->pending = SIZE_MAX;
+    m->edge = 0;
+    return true;
+}
+
+static bool on_pen(const im_input_event *e) {
+    return !(e->pointer_valid_mask & IM_POINTER_HAS_PEN_FLAGS) ||
+           !(e->pen_flags & (IM_PEN_FLAG_BARREL | IM_PEN_FLAG_ERASER));
+}
+
+static bool on_pointer(im_menu *m, const im_input_event *e, im_fixed x, im_fixed y) {
+    if (m->captured && m->pointer != e->pointer_id) return false;
+    if (e->kind == IM_INPUT_POINTER_CANCEL || (e->device == IM_DEVICE_PEN && !on_pen(e))) {
+        cancel_pointer(m);
+        return true;
+    }
+    if (e->kind == IM_INPUT_POINTER_WHEEL) {
+        cancel_pointer(m);
+        scroll(m,m->offset-(int64_t)e->wheel_dy*DIP(48)/120);
+        return true;
+    }
+    if (e->kind == IM_INPUT_POINTER_MOVE && m->captured && e->device == IM_DEVICE_TOUCH)
+        return on_touch(m,y);
+    im_rect v = m->layout.viewport;
+    if (!inside(v,x,y)) {
+        m->hover = m->pending = SIZE_MAX;
+        m->edge = 0;
+        if (e->kind == IM_INPUT_POINTER_UP) cancel_pointer(m);
+        return false;
+    }
+    int edge = 0;
+    if (limit(m) && v.bottom-v.top > DIP(32)) {
+        if (m->offset > 0 && y < v.top+DIP(16)) edge = -1;
+        if (m->offset < limit(m) && y >= v.bottom-DIP(16)) edge = 1;
+    }
+    if (edge != m->edge) {
+        m->edge = edge;
+        m->due = e->timestamp_ms + 80;
+        m->pending = SIZE_MAX;
+    }
+    if (edge) {
+        if (e->kind == IM_INPUT_POINTER_DOWN) scroll(m,(int64_t)m->offset+edge*DIP(16));
+        if (e->kind == IM_INPUT_POINTER_UP) cancel_pointer(m);
+        return true;
+    }
+    size_t i = 0;
+    while (i < m->count && !inside(m->rows[i].bounds,x,y+m->offset)) ++i;
+    bool secondary = i < m->count && inside(m->rows[i].secondary,x,y+m->offset);
+    if (e->kind == IM_INPUT_POINTER_UP) {
+        bool invoke = m->captured && !m->panning && m->pressed == i && m->secondary == secondary;
+        cancel_pointer(m);
+        return invoke && im_menu_activate(m,i,secondary);
+    }
+    if (e->kind == IM_INPUT_POINTER_DOWN) {
+        if (!enabled(m,i)) return false;
+        m->captured = true;
+        m->pointer = e->pointer_id;
+        m->pressed = i;
+        m->secondary = secondary;
+        m->pointer_y = y;
+        m->pending = SIZE_MAX;
+        return focus(m,i,false);
+    }
+    if (e->kind != IM_INPUT_POINTER_MOVE) return false;
+    if (m->hover != i || m->secondary != secondary) {
+        m->hover = i;
+        m->pending = SIZE_MAX;
+        if (!m->captured) m->secondary = secondary;
+        if (enabled(m,i) && !m->captured && e->device != IM_DEVICE_TOUCH) {
+            if (m->items[i].kind == IM_MENU_SUBMENU || secondary) {
+                m->pending = i;
+                m->due = e->timestamp_ms + m->delay_ms;
+            }
+            return focus(m,i,false);
+        }
+    }
+    return i < m->count;
+}
+
+bool im_menu_input(im_menu *m, const im_input_event *event, im_fixed scale) {
+    if (!m || !m->open || !event || scale <= 0) return false;
+    if (event->kind == IM_INPUT_KEY_DOWN || event->kind == IM_INPUT_TEXT) return on_key(m,event);
+    if (event->kind == IM_INPUT_FOCUS_LOST) return m->handler(m,IM_MENU_DISMISS,m->focus,m->ctx);
+    if (event->kind > IM_INPUT_POINTER_WHEEL) return false;
+    int64_t x = (int64_t)event->dev_x*IM_ONE/scale, y = (int64_t)event->dev_y*IM_ONE/scale;
+    if (x < INT32_MIN || x > INT32_MAX || y < INT32_MIN || y > INT32_MAX) return false;
+    return on_pointer(m,event,(im_fixed)x,(im_fixed)y);
+}
+
+bool im_menu_tick(im_menu *m, uint64_t generation, uint32_t now_ms) {
+    if (!m || !m->open || generation != m->generation || now_ms-m->due > INT32_MAX) return false;
+    if (m->edge) {
+        im_fixed old = m->offset;
+        scroll(m,(int64_t)m->offset+m->edge*DIP(12));
+        m->due = now_ms + 60;
+        if (old == m->offset) m->edge = 0;
+        return old != m->offset;
+    }
+    return m->pending != SIZE_MAX && im_menu_activate(m,m->pending,true);
+}
+
+static size_t peer_index(const im_menu *m, im_peer_tree *tree, im_peer_id id) {
+    if (m->tree == tree && m->open)
+        for (size_t i=0; i<m->count; ++i) if (m->rows[i].peer == id) return i;
+    return SIZE_MAX;
+}
+
+static im_peer_result invoke(im_peer_tree *tree, im_peer_id id, IM_CONTEXT void *ctx) {
+    im_menu *m = ctx;
+    size_t index = peer_index(m,tree,id);
+    if (index == SIZE_MAX) return IM_PEER_ERR_REMOVED;
+    return im_menu_activate(m,index,false) ? IM_PEER_OK : IM_PEER_ERR_DISABLED;
+}
+
+static im_peer_result toggle_state(im_peer_tree *tree, im_peer_id id, IM_CONTEXT void *ctx, im_peer_toggle_state *out) {
+    im_menu *m = ctx;
+    size_t index = peer_index(m,tree,id);
+    if (index == SIZE_MAX) return IM_PEER_ERR_REMOVED;
+    *out = m->items[index].checked ? IM_TOGGLE_STATE_ON : IM_TOGGLE_STATE_OFF;
+    return IM_PEER_OK;
+}
+
+static im_peer_result expand(im_peer_tree *tree, im_peer_id id, IM_CONTEXT void *ctx) {
+    im_menu *m = ctx;
+    size_t index = peer_index(m,tree,id);
+    if (index == SIZE_MAX) return IM_PEER_ERR_REMOVED;
+    return m->expanded == index || im_menu_activate(m,index,true) ? IM_PEER_OK : IM_PEER_ERR_DISABLED;
+}
+
+static im_peer_result collapse(im_peer_tree *tree, im_peer_id id, IM_CONTEXT void *ctx) {
+    im_menu *m = ctx;
+    size_t index = peer_index(m,tree,id);
+    if (index == SIZE_MAX) return IM_PEER_ERR_REMOVED;
+    if (m->expanded != index) return IM_PEER_OK;
+    uint64_t generation = m->generation;
+    if (!m->handler(m,IM_MENU_COLLAPSE,index,m->ctx)) return IM_PEER_ERR_INVALID;
+    if (generation == m->generation) m->expanded = SIZE_MAX;
+    return IM_PEER_OK;
+}
+
+static im_peer_result expand_state(im_peer_tree *tree, im_peer_id id, IM_CONTEXT void *ctx, im_peer_expand_state *out) {
+    im_menu *m = ctx;
+    size_t index = peer_index(m,tree,id);
+    if (index == SIZE_MAX) return IM_PEER_ERR_REMOVED;
+    *out = m->expanded == index ? IM_EXPAND_EXPANDED : IM_EXPAND_COLLAPSED;
+    return IM_PEER_OK;
+}
+
+static void removed(im_peer_tree *tree, im_peer_id id, IM_CONTEXT void *ctx) {
+    im_menu *m = ctx;
+    if (m->tree == tree && m->peer == id) {
+        m->tree = NULL;
+        m->peer = IM_PEER_NONE;
+    }
+}
+
+static uint32_t row_flags(const im_menu *m, size_t i) {
+    uint32_t flags = IM_PEER_STATE_CONTROL_ELEMENT | IM_PEER_STATE_CONTENT_ELEMENT;
+    if (enabled(m,i)) flags |= IM_PEER_STATE_ENABLED | IM_PEER_STATE_KEYBOARD_FOCUSABLE;
+    if (m->expanded == i) flags |= IM_PEER_STATE_EXPANDED;
+    if (m->items[i].checked) flags |= IM_PEER_STATE_SELECTED;
+    if (m->tree && m->tree->focused_peer == m->rows[i].peer && m->rows[i].peer) flags |= IM_PEER_STATE_FOCUSED;
+    return flags;
+}
+
+im_peer_result im_menu_sync_peers(im_menu *m, im_fixed left, im_fixed top) {
+    if (!m || !m->tree || !m->open) return IM_PEER_ERR_INVALID;
+    if (left > INT32_MAX-m->layout.width || top > INT32_MAX-m->layout.height) return IM_PEER_ERR_OUT_OF_RANGE;
+    im_peer_tree *tree = m->tree;
+    uint64_t generation = m->generation;
+    im_rect bounds = {left,top,left+m->layout.width,top+m->layout.height};
+    im_peer_result result = im_peer_set_bounds(tree,m->peer,bounds);
+    for (size_t i=0; result==IM_PEER_OK && i<m->count; ++i) {
+        if (m->generation != generation || m->tree != tree) return IM_PEER_ERR_REMOVED;
+        im_peer_id id = m->rows[i].peer;
+        im_rect r = m->rows[i].bounds;
+        r.top = larger(m->layout.viewport.top,r.top-m->offset);
+        r.bottom = smaller(m->layout.viewport.bottom,r.bottom-m->offset);
+        uint32_t flags = row_flags(m,i);
+        if (r.bottom <= r.top) {
+            flags |= IM_PEER_STATE_OFFSCREEN;
+            r = (im_rect){0};
+        } else {
+            r.left += left;
+            r.right += left;
+            r.top += top;
+            r.bottom += top;
+        }
+        result = im_peer_set_bounds(tree,id,r);
+        if (result == IM_PEER_OK) result = im_peer_set_state_flags(tree,id,flags);
+        if (m->generation != generation || m->tree != tree) return IM_PEER_ERR_REMOVED;
+        const char *label = m->items[i].label;
+        if (result == IM_PEER_OK) result = im_peer_set_name(tree,id,label,length(label));
+        if (m->generation != generation || m->tree != tree) return IM_PEER_ERR_REMOVED;
+        const char *hint = m->items[i].hint;
+        if (result == IM_PEER_OK) result = im_peer_set_accelerator_key(tree,id,hint,length(hint));
+    }
+    if (m->generation != generation || m->tree != tree) return IM_PEER_ERR_REMOVED;
+    return result;
+}
+
+im_peer_result im_menu_create_peer(im_menu *m, im_peer_tree *tree, im_peer_id parent, im_peer_id *out) {
+    if (!m || !m->open || !tree || !out || m->tree) return IM_PEER_ERR_INVALID;
+    *out = IM_PEER_NONE;
+    static const im_peer_pattern_ops ops = {
+        .invoke=invoke,.toggle=invoke,.get_toggle_state=toggle_state,
+        .expand=expand,.collapse=collapse,.get_expand_state=expand_state
+    };
+    static const char *const classes[] = {"MenuFlyoutItem","ToggleMenuFlyoutItem","RadioMenuFlyoutItem",
+                                          "MenuFlyoutSubItem","SplitMenuFlyoutItem","MenuFlyoutSeparator"};
+    im_peer_desc desc = {.role=IM_ROLE_MENU,.state_flags=IM_PEER_STATE_ENABLED|IM_PEER_STATE_CONTROL_ELEMENT,
+                         .inventory_id=IM_MENU_INVENTORY_ID,.class_name="MenuFlyoutPresenter",
+                         .pattern_ctx=m,.on_removed=removed};
+    uint64_t generation = m->generation;
+    im_peer_id root;
+    im_peer_result result = im_peer_create(tree,parent,&desc,&root);
+    if (result != IM_PEER_OK) return result;
+    if (generation != m->generation || !im_peer_is_alive(tree,root)) {
+        (void)im_peer_remove(tree,root);
+        return IM_PEER_ERR_REMOVED;
+    }
+    m->tree = tree;
+    m->peer = root;
+    for (size_t i=0; i<m->count; ++i) {
+        im_menu_kind kind = m->items[i].kind;
+        uint32_t patterns = kind == IM_MENU_SEPARATOR ? 0 : kind == IM_MENU_SUBMENU ? IM_PAT_EXPAND_COLLAPSE :
+            kind == IM_MENU_SPLIT ? IM_PAT_EXPAND_COLLAPSE|IM_PAT_INVOKE :
+            kind == IM_MENU_TOGGLE || kind == IM_MENU_RADIO ? IM_PAT_TOGGLE : IM_PAT_INVOKE;
+        im_peer_desc child = {.role=kind == IM_MENU_SEPARATOR ? IM_ROLE_SEPARATOR : IM_ROLE_MENUITEM,
+            .state_flags=row_flags(m,i),.inventory_id=IM_MENU_INVENTORY_ID,.class_name=classes[kind],
+            .explicit_name=m->items[i].label,.pattern_mask=patterns,.pattern_ctx=m,.pattern_ops=&ops};
+        im_peer_id id;
+        result = im_peer_create(tree,root,&child,&id);
+        if (generation != m->generation || m->tree != tree) return IM_PEER_ERR_REMOVED;
+        if (result != IM_PEER_OK) break;
+        m->rows[i].peer = id;
+    }
+    if (result == IM_PEER_OK) result = im_menu_sync_peers(m,0,0);
+    if (result != IM_PEER_OK) (void)im_peer_remove(tree,root);
+    else *out = root;
+    return result;
+}

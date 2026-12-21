@@ -1,0 +1,108 @@
+/* MenuFlyout and MenuFlyoutPresenter, pinned CommonStyles/MenuFlyout_themeresources.xaml (MIT). */
+#pragma once
+#include "engine.h"
+#include "icon.h"
+#include "text.h"
+#include "peer.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define IM_MENU_INVENTORY_ID "controls:MenuFlyout"
+#define IM_MENU_TEMPLATE_KEY "DefaultMenuFlyoutPresenterStyle"
+
+/* A split item's primary action and submenu have separate hit regions. */
+typedef enum im_menu_kind {
+    IM_MENU_COMMAND, IM_MENU_TOGGLE, IM_MENU_RADIO, IM_MENU_SUBMENU, IM_MENU_SPLIT, IM_MENU_SEPARATOR
+} im_menu_kind;
+
+/* Items, UTF-8 strings and child arrays belong to the application. */
+typedef struct im_menu_item {
+    im_menu_kind kind;
+    const char *label, *hint;
+    im_icon_id icon;
+    uint32_t group, access_key;
+    bool checked, disabled;
+    const struct im_menu_item *children;
+    size_t count;
+} im_menu_item;
+
+/* Available work area in 16.16 DIPs. Text scale is a percentage independent of DPI. */
+typedef struct im_menu_options {
+    im_allocator alloc;
+    const im_font *font;
+    im_palette palette;
+    im_fixed max_width, max_height;
+    unsigned text_scale;
+    bool rtl, compact, touch, reduced_motion;
+} im_menu_options;
+
+/* Rectangles are in unscrolled presenter coordinates. Absent parts are empty. */
+typedef struct im_menu_row {
+    im_rect bounds, primary, secondary, check, icon, label, hint, chevron;
+    im_peer_id peer;
+} im_menu_row;
+
+/* Height is constrained to the work area. Extent includes the offscreen rows. */
+typedef struct im_menu_layout {
+    im_fixed width, height, extent;
+    im_rect viewport;
+} im_menu_layout;
+
+/* Measure a menu tree's current level into count caller-owned rows. */
+bool im_menu_measure(const im_menu_options *options, const im_menu_item *items, size_t count,
+                     im_menu_layout *layout, im_menu_row *rows);
+
+/* Request from a presenter. The owner opens and closes the actual popup stack. */
+typedef enum im_menu_action {
+    IM_MENU_EXECUTE, IM_MENU_EXPAND, IM_MENU_COLLAPSE, IM_MENU_DISMISS, IM_MENU_FOCUS
+} im_menu_action;
+
+typedef struct im_menu im_menu;
+typedef bool (*im_menu_handler)(im_menu *menu, im_menu_action action, size_t index, IM_CONTEXT void *ctx);
+
+/* One presenter per level, at a stable address until callbacks return. Initialize to zero.
+   The caller owns the item array and count row records while open. */
+struct im_menu {
+    im_menu_options options;
+    const im_menu_item *items;
+    size_t count, focus, hover, pressed, expanded, pending;
+    im_menu_row *rows;
+    im_menu_layout layout;
+    im_peer_tree *tree;
+    im_peer_id peer;
+    im_menu_handler handler;
+    IM_CONTEXT void *ctx;
+    im_fixed offset, pointer_y, pointer_x;
+    uint32_t pointer, due, delay_ms;
+    uint64_t generation;
+    int edge;
+    bool open, captured, secondary, panning, keyboard;
+};
+
+/* Show a measured level and choose the first enabled item. A failed open preserves the current view. */
+bool im_menu_show(im_menu *menu, const im_menu_options *options, const im_menu_item *items,
+                  size_t count, im_menu_row *rows, im_menu_handler handler, IM_CONTEXT void *ctx);
+
+/* Invalidate outstanding timers and release the presenter's input state. */
+void im_menu_close(im_menu *menu);
+
+/* Dispatch one event in local device coordinates, with independent device scale. */
+bool im_menu_input(im_menu *menu, const im_input_event *event, im_fixed scale);
+
+/* Run pending hover or edge scrolling for the generation that scheduled it. */
+bool im_menu_tick(im_menu *menu, uint64_t generation, uint32_t now_ms);
+
+/* Activate or expand the selected entry through the same path as pointer and keyboard input. */
+bool im_menu_activate(im_menu *menu, size_t index, bool secondary);
+
+/* Publish one Menu and its ordered MenuItem peers. All actions use the presenter. */
+im_peer_result im_menu_create_peer(im_menu *menu, im_peer_tree *tree, im_peer_id parent, im_peer_id *out);
+
+/* Update screen coordinates, enabled state and accessible labels after layout or scrolling. */
+im_peer_result im_menu_sync_peers(im_menu *menu, im_fixed left, im_fixed top);
+
+#ifdef __cplusplus
+}
+#endif

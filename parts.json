@@ -40,6 +40,7 @@
         "ui/command.c",
         "ui/controls/button.c",
         "ui/controls/listview.c",
+        "ui/controls/menu.c",
         "ui/controls/textbox.c",
         "ui/controls/title_bar.c",
         "ui/controls/toggle.c",

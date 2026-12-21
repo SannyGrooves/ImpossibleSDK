@@ -12,6 +12,7 @@
     "command.c",
     "controls/button.c",
     "controls/listview.c",
+    "controls/menu.c",
     "controls/textbox.c",
     "controls/title_bar.c",
     "controls/toggle.c",
