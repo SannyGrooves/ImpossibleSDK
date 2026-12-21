@@ -121,6 +121,25 @@ class LiveTestBinaryLookup(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "TitleText"):
                 check_caption_dump("bar", data, dict(case, layout=changed))
 
+    def test_composed_frame_waits_for_stable_pixels(self):
+        from caption_window import settled_frame
+        frames = iter([b"old", b"new", b"old", b"final", b"final", b"final"])
+        self.assertEqual(settled_frame(lambda: next(frames), interval=0), b"final")
+        with self.assertRaisesRegex(AssertionError, "settle"):
+            settled_frame(iter(range(100)).__next__, interval=0)
+
+    def test_snap_requires_distinct_bands_of_layout_choices(self):
+        from caption_window import snap_layouts
+        def line(widths):
+            return b"".join(bytes([185,185,185,255])*w + bytes([245,245,245,255])*5 for w in widths)
+        blank = bytes([245,245,245,255])*240
+        pairs = line([40,40,60,20,28,22])
+        mixed = line([40,40,40,40,20,30])
+        self.assertEqual(len(pairs),len(blank))
+        self.assertTrue(snap_layouts(pairs*48 + blank*20 + mixed*48, 240))
+        for frame in (blank*128, pairs*120, pairs*8+mixed*8, blank*80+mixed*40):
+            self.assertFalse(snap_layouts(frame,240))
+
     def test_hosted_backdrop_comes_from_drag_area(self):
         frame = bytes([169,169,169,255]) * 800 + bytes([243,243,243,255]) * 800 * 47
         other = bytes([147,126,99,255]) * 800 + frame[3200:]

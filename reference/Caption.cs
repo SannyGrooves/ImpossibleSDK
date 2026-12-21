@@ -82,17 +82,27 @@ public partial class App
             if (previous == IntPtr.Zero || GetForegroundWindow() != hwnd ||
                 DwmGetWindowAttribute(hwnd, 9, out var visible, Marshal.SizeOf<CaptionRect>()) < 0)
                 throw new InvalidOperationException("Caption window unavailable");
-            var screen = GetDC(IntPtr.Zero);
-            if (screen == IntPtr.Zero) throw new InvalidOperationException("Missing display DC");
-            try
+            var next = new byte[count];
+            for (int same = 0, tries = 0; same < 2; ++tries)
             {
-                if (!BitBlt(dc, visible.Left - r.Left, visible.Top - r.Top, visible.Right - visible.Left,
-                            visible.Bottom - visible.Top, screen, visible.Left, visible.Top, 0xCC0020) ||
-                    !GdiFlush() || GetForegroundWindow() != hwnd)
-                    throw new InvalidOperationException("Whole-window capture failed");
+                if (tries == 50) throw new InvalidOperationException("Hosted caption did not settle");
+                if (tries > 0) await Task.Delay(60);
+                if (GetForegroundWindow() != hwnd || !GetWindowRect(hwnd, out var current) || !current.Equals(r))
+                    throw new InvalidOperationException("Caption moved during capture");
+                var screen = GetDC(IntPtr.Zero);
+                if (screen == IntPtr.Zero) throw new InvalidOperationException("Missing display DC");
+                try
+                {
+                    if (!BitBlt(dc, visible.Left - r.Left, visible.Top - r.Top, visible.Right - visible.Left,
+                                visible.Bottom - visible.Top, screen, visible.Left, visible.Top, 0xCC0020) ||
+                        !GdiFlush() || GetForegroundWindow() != hwnd)
+                        throw new InvalidOperationException("Whole-window capture failed");
+                }
+                finally { ReleaseDC(IntPtr.Zero, screen); }
+                Marshal.Copy(bits, next, 0, count);
+                same = tries > 0 && next.AsSpan().SequenceEqual(pixels) ? same + 1 : 0;
+                (pixels, next) = (next, pixels);
             }
-            finally { ReleaseDC(IntPtr.Zero, screen); }
-            Marshal.Copy(bits, pixels, 0, count);
         }
         finally
         {

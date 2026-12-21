@@ -1,6 +1,7 @@
 """Read the SDK gallery's own frame and drive only the window of the child we launched."""
 import ctypes as c
 from ctypes import wintypes as w
+import itertools
 import os
 import subprocess
 import sys
@@ -147,7 +148,47 @@ def compare_buttons(reference, actual, stride, rect):
                 raise AssertionError(f"native button {name}: channel {channel} differs")
 
 
-def capture_frame(hwnd, width, height, screen_rect=None):
+def snap_layouts(frame, width):
+    """Find two different rows of split layouts centred on Maximize at 96 DPI."""
+    bands = {}
+    for y in range(0, len(frame)//(4*width), 4):
+        row = frame[4*y*width:4*(y+1)*width]
+        runs = {}
+        x = 0
+        for color, group in itertools.groupby(struct.iter_unpack("4B", row)):
+            length = sum(1 for _ in group)
+            if 18 <= length <= 72:
+                runs.setdefault(color[:3], []).append((x, length))
+            x += length
+        for color, tiles in runs.items():
+            if len(tiles) < 4 or not tiles[0][0] < width//2 < tiles[-1][0]+tiles[-1][1]:
+                continue
+            if len({w for _, w in tiles}) < 2:
+                continue
+            key = color, tuple(tiles)
+            bands.setdefault(key, []).append(y)
+    for (color, tiles), lines in bands.items():
+        for (other, lower), bottom in bands.items():
+            if (color == other and tiles != lower and len(lines) >= 4 and len(bottom) >= 4 and
+                    48 <= bottom[0] - lines[0] <= 104):
+                return True
+    return False
+
+
+def settled_frame(read, interval=0.06):
+    """Require three consecutive identical composed frames before driving input."""
+    previous, same = read(), 0
+    for _ in range(50):
+        time.sleep(interval)
+        current = read()
+        same = same + 1 if current == previous else 0
+        if same == 2:
+            return current
+        previous = current
+    raise AssertionError("hosted caption did not settle")
+
+
+def capture_frame(hwnd, width, height, screen_rect=None, *, shell=False):
     user, gdi = c.windll.user32, c.windll.gdi32
     gdi.CreateCompatibleDC.restype = gdi.CreateDIBSection.restype = gdi.SelectObject.restype = w.HANDLE
     dc = w.HDC(gdi.CreateCompatibleDC(None))
@@ -177,12 +218,17 @@ def capture_frame(hwnd, width, height, screen_rect=None):
             if not source:
                 raise c.WinError()
             try:
-                visible = w.RECT()
-                if c.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, c.byref(visible), c.sizeof(visible)):
-                    raise AssertionError("missing visible frame")
-                copied = gdi.BitBlt(dc, visible.left - screen_rect.left, visible.top - screen_rect.top,
-                                    visible.right - visible.left, visible.bottom - visible.top,
-                                    source, visible.left, visible.top, 0xCC0020)
+                if shell:
+                    # The shell composites Snap Layouts across the frame edge.
+                    copied = gdi.BitBlt(dc, 0, 0, width, height, source, screen_rect.left, screen_rect.top,
+                                        0x40CC0020)  # CAPTUREBLT | SRCCOPY
+                else:
+                    visible = w.RECT()
+                    if c.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, c.byref(visible), c.sizeof(visible)):
+                        raise AssertionError("missing visible frame")
+                    copied = gdi.BitBlt(dc, visible.left - screen_rect.left, visible.top - screen_rect.top,
+                                        visible.right - visible.left, visible.bottom - visible.top,
+                                        source, visible.left, visible.top, 0xCC0020)
             finally:
                 user.ReleaseDC(None, source)
             if user.GetForegroundWindow() != hwnd.value:
@@ -238,38 +284,28 @@ def drag_caption(child, hwnd, origin, drag_x, search_x, y, max_x, max_y):
     if drag(search_x, 24) != before:
         raise AssertionError("Search moved its owner")
 
-    nearby = set()
+    # Windows 11 can draw this panel without creating an enumerable HWND.
+    # Observe the split diagrams themselves on the dedicated live desktop.
+    region = w.RECT(max_x-240, max_y, max_x+240, max_y+224)
+    def visible():
+        position()
+        return snap_layouts(capture_frame(hwnd, 480, 224, region, shell=True), 480)
 
-    def snap_windows():
-        found = set()
-
-        @c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
-        def visit(handle, _):
-            other, rect, name = w.HWND(handle), w.RECT(), c.create_unicode_buffer(128)
-            if (handle != hwnd.value and user.IsWindowVisible(other) and user.GetWindowRect(other, c.byref(rect))
-                    and user.GetClassNameW(other, name, len(name)) and
-                    rect.left <= max_x <= rect.right and rect.right - rect.left >= 150 and rect.bottom - rect.top >= 64):
-                nearby.add((name.value, rect.left, rect.top, rect.right, rect.bottom))
-                if name.value in ("XamlExplorerHostIslandWindow", "Windows.UI.Core.CoreWindow") and abs(rect.top - max_y) < 96:
-                    found.add(handle)
-            return True
-        user.EnumWindows(visit, 0)
-        return found
-
-    old = snap_windows()
+    if visible():
+        raise AssertionError("layout choices already visible before hover")
+    version = sys.getwindowsversion()
+    required = version.product_type == 1 and version.build >= 22000
     move(max_x, max_y)
     try:
-        version = sys.getwindowsversion()
-        if version.product_type == 1 and version.build >= 22000:
-            try:
-                wait_for(child, lambda: snap_windows() - old, "native Snap Layouts flyout absent")
-            except AssertionError as error:
-                raise AssertionError(f"{error} at {max_x},{max_y}, nearby windows {sorted(nearby)}") from error
-            print("caption: native Snap Layouts flyout observed")
+        if required:
+            wait_for(child, visible, "native Snap Layouts flyout absent")
         else:
             print("caption: native Maximize hit verified, Windows 11 shell observation outstanding")
     finally:
         move(origin.x + drag_x, origin.y + y)
+    if required:
+        wait_for(child, lambda: not visible(), "Snap Layouts did not dismiss")
+        print("caption: native Snap Layouts flyout observed and dismissed")
 
 
 def capture_gallery(program):
@@ -346,7 +382,7 @@ def capture_gallery(program):
             raise AssertionError("incomplete native caption accessibility bounds")
         button_bounds = (minimize.left - outer.left, minimize.top - outer.top,
                          close.right - outer.left, close.bottom - outer.top)
-        pixels = capture_frame(hwnd, width, height, outer if live else None)
+        pixels = settled_frame(lambda: capture_frame(hwnd, width, height, outer if live else None))
 
         # The probe uses the light theme. Fully transparent dark glyphs on
         # extended glass can leave a white silhouette with the correct shape.
