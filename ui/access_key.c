@@ -1,5 +1,6 @@
 /* Portable WinUI-compatible Alt access-key manager and key-tip state machine. */
 #include "access_key.h"
+#include "access_key_utf8.h"
 #include "unicode.h"
 
 static void ak_zero(void *dst, size_t n) {
@@ -51,30 +52,6 @@ static uint32_t ak_utf8_next(const char *s, uint32_t *out_cp) {
     }
     *out_cp = (uint32_t)b0;
     return 1u;
-}
-
-static uint32_t ak_utf8_encode(uint32_t cp, char out[4]) {
-    if (cp == 0u || cp > 0x10FFFFu) return 0u;
-    if (cp < 0x80u) {
-        out[0] = (char)cp;
-        return 1u;
-    }
-    if (cp < 0x800u) {
-        out[0] = (char)(0xC0u | (cp >> 6));
-        out[1] = (char)(0x80u | (cp & 0x3Fu));
-        return 2u;
-    }
-    if (cp < 0x10000u) {
-        out[0] = (char)(0xE0u | (cp >> 12));
-        out[1] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
-        out[2] = (char)(0x80u | (cp & 0x3Fu));
-        return 3u;
-    }
-    out[0] = (char)(0xF0u | (cp >> 18));
-    out[1] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
-    out[2] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
-    out[3] = (char)(0x80u | (cp & 0x3Fu));
-    return 4u;
 }
 
 static int ak_match_folded(const char *key, const char *prefix) {
@@ -665,7 +642,7 @@ im_access_key_result im_access_key_on_char(im_access_key_manager *mgr, uint32_t 
     if (!mgr || !mgr->active || mgr->destroy_pending || codepoint == 0u) return res;
 
     char encoded[4];
-    uint32_t enc_len = ak_utf8_encode(codepoint, encoded);
+    uint32_t enc_len = access_key_utf8(codepoint, encoded);
     if (enc_len == 0u || mgr->typed_len + enc_len >= IM_ACCESS_KEY_MAX_LEN) {
         res.outcome = IM_AK_OUTCOME_NO_MATCH;
         res.handled = true;

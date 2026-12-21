@@ -75,6 +75,86 @@ def _sfnt_ascent_px(font_path: Path, px_size: float) -> float:
 
 
 class LiveTestBinaryLookup(unittest.TestCase):
+    def test_menu_trace_detects_wrong_command_missing_step_or_lost_focus(self):
+        from menu_window import check_menu_trace
+        spec = {"id": "escape", "script": [{"key": "Escape"}]}
+        data = struct.pack("<6i", 1, 0, 0, 0, 0, 0)
+        check_menu_trace(spec, data, [[1, 0, 0], [0, 0, 0]])
+        for bad in ([[0, 0, 0]], [[1, 0, 0], [0, 1, 1]], [[1, 0, 0], [2, 0, 0]]):
+            with self.assertRaises(AssertionError):
+                check_menu_trace(spec, data, bad)
+
+    def test_menu_hover_checks_child_focus_and_return(self):
+        from menu_window import check_menu_trace
+        spec = {"id": "hover", "script": [{"action": "submenu_hover"}, {"key": "Left"}, {"key": "Escape"}]}
+        trace = [[1, 0, 0], [101, 0, 0], [4, 0, 0], [0, 0, 0]]
+        data = b"".join(struct.pack("<3i", *entry) for entry in trace)
+        check_menu_trace(spec, data, trace)
+        for i in (1, 2):
+            with self.assertRaises(AssertionError):
+                check_menu_trace(spec, data, [*trace[:i], trace[i-1], *trace[i+1:]])
+
+    def test_menu_child_invocation_requires_the_focused_action(self):
+        from menu_window import check_menu_trace
+        spec = {"id": "child", "script": [{"key": "Right"}, {"key": "Down"}, {"key": "Enter"}]}
+        for result in ([0, 1, 102], [0, 1, 101], [0, 1, 2], [0, 0, 0]):
+            trace = [[1, 0, 0], [101, 0, 0], [102, 0, 0], result]
+            data = b"".join(struct.pack("<3i", *row) for row in trace)
+            if result == [0, 1, 102]:
+                check_menu_trace(spec, data, trace)
+            else:
+                with self.assertRaises(AssertionError):
+                    check_menu_trace(spec, data, trace)
+
+    def test_menu_matrix_requires_distinct_states_and_special_rows(self):
+        from menu_window import state_matrix
+        cases = json.loads((ROOT / "reference/cases/menu.json").read_text())["cases"]
+        specs = {s["id"]: s for s in cases if not s.get("script")}
+        self.assertEqual(len({s["id"] for s in state_matrix(specs)}), 61*12)
+        for key, spec in specs.items():
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                list(state_matrix({**specs, key: {**spec, "children": cases[0]["children"], "state": "Invalid"}}))
+
+    def test_menu_comparison_detects_wrong_focus_pattern_position_and_padding(self):
+        from menu_window import check_menu_dump, composite_menu
+        spec = {"id": "open", "children": [{"control": "MenuFlyoutItem"}]}
+        rect = dict(X=0, Y=0, Width=120, Height=32)
+        row = dict(Type="MenuFlyoutItem", Visibility="Visible", Name="", Rect=rect, Children=[])
+        peer = dict(ControlType="MenuItem", Name="Open", Rect=rect, Children=[], IsEnabled=True,
+                    HasKeyboardFocus=True, Patterns=["Invoke"])
+        root = dict(ControlType="Menu", Rect=rect, Children=[peer])
+        record = dict(layout=row, automation=root, width=1, height=1)
+        box = (0, 0, 120 << 16, 32 << 16)
+        spec["flow_direction"] = "LeftToRight"
+        empty = (0, 0, 0, 0)
+        def encode(boxes):
+            return struct.pack("<iiI36i3I", *box[2:], 1, *sum(boxes, ()), 1, 1, 1) + b"MenuItem\0Open\0"
+        boxes = [box, box, empty, empty, empty, box, empty, empty, box]
+        dump = encode(boxes)
+        text = dict(row, Name="TextBlock", Type="TextBlock")
+        row["Children"] = [text]
+        for name, index in (("IconRoot", 4), ("CheckGlyph", 3), ("KeyboardAcceleratorTextBlock", 6),
+                            ("SubItemChevron", 7), ("PrimaryButton", 1), ("SecondaryButton", 2)):
+            split = name.endswith("Button")
+            kind = "SplitMenuFlyoutItem" if split else "MenuFlyoutItem"
+            mutated = dict(spec, children=[{"control": kind}])
+            part = dict(text, Name=name)
+            layout = dict(row, Type=kind, Children=[text, part])
+            damaged = boxes.copy()
+            damaged[index] = empty
+            with self.subTest(name=name), self.assertRaises(AssertionError):
+                check_menu_dump(mutated, encode(damaged), dict(record, layout=layout))
+            damaged[index] = box
+            with self.subTest(missing=name), self.assertRaises(AssertionError):
+                check_menu_dump(mutated, encode(damaged), dict(record, layout=dict(row, Type=kind)))
+        check_menu_dump(spec, dump, record)
+        for delta in (dict(HasKeyboardFocus=False), dict(Patterns=["Toggle"]), dict(Rect=dict(rect, X=3))):
+            with self.subTest(delta=delta), self.assertRaises(AssertionError):
+                check_menu_dump(spec, dump, dict(record, automation=dict(root, Children=[dict(peer, **delta)])))
+        ground = bytes([40, 50, 60, 255])
+        self.assertEqual(composite_menu(record, bytes([20, 20, 20, 128]), 2, 1, ground),
+                         bytes([40, 45, 50, 255]) + ground)
+
     def test_caption_matrix_rejects_missing_and_duplicate_states(self):
         from caption_window import state_matrix
         sys.path.insert(0, str(ROOT / "reference"))
@@ -4334,6 +4414,72 @@ class LiveReference(unittest.TestCase):
         mean_rgb = total_rgb / (3.0 * (len(win_bytes) // 4))
         self.assertLess(mean_rgb, 48.0, f"{cid}: RGB pixel buffer diverged (mean RGB diff={mean_rgb:.1f})")
 
+    def compare_menu(self, tmp, out, spec, record, colors):
+        import run as ref_run
+        import test_ui
+        from menu_window import check_menu_dump, composite_menu
+
+        cid = spec["id"]
+        self.assertEqual((record["id"], record["state"], record["flow_direction"], record["scale"]),
+                         (cid, spec["state"], spec["flow_direction"], spec["scale"]))
+        width, height = (round(spec["frame"][k]*spec["scale"]) for k in ("width", "height"))
+        font = ref_run.to_win_path(ROOT / "fonts/selawk.ttf")
+        kv = test_ui.Drawing._spec_to_control_file_kv(spec, width, height, colors, [f"font={font}"])
+        source = Path(tmp) / "menu.txt"
+        source.write_text("\n".join([*kv, "menu_dump=1", ""]), encoding="utf-8")
+        run = ref_run.run_cmd(str(_test_binary("control-shots.exe")), "--control-file", ref_run.to_win_path(source),
+                              capture_output=True, timeout=60)
+        offset = -4*width*height
+        check_menu_dump(spec, run.stdout[:offset], record)
+        ground = int(colors[0], 16) if spec["theme"] == "Contrast" else (
+            0xff202020 if spec["theme"] == "Dark" else 0xfff3f3f3)
+        pixels = composite_menu(record, (out / record["file"]).read_bytes(), width, height, struct.pack("<I", ground))
+        self.compare_bgra_buffers(cid, pixels, run.stdout[offset:])
+
+    def test_live_menu_keys(self):
+        import run as ref_run
+        import test_ui
+        from menu_window import check_menu_trace
+
+        inputs = ref_run.load_case_specs(ROOT / "reference/cases/menu.json")
+        specs = {k: v for k, v in inputs.items() if v.get("script")}
+        self.assertEqual(set(specs), {"menu-keys-" + k for k in ("enter", "space", "escape", "submenu", "rtl", "bounds", "hover", "child", "child-second", "click", "letters", "access")})
+        with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="menu-keys-") as tmp:
+            out = Path(tmp) / "out"
+            ref_run.run_reference(self._ref_exe, out, snapshotted_specs=specs, work_dir=tmp)
+            rows = json.loads((out / "cases.json").read_text(encoding="utf-8"))["cases"]
+            self.assertCountEqual([r["id"] for r in rows], specs.keys())
+            source = Path(tmp) / "menu-keys.txt"
+            font = ref_run.to_win_path(ROOT / "fonts/selawk.ttf")
+            for row in rows:
+                spec = specs[row["id"]]
+                frame = spec["frame"]
+                kv = test_ui.Drawing._spec_to_control_file_kv(spec, frame["width"], frame["height"],
+                                                              ["FF000000"]*7, [f"font={font}"])
+                source.write_text("\n".join([*kv, ""]), encoding="utf-8")
+                run = ref_run.run_cmd(str(_test_binary("control-shots.exe")), "--control-file",
+                                      ref_run.to_win_path(source), capture_output=True, timeout=60)
+                check_menu_trace(spec, run.stdout, row["script_log"])
+
+    def test_live_menu_presenters(self):
+        import run as ref_run
+        from menu_window import state_matrix
+        specs = {s["id"]: s for s in state_matrix(ref_run.load_case_specs(ROOT / "reference/cases/menu.json"))
+                 if s["theme"] != "Contrast"}
+        self.assertEqual(len(specs), 61*8)
+        with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="menu-") as tmp:
+            out = Path(tmp) / "out"
+            ref_run.run_reference(self._ref_exe, out, snapshotted_specs=specs, work_dir=tmp)
+            manifest = json.loads((out / "cases.json").read_text(encoding="utf-8"))
+            rows = manifest["cases"]
+            self.assertEqual(len(rows), len(specs))
+            self.assertEqual({row["id"] for row in rows}, specs.keys())
+            palette = [manifest["accents"][key] for key in ("Accent", "AccentLight1", "AccentLight2", "AccentLight3",
+                                                             "AccentDark1", "AccentDark2", "AccentDark3")]
+            for row in rows:
+                with self.subTest(case=row["id"]):
+                    self.compare_menu(tmp, out, specs[row["id"]], row, palette)
+
     def compare_caption(self, tmp, cid, spec, pixels, w, h, colors, insets=(0, 0), case=None, *, accent=False):
         import run as ref_run
         import test_ui
@@ -4591,6 +4737,11 @@ class LiveReference(unittest.TestCase):
             inputs = ref_run.load_case_specs(ROOT / "reference/cases/title_bar.json")
             contrast = {s["id"]: s for s in state_matrix(inputs) if s["theme"] == "Contrast"}
             self.assertEqual(len(contrast), 120)
+            from menu_window import state_matrix as menu_matrix
+            menus = {s["id"]: s for s in menu_matrix(ref_run.load_case_specs(ROOT / "reference/cases/menu.json"))
+                     if s["theme"] == "Contrast"}
+            self.assertEqual(len(menus), 61*4)
+            contrast.update(menus)
             case_file = Path(tmp) / "caption-contrast.json"
             case_file.write_text(json.dumps({"cases": [{**s, "theme": "Default"} for s in contrast.values()]}),
                                  encoding="utf-8")
@@ -4646,6 +4797,10 @@ class LiveReference(unittest.TestCase):
             for item in rows:
                 cid = item["id"]
                 spec = contrast[cid]
+                if cid in menus:
+                    with self.subTest(case=cid):
+                        self.compare_menu(tmp, hc_dir, spec, item, colors)
+                    continue
                 self.assertEqual(item["state"], spec["state"], cid)
                 w, h = (round(spec["frame"][k]*spec["scale"]) for k in ("width", "height"))
                 self.assertEqual((item["width"], item["height"]), (w,h))

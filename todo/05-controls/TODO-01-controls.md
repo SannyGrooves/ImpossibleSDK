@@ -481,6 +481,8 @@ One choice from a list that opens over the field, editable or not.
 
 ## 12. Menu flyout and context menu
 
+> **Started:** 2026-12-21T03:31Z
+
 One menu for context menus, drop-down buttons, menu bars and the system menu.
 
 **Phase:** 3
@@ -502,29 +504,37 @@ One menu for context menus, drop-down buttons, menu bars and the system menu.
 
 **Reference:** Extend the control checker for the canonical `MenuFlyout` type and exercise a real open flyout through its presenter in the live harness. Capture the popup separately from its owner. Include `controls/dev/RadioMenuFlyoutItem/RadioMenuFlyoutItem_themeresources.xaml` with its ToggleMenuFlyoutItem target and the presenter backdrop. Verify compiled states and presenter parts against the pin. Make roadmap §12 answers required in `tools/check_roadmap.py`. Plant independent failures for command updates, toggles, radio exclusion, shared columns, scrolling, submenu delay and direction, input deduplication, focus restoration and peer patterns in `tests/test_control_menu.py`.
 
+**Corrected 2026-12-21:** Exercise the production popup and command adapters. Test that a context request opens the associated menu at the pointer or keyboard anchor inside the work area, moves focus in, dismisses nested popups on outside press or focus loss, restores focus and reopens. Cover empty and wholly disabled lists. Check exactly one execution with the correct parameter and current availability, refusal after disable or destruction, independent split actions and toggle and radio state on success and refusal.
+
+**Corrected 2026-12-21:** Destroy and replace the menu during command, popup and timer callbacks. Deliver stale callbacks and verify observer removal and the replacement's focus, capture and peers. Inject allocation, observer and peer registration failures. Reject malformed models and verify cleanup, preservation of the existing chain and a successful retry for each failure.
+
+**Corrected 2026-12-21:** Check both scroll buttons at each boundary, continued scrolling while engaged and cancellation on leave or close. Script matching-letter cycling, labelled access keys, Tab, submenu entry and return, reversed RTL arrows and disabled-item exclusion separately. This section connects the menu to the accelerator and access-key services of §4. Invoke, toggle, expand and collapse through real peers, check command effects and property events and require refusal by disabled and dismissed peers.
+
+**Corrected 2026-12-21:** Exercise compact and standard layout with independent text and DPI scaling, pen hover and proximity leave, capture and cancellation, both split touch regions and reduced-motion timing. Plant a failure for each of these behavioural checks.
+
 **Build order:**
 
 1. Compile the template and lay it out in `ui/controls/menu.c`. Done when: the rectangles equal real WinUI's dump.
 2. Add states, behaviour and the peer in `ui/controls/menu.c`. Done when: the recorded script and the automation dump are equal.
 3. Show it in `samples/gallery/menu.c`. Done when: the state matrix row passes.
 
-- [ ] Compile into `ui/template_data.c` the templates `MenuFlyoutItem` of `controls/dev/CommonStyles/MenuFlyout_themeresources.xaml` (states Normal, PointerOver, Pressed, Disabled, NoPlaceholder, CheckPlaceholder, IconPlaceholder, CheckAndIconPlaceholder, DefaultPadding, NarrowPadding, KeyboardAcceleratorTextCollapsed, KeyboardAcceleratorTextVisible); `ToggleMenuFlyoutItem` of `controls/dev/CommonStyles/MenuFlyout_themeresources.xaml` (states Normal, PointerOver, Pressed, Disabled, Unchecked, Checked, UncheckedWithIcon, CheckedWithIcon, DefaultPadding, NarrowPadding, KeyboardAcceleratorTextCollapsed, KeyboardAcceleratorTextVisible); `MenuFlyoutSubItem` of `controls/dev/CommonStyles/MenuFlyout_themeresources.xaml` (states Normal, PointerOver, Pressed, SubMenuOpened, Disabled, NoPlaceholder, CheckPlaceholder, IconPlaceholder, CheckAndIconPlaceholder, DefaultPadding, NarrowPadding); `SplitMenuFlyoutItem` of `controls/dev/CommonStyles/MenuFlyout_themeresources.xaml` (states Normal, PrimaryPointerOver, PrimaryPressed, SecondaryPointerOver, SecondaryPressed, SubMenuOpened, Disabled, NoPlaceholder, CheckPlaceholder, IconPlaceholder, CheckAndIconPlaceholder, DefaultPadding, NarrowPadding); `MenuFlyoutSeparator` of `controls/dev/CommonStyles/MenuFlyout_themeresources.xaml` (no states of its own); `MenuFlyoutPresenter` of `controls/dev/CommonStyles/MenuFlyout_themeresources.xaml` (no states of its own). Done when: the listing names every state and part, and an unknown property is refused. Cheaper substitute: drawing by hand.
+- [x] Compile into `ui/template_data.c` the templates `MenuFlyoutItem` of `controls/dev/CommonStyles/MenuFlyout_themeresources.xaml` (states Normal, PointerOver, Pressed, Disabled, NoPlaceholder, CheckPlaceholder, IconPlaceholder, CheckAndIconPlaceholder, DefaultPadding, NarrowPadding, KeyboardAcceleratorTextCollapsed, KeyboardAcceleratorTextVisible); `ToggleMenuFlyoutItem` of `controls/dev/CommonStyles/MenuFlyout_themeresources.xaml` (states Normal, PointerOver, Pressed, Disabled, Unchecked, Checked, UncheckedWithIcon, CheckedWithIcon, DefaultPadding, NarrowPadding, KeyboardAcceleratorTextCollapsed, KeyboardAcceleratorTextVisible); `MenuFlyoutSubItem` of `controls/dev/CommonStyles/MenuFlyout_themeresources.xaml` (states Normal, PointerOver, Pressed, SubMenuOpened, Disabled, NoPlaceholder, CheckPlaceholder, IconPlaceholder, CheckAndIconPlaceholder, DefaultPadding, NarrowPadding); `SplitMenuFlyoutItem` of `controls/dev/CommonStyles/MenuFlyout_themeresources.xaml` (states Normal, PrimaryPointerOver, PrimaryPressed, SecondaryPointerOver, SecondaryPressed, SubMenuOpened, Disabled, NoPlaceholder, CheckPlaceholder, IconPlaceholder, CheckAndIconPlaceholder, DefaultPadding, NarrowPadding); `MenuFlyoutSeparator` of `controls/dev/CommonStyles/MenuFlyout_themeresources.xaml` (no states of its own); `MenuFlyoutPresenter` of `controls/dev/CommonStyles/MenuFlyout_themeresources.xaml` (no states of its own). Done when: the listing names every state and part, and an unknown property is refused. Cheaper substitute: drawing by hand.
 - [ ] Draw every state from the theme data in `ui/controls/menu.c`, with its cases in `reference/cases/menu.json`. Done when: frames equal real WinUI at 100, 150, 200 and 300 percent in light, dark and contrast. Cheaper substitute: one theme.
-- [ ] Build items from commands: command, toggle, radio, submenu, split and separator in `ui/controls/menu.c`. Done when: a command's change shows in an open menu. Cheaper substitute: a copy.
+- [x] Build items from commands: command, toggle, radio, submenu, split and separator in `ui/controls/menu.c`. Done when: a command's change shows in an open menu. Cheaper substitute: a copy.
 - [ ] Align icon, check, label, key text and chevron columns over all items in `ui/controls/menu.c`. Done when: rectangles equal real WinUI's. Cheaper substitute: each item alone.
 - [ ] Open a submenu by delay, click and key, and keep it while the pointer moves toward it in `ui/controls/menu.c`. Done when: timed scripts equal real WinUI. Cheaper substitute: at once.
-- [ ] Scroll a menu taller than the work area in `ui/controls/menu.c`. Done when: every item can be reached. Cheaper substitute: cut off.
-- [ ] Raise one context request for right click, hold, the menu key and Shift-F10 in `ui/controls/menu.c`. Done when: four scripts give one event each with its place. Cheaper substitute: right click.
+- [x] Scroll a menu taller than the work area in `ui/controls/menu.c`. Done when: every item can be reached. Cheaper substitute: cut off.
+- [x] Raise one context request for right click, hold, the menu key and Shift-F10 in `ui/controls/menu.c`. Done when: four scripts give one event each with its place. Cheaper substitute: right click.
 - [ ] Skip disabled items and return focus on closing in `ui/controls/menu.c`. Done when: the focus log equals real WinUI's. Cheaper substitute: no return.
 - [ ] Restyle for touch with taller items when opened by touch in `ui/controls/menu.c`. Done when: heights match. Cheaper substitute: one height.
 - [ ] Handle arrows, Enter, Space, Escape, Home, End, Alt and letters in `ui/controls/menu.c`. Done when: the script `reference/cases/menu.json` gives the events and focus real WinUI gives. Cheaper substitute: pointer only.
 - [ ] Give the automation peer in `ui/controls/menu.c`: Menu and MenuItem with Invoke, Toggle or ExpandCollapse, with name, state and inventory id. Done when: the dump equals real WinUI's. Cheaper substitute: a name.
-- [ ] Mirror right to left, keep a 40 unit touch target and honour reduced animation in `ui/controls/menu.c`. Done when: `tools/check_control.py menu` passes every point of the contract. Cheaper substitute: left to right only.
+- [x] Mirror right to left, keep a 40 unit touch target and honour reduced animation in `ui/controls/menu.c`. Done when: `tools/check_control.py menu` passes every point of the contract. Cheaper substitute: left to right only.
 - [ ] Add the page `samples/gallery/menu.c` and its state matrix in `reference/cases/menu.json`. Done when: the page shows each state and the row passes. Cheaper substitute: a screenshot.
-- [ ] Answer each item of §12 of `docs/os-roadmap/08-graphics-ui-TODO-19-fluent-component-library.md` in `docs/os-roadmap-answers.md`. Done when: each has a test, a declared need or a reason. Cheaper substitute: a summary.
+- [x] Answer each item of §12 of `docs/os-roadmap/08-graphics-ui-TODO-19-fluent-component-library.md` in `docs/os-roadmap-answers.md`. Done when: each has a test, a declared need or a reason. Cheaper substitute: a summary.
 - [ ] Commit: `controls: menu flyout and context menu`
 
-**Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+**Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted. Compare SDK output with committed WinUI captures and require the candidate's live job to pass against fresh captures.
 
 ## 13. Command bar and tool bar
 

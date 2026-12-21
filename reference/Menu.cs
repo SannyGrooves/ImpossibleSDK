@@ -1,0 +1,168 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Imaging;
+
+namespace Reference;
+
+public partial class App
+{
+    private static async Task<MenuFlyoutItemBase> MenuRow(CaseSpec row, double scale, bool dark)
+    {
+        var properties = row.Properties ?? new();
+        string label = properties.TryGetValue("Text", out var text) ? text.GetString() ?? "" : "";
+        bool check = properties.TryGetValue("IsChecked", out var bit) && bit.GetBoolean();
+        IconElement? icon = properties.ContainsKey("Icon")
+            ? new ImageIcon { Source = await LoadCaptionIcon("Calculator", scale, dark) } : null;
+        MenuFlyoutItemBase item = row.Control switch
+        {
+            "MenuFlyoutItem" => new MenuFlyoutItem { Text = label, Icon = icon },
+            "ToggleMenuFlyoutItem" => new ToggleMenuFlyoutItem { Text = label, IsChecked = check, Icon = icon },
+            "RadioMenuFlyoutItem" => new RadioMenuFlyoutItem { Text = label, IsChecked = check, Icon = icon },
+            "MenuFlyoutSubItem" => new MenuFlyoutSubItem { Text = label, Icon = icon,
+                Items = { new MenuFlyoutItem { Text = "Child" }, new MenuFlyoutItem { Text = "Other" } } },
+            "SplitMenuFlyoutItem" => new SplitMenuFlyoutItem { Text = label, Icon = icon,
+                Items = { new MenuFlyoutItem { Text = "Child" }, new MenuFlyoutItem { Text = "Other" } } },
+            "MenuFlyoutSeparator" => new MenuFlyoutSeparator(),
+            _ => throw new InvalidOperationException(row.Control)
+        };
+        if (properties.TryGetValue("AccessKey", out var access)) item.AccessKey = access.GetString() ?? "";
+        item.FontFamily = new FontFamily("Selawik");
+        if (properties.TryGetValue("IsEnabled", out var enabled)) item.IsEnabled = enabled.GetBoolean();
+        if (properties.TryGetValue("KeyboardAcceleratorTextOverride", out var hint) && item is MenuFlyoutItem command)
+            command.KeyboardAcceleratorTextOverride = hint.GetString();
+        return item;
+    }
+
+    private static async Task<List<int[]>> MenuScript(Window window, Button anchor, MenuFlyout menu,
+                                                         IReadOnlyList<ScriptActionSpec> steps, Task closed)
+    {
+        int clicks = 0, last = 0;
+        for (int i = 0; i < menu.Items.Count; ++i)
+        {
+            int slot = i + 1;
+            if (menu.Items[i] is MenuFlyoutItem command)
+                command.Click += (_, _) => { clicks++; last = slot; };
+            if (menu.Items[i] is MenuFlyoutSubItem sub)
+                for (int j = 0; j < sub.Items.Count; ++j)
+                {
+                    int child = 101 + j;
+                    if (sub.Items[j] is MenuFlyoutItem action)
+                        action.Click += (_, _) => { clicks++; last = child; };
+                }
+        }
+        var trace = new List<int[]>();
+        void Sample()
+        {
+            var current = FocusManager.GetFocusedElement(anchor.XamlRoot);
+            int focus = ReferenceEquals(current, anchor) ? 0 : -1;
+            for (int i = 0; i < menu.Items.Count; ++i)
+            {
+                if (ReferenceEquals(current, menu.Items[i])) focus = i + 1;
+                if (menu.Items[i] is MenuFlyoutSubItem sub)
+                    for (int j = 0; j < sub.Items.Count; ++j)
+                        if (ReferenceEquals(current, sub.Items[j])) focus = 101 + j;
+            }
+            trace.Add(new[] { focus, clicks, last });
+        }
+        if (!menu.Items[0].Focus(FocusState.Keyboard)) throw new InvalidOperationException("No initial menu focus");
+        Sample();
+        foreach (var step in steps)
+        {
+            if (!closed.IsCompleted && step.Action == "menu_access_n")
+            {
+                Script.InvokeMenuAccessN(window, menu.Items.OfType<MenuFlyoutItem>().Single(item => item.AccessKey == "N"));
+                await closed.WaitAsync(TimeSpan.FromSeconds(5));
+                Sample();
+                continue;
+            }
+            if (!closed.IsCompleted && (step.Action == "submenu_hover" || step.Action == "submenu_click") &&
+                menu.Items.Last() is MenuFlyoutSubItem sub)
+            {
+                await Script.OpenSubmenuAsync(window, sub, step.Action == "submenu_click");
+                Sample();
+                continue;
+            }
+            if (closed.IsCompleted || !step.UseFocused || step.Action != "key_press")
+                throw new InvalidOperationException("Menu script requires an open popup and focused key presses");
+            await Script.RunAsync(window, anchor, new[] { step });
+            await Task.Delay(250);
+            Sample();
+        }
+        await closed.WaitAsync(TimeSpan.FromSeconds(5));
+        return trace;
+    }
+
+    private static async Task<object> CaptureMenu(Window window, Grid canvas, string folder, CaseSpec spec,
+                                                  ElementTheme theme, FlowDirection flow)
+    {
+        canvas.Children.Clear();
+        var anchor = new Button { Content = "Menu", RequestedTheme = theme, FlowDirection = flow };
+        canvas.Children.Add(anchor);
+        canvas.UpdateLayout();
+        var menu = new MenuFlyout();
+        foreach (var row in spec.Children ?? throw new InvalidOperationException("Menu rows required"))
+            menu.Items.Add(await MenuRow(row, spec.Scale, anchor.ActualTheme == ElementTheme.Dark));
+        if (menu.Items.Count == 0) throw new InvalidOperationException("Empty menu");
+        var opened = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        menu.Opened += (_, _) => opened.TrySetResult(true);
+        menu.Closed += (_, _) => closed.TrySetResult(true);
+        anchor.Focus(FocusState.Keyboard);
+        menu.ShowAt(anchor);
+        try
+        {
+            await opened.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            DependencyObject? parent = menu.Items[0];
+            while (parent != null && parent is not MenuFlyoutPresenter) parent = VisualTreeHelper.GetParent(parent);
+            if (parent is not MenuFlyoutPresenter presenter) throw new InvalidOperationException("Missing open presenter");
+            presenter.RequestedTheme = theme;
+            presenter.FlowDirection = flow;
+            presenter.MaxWidth = spec.Frame.Width;
+            presenter.MaxHeight = spec.Frame.Height;
+            presenter.UpdateLayout();
+            await Task.Delay(100);
+            bool awaited = false;
+            if (!string.IsNullOrEmpty(spec.State))
+                awaited = await ApplyVisualStateAsync(spec.Id, menu.Items[0], spec.State, false, spec.StoryboardTimeoutMs);
+            presenter.UpdateLayout();
+            var bitmap = new RenderTargetBitmap();
+            int w = (int)Math.Round(presenter.ActualWidth * spec.Scale);
+            int h = (int)Math.Round(presenter.ActualHeight * spec.Scale);
+            byte[] pixels = [];
+            for (int same = 0, tries = 0; same < 3; ++tries)
+            {
+                if (tries == 40) throw new InvalidOperationException(spec.Id + ": popup did not settle");
+                await bitmap.RenderAsync(presenter, w, h);
+                var next = (await bitmap.GetPixelsAsync()).ToArray();
+                same = next.AsSpan().SequenceEqual(pixels) ? same + 1 : 0;
+                pixels = next;
+                await Task.Delay(40);
+            }
+            string file = spec.Id + ".bgra";
+            File.WriteAllBytes(Path.Combine(folder, file), pixels);
+            var layout = Dump.DumpLayout(presenter);
+            var automation = Dump.DumpAutomation(presenter, presenter);
+            var script = spec.Script is { Count: > 0 } ? await MenuScript(window, anchor, menu, spec.Script, closed.Task) : null;
+            return new { id = spec.Id, control = spec.CaseGroup, xaml_control = spec.Control,
+                theme = spec.Theme, scale = spec.Scale, flow_direction = spec.FlowDirection,
+                logical_width = presenter.ActualWidth, logical_height = presenter.ActualHeight,
+                width = bitmap.PixelWidth, height = bitmap.PixelHeight, file, state = spec.State,
+                storyboard_awaited = awaited, layout, automation, script_log = script };
+        }
+        finally
+        {
+            menu.Hide();
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            canvas.Children.Clear();
+        }
+    }
+}

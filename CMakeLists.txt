@@ -55,7 +55,7 @@ impossible_add_test_program(png-tests CONSOLE TIER 0 SOURCES tests/fixtures/png_
 impossible_add_test_program(write-tests CONSOLE TIER 0 SOURCES tests/fixtures/write_tests.c)
 impossible_add_program(unicode-tests CONSOLE TIER 0 SOURCES tests/fixtures/unicode_tests.c)
 
-impossible_add_test_program(control-shots CONSOLE TIER 0 SOURCES tests/fixtures/control_shots.c samples/gallery/title_bar.c)
+impossible_add_test_program(control-shots CONSOLE TIER 0 SOURCES tests/fixtures/control_shots.c samples/gallery/title_bar.c samples/gallery/menu.c)
 target_include_directories(control-shots PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 impossible_add_test_program(test-controls CONSOLE TIER 0 SOURCES tests/fixtures/test_controls.c)
 impossible_add_test_program(test-commands-lists CONSOLE TIER 0 SOURCES tests/fixtures/test_commands_lists.c)

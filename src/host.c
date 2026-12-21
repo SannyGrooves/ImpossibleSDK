@@ -353,9 +353,16 @@ void im_win_gesture_bind_window(im_gesture_recognizer *rec, im_window *window) {
     rec->request_frame_ctx = window;
 }
 
-bool im_win_event_to_input(const im_event *wev, im_input_event *out) {
+static bool translate_input(const im_event *wev, im_input_event *out, bool menu) {
     if (!wev || !out) return false;
     memset(out, 0, sizeof(*out));
+    /* Never wrap a menu hit to the opposite edge. Cancellation and leave
+       still release their contacts even without a representable position. */
+    bool positioned = wev->kind == IM_POINTER_MOVE || wev->kind == IM_POINTER_DOWN ||
+                      wev->kind == IM_POINTER_UP || wev->kind == IM_POINTER_WHEEL ||
+                      wev->kind == IM_TOUCH_DOWN || wev->kind == IM_TOUCH_MOVE || wev->kind == IM_TOUCH_UP;
+    if (menu && positioned && (wev->x < INT32_MIN/IM_ONE || wev->x > INT32_MAX/IM_ONE ||
+                               wev->y < INT32_MIN/IM_ONE || wev->y > INT32_MAX/IM_ONE)) return false;
     out->dev_x = (im_fixed)((int64_t)wev->x * (int64_t)IM_ONE);
     out->dev_y = (im_fixed)((int64_t)wev->y * (int64_t)IM_ONE);
     out->wheel_dx = wev->dx;
@@ -374,6 +381,18 @@ bool im_win_event_to_input(const im_event *wev, im_input_event *out) {
     /* Zero-initialized IM_TOUCH_* events (pointer_kind == 0) remain IM_DEVICE_TOUCH for compatibility. */
     im_pointer_device contact_dev = (wev->pointer_kind == IM_POINTER_KIND_PEN)
                                   ? IM_DEVICE_PEN : IM_DEVICE_TOUCH;
+    if (menu && wev->kind == IM_POINTER_LEAVE) {
+        out->kind = IM_INPUT_POINTER_LEAVE;
+        out->device = wev->pointer_kind == IM_POINTER_KIND_PEN ? IM_DEVICE_PEN : IM_DEVICE_MOUSE;
+        return true;
+    }
+    if (menu && wev->mouse_button == IM_MOUSE_BUTTON_SECONDARY &&
+        (wev->kind == IM_POINTER_DOWN || wev->kind == IM_POINTER_UP)) {
+        out->kind = wev->kind == IM_POINTER_DOWN ? IM_INPUT_SECONDARY_DOWN : IM_INPUT_SECONDARY_UP;
+        out->device = IM_DEVICE_MOUSE;
+        out->pointer_id = 0;
+        return true;
+    }
     switch (wev->kind) {
     case IM_POINTER_MOVE:
         out->kind = IM_INPUT_POINTER_MOVE;
@@ -451,4 +470,12 @@ bool im_win_event_to_input(const im_event *wev, im_input_event *out) {
     default:
         return false;
     }
+}
+
+bool im_win_event_to_menu_input(const im_event *wev, im_input_event *out) {
+    return translate_input(wev, out, true);
+}
+
+bool im_win_event_to_input(const im_event *wev, im_input_event *out) {
+    return translate_input(wev, out, false);
 }

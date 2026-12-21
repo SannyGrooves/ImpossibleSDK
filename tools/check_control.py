@@ -347,6 +347,7 @@ def _stage_mutation_root(root: pathlib.Path, dst: pathlib.Path, name: str, mutat
         f"ui/controls/{name}.h",
         "ui/template_data.c",
         f"tests/test_control_{name}.py",
+        f"tests/fixtures/{name}.c",
         "reference/package.json",
         f"reference/cases/{name}.json",
         f"reference/template_cases/{name}.json",
@@ -533,7 +534,7 @@ def load_control_cases(root: pathlib.Path, name: str) -> tuple[list[dict] | None
     matching = [c for c in specs.values() if c.get("case_group") == name]
     if not matching:
         return None, mode, f"{case_path.name}: no cases with case_group={name!r}"
-    canonical_names = {"tooltip": "ToolTip"}
+    canonical_names = {"tooltip": "ToolTip", "menu": "MenuFlyout"}
     camel = canonical_names.get(name, "".join(part.capitalize() for part in name.split("_")))
     wrong_ctrl = [c.get("control") for c in matching if c.get("control") != camel]
     if wrong_ctrl:
@@ -653,6 +654,7 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
         "toggle": "IM_ROLE_TOGGLESWITCH",
         "textbox": "IM_ROLE_EDIT",
         "listview": "IM_ROLE_LIST",
+        "menu": "IM_ROLE_MENU",
     }
     want_role = phase1_roles.get(name)
     role_ok = (

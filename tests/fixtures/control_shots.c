@@ -11,6 +11,8 @@
 #include "controls/tooltip.h"
 #include "controls/title_bar.h"
 #include "../../samples/gallery/caption_dump.h"
+#include "controls/menu.h"
+#include "menu_flyout.h"
 #include "font.h"
 #include "gradient.h"
 #include "layer.h"
@@ -610,6 +612,163 @@ static bool inspect_hosted_caption(im_title_bar *bar) {
     return im_peer_set_focus(bar->tree,bar->peer)==IM_PEER_OK && inspect_caption(bar);
 }
 
+bool gallery_page_menu(im_surface *surface, const im_menu_options *options, const im_menu_item *items,
+                       size_t count, const im_input_event *events, size_t event_count, bool (*inspect)(im_menu *));
+
+typedef struct menu_actions {
+    int32_t clicks, last;
+} menu_actions;
+
+static bool menu_selected(im_menu *menu, im_menu_action action, size_t index, IM_CONTEXT void *ctx) {
+    im_menu_level *level=menu->ctx;
+    menu_actions *actions=ctx;
+    if (action!=IM_MENU_EXECUTE) return false;
+    ++actions->clicks;
+    actions->last=(int32_t)(level->depth*100+index+1);
+    return true;
+}
+
+static void menu_command_selected(im_command *command, IM_CONTEXT void *parameter, IM_CONTEXT void *ctx) {
+    (void)command;
+    menu_actions *actions=ctx;
+    ++actions->clicks;
+    actions->last=*(int32_t *)parameter;
+}
+
+static bool menu_script(HANDLE out, im_menu_options options, im_menu_item *items, unsigned count,
+                        const int *keys, unsigned length) {
+    im_peer_tree tree;
+    if (im_peer_tree_init(&tree,options.alloc)!=IM_PEER_OK) return false;
+    im_peer_desc owner={.role=IM_ROLE_BUTTON,.state_flags=IM_PEER_STATE_ENABLED|IM_PEER_STATE_KEYBOARD_FOCUSABLE};
+    im_peer_id anchor;
+    bool ok=im_peer_create(&tree,IM_PEER_NONE,&owner,&anchor)==IM_PEER_OK && im_peer_set_focus(&tree,anchor)==IM_PEER_OK;
+    if (!ok) { im_peer_tree_destroy(&tree); return false; }
+    im_popup_manager manager;
+    im_popup_manager_init(&manager,options.alloc,1024*1024,&tree,anchor);
+    menu_actions actions={0};
+    im_menu_flyout flyout={.manager=&manager,.source=items,.count=count,.options=options,
+        .fallback=menu_selected,.ctx=&actions,.work={0,0,900*IM_ONE,700*IM_ONE}};
+    im_command command;
+    im_command_init(&command,options.alloc);
+    im_menu_binding binding={0};
+    int32_t slot=0;
+    for (unsigned i=0; i<count; ++i) {
+        if (!items[i].access_key) continue;
+        if (slot || !im_command_set_access_key(&command,"N")) { ok=false; break; }
+        slot=(int32_t)i+1;
+        im_command_set_handlers(&command,menu_command_selected,&actions,NULL,NULL);
+        binding=(im_menu_binding){.item=&items[i],.command=&command,.parameter=&slot};
+        flyout.bindings=&binding;
+        flyout.binding_count=1;
+    }
+    ok=ok && im_menu_flyout_open(&flyout,(im_rect){0},0);
+    for (unsigned i=0; ok && i<=length; ++i) {
+        if (i && keys[i-1]==-2) {
+            im_input_event chord={.kind=IM_INPUT_KEY_DOWN,.mods=IM_INPUT_MOD_ALT,.key=IM_VK_MENU};
+            if (!slot || !im_menu_flyout_input(&flyout,&chord,IM_ONE)) { ok=false; break; }
+            chord.key='N';
+            if (!im_menu_flyout_input(&flyout,&chord,IM_ONE)) { ok=false; break; }
+            chord.kind=IM_INPUT_KEY_UP;
+            (void)im_menu_flyout_input(&flyout,&chord,IM_ONE);
+            chord.key=IM_VK_MENU;
+            (void)im_menu_flyout_input(&flyout,&chord,IM_ONE);
+        } else if (i && keys[i-1]<=0) {
+            im_menu_level *parent=flyout.levels[0];
+            if (flyout.depth!=1 || !count || items[count-1].kind!=IM_MENU_SUBMENU) { ok=false; break; }
+            im_rect row=parent->rows[count-1].bounds;
+            im_input_event move={.kind=IM_INPUT_POINTER_MOVE,.device=IM_DEVICE_MOUSE,.timestamp_ms=i*1000,
+                .dev_x=parent->bounds.left+(row.left+row.right)/2,.dev_y=parent->bounds.top+(row.top+row.bottom)/2};
+            if (!im_menu_flyout_input(&flyout,&move,IM_ONE)) { ok=false; break; }
+            if (keys[i-1]==-1) {
+                move.kind=IM_INPUT_POINTER_DOWN;
+                if (!im_menu_flyout_input(&flyout,&move,IM_ONE)) { ok=false; break; }
+                move.kind=IM_INPUT_POINTER_UP;
+                if (!im_menu_flyout_input(&flyout,&move,IM_ONE) || flyout.depth!=2) { ok=false; break; }
+            } else if (im_menu_flyout_tick(&flyout,parent->popup,move.timestamp_ms+120) || flyout.depth!=1 ||
+                !im_menu_flyout_tick(&flyout,parent->popup,move.timestamp_ms+750) || flyout.depth!=2) {
+                ok=false;
+                break;
+            }
+        } else if (i) {
+            im_input_event e={.kind=IM_INPUT_KEY_DOWN,.key=keys[i-1],.timestamp_ms=i*1000};
+            (void)im_menu_flyout_input(&flyout,&e,IM_ONE);
+            if (e.key=='N') {
+                im_input_event text={.kind=IM_INPUT_TEXT,.codepoint='n',.timestamp_ms=e.timestamp_ms};
+                (void)im_menu_flyout_input(&flyout,&text,IM_ONE);
+            }
+            e.kind=IM_INPUT_KEY_UP;
+            (void)im_menu_flyout_input(&flyout,&e,IM_ONE);
+        }
+        int32_t focus=tree.focused_peer==anchor ? 0 : -1;
+        for (size_t d=0; d<flyout.depth; ++d) {
+            im_menu_level *level=flyout.levels[d];
+            for (size_t j=0; j<level->count; ++j)
+                if (tree.focused_peer==level->rows[j].peer) focus=(int32_t)(d*100+j+1);
+        }
+        int32_t snapshot[]={focus,actions.clicks,actions.last};
+        ok=focus>=0 && write_all(out,snapshot,sizeof(snapshot));
+    }
+    ok=ok && !flyout.depth && tree.focused_peer==anchor;
+    im_menu_flyout_close(&flyout);
+    im_command_destroy(&command);
+    im_popup_manager_destroy(&manager);
+    im_peer_tree_destroy(&tree);
+    return ok;
+}
+
+static bool inspect_menu(im_menu *menu) {
+    im_peer_tree tree;
+    if (im_peer_tree_init(&tree,menu->options.alloc) != IM_PEER_OK) return false;
+    im_peer_id root;
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    uint32_t count = (uint32_t)menu->count;
+    bool ok = im_menu_create_peer(menu,&tree,IM_PEER_NONE,&root) == IM_PEER_OK &&
+              (menu->focus == SIZE_MAX || im_peer_set_focus(&tree,menu->rows[menu->focus].peer) == IM_PEER_OK) &&
+              write_all(out,&menu->layout.width,sizeof(im_fixed)) &&
+              write_all(out,&menu->layout.height,sizeof(im_fixed)) && write_all(out,&count,sizeof(count));
+    for (size_t i=0; ok && i<menu->count; ++i) {
+        im_menu_row *row = &menu->rows[i];
+        im_peer_info info;
+        char text[256];
+        size_t len;
+        if (im_peer_get_info(&tree,row->peer,&info) != IM_PEER_OK || info.parent != root ||
+            im_peer_compute_name(&tree,row->peer,text,sizeof(text),&len) != IM_PEER_OK || len>=sizeof(text)) {
+            ok = false;
+            break;
+        }
+        const im_rect boxes[] = {row->bounds,row->primary,row->secondary,row->check,row->icon,
+                                 row->label,row->hint,row->chevron,info.bounds};
+        uint32_t flags[] = { !!(info.effective_state_flags & IM_PEER_STATE_ENABLED),
+                            !!(info.effective_state_flags & IM_PEER_STATE_FOCUSED),info.pattern_mask };
+        const char *role = info.role == IM_ROLE_MENUITEM ? "MenuItem" : info.role == IM_ROLE_SEPARATOR ? "Separator" : NULL;
+        ok = role && write_all(out,boxes,sizeof(boxes)) && write_all(out,flags,sizeof(flags)) &&
+             write_all(out,role,str_len_c(role)+1) && write_all(out,text,len+1);
+    }
+    im_peer_tree_destroy(&tree);
+    return ok;
+}
+
+static bool render_menu(im_surface *surface, im_menu_options *options, im_menu_item *items, size_t count,
+                        const char *state, bool dump) {
+    im_menu_layout layout;
+    im_menu_row rows[16];
+    options->touch = str_eq_c(state,"DefaultPadding");
+    if (!im_menu_measure(options,items,count,&layout,rows)) return false;
+    bool press = str_eq_c(state,"Pressed") || str_eq_c(state,"PrimaryPressed") || str_eq_c(state,"SecondaryPressed");
+    bool expand = str_eq_c(state,"SubMenuOpened");
+    bool secondary = str_eq_c(state,"SecondaryPressed") || str_eq_c(state,"SecondaryPointerOver") ||
+                     (expand && items[0].kind == IM_MENU_SPLIT);
+    im_rect box = secondary ? rows[0].secondary : rows[0].primary;
+    im_input_event event = {
+        .kind=press ? IM_INPUT_POINTER_DOWN : IM_INPUT_POINTER_MOVE,.device=IM_DEVICE_MOUSE,.pointer_id=1,
+        .dev_x=(im_fixed)(((int64_t)box.left+box.right)*surface->scale/(2*IM_ONE)),
+        .dev_y=(im_fixed)(((int64_t)box.top+box.bottom)*surface->scale/(2*IM_ONE))
+    };
+    bool hover = str_eq_c(state,"PointerOver") || str_eq_c(state,"PrimaryPointerOver") || secondary;
+    if (expand) event = (im_input_event){.kind=IM_INPUT_KEY_DOWN,.key=options->rtl ? IM_VK_LEFT : IM_VK_RIGHT};
+    return gallery_page_menu(surface,options,items,count,&event,press || hover || expand, dump ? inspect_menu : NULL);
+}
+
 /* Render a single control described by a UTF-8 key=value spec file (--control-file <path>). */
 static int emit_control_file(HANDLE out) {
     wchar_t wpath[512];
@@ -643,6 +802,11 @@ static int emit_control_file(HANDLE out) {
     char text_val[256] = "";
     char placeholder[256] = "";
     char font_path[512] = "";
+    im_menu_item menu[16] = {0}, child[] = {{.label="Child"},{.label="Other"}};
+    char hints[16][128];
+    unsigned menu_count = 0, key_count = 0;
+    int menu_keys[32];
+    bool menu_dump = false;
     lv_shot_items lv_items;
     lv_items.count = 0;
     uint32_t accents[7] = ACCENTS;
@@ -692,6 +856,39 @@ static int emit_control_file(HANDLE out) {
         else if (str_eq_c(k, "text")) { if (!copy_str_unescaped_checked(text_val, sizeof(text_val), v)) return 3; }
         else if (str_eq_c(k, "placeholder")) { if (!copy_str_unescaped_checked(placeholder, sizeof(placeholder), v)) return 3; }
         else if (str_eq_c(k, "font")) { if (!copy_str_checked(font_path, sizeof(font_path), v)) return 3; }
+        else if (str_eq_c(k,"menu_dump")) { if (!str_eq_c(v,"1")) return 3; menu_dump=true; }
+        else if (str_eq_c(k,"menu_click") || str_eq_c(k,"menu_access_n")) {
+            if (key_count>=32 || !str_eq_c(v,"1")) return 3;
+            menu_keys[key_count++]=str_eq_c(k,"menu_click") ? -1 : -2;
+        }
+        else if (str_eq_c(k,"menu_hover")) {
+            if (key_count>=32 || !str_eq_c(v,"1")) return 3;
+            menu_keys[key_count++]=0;
+        }
+        else if (str_eq_c(k,"menu_key")) {
+            int key;
+            if (key_count>=32 || !parse_int_c(v,&key) || key<1 || key>255) return 3;
+            menu_keys[key_count++]=key;
+        }
+        else if (str_eq_c(k,"menu_kind")) {
+            int item;
+            if (menu_count>=16 || !parse_int_c(v,&item) || item<0 || item>IM_MENU_SEPARATOR) return 3;
+            im_menu_item *m = &menu[menu_count++];
+            m->kind = (im_menu_kind)item;
+            if (item==IM_MENU_SUBMENU || item==IM_MENU_SPLIT) { m->children=child; m->count=2; }
+        } else if (menu_count && str_eq_c(k,"menu_access")) {
+            if (*v && !str_eq_c(v,"N")) return 3;
+            menu[menu_count-1].access_key=*v ? 'N' : 0;
+        } else if (menu_count && str_eq_c(k,"menu_hint")) {
+            if (!copy_str_unescaped_checked(hints[menu_count-1],sizeof(hints[0]),v)) return 3;
+            menu[menu_count-1].hint=hints[menu_count-1];
+        } else if (menu_count && (str_eq_c(k,"menu_disabled") || str_eq_c(k,"menu_checked") || str_eq_c(k,"menu_icon"))) {
+            if (!str_eq_c(v,"0") && !str_eq_c(v,"1")) return 3;
+            im_menu_item *m = &menu[menu_count-1];
+            if (str_eq_c(k,"menu_disabled")) m->disabled=*v=='1';
+            if (str_eq_c(k,"menu_checked")) m->checked=*v=='1';
+            if (str_eq_c(k,"menu_icon") && *v=='1') m->icon=IM_ICON_CALCULATOR;
+        }
         else if (str_eq_c(k, "item")) {
             if (lv_items.count >= 16u) return 3;
             if (!copy_str_unescaped_checked(lv_items.items[lv_items.count], sizeof(lv_items.items[0]), v)) return 3;
@@ -717,7 +914,7 @@ static int emit_control_file(HANDLE out) {
 
     /* Match reference/App.xaml.cs:2038-2040: Dark uses #202020, Light and Default use #F3F3F3. */
     int theme = 0;
-    if (str_eq_c(theme_s, "Contrast") && str_eq_c(kind, "TitleBar")) theme = IM_CONTRAST;
+    if (str_eq_c(theme_s, "Contrast") && (str_eq_c(kind, "TitleBar") || str_eq_c(kind,"MenuFlyout"))) theme = IM_CONTRAST;
     else if (str_eq_c(theme_s, "Dark")) theme = 0;
     else if (str_eq_c(theme_s, "Light") || str_eq_c(theme_s, "Default")) theme = 1;
     else return 3;
@@ -819,6 +1016,13 @@ static int emit_control_file(HANDLE out) {
         else if (!str_eq_c(state_s, "Normal") && !str_eq_c(state_s, "PointerOver")) { im_listview_destroy(&lv); return 3; }
         im_listview_draw(&lv, &s, bounds_dip, 1000u);
         im_listview_destroy(&lv);
+    } else if (str_eq_c(kind, "MenuFlyout")) {
+        if (!font_ptr || menu_count != lv_items.count) return 3;
+        for (unsigned i=0; i<menu_count; ++i) menu[i].label=lv_items.items[i];
+        im_menu_options options = {.alloc=alloc,.font=font_ptr,.palette=pal,.rtl=rtl,.text_scale=100,
+                                   .max_width=log_fw*IM_ONE,.max_height=log_fh*IM_ONE};
+        if (key_count) return menu_script(out,options,menu,menu_count,menu_keys,key_count) ? 0 : 1;
+        if (!render_menu(&s,&options,menu,menu_count,state_s,menu_dump)) return 1;
     } else if (str_eq_c(kind, "TitleBar")) {
         if (!font_ptr || ctrl_w != log_fw || ctrl_h != log_fh) return 3;
         im_title_bar_options options = {

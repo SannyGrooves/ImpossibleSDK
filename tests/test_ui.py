@@ -2982,6 +2982,13 @@ class ReferenceHarness(unittest.TestCase):
             (syn_nuget / "runtimes-framework/win-x64/native/Microsoft.ui.xaml.dll").write_bytes(
                 f"FileVersion\x003.1.8.2608 (syn-{syn_commit})\x00".encode("utf-16-le")
             )
+            menu_targets = ("MenuFlyoutItem", "ToggleMenuFlyoutItem", "MenuFlyoutSubItem", "SplitMenuFlyoutItem",
+                            "MenuFlyoutSeparator", "MenuFlyoutPresenter", "RadioMenuFlyoutItem")
+            menu_styles = "".join(
+                f'<Style x:Key="Default{target}Style" TargetType="{target}"><Setter Property="Template">'
+                '<Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
+                for target in menu_targets
+            )
             syn_gx_xml = (
                 '<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" '
                 'xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">'
@@ -2993,7 +3000,7 @@ class ReferenceHarness(unittest.TestCase):
                 '<Style x:Key="DefaultThumbStyle" TargetType="Thumb"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
                 '<Style x:Key="DefaultToolTipStyle" TargetType="ToolTip"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
                 '<Style x:Key="DefaultTitleBarStyle" TargetType="TitleBar"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
-                '</ResourceDictionary>'
+                + menu_styles + '</ResourceDictionary>'
             )
             syn_gx = syn_nuget / "lib/native/Microsoft.UI/Themes/generic.xaml"
             syn_gx.write_text(syn_gx_xml, encoding="utf-8")
@@ -3014,7 +3021,9 @@ class ReferenceHarness(unittest.TestCase):
             syn_pkg["template_diffs"] = {
                 "changed": ["DefaultButtonStyle"],
                 "pin_only": ["PinOnlyStyle"],
-                "package_only": ["DefaultListViewItemStyle", "DefaultListViewStyle", "DefaultTextBoxStyle", "DefaultThumbStyle", "DefaultTitleBarStyle", "DefaultToolTipStyle", "PkgOnlyStyle"],
+                "package_only": sorted(["DefaultListViewItemStyle", "DefaultListViewStyle", "DefaultTextBoxStyle",
+                                        "DefaultThumbStyle", "DefaultTitleBarStyle", "DefaultToolTipStyle", "PkgOnlyStyle",
+                                        *(f"Default{target}Style" for target in menu_targets)]),
             }
             syn_pkg["provenance_sha256"] = check_pkg.compute_provenance_sha256(syn_pkg)
             pkg_file.write_text(json.dumps(syn_pkg), encoding="utf-8")
@@ -3704,6 +3713,32 @@ class Drawing(unittest.TestCase):
         def _esc(val):
             return str(val).replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")
 
+        if ctrl_kind == "MenuFlyout":
+            keycodes = {"Tab": 9, "Enter": 13, "Escape": 27, "Space": 32, "Left": 37, "Up": 38,
+                        "Right": 39, "Down": 40, "Home": 36, "End": 35, "N": 78}
+            for step in spec.get("script", []):
+                if step == {"action": "submenu_click"}:
+                    kv.append("menu_click=1")
+                    continue
+                if step == {"action": "menu_access_n"}:
+                    kv.append("menu_access_n=1")
+                    continue
+                if step == {"action": "submenu_hover"}:
+                    kv.append("menu_hover=1")
+                    continue
+                if step["action"] != "key_press" or not step.get("use_focused") or step.get("modifiers"):
+                    raise ValueError(f"unsupported menu action {step}")
+                kv.append(f"menu_key={keycodes[step['key']]}")
+            kinds = ("MenuFlyoutItem", "ToggleMenuFlyoutItem", "RadioMenuFlyoutItem", "MenuFlyoutSubItem",
+                     "SplitMenuFlyoutItem", "MenuFlyoutSeparator")
+            for item in spec["children"]:
+                fields = item.get("properties", {})
+                kv.extend([f"menu_kind={kinds.index(item['control'])}", f"item={_esc(fields.get('Text', ''))}",
+                           f"menu_access={_esc(fields.get('AccessKey', ''))}",
+                           f"menu_icon={int(bool(fields.get('Icon')))}",
+                           f"menu_checked={int(bool(fields.get('IsChecked')))}",
+                           f"menu_disabled={int(not fields.get('IsEnabled', True))}",
+                           f"menu_hint={_esc(fields.get('KeyboardAcceleratorTextOverride', ''))}"])
         if ctrl_kind == "TitleBar":
             for field, key in (("back", "IsBackButtonVisible"), ("pane", "IsPaneToggleButtonVisible"),
                                ("left_header", "LeftHeader"), ("right_header", "RightHeader"), ("icon", "IconSource")):
@@ -11029,7 +11064,7 @@ class ControlsContractTests(unittest.TestCase):
             cwd=str(ROOT), capture_output=True, text=True, timeout=30,
         )
         self.assertEqual(rc.returncode, 0, rc.stdout + rc.stderr)
-        self.assertIn("391 items mapped, 37 required items answered", rc.stdout)
+        self.assertIn("391 items mapped, 46 required items answered", rc.stdout)
         import check_roadmap
         self.assertEqual(check_roadmap.generate_answers_doc(ROOT),
                          (ROOT / "docs/os-roadmap-answers.md").read_text(encoding="utf-8"))
@@ -11045,6 +11080,7 @@ class ControlsContractTests(unittest.TestCase):
                 "ui/template_data.c", "samples/gallery/tooltip.c", "reference/cases/tooltip.json",
                 "tests/test_control_tooltip.py",
                 "tests/test_control_title_bar.py", "tests/test_live.py", "tests/fixtures/test_windows.c",
+                "tests/fixtures/menu.c", "tests/test_control_menu.py",
             ):
                 dst = tr / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -12375,6 +12411,7 @@ int main(void) {
     /* Closing p1 must leave unrelated sibling p_sib open! */
     CHECK(im_popup_mgr_close(&mgr, p1, IM_POPUP_CLOSE_PROGRAMMATIC) && !im_popup_mgr_is_open(&mgr, p1) && im_popup_mgr_is_open(&mgr, p_sib),
           "closing p1 leaves unrelated sibling p_sib open");
+    CHECK(pt.focused_peer == mgr.stack[0].peer_id, "foreground sibling retains focus");
     CHECK(im_popup_mgr_close(&mgr, p_sib, IM_POPUP_CLOSE_PROGRAMMATIC) && mgr.count == 0u, "close p_sib");
     /* Detached focus target fallback: explicitly focus opener first so prev_focus_peer == opener, then detach opener! */
     CHECK(im_peer_set_focus(&pt, opener) == IM_PEER_OK && pt.focused_peer == opener, "refocus opener before detached test");

@@ -429,7 +429,8 @@ bool im_popup_mgr_open(im_popup_manager *mgr, const im_popup_desc *desc, uint32_
         if (cur >= 0) mgr->stack[cur].host_popup_handle = (uint64_t)hpid;
     }
     if (mgr->peer_tree) {
-        im_peer_id prev_focus = mgr->peer_tree->focused_peer;
+        im_peer_id prev_focus = desc->return_focus_peer && im_peer_is_alive(mgr->peer_tree,desc->return_focus_peer)
+                                ? desc->return_focus_peer : mgr->peer_tree->focused_peer;
         int32_t cur = popup_find_index(mgr, id);
         if (cur >= 0) mgr->stack[cur].prev_focus_peer = prev_focus;
         im_peer_desc pd;
@@ -513,7 +514,7 @@ bool im_popup_mgr_close(im_popup_manager *mgr, im_popup_id id, im_popup_close_re
 
     /* Only restore saved focus if closing was the topmost focus-taking popup; never steal focus from a foreground sibling. */
     bool has_higher_focus_popup = false;
-    for (uint32_t k = 0u; k < mgr->count; k++) {
+    for (uint32_t k = (uint32_t)idx; k < mgr->count; k++) {
         if (mgr->stack[k].open && mgr->stack[k].desc.move_focus_in) {
             has_higher_focus_popup = true;
             break;
@@ -541,6 +542,17 @@ bool im_popup_mgr_is_open(const im_popup_manager *mgr, im_popup_id id) {
     return popup_find_index(mgr, id) >= 0;
 }
 
+bool im_popup_mgr_set_overlay_bounds(im_popup_manager *mgr, im_popup_id id, im_rect bounds) {
+    int32_t idx = popup_find_index(mgr, id);
+    if (idx < 0 || bounds.right <= bounds.left || bounds.bottom <= bounds.top) return false;
+    im_popup_entry *entry = &mgr->stack[idx];
+    if (entry->desc.host_mode != IM_POPUP_HOST_OVER_PAGE) return false;
+    entry->desc.bounds = bounds;
+    if (entry->peer_id != IM_PEER_NONE && im_peer_set_bounds(mgr->peer_tree, entry->peer_id, bounds) != IM_PEER_OK)
+        return false;
+    return im_popup_mgr_is_open(mgr, id);
+}
+
 bool im_popup_effective_bounds(const im_popup_manager *mgr, im_popup_id id, im_rect owner_bounds, im_rect *out_bounds) {
     if (!out_bounds) return false;
     int32_t idx = popup_find_index(mgr, id);
@@ -562,7 +574,7 @@ bool im_popup_effective_bounds(const im_popup_manager *mgr, im_popup_id id, im_r
 im_fixed im_popup_open_progress(const im_popup_manager *mgr, im_popup_id id, uint32_t now_ms) {
     int32_t idx = popup_find_index(mgr, id);
     if (idx < 0) return 0;
-    if (mgr->reduced_motion) return IM_ONE;
+    if (mgr->reduced_motion || mgr->stack[idx].desc.reduced_motion) return IM_ONE;
     uint32_t dt = now_ms - mgr->stack[idx].opened_ms;
     if (dt > 0x7FFFFFFFu) dt = 0u;
     if (dt >= IM_POPUP_OPEN_DURATION_MS) return IM_ONE;
