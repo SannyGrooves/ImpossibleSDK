@@ -348,12 +348,14 @@ def _stage_mutation_root(root: pathlib.Path, dst: pathlib.Path, name: str, mutat
         "ui/template_data.c",
         f"tests/test_control_{name}.py",
         f"tests/fixtures/{name}.c",
+        f"samples/gallery/{name}.c",
         "reference/package.json",
         f"reference/cases/{name}.json",
         f"reference/template_cases/{name}.json",
         "icons/manifest.json",
         "icons/legacy-aliases.json",
         "fonts/selawk.ttf",
+        "fonts/selawksb.ttf",
     ):
         src_p = root / rel
         if not src_p.is_file():

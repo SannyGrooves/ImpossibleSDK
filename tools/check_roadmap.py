@@ -16,6 +16,7 @@ ANSWER_REQUIRED_SECTIONS: set[tuple[str, int]] = {
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 1),
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 3),
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 12),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 14),
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 22),
     ("08-graphics-ui-TODO-05-widget-library-core.md", 7),
     ("08-graphics-ui-TODO-05-widget-library-core.md", 8),
@@ -78,7 +79,7 @@ ROADMAP_SECTION_MAP: dict[tuple[str, int], str] = {
     ("10-platform-services-TODO-01-audio-system.md", 6): "D06 T01 §7",
 }
 
-# Detailed item-level answers for TODO-19 S1, S3, S12 & S22 and TODO-05 S7 & S8 and TODO-06 S7.
+# Detailed item-level answers for TODO-19 S1, S3, S12, S14 & S22 and TODO-05 S7 & S8 and TODO-06 S7.
 DETAILED_ANSWERS: dict[tuple[str, int, int], tuple[str, str]] = {
     # TODO-19 §1 (Control Authoring Contract)
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 1, 1): (
@@ -170,6 +171,43 @@ DETAILED_ANSWERS: dict[tuple[str, int, int], tuple[str, str]] = {
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 12, 9): (
         "test",
         "tests/test_control_menu.py compiles the pinned styles and runs the menu implementation for D05 T01 §12.",
+    ),
+    # TODO-19 §14 (Content Dialog and Teaching Tip)
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 14, 1): (
+        "test",
+        "tests/fixtures/content_dialog.c checks all eight action combinations, their order and the default action.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 14, 2): (
+        "test",
+        "ui/controls/content_dialog.c uses the pinned dialog resources and type ramp. The hosted popup shadow belongs to ui/popup.c.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 14, 3): (
+        "test",
+        "tests/fixtures/content_dialog.c exercises modal focus, smoke, Enter, Escape and return to the opener.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 14, 4): (
+        "reason",
+        "The host creates a window for ownerless prompts and gives it an im_dialog_window. The same frame serves both forms.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 14, 5): (
+        "need",
+        "D05 T03 §1 owns the message helper and the mapping from actions to answers.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 14, 6): (
+        "need",
+        "D05 T03 §1 covers the seven message button sets. D05 T03 §4 and D05 T03 §5 cover opening and saving files.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 14, 7): (
+        "need",
+        "D05 T01 §43 owns the non-modal teaching tip and its action and close buttons.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 14, 8): (
+        "need",
+        "D05 T01 §43 owns teaching tip positioning and dismissal when its target disappears.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 14, 9): (
+        "test",
+        "tests/test_control_content_dialog.py verifies the dialog frame. The separate teaching tip ships in D05 T01 §43.",
     ),
     # TODO-19 §22 (Title Bar Control)
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 22, 1): (
@@ -330,9 +368,9 @@ def generate_answers_doc(root: pathlib.Path) -> str:
     lines: list[str] = [
         "# OS Roadmap Answers and Section Mapping",
         "",
-        "Every checklist item in `docs/os-roadmap/` is mapped below by stable item identity (`<file>::S<section>::<index>::<hash8>`) to its owning SDK section in `todo/`, and every item of `08-graphics-ui-TODO-19-fluent-component-library.md` §1, §3, §12 and §22 plus `08-graphics-ui-TODO-05-widget-library-core.md` §7 and §8 and `08-graphics-ui-TODO-06-widget-dialogs.md` §7 carries an explicit answer (`test`, `need`, or `reason`). Verified by `python3 tools/check_roadmap.py`.",
+        "Every checklist item in `docs/os-roadmap/` is mapped below by stable item identity (`<file>::S<section>::<index>::<hash8>`) to its owning SDK section in `todo/`, and every item of `08-graphics-ui-TODO-19-fluent-component-library.md` §1, §3, §12, §14 and §22 plus `08-graphics-ui-TODO-05-widget-library-core.md` §7 and §8 and `08-graphics-ui-TODO-06-widget-dialogs.md` §7 carries an explicit answer (`test`, `need`, or `reason`). Verified by `python3 tools/check_roadmap.py`.",
         "",
-        "## Detailed Answers (TODO-19 §1, §3, §12, §22 and TODO-05 §7, §8 and TODO-06 §7)",
+        "## Detailed Answers (TODO-19 §1, §3, §12, §14, §22 and TODO-05 §7, §8 and TODO-06 §7)",
         "",
     ]
 

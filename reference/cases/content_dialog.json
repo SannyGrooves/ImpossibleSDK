@@ -1,0 +1,430 @@
+{
+  "pending_store_capture": true,
+  "cases": [
+    {
+      "id": "dialog-DialogHidden",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "DialogHidden",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "None"
+      }
+    },
+    {
+      "id": "dialog-DialogShowing",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Dark",
+      "scale": 1.5,
+      "flow_direction": "RightToLeft",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "DialogShowing",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "None"
+      }
+    },
+    {
+      "id": "dialog-DialogShowingWithoutSmokeLayer",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Default",
+      "scale": 2.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "DialogShowingWithoutSmokeLayer",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "None"
+      }
+    },
+    {
+      "id": "dialog-DefaultDialogSizing",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Light",
+      "scale": 3.0,
+      "flow_direction": "RightToLeft",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "DefaultDialogSizing",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "None"
+      }
+    },
+    {
+      "id": "dialog-FullDialogSizing",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Dark",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "FullDialogSizing",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": true,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "None"
+      }
+    },
+    {
+      "id": "dialog-AllVisible",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Default",
+      "scale": 1.5,
+      "flow_direction": "RightToLeft",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "AllVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "None"
+      }
+    },
+    {
+      "id": "dialog-NoneVisible",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Light",
+      "scale": 2.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "NoneVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "DefaultButton": "None"
+      }
+    },
+    {
+      "id": "dialog-PrimaryVisible",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Dark",
+      "scale": 3.0,
+      "flow_direction": "RightToLeft",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "PrimaryVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "DefaultButton": "None"
+      }
+    },
+    {
+      "id": "dialog-SecondaryVisible",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Default",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "SecondaryVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "SecondaryButtonText": "Discard",
+        "DefaultButton": "None"
+      }
+    },
+    {
+      "id": "dialog-CloseVisible",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Light",
+      "scale": 1.5,
+      "flow_direction": "RightToLeft",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "CloseVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "CloseButtonText": "Back",
+        "DefaultButton": "None"
+      }
+    },
+    {
+      "id": "dialog-PrimaryAndSecondaryVisible",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Dark",
+      "scale": 2.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "PrimaryAndSecondaryVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "DefaultButton": "None"
+      }
+    },
+    {
+      "id": "dialog-PrimaryAndCloseVisible",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Default",
+      "scale": 3.0,
+      "flow_direction": "RightToLeft",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "PrimaryAndCloseVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "CloseButtonText": "Back",
+        "DefaultButton": "None"
+      }
+    },
+    {
+      "id": "dialog-SecondaryAndCloseVisible",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "SecondaryAndCloseVisible",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "None"
+      }
+    },
+    {
+      "id": "dialog-NoDefaultButton",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Dark",
+      "scale": 1.5,
+      "flow_direction": "RightToLeft",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "NoDefaultButton",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "None"
+      }
+    },
+    {
+      "id": "dialog-PrimaryAsDefaultButton",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Default",
+      "scale": 2.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "PrimaryAsDefaultButton",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "Primary"
+      }
+    },
+    {
+      "id": "dialog-SecondaryAsDefaultButton",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Light",
+      "scale": 3.0,
+      "flow_direction": "RightToLeft",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "SecondaryAsDefaultButton",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "Secondary"
+      }
+    },
+    {
+      "id": "dialog-CloseAsDefaultButton",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Dark",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "CloseAsDefaultButton",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "Close"
+      }
+    },
+    {
+      "id": "dialog-NoBorder",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Default",
+      "scale": 1.5,
+      "flow_direction": "RightToLeft",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "NoBorder",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "None"
+      }
+    },
+    {
+      "id": "dialog-AccentColorBorder",
+      "case_group": "content_dialog",
+      "control": "ContentDialog",
+      "theme": "Light",
+      "scale": 2.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 420,
+        "height": 360
+      },
+      "state": "AccentColorBorder",
+      "properties": {
+        "Title": "Project",
+        "Content": "Keep the changes?",
+        "FontFamily": "Selawik",
+        "FullSizeDesired": false,
+        "PrimaryButtonText": "Keep",
+        "SecondaryButtonText": "Discard",
+        "CloseButtonText": "Back",
+        "DefaultButton": "None"
+      }
+    }
+  ]
+}

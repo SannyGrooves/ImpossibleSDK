@@ -77,7 +77,7 @@ class DialogBehaviour(unittest.TestCase):
             command = [cc, "-I", str(ROOT), "-I", str(ROOT / "ui"), "-I", str(unicode_dir),
                        *(str(ROOT / "ui" / path) for path in sources),
                        str(unicode_dir / "unicode.c"), str(unicode_dir / "unicode_data.c"),
-                       str(ROOT / "tests/fixtures/content_dialog.c"), "-o", str(exe)]
-            for cmd in (command, [str(exe)]):
+                       str(ROOT / "samples/gallery/content_dialog.c"), str(ROOT / "tests/fixtures/content_dialog.c"), "-o", str(exe)]
+            for cmd in (command, [str(exe), str(ROOT / "fonts/selawk.ttf"), str(ROOT / "fonts/selawksb.ttf")]):
                 result = private_desktop.run(cmd, capture_output=True, text=True, timeout=120)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

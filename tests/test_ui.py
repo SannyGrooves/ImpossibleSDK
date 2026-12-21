@@ -10942,8 +10942,8 @@ class ControlsContractTests(unittest.TestCase):
             _nc_mod.recover_scaffold(tr, "foreign_widget")
             self.assertFalse((tr / "ui" / "controls" / "foreign_widget.h").exists())
             self.assertEqual(foreign_g.read_text(encoding="utf-8"), "CONCURRENT FOREIGN BYTES\n")
-            # Reconciliation #3: unrelated test checking samples/gallery/<name>.c (absent from staged env)
-            # must fail baseline too and never earn false mutation proof.
+            # Reconciliation #3: checking the gallery file alone survives both mutations
+            # and must never earn false mutation proof.
             gallery_only_test = (
                 "import pathlib, unittest\n"
                 "class TestGalleryOnly(unittest.TestCase):\n"
@@ -11266,7 +11266,7 @@ class ControlsContractTests(unittest.TestCase):
             cwd=str(ROOT), capture_output=True, text=True, timeout=30,
         )
         self.assertEqual(rc.returncode, 0, rc.stdout + rc.stderr)
-        self.assertIn("391 items mapped, 46 required items answered", rc.stdout)
+        self.assertIn("391 items mapped, 55 required items answered", rc.stdout)
         import check_roadmap
         self.assertEqual(check_roadmap.generate_answers_doc(ROOT),
                          (ROOT / "docs/os-roadmap-answers.md").read_text(encoding="utf-8"))
@@ -11283,6 +11283,7 @@ class ControlsContractTests(unittest.TestCase):
                 "tests/test_control_tooltip.py",
                 "tests/test_control_title_bar.py", "tests/test_live.py", "tests/fixtures/test_windows.c",
                 "tests/fixtures/menu.c", "tests/test_control_menu.py",
+                "ui/controls/content_dialog.c", "tests/fixtures/content_dialog.c", "tests/test_control_content_dialog.py",
             ):
                 dst = tr / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)

@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "peer.h"
 #include "engine.h"
+#include "font.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -47,7 +48,7 @@ typedef struct im_dialog_options {
     const char *title, *content, *accessible_name;
     im_dialog_action buttons[3];
     const struct im_dialog_measure *measure; /* Initial size for a popup-backed window. */
-    bool reduced_motion;
+    bool reduced_motion, in_place, accent_border;
     im_dialog_default default_button;
     bool content_focusable, rtl;
     im_dialog_response (*notify)(struct im_content_dialog *, im_dialog_event, im_dialog_result,
@@ -60,11 +61,13 @@ typedef struct im_dialog_measure {
     im_palette palette;
     im_fixed scale, width, height, desired_width, title_height, content_height, button_height;
     bool full;
+    bool density_compact;
 } im_dialog_measure;
 
 typedef struct im_dialog_layout {
     im_rect bounds, title, content, commands, buttons[3];
     im_fixed scale, limit;
+    bool full;
 } im_dialog_layout;
 
 /* Stable storage from initialization through the last callback, including reentrant destruction. */
@@ -98,6 +101,18 @@ im_dialog_status im_content_dialog_show(im_content_dialog *dialog, im_dialog_win
 
 /* Arrange measured children without changing the current viewport if sizing fails. */
 bool im_content_dialog_arrange(im_content_dialog *dialog, const im_dialog_measure *measure);
+
+/* Typography and temporary storage supplied by the host. Text scale is a percentage from 100 to 300. */
+typedef struct im_dialog_paint {
+    im_allocator alloc;
+    const im_font *body, *semibold;
+    unsigned text_scale;
+    bool keyboard_focus;
+} im_dialog_paint;
+
+/* Paint the arranged modal surface at the supplied elapsed time in milliseconds. */
+bool im_content_dialog_draw(im_content_dialog *dialog, im_surface *surface, const im_dialog_paint *paint,
+                            uint32_t elapsed);
 
 /* Synchronize a hosted popup with its newly arranged dialog bounds. */
 bool im_content_dialog_resize_popup(im_content_dialog *dialog);

@@ -1,5 +1,6 @@
 #include "command.h"
 #include "popup.h"
+#include "layer.h"
 #include "template_data.h"
 #include <stdlib.h>
 #include "controls/content_dialog.h"
@@ -233,7 +234,64 @@ static int automation(void) {
     return 0;
 }
 
-int main(void) {
+bool gallery_page_content_dialog(im_surface *, const im_dialog_options *, const im_dialog_paint *,
+                                 const im_input_event *, size_t, uint32_t, bool (*)(im_content_dialog *));
+
+static int render(char **paths) {
+    static unsigned char data[2][1024*1024];
+    im_font fonts[2];
+    for (unsigned i=0;i<2;++i) {
+        FILE *file=fopen(paths[i],"rb");
+        CHECK(file);
+        size_t n=fread(data[i],1,sizeof(data[i]),file);
+        CHECK(!fclose(file) && im_font_init(&fonts[i],data[i],n));
+    }
+    static uint32_t pixels[420*360];
+    failures fail={0};
+    im_allocator alloc={fault_alloc,fault_resize,fault_release,&fail};
+    im_surface surface={.width=420,.height=360,.stride=420,.scale=IM_ONE,.pixels=pixels};
+    im_layer_ctx layers;
+    CHECK(im_layer_init(&layers,&surface,alloc,4*1024*1024));
+    im_dialog_measure m={.width=D(420),.height=D(360),.content_height=D(40),.title_height=D(28)};
+    im_dialog_options options={.measure=&m,.title="Title",.content="Body",.reduced_motion=true};
+    im_dialog_paint paint={.alloc=alloc,.body=&fonts[0],.semibold=&fonts[1],.keyboard_focus=true,.text_scale=100};
+    for (unsigned mask=0;mask<8;++mask) {
+        for (unsigned i=0;i<3;++i) options.buttons[i].label=mask&(1u<<i) ? "Action" : NULL;
+        options.default_button=(im_dialog_default)(mask%4);
+        options.rtl=mask%2;
+        options.in_place=mask==2;
+        options.accent_border=mask==3;
+        m.full=mask==4;
+        m.density_compact=mask==5;
+        paint.text_scale=mask==6 ? 200 : 100;
+        for (size_t i=0;i<sizeof(pixels)/sizeof(*pixels);++i) pixels[i]=0xabcdef;
+        CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,1000,NULL));
+        CHECK((pixels[0]==0xabcdef)==options.in_place);
+        CHECK(pixels[180*420+210]!=0xabcdef);
+        CHECK(!layers.frame_count);
+    }
+    im_input_event key={.kind=IM_INPUT_KEY_DOWN,.key=27};
+    pixels[0]=0xabcdef;
+    options.reduced_motion=false;
+    CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,0,NULL));
+    CHECK(pixels[0]==0xabcdef);
+    CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,40,NULL));
+    uint32_t intermediate=pixels[0];
+    CHECK(intermediate!=0xabcdef && !layers.frame_count && !surface.transform);
+    pixels[0]=0xabcdef;
+    options.reduced_motion=true;
+    CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,0,NULL));
+    CHECK(pixels[0]!=0xabcdef && pixels[0]!=intermediate);
+    pixels[0]=0xabcdef;
+    CHECK(gallery_page_content_dialog(&surface,&options,&paint,&key,1,1000,NULL));
+    CHECK(pixels[0]==0xabcdef);
+    im_layer_destroy(&layers);
+    CHECK(!fail.live);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    CHECK(argc==3 && !render(argv+1));
     CHECK(!strcmp(im_template_content_dialog(),IM_CONTENT_DIALOG_TEMPLATE_KEY));
     CHECK(!strcmp(im_template_content_dialog(),im_templates[IM_TEMPLATE_CONTENT_DIALOG].key));
     CHECK(!automation());

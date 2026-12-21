@@ -1,5 +1,9 @@
 /* Keyboard routing follows pinned ContentDialog_Partial.cpp (MIT). */
 #include "content_dialog_internal.h"
+#include "button.h"
+#include "paragraph.h"
+#include "layer.h"
+#include "transform.h"
 
 const char *im_template_content_dialog(void) {
     return IM_CONTENT_DIALOG_TEMPLATE_KEY;
@@ -73,7 +77,8 @@ bool im_content_dialog_arrange(im_content_dialog *d, const im_dialog_measure *m)
         const char *label=d->options.buttons[i].label;
         if (label && *label) ++count;
     }
-    im_fixed button=clamp(m->button_height,im_value(p,IM_VALUE_ContentDialogButtonMinHeight)[0],INT32_MAX);
+    im_fixed density=m->density_compact ? 24*IM_ONE : im_value(p,IM_VALUE_ContentDialogButtonMinHeight)[0];
+    im_fixed button=clamp(m->button_height,density,INT32_MAX);
     int64_t bar=count ? (int64_t)button+pad[1]+pad[3] : 0;
     int64_t fixed=bar+border[1]+border[3]+pad[1]+pad[3]+separator+title+margin;
     im_fixed width=clamp(m->desired_width,im_value(p,IM_VALUE_ContentDialogMinWidth)[0],
@@ -85,7 +90,7 @@ bool im_content_dialog_arrange(im_content_dialog *d, const im_dialog_measure *m)
     int columns=count==3 ? 3 : 2;
     im_fixed space=width-border[0]-border[2]-pad[0]-pad[2]-(columns-1)*gap;
     if (height<fixed || space<columns*IM_TOUCH_MIN_DIP*IM_ONE) return false;
-    im_dialog_layout l={0};
+    im_dialog_layout l={.full=m->full};
     im_fixed x=(m->width-width)/2, y=(m->height-height)/2;
     l.bounds=(im_rect){x,y,x+width,y+height};
     im_fixed left=x+border[0]+pad[0], right=x+width-border[2]-pad[2];
@@ -251,4 +256,132 @@ bool im_content_dialog_input(im_content_dialog *d, const im_input_event *event, 
         on_pointer(d,event);
     if (event->kind!=IM_INPUT_KEY_DOWN) return true;
     return on_key(d,event);
+}
+
+static bool im_state_content_dialog(const im_content_dialog *d, im_engine_state *sm, const im_palette *p) {
+    static const char *const masks[]={
+        "NoneVisible","PrimaryVisible","SecondaryVisible","PrimaryAndSecondaryVisible",
+        "CloseVisible","PrimaryAndCloseVisible","SecondaryAndCloseVisible","AllVisible"
+    };
+    static const char *const defaults[]={
+        "NoDefaultButton","PrimaryAsDefaultButton","SecondaryAsDefaultButton","CloseAsDefaultButton"
+    };
+    unsigned mask=0;
+    for (unsigned i=0;i<3;++i)
+        if (d->layout.buttons[i].right) mask |= 1u<<i;
+    im_engine_states_init(sm,IM_ENGINE_TEMPLATE_CONTENT_DIALOG,p);
+    im_engine_states_set_reduced_motion(sm,d->options.reduced_motion,0);
+    return im_engine_states_go_to(sm,!d->owner ? "DialogHidden" :
+        d->options.in_place ? "DialogShowingWithoutSmokeLayer" : "DialogShowing",0) &&
+        im_engine_states_go_to(sm,d->layout.full ? "FullDialogSizing" : "DefaultDialogSizing",0) &&
+        im_engine_states_go_to(sm,masks[mask],0) &&
+        im_engine_states_go_to(sm,defaults[d->options.default_button],0) &&
+        im_engine_states_go_to(sm,d->options.accent_border ? "AccentColorBorder" : "NoBorder",0);
+}
+
+static im_fixed device(im_fixed v, im_fixed scale) {
+    return clamp((int64_t)v*scale/IM_ONE,INT32_MIN,INT32_MAX);
+}
+
+static im_rect pixels(im_rect r, im_fixed scale) {
+    return (im_rect){device(r.left,scale),device(r.top,scale),device(r.right,scale),device(r.bottom,scale)};
+}
+
+static bool label(im_surface *s, const im_dialog_paint *paint, im_rect r, const char *text, bool rtl,
+                  bool title, bool button, im_fixed offset, enum im_brush_id ink) {
+    if (!text || !*text || r.bottom<=r.top) return true;
+    size_t n=0;
+    while (text[n]) ++n;
+    const im_type_ramp_style *type=im_type_ramp(title ? IM_TYPE_SUBTITLE : IM_TYPE_BODY);
+    im_fixed size=device(type->font_size,s->scale), line=device(type->line_height,s->scale);
+    im_para_run run={.byte_end=(uint32_t)n,.font=title ? paint->semibold : paint->body,
+        .font_size=(im_fixed)((int64_t)size*paint->text_scale/100),.kerning=true,
+        .color=im_brush_over(&s->palette,ink,0,IM_ONE,s->scale)};
+    im_para_style style={.max_width=r.right-r.left,.line_height=(im_fixed)((int64_t)line*paint->text_scale/100),
+        .max_lines=button ? 1 : title ? 2 : 0,.wrap=button ? IM_PARA_NO_WRAP : IM_PARA_WRAP,
+        .align=button ? IM_PARA_ALIGN_CENTER : rtl ? IM_PARA_ALIGN_RIGHT : IM_PARA_ALIGN_LEFT,
+        .base_dir=rtl ? IM_BIDI_BASE_RTL : IM_BIDI_BASE_LTR};
+    im_paragraph para;
+    if (!im_paragraph_build(&para,paint->alloc,text,n,&run,1,&style)) return false;
+    bool ok=im_layer_push_clip_rect(s->layers,r);
+    if (ok) {
+        im_fixed y=r.top+(button ? (r.bottom-r.top-para.height)/2 : -device(offset,s->scale));
+        ok=im_paragraph_draw(s,paint->alloc,&para,r.left,y);
+        im_layer_pop_clip(s->layers);
+    }
+    im_paragraph_destroy(&para);
+    return ok;
+}
+
+static bool draw_panel(im_content_dialog *d, im_surface *s, const im_dialog_paint *paint,
+                       const im_engine_state *sm, uint32_t elapsed) {
+    const im_dialog_layout *l=&d->layout;
+    im_fixed scale=s->scale;
+    im_rect box=pixels(l->bounds,scale);
+    im_fixed radius=device(im_value(&s->palette,IM_VALUE_OverlayCornerRadius)[0],scale);
+    im_fixed border=device(im_value(&s->palette,IM_VALUE_ContentDialogBorderWidth)[0],scale);
+    im_radii corners={radius,radius,radius,radius};
+    im_fill(s,box,corners,IM_BRUSH_ContentDialogBackground);
+    im_rect top=box;
+    if (l->commands.bottom) top.bottom=device(l->commands.top,scale);
+    im_fill(s,top,l->commands.bottom ? (im_radii){radius,radius,0,0} : corners,IM_BRUSH_ContentDialogTopOverlay);
+    if (l->commands.bottom) {
+        im_rect divider=top;
+        divider.top=divider.bottom-device(im_value(&s->palette,IM_VALUE_ContentDialogSeparatorThickness)[3],scale);
+        im_fill(s,divider,(im_radii){0},IM_BRUSH_ContentDialogSeparatorBorderBrush);
+    }
+    uint32_t edge=im_brush_over(&s->palette,IM_BRUSH_ContentDialogBorderBrush,0,IM_ONE,scale);
+    edge=im_engine_states_sample_color(sm,"BackgroundElement","BorderBrush",elapsed,edge);
+    im_stroke_argb(s,box,corners,border,edge);
+    bool rtl=d->options.rtl;
+    if (!label(s,paint,pixels(l->title,scale),d->options.title,rtl,true,false,0,IM_BRUSH_ContentDialogForeground) ||
+        !label(s,paint,pixels(l->content,scale),d->options.content,rtl,false,false,d->offset,IM_BRUSH_ContentDialogForeground))
+        return false;
+    static const enum im_brush_id colors[2][4]={
+        {IM_BRUSH_ButtonForeground,IM_BRUSH_ButtonForegroundPointerOver,IM_BRUSH_ButtonForegroundPressed,IM_BRUSH_ButtonForegroundDisabled},
+        {IM_BRUSH_AccentButtonForeground,IM_BRUSH_AccentButtonForegroundPointerOver,IM_BRUSH_AccentButtonForegroundPressed,IM_BRUSH_AccentButtonForegroundDisabled}
+    };
+    uint64_t generation=d->generation;
+    for (unsigned i=0;i<3;++i) {
+        if (!l->buttons[i].right) continue;
+        bool enabled=im_content_dialog_enabled(d,(im_dialog_button)i);
+        if (d->generation!=generation) return false;
+        im_button_state state=!enabled ? IM_DISABLED : d->hover!=i ? IM_REST :
+            d->captured && d->pressed==i ? IM_PRESSED : IM_HOVER;
+        bool accent=d->options.default_button==i+1;
+        im_rect action=pixels(l->buttons[i],scale);
+        im_draw_button(s,action,accent ? IM_BUTTON_ACCENT : IM_BUTTON,state);
+        if (!label(s,paint,action,d->options.buttons[i].label,rtl,false,true,0,colors[accent][state])) return false;
+        if (paint->keyboard_focus && d->focus==i && !im_engine_input_draw_button_focus(s,l->buttons[i])) return false;
+    }
+    return true;
+}
+
+bool im_content_dialog_draw(im_content_dialog *d, im_surface *s, const im_dialog_paint *paint, uint32_t elapsed) {
+    if (!d || !s || !paint || !s->pixels || s->width<=0 || s->height<=0 || s->width>32767 || s->height>32767 ||
+        s->stride<s->width || (unsigned)s->palette.theme>IM_THEME_HIGH_CONTRAST) return false;
+    im_engine_state sm;
+    if (!im_state_content_dialog(d,&sm,&s->palette)) return false;
+    if (!d->owner) return true;
+    const im_dialog_layout *l=&d->layout;
+    if (l->scale!=s->scale || s->scale<=0 || s->scale>8*IM_ONE || !s->layers ||
+        !paint->body || !paint->semibold || paint->text_scale<100 || paint->text_scale>300 ||
+        !paint->alloc.alloc || !paint->alloc.free || !paint->alloc.realloc) return false;
+    im_fixed opacity=im_engine_states_sample_fixed(&sm,"LayoutRoot","Opacity",elapsed,IM_ONE);
+    if (opacity<=0) return true;
+    im_fixed zoom=im_engine_states_sample_fixed(&sm,"ScaleTransform","ScaleX",elapsed,IM_ONE);
+    im_rect box=pixels(l->bounds,s->scale);
+    im_rect canvas={0,0,s->width*IM_ONE,s->height*IM_ONE};
+    const im_transform *saved=s->transform;
+    im_transform local=im_transform_scale_at(zoom,zoom,box.left+(box.right-box.left)/2,box.top+(box.bottom-box.top)/2);
+    im_transform combined=local;
+    if (saved && !im_transform_multiply(&local,saved,&combined)) return false;
+    if (opacity<IM_ONE && im_layer_push(s->layers,canvas,(uint8_t)((opacity*255+IM_ONE/2)/IM_ONE),
+                                         false,(im_radii){0})==IM_LAYER_ERR) return false;
+    if (!d->options.in_place) im_fill(s,canvas,(im_radii){0},IM_BRUSH_ContentDialogSmokeFill);
+    if (zoom!=IM_ONE) s->transform=&combined;
+    bool ok=draw_panel(d,s,paint,&sm,elapsed);
+    s->transform=saved;
+    if (opacity<IM_ONE) im_layer_pop(s->layers);
+    return ok;
 }
