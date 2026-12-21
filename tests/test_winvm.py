@@ -143,6 +143,23 @@ class LivePass(unittest.TestCase):
         with live.alone(self.root) as again:
             self.assertTrue(again)
 
+    def test_live_job_reports_first_changed_script_event_without_dropping_it(self):
+        sys.path.insert(0, str(ROOT / "reference"))
+        import live_job
+        with tempfile.TemporaryDirectory() as tmp:
+            event = {"Step": "0:pointer_click", "Event": "PointerEntered", "PointerType": "Mouse"}
+            for name, events in (("fresh", [event, event]), ("store", [event])):
+                (Path(tmp) / name).mkdir()
+                case = {"id": "a", "script_log": {"Events": events}}
+                (Path(tmp) / name / "cases.json").write_text(json.dumps({"cases": [case]}), encoding="utf-8")
+            self.assertEqual(live_job.differences(Path(tmp) / "fresh", Path(tmp) / "store"),
+                             ["a: script_log differs at Events[1] (expected end, got 0:pointer_click PointerEntered Mouse)"])
+
+            case["script_log"] = {"Events": [event], "CaptionTrace": [], "SearchDrag": None}
+            (Path(tmp) / "fresh/cases.json").write_text(json.dumps({"cases": [case]}), encoding="utf-8")
+            self.assertEqual(live_job.differences(Path(tmp) / "fresh", Path(tmp) / "store"),
+                             ["a: script_log differs in CaptionTrace, SearchDrag"])
+
     def test_live_job_differences_catches_a_capture_that_stopped_waiting_for_its_transition(self):
         sys.path.insert(0, str(ROOT / "reference"))
         import live_job

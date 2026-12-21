@@ -38,8 +38,10 @@ public sealed class ScriptEventDto
 
 public sealed class ScriptResultDto
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int[]? SearchDrag { get; set; }
-    public List<string> CaptionTrace { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? CaptionTrace { get; set; }
     public List<ScriptEventDto> Events { get; set; } = new();
     public Dictionary<string, object?> FinalState { get; set; } = new();
     public List<string> CleanupReleases { get; set; } = new();
@@ -666,13 +668,15 @@ public static class Script
         SelectionChangedEventHandler selectionChangedHandler = (_, _) => Record("SelectionChanged", "", target);
 
         // Observe the complete application event stream independently of the routed input log.
-        void TrackBack(TitleBar sender, object args) => result.CaptionTrace.Add("BackRequested");
-        void TrackPane(TitleBar sender, object args) => result.CaptionTrace.Add("PaneRequested");
+        var captionTrace = new List<string>();
+        void TrackBack(TitleBar sender, object args) => captionTrace.Add("BackRequested");
+        void TrackPane(TitleBar sender, object args) => captionTrace.Add("PaneRequested");
         void TrackFocus(object sender, RoutedEventArgs args) =>
-            result.CaptionTrace.Add(DescribeFocused(target.XamlRoot) == "TextBox:CaptionSearch" ? "SearchFocused" : "OtherFocused");
-        void TrackLoss(object sender, RoutedEventArgs args) => result.CaptionTrace.Add("LostFocus");
+            captionTrace.Add(DescribeFocused(target.XamlRoot) == "TextBox:CaptionSearch" ? "SearchFocused" : "OtherFocused");
+        void TrackLoss(object sender, RoutedEventArgs args) => captionTrace.Add("LostFocus");
         if (target is TitleBar observedBar)
         {
+            result.CaptionTrace = captionTrace;
             observedBar.BackRequested += TrackBack;
             observedBar.PaneToggleRequested += TrackPane;
             observedBar.GotFocus += TrackFocus;
@@ -854,7 +858,7 @@ public static class Script
                             bool mouse = step.Action == "caption_right_click";
                             POINT? point = mouse ? TargetScreenPoint(window, bar, 210, 22, true, currentStep) : null;
                             await VerifyCaptionMenuAsync(hwnd, currentStep, point);
-                            result.CaptionTrace.Add((mouse ? "RightClick=" : "AltSpace=") + DescribeFocused(target.XamlRoot));
+                            captionTrace.Add((mouse ? "RightClick=" : "AltSpace=") + DescribeFocused(target.XamlRoot));
                             Record(mouse ? "CaptionRightClickDismissed" : "SystemMenuDismissed");
                         }
                         else
@@ -879,7 +883,7 @@ public static class Script
                                 SendKeyChord(hwnd, (ushort)VirtualKey.Left, false, currentStep, caption: true);
                                 for (int attempt = 0; requests == 0 && attempt < 40; ++attempt) await Task.Delay(25);
                                 await Task.Delay(100);
-                                result.CaptionTrace.Add("AfterBack=" + DescribeFocused(target.XamlRoot));
+                                captionTrace.Add("AfterBack=" + DescribeFocused(target.XamlRoot));
                                 Record("CaptionAfterBack");
                                 if (requests != 1) throw new InvalidOperationException($"Alt-Left raised {requests} Back requests");
                             }

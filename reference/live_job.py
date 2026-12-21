@@ -3,6 +3,7 @@ The `live` job of .github/workflows/build.yml runs it on every push and is the p
 in the test machine, to reproduce a red job. Pixels are held only within a limit: neither draws with a graphics card or the
 store's accent. Layout, automation and script logs are held exactly."""
 import json
+from itertools import zip_longest
 import os
 import shutil
 import subprocess
@@ -54,6 +55,26 @@ def _non_bg_bbox(buf, width, height):
     return None if max_x < 0 else (min_x, min_y, max_x, max_y)
 
 
+def _script_detail(old, new):
+    """Identify the first differing event without printing recorded control content."""
+    def changed(a, b):
+        return sorted(k for k in a.keys() | b.keys() if k not in a or k not in b or a[k] != b[k])
+
+    def describe(event):
+        if event is None:
+            return "end"
+        return " ".join(str(event.get(key, "")) for key in ("Step", "Event", "PointerType")).rstrip()
+
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return ""
+    for index, (want, got) in enumerate(zip_longest(old.get("Events", []), new.get("Events", []))):
+        if want != got:
+            fields = changed(want, got) if want and got else []
+            detail = f" at Events[{index}] (expected {describe(want)}, got {describe(got)})"
+            return detail + (" changed " + ", ".join(fields) if fields else "")
+    return " in " + ", ".join(changed(old, new))
+
+
 def differences(fresh_dir, store):
     fresh = {c["id"]: c for c in json.loads((fresh_dir / "cases.json").read_text(encoding="utf-8"))["cases"]}
     stored = {c["id"]: c for c in json.loads((store / "cases.json").read_text(encoding="utf-8"))["cases"]}
@@ -63,7 +84,10 @@ def differences(fresh_dir, store):
         if i not in fresh:
             continue
         new = fresh[i]
-        found += [f"{i}: {key} differs" for key in EXACT if new.get(key) != old.get(key)]
+        for key in EXACT:
+            if new.get(key) != old.get(key):
+                detail = _script_detail(old.get(key), new.get(key)) if key == "script_log" else ""
+                found.append(f"{i}: {key} differs{detail}")
         if "file" not in old:
             continue
         name = old["file"] if old["file"].endswith(".z") else old["file"] + ".z"

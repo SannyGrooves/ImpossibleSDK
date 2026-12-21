@@ -1550,6 +1550,10 @@ class LiveReference(unittest.TestCase):
 
                 # Scripted button gives identical event + focus log across two independent runs,
                 # with touch_tap GotFocus settled before Click (deterministic ordering across refreshes).
+                # Caption-only observations must leave the full Button script schema intact.
+                stored = json.loads((ROOT / "tests/reference/cases.json").read_text(encoding="utf-8"))
+                expected = next(c["script_log"] for c in stored["cases"] if c["id"] == "button-Script-Dark")
+                self.assertEqual(by1["btn-script-live"]["script_log"], expected)
                 validate_script_log(by1["btn-script-live"]["script_log"])
                 self.assertEqual(by1["btn-script-live"]["script_log"], by2["btn-script-live"]["script_log"])
                 touch_evts = [e["Event"] for e in by1["btn-script-live"]["script_log"]["Events"] if e["Step"] == "3:touch_tap"]
