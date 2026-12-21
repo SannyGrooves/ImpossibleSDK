@@ -17,6 +17,7 @@ static bool count_entry(void *user, const char *name, bool folder) {
 
 int im_main(void) {
     unsigned char bytes[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+    if (!im_version() || !im_equal(im_version(), IMPOSSIBLE_SDK_VERSION)) return 24;
     if (!deep(3)) return 1;
     memmove(bytes + 2, bytes, 6);
     if (memcmp(bytes, (unsigned char[]){0, 1, 0, 1, 2, 3, 4, 5}, 8)) return 2;

@@ -21,6 +21,17 @@ extern "C" {
 /* Every program defines this. Its result is the exit code. */
 int im_main(void);
 
+/* The SDK's semantic version: a major release may change the API, a minor one adds to it, a patch fixes behaviour.
+   Before 1.0.0 a minor release may still change the API, and CHANGELOG.md says what changed. The one source is
+   "version" in project.json; tests/test_seed.py refuses these lines when they disagree with it. */
+#define IMPOSSIBLE_SDK_VERSION_MAJOR 0
+#define IMPOSSIBLE_SDK_VERSION_MINOR 1
+#define IMPOSSIBLE_SDK_VERSION_PATCH 0
+#define IMPOSSIBLE_SDK_VERSION "0.1.0"
+
+/* The version of the SDK a program was linked with, as IMPOSSIBLE_SDK_VERSION spells it. */
+const char *im_version(void);
+
 /* Zeroed memory, or NULL when there is none. */
 IM_MEMORY void *im_alloc(size_t bytes);
 

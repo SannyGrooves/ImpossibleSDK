@@ -1,6 +1,7 @@
 {
   "name": "Impossible SDK",
   "tagline": "A small C kit for Windows programs that Impossible OS will run too.",
+  "version": "0.1.0",
   "repo_url": "https://github.com/rizonesoft/ImpossibleSDK",
   "site_url": "https://sdk.impossibleos.co",
   "os_url": "https://impossibleos.co",

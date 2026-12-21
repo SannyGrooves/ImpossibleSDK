@@ -91,6 +91,10 @@ static const wchar_t *skip(const wchar_t *at, bool escapes) {
     return at;
 }
 
+const char *im_version(void) {
+    return IMPOSSIBLE_SDK_VERSION;
+}
+
 const wchar_t *im_command_line(void) {
     const wchar_t *at = skip(GetCommandLineW(), false);
     while (*at == L' ' || *at == L'\t') at++;

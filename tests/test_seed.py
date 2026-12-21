@@ -275,6 +275,19 @@ class HeldFiles(unittest.TestCase):
 
 
 @unittest.skipUnless(ON_WINDOWS, "needs Windows, directly or through WSL")
+class Version(unittest.TestCase):
+    """One version: project.json holds it, base.h and the changelog follow it."""
+
+    def test_project_json_base_h_and_changelog_agree(self):
+        version = json.loads((ROOT / "project.json").read_text(encoding="utf-8"))["version"]
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+        header = (ROOT / "include/impossible/base.h").read_text(encoding="utf-8")
+        for name, value in zip(("MAJOR", "MINOR", "PATCH"), version.split(".")):
+            self.assertRegex(header, rf"#define IMPOSSIBLE_SDK_VERSION_{name} {value}\n")
+        self.assertIn(f'#define IMPOSSIBLE_SDK_VERSION "{version}"', header)
+        self.assertRegex((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), rf"(?m)^## {re.escape(version)}\b")
+
+
 class Samples(unittest.TestCase):
     def run_sample(self, name, *arguments):
         import private_desktop
