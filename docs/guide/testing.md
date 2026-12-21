@@ -1,4 +1,4 @@
-<!-- page: group="Guide" order=4 sources=tools/visual_page.py,reference/run.py,.github/workflows/build.yml,reference/live_job.py,tools/prove.py,tools/build.py,tools/check_imports.py,tools/header_check.py,tests/test_seed.py,tests/test_ui.py,tools/winvm/live.py reviewed=2026-12-20 -->
+<!-- page: group="Guide" order=4 sources=tools/visual_page.py,reference/run.py,.github/workflows/build.yml,reference/live_job.py,tools/prove.py,tools/build.py,tools/check_imports.py,tools/header_check.py,tests/test_seed.py,tests/test_ui.py,tools/winvm/live.py reviewed=2026-12-21 -->
 # Testing on Windows
 
 How do you prove a program works? Build it in WSL or on Windows, and let Windows itself run the tests against the same files.
@@ -27,7 +27,9 @@ python tools/app_build.py ../Hello     # a program in its own repository
 python3 tools/winvm/live.py            # reproduce a red live job, in the test machine (WSL)
 ```
 
-Live tests move the mouse and press keys, so they run in CI: the `live` job of `.github/workflows/build.yml` runs `reference/live_job.py` on every push. It captures real WinUI, holds it against `tests/reference/`, and runs `tests/test_live.py`; a difference, a failure or a skip turns the build red. To reproduce a red job, `tools/winvm/live.py` runs the same pass in a Hyper-V machine that takes its turn and turns itself off; exit 75 means not now: the machine is busy or memory is short. `[winvm]` in `.conclave/local.toml` names the machine, and `tools/winvm/vm.ps1 -Build` makes it.
+Every pull request runs Build. A push to main runs Build unless it changes only `todo/` or `docs/reviews/` or a combination of the two. For these records, check Site and pre-commit on the pushed commit and Build on its nearest code ancestor.
+
+Live tests move the mouse and press keys, so they run in CI. The `live` job of `.github/workflows/build.yml` runs `reference/live_job.py`. It captures real WinUI, holds it against `tests/reference/`, and runs `tests/test_live.py`; a difference, a failure or a skip turns the build red. To reproduce a red job, `tools/winvm/live.py` runs the same pass in a Hyper-V machine that takes its turn and turns itself off; exit 75 means not now: the machine is busy or memory is short. `[winvm]` in `.conclave/local.toml` names the machine, and `tools/winvm/vm.ps1 -Build` makes it.
 
 Captures that refresh `tests/reference/` use the desktop of the person who asks for them:
 
