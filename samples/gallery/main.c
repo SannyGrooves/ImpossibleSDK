@@ -57,6 +57,7 @@ typedef struct gallery_state {
     walk_clip_buf walk_clip;
     bool use_recording_clipboard;
     bool caption_probe, caption_reported;
+    int caption_presentation;
     bool show_caption, caption_dirty, caption_ready, caption_painted, walk_caption, walk_failed;
     im_title_bar caption;
     im_tooltip_service tips;
@@ -602,6 +603,8 @@ static bool gallery_apply_caption(gallery_state *st, im_title_bar_options option
 static bool gallery_caption_paint(gallery_state *st, im_surface *surface, uint32_t now) {
     if (!st->has_font) return false;
     im_caption_metrics m;
+    if (st->caption.options.fullscreen)
+        return !im_window_caption_metrics(st->window, &m) && st->caption.layout.height == 0;
     if (!im_window_caption_metrics(st->window, &m)) return false;
     const im_appearance *app = &st->last_app;
     st->search_region = (im_title_region){.bounds = {0,0,FX(160),FX(32)}, .parent = -1, .control = true};
@@ -618,6 +621,10 @@ static bool gallery_caption_paint(gallery_state *st, im_surface *surface, uint32
         .inactive = !im_window_is_active(st->window), .accent_title_bars = app->accent_title_bars,
         .back = true, .pane = true, .icon = st->caption_probe ? IM_ICON_NONE : IM_ICON_CALCULATOR
     };
+    if (st->caption_presentation) {
+        options.content.present = false;
+        options.tablet = st->caption_presentation == 2;
+    }
     const im_title_bar_options *old = &st->caption.options;
     if (old->width != options.width || old->left_inset != options.left_inset ||
         old->right_inset != options.right_inset || old->inactive != options.inactive ||
@@ -798,7 +805,8 @@ static void gallery_paint(im_window *window, im_canvas *canvas) {
         im_button_draw(&st->button, &surf, scale_rect(st->n_button->absolute_rect, scale), alloc, now_ms);
         im_toggle_draw(&st->toggle, &surf, scale_rect(st->n_toggle->absolute_rect, scale), alloc, now_ms);
     }
-    im_textbox_draw(&st->textbox, &surf, scale_rect(st->n_textbox->absolute_rect, scale), now_ms);
+    if (!st->caption_presentation)
+        im_textbox_draw(&st->textbox, &surf, scale_rect(st->n_textbox->absolute_rect, scale), now_ms);
     if (st->caption_painted && !st->textbox.focused) {
         size_t length;
         (void)im_textbox_text(&st->textbox, &length);
@@ -821,6 +829,21 @@ static bool gallery_event(im_window *window, const im_event *wev) {
     gallery_state *st = (gallery_state *)window->user;
     if (!gallery_init_ui(st, window)) return false;
     im_title_bar *bar = &st->caption;
+    if (st->caption_probe && wev->kind == IM_KEY_DOWN && wev->key >= 0x7e && wev->key <= 0x81) {
+        /* F15 through F18 select tall, standard, tablet and fullscreen on the same window. */
+        int mode = wev->key - 0x7e;
+        im_title_bar_options next = bar->options;
+        next.content.present = mode == 0;
+        next.tablet = mode == 2;
+        next.fullscreen = mode == 3;
+        if (!gallery_apply_caption(st, next, wev->timestamp_ms)) {
+            st->walk_failed = true;
+            return false;
+        }
+        st->caption_presentation = mode;
+        st->caption_dirty = true;
+        return im_window_invalidate(window, 0, 0, 4096, 4096);
+    }
     /* A probe key queued after the native menu loop samples all three focus owners. */
     if (st->caption_probe && wev->kind == IM_KEY_DOWN && (wev->key == 0x7c || wev->key == 0x7d)) {
         bool search = st->peers.focused_peer == st->p_textbox && st->textbox.focused &&

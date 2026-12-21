@@ -2314,7 +2314,7 @@ public partial class App : Application
             // Capture the idle frame on both hosts before moving focus into Search.
             // Pair the SDK idle render with automation before the script moves focus.
             var idleCaption = hostedCaption ? Dump.DumpAutomation(innerFrame, element, 1.0, 1.0) : null;
-            var captionFrame = hostedCaption ? await CaptureCaptionAsync(window, folder, spec.Id) : null;
+            var captionFrame = hostedCaption ? await CaptureCaptionAsync(window, (TitleBar)element, folder, spec.Id) : null;
             ScriptResultDto? scriptResult = null;
             if (spec.Script != null && spec.Script.Count > 0)
             {

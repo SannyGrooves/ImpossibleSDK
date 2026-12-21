@@ -41,7 +41,7 @@ public partial class App
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr obj);
     [DllImport("gdi32.dll")] private static extern bool GdiFlush();
 
-    private static async Task<object> CaptureCaptionAsync(Window window, string folder, string id)
+    private static async Task<object> CaptureCaptionAsync(Window window, Microsoft.UI.Xaml.Controls.TitleBar control, string folder, string id)
     {
         var hwnd = WindowNative.GetWindowHandle(window);
         // SetTitleBar and ResizeClient post independent non-client layout changes.
@@ -64,6 +64,61 @@ public partial class App
             buttons = new CaptionRect { Left = edge - inset, Right = edge, Top = origin.Y - r.Top,
                                         Bottom = origin.Y - r.Top + bar.Height };
         }
+        int width = r.Right - r.Left, height = r.Bottom - r.Top;
+        await SaveCaptionFrameAsync(hwnd, r, folder, id);
+        var presentations = new System.Collections.Generic.List<object>();
+        var original = control.Content;
+        var originalPresenter = window.AppWindow.Presenter;
+        foreach (string mode in new[] { "standard", "tablet", "standard", "tall", "fullscreen", "tall" })
+        {
+            // The Windows contract uses the expanded TitleBar for touch even
+            // without an editor. An empty content host requests that WinUI height.
+            bool full = mode == "fullscreen";
+            if (full)
+            {
+                control.Visibility = Visibility.Collapsed;
+                window.AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+            }
+            else
+            {
+                if (window.AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+                    window.AppWindow.SetPresenter(originalPresenter);
+                control.Visibility = Visibility.Visible;
+                control.Content = mode == "tall" ? original : mode == "tablet" ? new Microsoft.UI.Xaml.Controls.Grid() : null;
+                window.SetTitleBar(control);
+            }
+            await Task.Delay(350);
+            if (!GetWindowRect(hwnd, out var bounds) || (!full && !bounds.Equals(r)) ||
+                full != (window.AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen))
+                throw new InvalidOperationException($"Wrong caption presenter or restored geometry at {mode}");
+            int strip = full ? 0 : (int)Math.Round(control.ActualHeight);
+            if (strip != (full ? 0 : mode == "standard" ? 32 : 48))
+                throw new InvalidOperationException($"Unexpected {mode} TitleBar height {strip}");
+            string name = id + "-" + presentations.Count;
+            await SaveCaptionFrameAsync(hwnd, bounds, folder, name);
+            presentations.Add(new { mode, strip, name, width = bounds.Right - bounds.Left, height = bounds.Bottom - bounds.Top });
+        }
+        var presenter = (OverlappedPresenter)window.AppWindow.Presenter;
+        var transitions = new System.Collections.Generic.List<string>();
+        foreach (var state in new[] { OverlappedPresenterState.Maximized, OverlappedPresenterState.Restored })
+        {
+            var pt = new WinPoint { X = 210, Y = 22 };
+            if (!ClientToScreen(hwnd, ref pt) || GetForegroundWindow() != hwnd ||
+                !PostCaptionMessage(hwnd, 0xA3, (IntPtr)2, (IntPtr)((pt.Y << 16) | (pt.X & 65535))))
+                throw new InvalidOperationException("Caption double click failed");
+            for (int n = 0; n < 40 && presenter.State != state; ++n) await Task.Delay(50);
+            if (presenter.State != state) throw new InvalidOperationException($"Expected caption state {state}");
+            transitions.Add(presenter.State.ToString());
+            await Task.Delay(150);
+        }
+        var moves = await Script.DragCaptionAsync(window);
+        bool maximized = transitions[0] == "Maximized";
+        return new { width, height, inset, x = origin.X - r.Left, y = origin.Y - r.Top, buttons = new[] { buttons.Left, buttons.Top, buttons.Right, buttons.Bottom },
+                     presentations, moves, transitions, maximized, restored = presenter.State == OverlappedPresenterState.Restored };
+    }
+
+    private static async Task SaveCaptionFrameAsync(IntPtr hwnd, CaptionRect r, string folder, string id)
+    {
         int width = r.Right - r.Left, height = r.Bottom - r.Top;
         int count = checked(width * height * 4);
         var pixels = new byte[count];
@@ -111,22 +166,5 @@ public partial class App
             DeleteDC(dc);
         }
         File.WriteAllBytes(Path.Combine(folder, id + ".window.bgra"), pixels);
-        var presenter = (OverlappedPresenter)window.AppWindow.Presenter;
-        var transitions = new System.Collections.Generic.List<string>();
-        foreach (var state in new[] { OverlappedPresenterState.Maximized, OverlappedPresenterState.Restored })
-        {
-            var pt = new WinPoint { X = 210, Y = 22 };
-            if (!ClientToScreen(hwnd, ref pt) || GetForegroundWindow() != hwnd ||
-                !PostCaptionMessage(hwnd, 0xA3, (IntPtr)2, (IntPtr)((pt.Y << 16) | (pt.X & 65535))))
-                throw new InvalidOperationException("Caption double click failed");
-            for (int n = 0; n < 40 && presenter.State != state; ++n) await Task.Delay(50);
-            if (presenter.State != state) throw new InvalidOperationException($"Expected caption state {state}");
-            transitions.Add(presenter.State.ToString());
-            await Task.Delay(150);
-        }
-        var moves = await Script.DragCaptionAsync(window);
-        bool maximized = transitions[0] == "Maximized";
-        return new { width, height, inset, x = origin.X - r.Left, y = origin.Y - r.Top, buttons = new[] { buttons.Left, buttons.Top, buttons.Right, buttons.Bottom },
-                     moves, transitions, maximized, restored = presenter.State == OverlappedPresenterState.Restored };
     }
 }

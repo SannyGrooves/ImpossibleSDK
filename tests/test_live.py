@@ -98,6 +98,16 @@ class LiveTestBinaryLookup(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "clipped"):
             check_raster("wide", frame[:900*4] + bytes(1500*4), 2400, 1)
 
+    def test_caption_fullscreen_rejects_stale_strip_or_changed_client(self):
+        from caption_window import check_fullscreen
+        frame = bytes([243, 243, 243, 255])*800
+        check_fullscreen(frame, frame, 800)
+        for bad in (frame[:-4], bytes(4)+frame[4:], frame[:-4]+bytes(4)):
+            with self.assertRaises(AssertionError):
+                check_fullscreen(frame, bad, 800)
+        with self.assertRaises(AssertionError):
+            check_fullscreen(bytes(3200), bytes(3200), 800)
+
     def test_caption_trace_requires_drag_and_focus_through_both_menus(self):
         from caption_window import check_caption_trace
         focus = "TextBox:CaptionSearch"
@@ -4377,6 +4387,26 @@ class LiveReference(unittest.TestCase):
                     from caption_window import check_caption_trace
                     log = case["script_log"]
                     check_caption_trace(sdk, dict(caption, moves=[*caption["moves"], log["SearchDrag"]]), log["CaptionTrace"])
+                    from caption_window import check_fullscreen
+                    sequence = [("standard", 32), ("tablet", 48), ("standard", 32), ("tall", 48),
+                                ("fullscreen", 0), ("tall", 48)]
+                    records = caption["presentations"]
+                    self.assertEqual([(p["mode"], p["strip"]) for p in records], sequence)
+                    for actual, record in zip(sdk["presentations"], records, strict=True):
+                        fw, fh, image = actual
+                        expected_frame = (out / (record["name"] + ".window.bgra")).read_bytes()
+                        self.assertEqual((fw, fh), (record["width"], record["height"]))
+                        if record["mode"] == "fullscreen":
+                            check_fullscreen(expected_frame, image, fw * fh)
+                        else:
+                            self.assertEqual((fw, fh), (stride, caption["height"]))
+                            self.compare_bgra_buffers(record["name"], expected_frame, image)
+                            compare_buttons(expected_frame, image, fw, caption["buttons"])
+                            check_client(expected_frame, image, fw, fh, x, y, w, record["strip"])
+                            start = 4*(y*fw+x)
+                            stop = start + 4*fw*record["strip"]
+                            self.compare_bgra_buffers(record["mode"], expected_frame[start:stop], image[start:stop],
+                                                      background_pixel=22*fw+210)
                     self.assertEqual(sdk["dpi"], 96)
                     self.assertEqual(sdk["client_width"], w)
                     self.assertEqual((sdk["width"], sdk["x"], sdk["y"]), (stride, x, y))

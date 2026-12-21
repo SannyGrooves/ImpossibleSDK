@@ -343,6 +343,15 @@ def drag_caption(child, hwnd, origin, drag_x, search_x, y, max_x, max_y):
             ((before, first), (first, second), (second, third))]
 
 
+def check_fullscreen(reference, actual, count):
+    """A fullscreen probe has a plain light client from edge to edge, with no system strip."""
+    if not count or len(reference) != 4*count or len(actual) != len(reference):
+        raise AssertionError("missing fullscreen frame")
+    for k in range(3):
+        if reference[k] < 224 or reference[k::4] != bytes([reference[k]])*count or actual[k::4] != reference[k::4]:
+            raise AssertionError(f"fullscreen client or leftover caption differs in channel {k}")
+
+
 def check_caption_trace(sdk, caption, trace):
     """Compare both native motion and every focus and invocation callback in order."""
     if sdk["moves"] != caption["moves"] or sdk["moves"] != [[32, 0], [-32, 0], [0, 0]]:
@@ -453,6 +462,29 @@ def capture_gallery(program):
         if not {8, 9, 20} <= native:
             raise AssertionError(f"missing native buttons {native}, rect {buttons.left} {buttons.right} origin {origin.x} {origin.y} offset {x} {y} width {width}")
         search = next(column for column in range(px(220), client_width - px(150), 4) if hit(column, px(20)) == 1)
+        presentations = []
+        for mode in (1, 2, 1, 0, 3, 0):
+            post(0x100, 0x7e + mode, 1)
+            # Poll the actual caption hit boundary after the host processes the posted key.
+            time.sleep(0.2)
+            def current():
+                r, cl = w.RECT(), w.RECT()
+                if not user.GetWindowRect(hwnd, c.byref(r)) or not user.GetClientRect(hwnd, c.byref(cl)):
+                    return None
+                if mode == 3:
+                    if cl.right <= client_width or cl.bottom <= px(452) or user.GetWindowLongW(hwnd, -16) & 0xc00000:
+                        return None
+                elif (not geometry() or cl.right != client_width or
+                      (r.left, r.top, r.right, r.bottom) != (outer.left, outer.top, outer.right, outer.bottom) or
+                      hit(px(210), px(38)) != (1 if mode == 1 else 2)):
+                    return None
+                return r
+            rect = wait_for(child, current, f"presentation {mode} geometry or drag region")
+            if mode != 3:
+                check_button_hits(hit, (buttons.left, buttons.top, buttons.right, buttons.bottom), x, y)
+            fw, fh = rect.right - rect.left, rect.bottom - rect.top
+            image = settled_frame(lambda: capture_frame(hwnd, fw, fh, rect if live else None))
+            presentations.append((fw, fh, image))
         transitions = []
         drag = ((origin.y + px(22)) & 65535) << 16 | ((origin.x + px(210)) & 65535)
         for maximized in (True, False):
@@ -493,7 +525,7 @@ def capture_gallery(program):
             raise AssertionError((child.returncode, out, err))
         return dict(dpi=dpi, width=width, height=height, x=x, y=y, client_width=client_width, pixels=pixels,
                     buttons=button_bounds,
-                    moves=moves, transitions=transitions, events=out.decode("utf-8").splitlines())
+                    presentations=presentations, moves=moves, transitions=transitions, events=out.decode("utf-8").splitlines())
     finally:
         if previous_dpi:
             user.SetThreadDpiAwarenessContext(w.HANDLE(previous_dpi))
