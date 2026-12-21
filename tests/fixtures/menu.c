@@ -187,6 +187,34 @@ int main(int argc, char **argv) {
         }
         im_menu_close(&held);
     }
+    /* Switch from touch to a precise pointer with a fully or partly clipped split button. */
+    for (int rtl=0;rtl<=1;++rtl) for (int width=190;width<=208;width+=18) {
+        hold.rtl=rtl;
+        hold.max_width=D(width);
+        CHECK(im_menu_show(&held,&hold,&single,1,rows,handle,NULL));
+        for (int pen=0;pen<2;++pen) {
+            im_input_event point={.device=pen ? IM_DEVICE_PEN : IM_DEVICE_MOUSE,.pointer_id=5,
+                .dev_x=rtl ? D(20) : D(width-20),.dev_y=D(20),.kind=IM_INPUT_POINTER_MOVE};
+            CHECK(im_menu_input(&held,&point,IM_ONE) && held.hover==0 && held.secondary);
+            if (width==208) {
+                point.dev_x=rtl ? D(2) : D(width-2);
+                (void)im_menu_input(&held,&point,IM_ONE);
+                CHECK(held.hover==0 && held.secondary);
+            }
+            point.kind=IM_INPUT_POINTER_DOWN;
+            CHECK(im_menu_input(&held,&point,IM_ONE) && held.captured && held.secondary);
+            expanded=0;
+            point.kind=IM_INPUT_POINTER_UP;
+            CHECK(im_menu_input(&held,&point,IM_ONE) && expanded==1);
+            point.dev_x=D(width/2);
+            point.kind=IM_INPUT_POINTER_DOWN;
+            CHECK(im_menu_input(&held,&point,IM_ONE) && held.captured && !held.secondary);
+            point.kind=IM_INPUT_POINTER_CANCEL;
+            CHECK(im_menu_input(&held,&point,IM_ONE));
+        }
+        im_menu_close(&held);
+    }
+    expanded=0;
     /* MenuFlyoutKeyPressProcess does not bind bare Home/End or typeahead. */
     im_menu_options native=o;
     native.winui_navigation=true;

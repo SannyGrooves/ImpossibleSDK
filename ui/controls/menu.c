@@ -455,12 +455,21 @@ static bool on_pointer(im_menu *m, const im_input_event *e, im_fixed x, im_fixed
     }
     size_t i = 0;
     while (i < m->count && !inside(m->rows[i].bounds,x,y+m->offset)) ++i;
-    bool secondary = i < m->count && inside(m->rows[i].secondary,x,y+m->offset);
-    if (touch && i<m->count && m->items[i].kind==IM_MENU_SPLIT) {
-        im_fixed edge_distance=m->options.rtl ? x-v.left : v.right-1-x;
-        secondary = secondary || edge_distance<DIP(IM_TOUCH_MIN_DIP);
-    } else if (i < m->count && m->items[i].kind == IM_MENU_SPLIT && !secondary &&
-        !inside(m->rows[i].primary,x,y+m->offset)) i = m->count;
+    bool secondary = false;
+    if (i<m->count && m->items[i].kind==IM_MENU_SPLIT) {
+        const im_menu_row *row = &m->rows[i];
+        /* The inner presenter can exceed the viewport. Keep the secondary
+           hit target at the visible trailing edge, including its inset. */
+        im_fixed shift = m->options.rtl ? v.left-row->bounds.left : v.right-row->bounds.right;
+        im_rect target = row->secondary;
+        target.left += shift;
+        target.right += shift;
+        secondary = inside(target,x,y+m->offset) || inside(row->secondary,x,y+m->offset);
+        if (touch) {
+            im_fixed edge_distance=m->options.rtl ? x-v.left : v.right-1-x;
+            secondary = secondary || edge_distance<DIP(IM_TOUCH_MIN_DIP);
+        } else if (!secondary && !inside(row->primary,x,y+m->offset)) i = m->count;
+    }
     if (e->kind == IM_INPUT_POINTER_UP) {
         bool invoke = m->captured && !m->panning && m->pressed == i && m->secondary == secondary;
         cancel_pointer(m);
