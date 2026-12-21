@@ -1,4 +1,4 @@
-<!-- page: group="Guide" order=3 sources=include/impossible/text.h,include/impossible/file.h,include/impossible/file_test.h,include/impossible/clipboard.h,src/file.c,src/text.c,src/clipboard.c reviewed=2026-12-19 -->
+<!-- page: group="Guide" order=3 sources=include/impossible/text.h,include/impossible/file.h,include/impossible/file_test.h,include/impossible/clipboard.h,src/file.c,src/text.c,src/clipboard.c reviewed=2026-12-21 -->
 # Text and files
 
 How do you read, build and save text? Paths and text are UTF-8 everywhere, `im_read` reads a whole file into memory, `im_file_reader` streams a file in bounded chunks, and a file you write is there complete or not at all.
@@ -41,7 +41,7 @@ So that a huge or endless file cannot take all the memory. It returns `IM_TOO_LA
 
 ## How is a write safe?
 
-`im_write` writes a temporary file beside the real one and renames it over. A program that is stopped in the middle leaves the old file whole. The last argument is part of the temporary name, so two writers at once need different ones (and must not start with `imtx-` or collide with the guarded transaction namespace). Check `im_is_link` when a tool must refuse symbolic links, junctions or mount points at a destination or ancestor path.
+`im_write` writes a temporary file beside the real one and renames it over. A program that is stopped in the middle leaves the old file whole. The temporary file stays open until it is renamed, so no other program can change, replace or remove it in between; one that a stopped program left behind keeps its name taken, and the next write with the same last argument gives `IM_FAILED` until it is removed. The last argument is part of the temporary name, so two writers at once need different ones (and must not start with `imtx-` or collide with the guarded transaction namespace). Check `im_is_link` when a tool must refuse symbolic links, junctions or mount points at a destination or ancestor path.
 
 > [!TIP]
 > With `replace` false, only one of several writers makes the file; the others get `IM_EXISTS`. That is a create-only race guard; for read-modify-write transactions, version checks, damaged-file quarantine and recovery after abandoned writes, use `im_file_lock_acquire` instead.
