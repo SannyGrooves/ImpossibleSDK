@@ -1869,12 +1869,14 @@ dispatch:
         }
         break;
     }
+    case WM_NCLBUTTONDOWN:
     case WM_NCRBUTTONUP: {
-        /* DefWindowProc sees this part of the extended frame as client area.
-           Route only caption context clicks to the native system menu. */
+        /* DefWindowProc sees the extended frame as client area. Recheck the
+           current icon or drag slot before opening the native system menu. */
+        int target = message == WM_NCLBUTTONDOWN ? HTSYSMENU : HTCAPTION;
         POINT pt = {GET_X_LPARAM(longer), GET_Y_LPARAM(longer)};
-        if (st && !st->caption_fullscreen && st->caption_test && wide == HTCAPTION &&
-            ScreenToClient(handle, &pt) && caption_hit(window, handle, pt.x, pt.y) == HTCAPTION)
+        if (st && !st->caption_fullscreen && st->caption_test && wide == (WPARAM)target &&
+            ScreenToClient(handle, &pt) && caption_hit(window, handle, pt.x, pt.y) == target)
             result = DefWindowProcW(handle, WM_SYSCOMMAND, SC_KEYMENU, VK_SPACE);
         else use_default = true;
         break;

@@ -974,21 +974,30 @@ static int test_frame_and_icons(void) {
     caption_original = (WNDPROC)SetWindowLongPtrW(ha, GWLP_WNDPROC, (LONG_PTR)observe_caption_menu);
     CHECK(caption_original, "observe native caption menu");
     caption_opened = caption_closed = 0;
-    for (int select = 0; select < 2; ++select) {
-        caption_select = select != 0;
+    for (int route = 0; route < 3; ++route) {
+        caption_select = route == 2;
         caption_timeout = false;
         UINT_PTR timer = SetTimer(ha, 0x7755, 2000, cancel_stuck_menu);
         CHECK(timer, "caption menu deadline");
-        SendMessageW(ha, WM_SYSCOMMAND, SC_KEYMENU, VK_SPACE);
+        if (route == 0) {
+            POINT icon = {dpi_a / 8, dpi_a / 5};
+            CHECK(ClientToScreen(ha, &icon), "icon screen position after restore");
+            LPARAM at = MAKELPARAM(icon.x, icon.y);
+            CHECK(SendMessageW(ha, WM_NCHITTEST, 0, at) == HTSYSMENU, "icon hit after restore");
+            CHECK(PostMessageW(ha, WM_NCLBUTTONDOWN, HTSYSMENU, at), "post icon press");
+            MSG press;
+            CHECK(PeekMessageW(&press, ha, WM_NCLBUTTONDOWN, WM_NCLBUTTONDOWN, PM_REMOVE), "read icon press");
+            DispatchMessageW(&press);
+        } else SendMessageW(ha, WM_SYSCOMMAND, SC_KEYMENU, VK_SPACE);
         KillTimer(ha, timer);
         CHECK(!caption_timeout, "caption menu responded to the posted keys");
         MSG msg;
         while (PeekMessageW(&msg, ha, WM_SYSCOMMAND, WM_SYSCOMMAND, PM_REMOVE))
             DispatchMessageW(&msg);
         if (PeekMessageW(&msg, ha, WM_CLOSE, WM_CLOSE, PM_REMOVE)) DispatchMessageW(&msg);
-        CHECK(caption_opened == 1 + select, "native system menu opened");
-        CHECK(caption_closed == 1 + select, "native system menu dismissed");
-        CHECK(vetoes == 1 + select, "cancel leaves window alone and Close reaches veto");
+        CHECK(caption_opened == 1 + route, "native system menu opened");
+        CHECK(caption_closed == 1 + route, "native system menu dismissed");
+        CHECK(vetoes == 1 + caption_select, "cancel leaves window alone and Close reaches veto");
     }
     SetWindowLongPtrW(ha, GWLP_WNDPROC, (LONG_PTR)caption_original);
     wa.on_close = NULL;
