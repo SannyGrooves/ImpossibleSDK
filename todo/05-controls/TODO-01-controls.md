@@ -481,6 +481,8 @@ One choice from a list that opens over the field, editable or not.
 
 ## 12. Menu flyout and context menu
 
+> **Started:** 2026-12-21T03:31Z
+
 One menu for context menus, drop-down buttons, menu bars and the system menu.
 
 **Phase:** 3
@@ -501,6 +503,14 @@ One menu for context menus, drop-down buttons, menu bars and the system menu.
 **Integration:** Keep the command and popup adapters outside `ui/controls/`. Both pull in engine headers, the latter through `ui/shadow.h`. Route secondary input before the primary-only path at `src/host.c` lines 383 to 396, without sending a primary press. Cover promotion of pen or touch to mouse, cancellation, and exactly one context request per gesture. Check the four triggers through the host and the portable menu.
 
 **Reference:** Extend the control checker for the canonical `MenuFlyout` type and exercise a real open flyout through its presenter in the live harness. Capture the popup separately from its owner. Include `controls/dev/RadioMenuFlyoutItem/RadioMenuFlyoutItem_themeresources.xaml` with its ToggleMenuFlyoutItem target and the presenter backdrop. Verify compiled states and presenter parts against the pin. Make roadmap §12 answers required in `tools/check_roadmap.py`. Plant independent failures for command updates, toggles, radio exclusion, shared columns, scrolling, submenu delay and direction, input deduplication, focus restoration and peer patterns in `tests/test_control_menu.py`.
+
+**Corrected 2026-12-21:** Exercise the production popup and command adapters. Test that a context request opens the associated menu at the pointer or keyboard anchor inside the work area, moves focus in, dismisses nested popups on outside press or focus loss, restores focus and reopens. Cover empty and wholly disabled lists. Check exactly one execution with the correct parameter and current availability, refusal after disable or destruction, independent split actions and toggle and radio state on success and refusal.
+
+**Corrected 2026-12-21:** Destroy and replace the menu during command, popup and timer callbacks. Deliver stale callbacks and verify observer removal and the replacement's focus, capture and peers. Inject allocation, observer and peer registration failures. Reject malformed models and verify cleanup, preservation of the existing chain and a successful retry for each failure.
+
+**Corrected 2026-12-21:** Check both scroll buttons at each boundary, continued scrolling while engaged and cancellation on leave or close. Script matching-letter cycling, labelled access keys, Tab, submenu entry and return, reversed RTL arrows and disabled-item exclusion separately. This section connects the menu to the accelerator and access-key services of §4. Invoke, toggle, expand and collapse through real peers, check command effects and property events and require refusal by disabled and dismissed peers.
+
+**Corrected 2026-12-21:** Exercise compact and standard layout with independent text and DPI scaling, pen hover and proximity leave, capture and cancellation, both split touch regions and reduced-motion timing. Plant a failure for each of these behavioural checks.
 
 **Build order:**
 
@@ -524,7 +534,7 @@ One menu for context menus, drop-down buttons, menu bars and the system menu.
 - [ ] Answer each item of §12 of `docs/os-roadmap/08-graphics-ui-TODO-19-fluent-component-library.md` in `docs/os-roadmap-answers.md`. Done when: each has a test, a declared need or a reason. Cheaper substitute: a summary.
 - [ ] Commit: `controls: menu flyout and context menu`
 
-**Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted.
+**Test checkpoint:** `python3 tools/build.py` exits 0 and the new tests fail when their production change is reverted. Compare SDK output with committed WinUI captures and require the candidate's live job to pass against fresh captures.
 
 ## 13. Command bar and tool bar
 
