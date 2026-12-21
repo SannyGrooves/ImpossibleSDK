@@ -3,6 +3,7 @@
 #include "controls/menu.h"
 #include "command.h"
 #include "popup.h"
+#include "gesture.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -51,6 +52,24 @@ struct im_menu_flyout {
     size_t depth;
     bool preparing;
 };
+
+/* Per-owner context gesture state. Bind gestures to the host frame requester for stationary holds. */
+typedef struct im_menu_context {
+    im_menu_flyout *flyout;
+    im_gesture_recognizer gestures;
+    im_rect keyboard_anchor;
+    bool secondary;
+    uint64_t requests;
+} im_menu_context;
+
+/* Associate a menu and keyboard anchor in logical DIPs with an owner. */
+void im_menu_context_init(im_menu_context *context, im_menu_flyout *flyout, im_rect anchor);
+
+/* Send translated owner input before primary routing. Returns true when consumed. */
+bool im_menu_context_input(im_menu_context *context, const im_input_event *event, im_fixed scale);
+
+/* Advance the gesture recognizer when the window receives a scheduled frame. */
+bool im_menu_context_frame(im_menu_context *context, uint32_t now_ms);
 
 /* Open an attached menu. The anchor and work area share the popup manager's coordinate system. */
 bool im_menu_flyout_open(im_menu_flyout *flyout, im_rect anchor, uint32_t now_ms);

@@ -231,6 +231,12 @@ static uint32_t fold(uint32_t c) {
     return out;
 }
 
+bool im_menu_context_key(const im_input_event *event) {
+    if (!event || event->kind != IM_INPUT_KEY_DOWN || event->key_repeat) return false;
+    unsigned mods = event->mods & (IM_INPUT_MOD_SHIFT | IM_INPUT_MOD_ALT | IM_INPUT_MOD_CTRL);
+    return (event->key == 0x5d && !mods) || (event->key == 0x79 && mods == IM_INPUT_MOD_SHIFT);
+}
+
 static bool on_key(im_menu *m, const im_input_event *e) {
     int key = e->kind == IM_INPUT_KEY_DOWN ? e->key : 0;
     m->pending = SIZE_MAX;
@@ -366,6 +372,11 @@ bool im_menu_input(im_menu *m, const im_input_event *event, im_fixed scale) {
     if (!m || !m->open || !event || scale <= 0) return false;
     if (event->kind == IM_INPUT_KEY_DOWN || event->kind == IM_INPUT_TEXT) return on_key(m,event);
     if (event->kind == IM_INPUT_FOCUS_LOST) return m->handler(m,IM_MENU_DISMISS,m->focus,m->ctx);
+    if (event->kind == IM_INPUT_POINTER_LEAVE) {
+        m->edge = 0;
+        m->hover = m->pending = SIZE_MAX;
+        return true;
+    }
     if (event->kind > IM_INPUT_POINTER_WHEEL) return false;
     int64_t x = (int64_t)event->dev_x*IM_ONE/scale, y = (int64_t)event->dev_y*IM_ONE/scale;
     if (x < INT32_MIN || x > INT32_MAX || y < INT32_MIN || y > INT32_MAX) return false;

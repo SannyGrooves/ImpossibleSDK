@@ -54,6 +54,9 @@ typedef struct im_menu_layout {
 bool im_menu_measure(const im_menu_options *options, const im_menu_item *items, size_t count,
                      im_menu_layout *layout, im_menu_row *rows);
 
+/* Recognize an unmodified Menu key or Shift-F10 on the first key down. */
+bool im_menu_context_key(const im_input_event *event);
+
 /* Request from a presenter. The owner opens and closes the actual popup stack. */
 typedef enum im_menu_action {
     IM_MENU_EXECUTE, IM_MENU_EXPAND, IM_MENU_COLLAPSE, IM_MENU_DISMISS, IM_MENU_FOCUS

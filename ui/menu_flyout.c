@@ -347,3 +347,67 @@ bool im_menu_flyout_tick(im_menu_flyout *f, im_popup_id id, uint32_t now_ms) {
     }
     return false;
 }
+
+static bool request_menu(im_menu_context *context, im_rect anchor, bool touch, uint32_t now) {
+    im_menu_flyout *f = context->flyout;
+    if (!f || f->depth || f->preparing) return false;
+    context->secondary = false;
+    f->options.touch = touch;
+    ++context->requests;
+    return im_menu_flyout_open(f,anchor,now);
+}
+
+static void context_gesture(const im_gesture_event *event, IM_CONTEXT void *ctx) {
+    if (event->kind != IM_GESTURE_HOLD_START) return;
+    im_menu_context *context = ctx;
+    im_rect point = {event->x,event->y,event->x,event->y};
+    for (size_t i=0; i<IM_GESTURE_MAX_CONTACTS; ++i) {
+        const im_gesture_contact *contact = &context->gestures.contacts[i];
+        if (contact->active && contact->pointer_id == event->pointer_id) {
+            (void)request_menu(context,point,contact->device==IM_DEVICE_TOUCH,event->timestamp_ms);
+            return;
+        }
+    }
+}
+
+void im_menu_context_init(im_menu_context *context, im_menu_flyout *flyout, im_rect anchor) {
+    if (!context) return;
+    *context = (im_menu_context){.flyout=flyout,.keyboard_anchor=anchor};
+    im_gesture_init(&context->gestures,0);
+    im_gesture_set_callback(&context->gestures,context_gesture,context);
+}
+
+bool im_menu_context_input(im_menu_context *context, const im_input_event *e, im_fixed scale) {
+    if (!context || !context->flyout || !e || scale <= 0) return false;
+    im_gesture_recognizer *g = &context->gestures;
+    if (e->kind == IM_INPUT_FOCUS_LOST) {
+        context->secondary = false;
+        for (size_t i=0; i<IM_GESTURE_MAX_CONTACTS; ++i)
+            if (g->contacts[i].active)
+                (void)im_gesture_cancel_contact(g,g->contacts[i].pointer_id,e->timestamp_ms,NULL);
+        return im_menu_flyout_input(context->flyout,e,scale);
+    }
+    if (e->kind == IM_INPUT_POINTER_CANCEL && e->device == IM_DEVICE_MOUSE) context->secondary = false;
+    if (e->kind == IM_INPUT_SECONDARY_DOWN) {
+        context->secondary = !context->flyout->depth;
+        return context->secondary;
+    }
+    if (e->kind == IM_INPUT_SECONDARY_UP) {
+        if (!context->secondary) return false;
+        context->secondary = false;
+        int64_t x = (int64_t)e->dev_x * IM_ONE / scale, y = (int64_t)e->dev_y * IM_ONE / scale;
+        if (x < INT32_MIN || x > INT32_MAX || y < INT32_MIN || y > INT32_MAX) return false;
+        im_rect point = {(im_fixed)x,(im_fixed)y,(im_fixed)x,(im_fixed)y};
+        return request_menu(context,point,false,e->timestamp_ms);
+    }
+    if (im_menu_context_key(e))
+        return request_menu(context,context->keyboard_anchor,false,e->timestamp_ms);
+    if (e->device != IM_DEVICE_MOUSE && e->kind <= IM_INPUT_POINTER_CANCEL &&
+        (!context->flyout->depth || im_gesture_contact_consumed(g,e->pointer_id)))
+        return im_gesture_process(g,e,scale,NULL);
+    return false;
+}
+
+bool im_menu_context_frame(im_menu_context *context, uint32_t now_ms) {
+    return context && im_gesture_on_frame(&context->gestures,now_ms,NULL);
+}

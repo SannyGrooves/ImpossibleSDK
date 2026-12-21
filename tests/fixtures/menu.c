@@ -176,6 +176,48 @@ int main(int argc, char **argv) {
     CHECK(view->items[0].disabled && !im_menu_activate(view,0,false));
     im_input_event outside={.kind=IM_INPUT_POINTER_DOWN,.dev_x=D(5),.dev_y=D(5)};
     CHECK(im_menu_flyout_input(&f,&outside,IM_ONE) && !manager.count);
+    CHECK(!binding.command);
+    im_menu_context context;
+    im_menu_context_init(&context,&f,anchor);
+    im_input_event trigger={.kind=IM_INPUT_SECONDARY_UP,.dev_x=D(80),.dev_y=D(100)};
+    CHECK(!im_menu_context_input(&context,&trigger,D(2)) && !f.depth);
+    trigger.kind=IM_INPUT_SECONDARY_DOWN;
+    CHECK(im_menu_context_input(&context,&trigger,D(2)) && !f.depth);
+    trigger.kind=IM_INPUT_POINTER_CANCEL;
+    im_menu_context_input(&context,&trigger,D(2));
+    trigger.kind=IM_INPUT_SECONDARY_UP;
+    CHECK(!im_menu_context_input(&context,&trigger,D(2)) && !f.depth);
+    trigger.kind=IM_INPUT_SECONDARY_DOWN;
+    CHECK(im_menu_context_input(&context,&trigger,D(2)));
+    trigger.kind=IM_INPUT_SECONDARY_UP;
+    CHECK(im_menu_context_input(&context,&trigger,D(2)) && f.depth==1);
+    CHECK(f.levels[0].bounds.left==D(40) && f.levels[0].bounds.top==D(50));
+    CHECK(!im_menu_context_input(&context,&trigger,D(2)));
+    im_menu_flyout_close(&f);
+    trigger=(im_input_event){.kind=IM_INPUT_POINTER_DOWN,.device=IM_DEVICE_TOUCH,.timestamp_ms=100,
+                              .pointer_id=7,.dev_x=D(20),.dev_y=D(30)};
+    im_menu_context_input(&context,&trigger,IM_ONE);
+    CHECK(!im_menu_context_frame(&context,599) && !f.depth);
+    CHECK(im_menu_context_frame(&context,600) && f.depth==1 && view->options.touch);
+    CHECK(f.levels[0].bounds.left==D(20) && f.levels[0].bounds.top==D(30));
+    trigger.kind=IM_INPUT_POINTER_UP;
+    trigger.timestamp_ms=650;
+    CHECK(im_menu_context_input(&context,&trigger,IM_ONE));
+    im_menu_flyout_close(&f);
+    CHECK(!im_menu_context_frame(&context,900) && !f.depth);
+    trigger=(im_input_event){.kind=IM_INPUT_KEY_DOWN,.key=0x5d};
+    for (int k=0; k<2; ++k) {
+        CHECK(im_menu_context_input(&context,&trigger,IM_ONE) && f.depth==1 && !view->options.touch);
+        CHECK(f.levels[0].bounds.bottom==anchor.top);
+        im_menu_flyout_close(&f);
+        trigger.key_repeat=true;
+        CHECK(!im_menu_context_input(&context,&trigger,IM_ONE) && !f.depth);
+        trigger.key_repeat=false;
+        trigger.key=0x79; trigger.mods=0;
+        CHECK(!im_menu_context_input(&context,&trigger,IM_ONE));
+        trigger.mods=IM_INPUT_MOD_SHIFT;
+    }
+    CHECK(context.requests==4 && tree.focused_peer==root);
     im_popup_manager_destroy(&manager);
     im_peer_tree_destroy(&tree);
     free(data);

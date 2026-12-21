@@ -714,6 +714,11 @@ im_input_result im_input_route(im_input_router *r, const im_input_event *ev) {
     if (!r || !r->tree || !r->tree->root || !ev) return res;
 
     switch (ev->kind) {
+    case IM_INPUT_SECONDARY_DOWN:
+    case IM_INPUT_SECONDARY_UP:
+    case IM_INPUT_POINTER_LEAVE:
+        /* These are delivered to menu owners before primary routing. */
+        return res;
     case IM_INPUT_DPI_CHANGED:
         if (ev->new_scale > 0) {
             r->scale = ev->new_scale;

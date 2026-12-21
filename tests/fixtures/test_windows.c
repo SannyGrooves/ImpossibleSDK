@@ -5447,6 +5447,23 @@ static int test_mouse_buttons_and_double_click(void) {
         im_window_close(&w2); im_window_close(&w1); return 1;
     }
 
+    ev_sec_up.x = 52;
+    ev_sec_up.y = 43;
+    im_event apps = {.kind=IM_KEY_DOWN, .key=VK_APPS};
+    im_event shift_f10 = {.kind=IM_KEY_DOWN, .key=VK_F10, .mods=IM_INPUT_MOD_SHIFT};
+    im_event touch = {.kind=IM_TOUCH_DOWN, .pointer_id=7, .timestamp_ms=120};
+    if (!im_win_event_to_menu_input(&ev_sec_dn, &inp) || inp.kind != IM_INPUT_SECONDARY_DOWN ||
+        !im_win_event_to_menu_input(&ev_sec_up, &inp) || inp.kind != IM_INPUT_SECONDARY_UP ||
+        inp.dev_x != 52*IM_ONE || inp.dev_y != 43*IM_ONE ||
+        im_win_event_to_menu_input(&ev_mid_dn, &inp) ||
+        !im_win_event_to_menu_input(&apps, &inp) || inp.kind != IM_INPUT_KEY_DOWN || inp.key != VK_APPS ||
+        !im_win_event_to_menu_input(&shift_f10, &inp) || inp.key != VK_F10 || !(inp.mods & IM_INPUT_MOD_SHIFT) ||
+        !im_win_event_to_menu_input(&touch, &inp) || inp.device != IM_DEVICE_TOUCH ||
+        inp.pointer_id != 7 || inp.timestamp_ms != 120) {
+        write_str("mouse_buttons: menu input translation failed\n");
+        im_window_close(&w1); return 1;
+    }
+
     if (w2.state) im_window_close(&w2);
     im_window_close(&w1);
     return 0;

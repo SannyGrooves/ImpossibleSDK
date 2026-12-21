@@ -23,6 +23,10 @@ void im_win_host_init(struct im_host *host, im_window *window);
    hold deadlines and bound scroll-inertia animations schedule host frames automatically. */
 void im_win_gesture_bind_window(struct im_gesture_recognizer *rec, im_window *window);
 
+/* Translate input for a menu owner before routing ordinary input. Secondary mouse
+   events retain a distinct kind and never become primary control presses. */
+bool im_win_event_to_menu_input(const im_event *wev, struct im_input_event *out);
+
 /* Translate a Windows Tier 1 im_event into a portable ui/input.h im_input_event.
    Translates IM_THEME_CHANGED to IM_INPUT_APPEARANCE_CHANGED; returns false for unknown events or invalid pointers. */
 bool im_win_event_to_input(const im_event *wev, struct im_input_event *out);
