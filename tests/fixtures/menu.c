@@ -52,6 +52,16 @@ static void close_parent(im_peer_tree *tree, const im_peer_event *ev, void *ctx)
         tree->focused_peer==f->levels[0].rows[0].peer) im_menu_flyout_close(f);
 }
 
+static void changed_property(im_peer_tree *tree, const im_peer_event *ev, void *ctx) {
+    (void)tree;
+    if (ev->kind==IM_PEER_EVENT_PROPERTY_CHANGED) ++*(unsigned *)ctx;
+}
+
+static bool permitted(const im_command *command, void *param, void *ctx) {
+    (void)command;
+    return param!=NULL && *(bool *)ctx;
+}
+
 static int runs;
 static void reopen(im_command *cmd, void *parameter, void *ctx) {
     (void)cmd;
@@ -161,6 +171,26 @@ int main(int argc, char **argv) {
     uint64_t generation=menu.generation;
     CHECK(!im_menu_tick(&menu,generation,499) && !expanded);
     CHECK(im_menu_tick(&menu,generation,500) && expanded==3);
+    move.dev_y=menu.layout.viewport.bottom-IM_ONE;
+    move.timestamp_ms=600;
+    CHECK(im_menu_input(&menu,&move,IM_ONE) && menu.edge==1);
+    CHECK(!im_menu_tick(&menu,generation,679) && menu.offset==0);
+    CHECK(im_menu_tick(&menu,generation,680) && menu.offset>0);
+    im_fixed saved=menu.offset;
+    move.kind=IM_INPUT_POINTER_LEAVE;
+    CHECK(im_menu_input(&menu,&move,IM_ONE) && !im_menu_tick(&menu,generation,800) && menu.offset==saved);
+    move.kind=IM_INPUT_POINTER_MOVE;
+    move.timestamp_ms=810;
+    CHECK(im_menu_input(&menu,&move,IM_ONE) && menu.edge==1);
+    for (int j=0; j<30 && menu.edge; ++j) (void)im_menu_tick(&menu,generation,890+j*60);
+    CHECK(!menu.edge && menu.offset==menu.layout.extent-menu.layout.height);
+    move.dev_y=menu.layout.viewport.top+IM_ONE;
+    move.timestamp_ms=3000;
+    CHECK(im_menu_input(&menu,&move,IM_ONE) && menu.edge==-1);
+    for (int j=0; j<30 && menu.edge; ++j) (void)im_menu_tick(&menu,generation,3080+j*60);
+    CHECK(!menu.edge && !menu.offset);
+    move.dev_y=menu.layout.viewport.bottom-IM_ONE;
+    CHECK(im_menu_input(&menu,&move,IM_ONE) && menu.edge==1);
     im_menu_close(&menu);
     CHECK(im_menu_show(&menu,&o,items,5,rows,handle,NULL));
     CHECK(!im_menu_tick(&menu,generation,900));
@@ -386,6 +416,57 @@ int main(int argc, char **argv) {
     CHECK(im_menu_flyout_input(&f,&key,IM_ONE));
     CHECK(!manager.count && !f.depth && !view->open && tree.focused_peer==root);
     CHECK(im_peer_remove_listener(&tree,listener)==IM_PEER_OK);
+    for (int i=0; i<2; ++i) {
+        CHECK(im_menu_flyout_open(&f,anchor,600) && im_menu_activate(view,0,true));
+        CHECK(im_menu_activate(&f.levels[1].menu,0,true) && f.depth==3);
+        im_input_event dismiss={.kind=i ? IM_INPUT_FOCUS_LOST : IM_INPUT_POINTER_DOWN};
+        CHECK(im_menu_flyout_input(&f,&dismiss,IM_ONE) && !manager.count && !f.depth && tree.focused_peer==root);
+    }
+    im_menu_item actions[]={
+        {.kind=IM_MENU_RADIO,.group=1,.label="First"},
+        {.kind=IM_MENU_RADIO,.group=1,.label="Second"},
+        {.kind=IM_MENU_RADIO,.group=2,.label="Third"},
+        {.kind=IM_MENU_SPLIT,.label="Split",.children=&leaf,.count=1}
+    };
+    bool allow=true;
+    im_command commands[4];
+    im_menu_binding binds[4];
+    for (size_t i=0; i<4; ++i) {
+        im_command_init(&commands[i],o.alloc);
+        im_command_set_handlers(&commands[i],execute,&runs,permitted,&allow);
+        im_command_set_checked(&commands[i],i==0 || i==2);
+        binds[i]=(im_menu_binding){.item=actions+i,.command=commands+i,.parameter=&runs};
+    }
+    f.options.max_height=D(300);
+    f.bindings=binds; f.binding_count=4; f.source=actions; f.count=4;
+    CHECK(im_menu_flyout_open(&f,anchor,700));
+    unsigned changes=0;
+    CHECK(im_peer_add_listener(&tree,changed_property,&changes,&listener)==IM_PEER_OK);
+    im_peer_id second=view->rows[1].peer, split=view->rows[3].peer;
+    im_peer_toggle_state state;
+    allow=false;
+    CHECK(im_peer_toggle(&tree,second)==IM_PEER_ERR_DISABLED && runs==5);
+    CHECK(commands[0].checked && !commands[1].checked && commands[2].checked);
+    CHECK(im_peer_invoke(&tree,split)==IM_PEER_ERR_DISABLED && f.depth==1);
+    allow=true;
+    CHECK(im_peer_toggle(&tree,second)==IM_PEER_OK && runs==6 && changes);
+    CHECK(!commands[0].checked && commands[1].checked && commands[2].checked);
+    CHECK(im_peer_get_toggle_state(&tree,second,&state)==IM_PEER_OK && state==IM_TOGGLE_STATE_ON);
+    CHECK(im_peer_toggle(&tree,second)==IM_PEER_OK && commands[1].checked && runs==7);
+    CHECK(im_peer_expand(&tree,split)==IM_PEER_OK && f.depth==2 && runs==7);
+    im_command_set_enabled(&commands[3],false);
+    CHECK(f.depth==1 && im_peer_invoke(&tree,split)==IM_PEER_ERR_DISABLED);
+    im_command_set_enabled(&commands[3],true);
+    CHECK(im_peer_expand(&tree,split)==IM_PEER_OK && f.depth==2 && runs==7);
+    CHECK(im_peer_collapse(&tree,split)==IM_PEER_OK && f.depth==1);
+    /* Invoke reports mid-callback removal when the action dismisses its popup. */
+    CHECK(im_peer_invoke(&tree,split)==IM_PEER_ERR_REMOVED && runs==8 && !f.depth && !manager.count);
+    CHECK(im_peer_toggle(&tree,second)!=IM_PEER_OK && im_peer_invoke(&tree,split)!=IM_PEER_OK && runs==8);
+    CHECK(im_peer_remove_listener(&tree,listener)==IM_PEER_OK);
+    for (size_t i=0; i<4; ++i) {
+        CHECK(!commands[i].observer_count);
+        im_command_destroy(&commands[i]);
+    }
     im_popup_manager_destroy(&manager);
     im_peer_tree_destroy(&tree);
     free(data);
