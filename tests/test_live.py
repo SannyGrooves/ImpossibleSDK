@@ -119,13 +119,26 @@ class LiveTestBinaryLookup(unittest.TestCase):
         rect = dict(X=0, Y=0, Width=480, Height=32)
         title = dict(X=8, Y=8, Width=48, Height=16)
         peer = dict(ControlType="TitleBar", Name="Calculator", AutomationId="", IsEnabled=True,
-                    HasKeyboardFocus=False, Patterns=[], Rect=rect)
+                    HasKeyboardFocus=False, Patterns=[], Rect=rect, Children=[])
         node = dict(Name="PART_TitleText", Rect=title, Children=[])
         case = dict(automation=peer, layout=node)
         coords = [0]*16 + [8,8,56,24] + [0]*12 + [0,0,480,32]
         data = struct.pack("<36i3I", *(v*65536 for v in coords), 1, 0, 0)
         data += b"controls:TitleBar\0TitleBar\0\0Calculator\0"
+        data += struct.pack("<I", 0)
         check_caption_dump("bar", data, case)
+        button = dict(peer, ControlType="Button", Patterns=["Invoke"], Name="Left")
+        edit = dict(peer, ControlType="Edit", Patterns=["Value", "Text"], Name="Search", AutomationId="CaptionSearch")
+        def child(kind, aid, name, mask):
+            return struct.pack("<4i3I", 0, 0, 480*65536, 32*65536, 1, 0, mask) + (kind+"\0"+aid+"\0"+name+"\0").encode()
+        two = (data[:-4] + struct.pack("<I", 2) + child("Button", "", "Left", 1) +
+               child("Edit", "CaptionSearch", "Search", 4 | (1 << 19)))
+        check_caption_dump("bar", two, dict(case, automation=dict(peer, Children=[button, edit])))
+        for changed in ([button], [edit, button], [button, dict(edit, Patterns=[])],
+                        [button, dict(edit, IsEnabled=False)], [button, dict(edit, Name="")],
+                        [button, dict(edit, HasKeyboardFocus=True)], [button, dict(edit, Rect=dict(rect, X=9))]):
+            with self.assertRaises(AssertionError):
+                check_caption_dump("bar", two, dict(case, automation=dict(peer, Children=changed)))
         for key, value in (("Name", ""), ("AutomationId", "other"), ("IsEnabled", False),
                            ("HasKeyboardFocus", True), ("Patterns", ["Invoke"]), ("ControlType", "Pane"),
                            ("Rect", dict(rect, Width=400))):

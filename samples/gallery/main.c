@@ -467,7 +467,7 @@ static bool gallery_init_ui(gallery_state *st, im_window *window) {
             if (im_textbox_create_peer(&st->textbox, &st->peers, st->p_root, &st->p_textbox) == IM_PEER_OK) {
                 (void)im_peer_set_bounds(&st->peers, st->p_textbox, st->n_textbox->absolute_rect);
                 (void)im_peer_set_name(&st->peers, st->p_textbox, st->show_caption ? "Search" : "Type here", st->show_caption ? 6u : 9u);
-                (void)im_peer_set_automation_id(&st->peers, st->p_textbox, "GalleryTextBox", 14u);
+                (void)im_peer_set_automation_id(&st->peers, st->p_textbox, st->show_caption ? "CaptionSearch" : "GalleryTextBox", st->show_caption ? 13u : 14u);
             }
             if (im_listview_create_peer(&st->listview, &st->peers, st->p_root, &st->p_listview) == IM_PEER_OK) {
                 (void)im_peer_set_bounds(&st->peers, st->p_listview, st->n_listview->absolute_rect);

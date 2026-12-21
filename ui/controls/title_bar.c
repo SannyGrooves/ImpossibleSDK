@@ -501,6 +501,9 @@ static im_peer_result sync_children(im_title_bar *bar) {
         im_peer_id child;
         im_peer_result r = im_button_create_peer(button, tree, bar->peer, &child);
         if (r != IM_PEER_OK) return r;
+        const char *part = i == IM_TITLE_BACK ? "PART_BackButton" : "PART_PaneToggleButton";
+        r = im_peer_set_automation_id(tree, child, part, length(part));
+        if (r != IM_PEER_OK) return r;
         r = im_peer_set_tooltip(tree, child, tip, length(tip), false);
         if (r != IM_PEER_OK) return r;
         r = im_peer_set_bounds(tree, child, bar->layout.parts[i]);

@@ -35,9 +35,10 @@ def check_caption_dump(cid, data, case):
     """Compare the eight arranged parts and the peer of the bar that drew the frame."""
     coords = struct.unpack_from("<36i", data)
     enabled, focused, patterns = struct.unpack_from("<3I", data, 144)
-    inventory, role, aid, name, end = data[156:].decode("utf-8").split("\0")
-    peer = case["automation"]
-    if end or inventory != "controls:TitleBar" or patterns or peer["Patterns"]:
+    inventory, role, aid, name, tail = data[156:].split(b"\0", 4)
+    inventory, role, aid, name = (v.decode() for v in (inventory, role, aid, name))
+    peer = case.get("idle_automation", case["automation"])
+    if inventory != "controls:TitleBar" or patterns or peer["Patterns"]:
         raise AssertionError(f"{cid}: unexpected caption identity or patterns {inventory}, {patterns}, {peer['Patterns']}")
     observed = role, name, aid, enabled, focused
     expected = tuple(peer[key] for key in ("ControlType", "Name", "AutomationId", "IsEnabled", "HasKeyboardFocus"))
@@ -48,6 +49,35 @@ def check_caption_dump(cid, data, case):
         yield node
         for child in node["Children"]:
             yield from walk(child)
+
+    # WinUI also publishes decorative text and image nodes. Compare the ordered
+    # interactive descendants, including nested controls supplied by the slots.
+    children = [n for n in walk(peer) if n["ControlType"] in ("Button", "Edit") or n["Patterns"]]
+    count, = struct.unpack_from("<I", tail)
+    tail = tail[4:]
+    if count != len(children):
+        raise AssertionError(f"{cid}: SDK has {count} interactive children, WinUI {children}")
+    localized = {"PART_BackButton": "Go back", "PART_PaneToggleButton": "Toggle navigation"}
+    for i, child in enumerate(children):
+        left, top, right, bottom, enabled, focused, mask = struct.unpack_from("<4i3I", tail)
+        kind, aid, label, tail = tail[28:].split(b"\0", 3)
+        kind, aid, label = (v.decode() for v in (kind, aid, label))
+        patterns = {1: ["Invoke"], 4 | (1 << 19): ["Text", "Value"]}.get(mask)
+        observed = kind, aid, label, enabled, focused, patterns
+        # Built-in buttons have localized Windows names and independent SDK wording.
+        # Require both and identify their functions by the template part IDs.
+        expected_label = child["Name"]
+        if child["AutomationId"] in localized and expected_label:
+            expected_label = localized[child["AutomationId"]]
+        expected = (child["ControlType"], child["AutomationId"], expected_label,
+                    child["IsEnabled"], child["HasKeyboardFocus"], sorted(child["Patterns"]))
+        if observed != expected:
+            raise AssertionError(f"{cid}: child {i} SDK {observed}, WinUI {child}")
+        for key, value in zip(("X", "Y", "Width", "Height"), (left, top, right-left, bottom-top)):
+            if abs(value/65536 - child["Rect"][key]) > 1:
+                raise AssertionError(f"{cid}: child {i} {key} SDK {value/65536}, WinUI {child}")
+    if tail:
+        raise AssertionError(f"{cid}: extra bytes after automation tree")
 
     parts = {n["Name"]: n for n in walk(case["layout"]) if n["Name"]}
     for i, part in enumerate((*PARTS, "peer")):

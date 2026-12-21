@@ -998,6 +998,7 @@ public partial class App : Application
             case "Content" when el is TitleBar contentBar:
                 var searchBox = new TextBox { Name = "CaptionSearch", PlaceholderText = val.GetString(),
                     Width = 160, FontFamily = contentBar.FontFamily };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(searchBox, val.GetString() ?? "");
                 var searchSlot = new Grid { Width = 160, Height = 32 };
                 searchSlot.Children.Add(searchBox);
                 searchSlot.Children.Add(new Image { Source = searchIcon, Width = 16, Height = 16, IsHitTestVisible = false,
@@ -2311,6 +2312,8 @@ public partial class App : Application
 
             if (element is TitleBar caption) ApplyCaptionFont(caption, caption.FontFamily);
             // Capture the idle frame on both hosts before moving focus into Search.
+            // Pair the SDK idle render with automation before the script moves focus.
+            var idleCaption = hostedCaption ? Dump.DumpAutomation(innerFrame, element, 1.0, 1.0) : null;
             var captionFrame = hostedCaption ? await CaptureCaptionAsync(window, folder, spec.Id) : null;
             ScriptResultDto? scriptResult = null;
             if (spec.Script != null && spec.Script.Count > 0)
@@ -2450,6 +2453,7 @@ public partial class App : Application
             if (hostedCaption)
             {
                 entry["caption"] = captionFrame;
+                entry["idle_automation"] = idleCaption;
                 window.SetTitleBar(null);
                 window.ExtendsContentIntoTitleBar = false;
                 canvas.Background = null;

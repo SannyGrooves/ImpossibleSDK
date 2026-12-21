@@ -599,16 +599,14 @@ static bool lv_shot_get_item(void *ctx, uint32_t index, im_list_item *out_item) 
 /* Optional binary preamble in front of the same frame. Read from the
    rendered instance so a different layout or peer cannot pass by accident. */
 static bool inspect_caption(im_title_bar *bar) {
-    im_peer_tree tree;
-    if (im_peer_tree_init(&tree, bar->options.alloc) != IM_PEER_OK) return false;
-    im_peer_id peer;
+    im_peer_tree *tree = bar->tree;
+    im_peer_id peer = bar->peer;
     im_peer_info info;
     char name[256];
     size_t len;
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
-    bool ok = im_title_bar_create_peer(bar, &tree, IM_PEER_NONE, &peer) == IM_PEER_OK &&
-              im_peer_get_info(&tree, peer, &info) == IM_PEER_OK &&
-              im_peer_compute_name(&tree, peer, name, sizeof(name), &len) == IM_PEER_OK &&
+    bool ok = im_peer_get_info(tree, peer, &info) == IM_PEER_OK &&
+              im_peer_compute_name(tree, peer, name, sizeof(name), &len) == IM_PEER_OK &&
               info.role == IM_ROLE_TITLEBAR && info.inventory_id && info.class_name;
     if (ok) {
         uint32_t flags[] = { !!(info.effective_state_flags & IM_PEER_STATE_ENABLED),
@@ -620,7 +618,18 @@ static bool inspect_caption(im_title_bar *bar) {
              write_all(out, info.class_name, str_len_c(info.class_name)+1) &&
              write_all(out, aid, str_len_c(aid)+1) && write_all(out, name, len+1);
     }
-    im_peer_tree_destroy(&tree);
+    if (!ok || !write_all(out, &info.child_count, sizeof(info.child_count))) return false;
+    for (im_peer_id id = info.first_child; id; id = info.next_sibling) {
+        if (im_peer_get_info(tree, id, &info) != IM_PEER_OK || info.child_count ||
+            im_peer_compute_name(tree, id, name, sizeof(name), &len) != IM_PEER_OK) return false;
+        const char *role = info.role == IM_ROLE_EDIT ? "Edit" : info.role == IM_ROLE_BUTTON ? "Button" : NULL;
+        const char *aid = info.automation_id ? info.automation_id : "";
+        uint32_t flags[] = { !!(info.effective_state_flags & IM_PEER_STATE_ENABLED),
+                             !!(info.effective_state_flags & IM_PEER_STATE_FOCUSED), info.pattern_mask };
+        if (!role || !write_all(out, &info.bounds, sizeof(info.bounds)) || !write_all(out, flags, sizeof(flags)) ||
+            !write_all(out, role, str_len_c(role)+1) || !write_all(out, aid, str_len_c(aid)+1) ||
+            !write_all(out, name, len+1)) return false;
+    }
     return ok;
 }
 
