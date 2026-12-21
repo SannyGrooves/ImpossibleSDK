@@ -38,6 +38,7 @@ typedef struct im_menu_item {
     bool checked, disabled;
     const struct im_menu_item *children;
     size_t count;
+    const char *access_sequence; /* UTF-8 key sequence registered by the command bridge. */
 } im_menu_item;
 
 /* Compact rows use narrow padding even in a touch menu. */

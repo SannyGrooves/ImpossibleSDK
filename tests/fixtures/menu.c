@@ -57,6 +57,13 @@ static void changed_property(im_peer_tree *tree, const im_peer_event *ev, void *
     if (ev->kind==IM_PEER_EVENT_PROPERTY_CHANGED) ++*(unsigned *)ctx;
 }
 
+static bool disable_earlier(const im_command *command, void *param, void *ctx) {
+    (void)command;
+    (void)param;
+    im_command_set_enabled(ctx,false);
+    return true;
+}
+
 static bool permitted(const im_command *command, void *param, void *ctx) {
     (void)command;
     return param!=NULL && *(bool *)ctx;
@@ -274,6 +281,7 @@ int main(int argc, char **argv) {
     CHECK(im_menu_create_peer(&menu,&tree,IM_PEER_NONE,&root)==IM_PEER_OK);
     im_peer_info info;
     CHECK(im_peer_get_info(&tree,root,&info)==IM_PEER_OK && info.role==IM_ROLE_MENU && info.child_count==5);
+    CHECK(im_peer_get_info(&tree,rows[0].peer,&info)==IM_PEER_OK && !strcmp(info.access_key,"O"));
     im_peer_id old=rows[2].peer;
     CHECK(im_peer_toggle(&tree,rows[1].peer)==IM_PEER_ERR_DISABLED);
     invoked=expanded=0;
@@ -471,6 +479,21 @@ int main(int argc, char **argv) {
     im_menu_item check={.kind=IM_MENU_TOGGLE,.label="Open"};
     binding=(im_menu_binding){.item=&check,.command=&toggle,.parameter=&runs};
     f.source=&check; f.count=1; f.bindings=&binding; f.binding_count=1;
+    failures traffic={0};
+    f.options.alloc=(im_allocator){fault_alloc,fault_resize,fault_release,&traffic};
+    CHECK(im_menu_flyout_open(&f,anchor,90));
+    CHECK(im_peer_get_info(&tree,view->rows[0].peer,&info)==IM_PEER_OK && !strcmp(info.access_key,"OP"));
+    CHECK(im_command_set_access_key(&toggle,"GO"));
+    CHECK(im_peer_get_info(&tree,view->rows[0].peer,&info)==IM_PEER_OK && !strcmp(info.access_key,"GO"));
+    CHECK(im_command_set_access_key(&toggle,"OP"));
+    size_t before_check=traffic.call;
+    im_command_set_checked(&toggle,true);
+    CHECK(view->items[0].checked && traffic.call==before_check);
+    CHECK(im_peer_get_info(&tree,view->rows[0].peer,&info)==IM_PEER_OK && (info.state_flags&IM_PEER_STATE_SELECTED));
+    im_command_set_checked(&toggle,false);
+    im_menu_flyout_close(&f);
+    CHECK(!traffic.live);
+    f.options.alloc=o.alloc;
     CHECK(im_menu_flyout_open(&f,anchor,100));
     key=(im_input_event){.kind=IM_INPUT_KEY_DOWN,.key='O',.mods=IM_INPUT_MOD_CTRL};
     CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && toggle.checked && runs==3 && f.depth==1);
@@ -552,6 +575,12 @@ int main(int argc, char **argv) {
     }
     f.options.max_height=D(300);
     f.bindings=binds; f.binding_count=4; f.source=actions; f.count=4;
+    im_command_set_handlers(&commands[3],execute,&runs,disable_earlier,&commands[0]);
+    CHECK(im_menu_flyout_open(&f,anchor,690));
+    CHECK(view->items[0].disabled && view->focus==1 && tree.focused_peer==view->rows[1].peer);
+    im_menu_flyout_close(&f);
+    im_command_set_handlers(&commands[3],execute,&runs,permitted,&allow);
+    im_command_set_enabled(&commands[0],true);
     CHECK(im_menu_flyout_open(&f,anchor,700));
     unsigned changes=0;
     CHECK(im_peer_add_listener(&tree,changed_property,&changes,&listener)==IM_PEER_OK);

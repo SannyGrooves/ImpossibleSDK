@@ -5,10 +5,11 @@ typedef struct im_menu_link {
     im_menu_flyout *owner;
     im_menu_binding binding;
     uint32_t observer;
+    bool dirty;
     im_menu_level *level;
     size_t index;
     char label[IM_COMMAND_MAX_LABEL];
-    char hint[32];
+    char hint[32], access[IM_COMMAND_MAX_ACCESS_KEY];
 } im_menu_link;
 
 static im_menu_link *lookup(im_menu_flyout *f, const im_menu_item *item) {
@@ -55,6 +56,7 @@ static bool read_item(im_menu_level *level, size_t index) {
     im_menu_link *link = lookup(f,source);
     im_menu_item item = *source;
     if (link) {
+        link->dirty = false;
         im_command *command = link->binding.command;
         if (!command) {
             item.disabled = true;
@@ -72,7 +74,11 @@ static bool read_item(im_menu_level *level, size_t index) {
                 append(link->label,command->label)[0] = 0;
                 item.label = link->label;
             }
-            if (command->access_key[0]) item.access_key = 0;
+            if (command->access_key[0]) {
+                item.access_key = 0;
+                append(link->access,command->access_key)[0] = 0;
+                item.access_sequence = link->access;
+            }
             if (command->key_count) {
                 shortcut(link,command->keys[0]);
                 if (link->hint[0]) item.hint = link->hint;
@@ -158,6 +164,7 @@ static void changed(im_command *cmd, uint32_t flags, IM_CONTEXT void *ctx) {
     im_menu_link *link = ctx;
     im_menu_flyout *f = link->owner;
     if (cmd != link->binding.command) return;
+    link->dirty = true;
     if (flags & IM_CMD_CHANGED_DESTROYED) {
         link->observer = 0;
         f->bindings[link - f->links].command = NULL;
@@ -169,6 +176,20 @@ static void changed(im_command *cmd, uint32_t flags, IM_CONTEXT void *ctx) {
         for (size_t i=0; i<level->count; ++i) {
             if (level->source+i != link->binding.item) continue;
             im_popup_id popup = level->popup;
+            if (flags == IM_CMD_CHANGED_CHECKED) {
+                level->items[i].checked = cmd->checked;
+                im_peer_tree *tree = level->menu.tree;
+                if (!tree) return;
+                im_peer_info info;
+                im_peer_id id = level->rows[i].peer;
+                if (im_peer_get_info(tree,id,&info)==IM_PEER_OK) {
+                    uint32_t state = info.state_flags & ~IM_PEER_STATE_SELECTED;
+                    if (cmd->checked) state |= IM_PEER_STATE_SELECTED;
+                    if (im_peer_set_state_flags(tree,id,state)==IM_PEER_OK) return;
+                }
+                if (generation == f->generation && level->popup == popup) im_menu_flyout_close(f);
+                return;
+            }
             if ((!read_item(level,i) || !refresh(level)) && generation == f->generation && level->popup == popup)
                 im_menu_flyout_close(f);
             return;
@@ -358,6 +379,20 @@ static bool open_level(im_menu_flyout *f, const im_menu_item *source, size_t cou
     level->count = count;
     if (!level->items || !level->rows) goto fail;
     for (size_t i=0; i<count; ++i) if (!read_item(level,i)) goto fail;
+    /* A later CanExecute callback can invalidate an earlier row. Drain
+       only changed bindings, refusing a model that never settles. */
+    size_t retries = count;
+    for (;;) {
+        bool again = false;
+        for (size_t i=0; i<count; ++i) {
+            im_menu_link *link = lookup(f,source+i);
+            if (!link || !link->dirty) continue;
+            if (!retries || !read_item(level,i)) goto fail;
+            --retries;
+            again = true;
+        }
+        if (!again) break;
+    }
     im_menu *m = &level->menu;
     im_menu_options options = f->options;
     int64_t width = (int64_t)f->work.right - f->work.left;
