@@ -330,7 +330,7 @@ static bool label(im_surface *s, const im_dialog_paint *paint, im_rect r, const 
     im_para_style style={.max_width=r.right-r.left,.line_height=(im_fixed)((int64_t)line*paint->text_scale/100),
         .max_lines=button ? 1 : title ? 2 : 0,.wrap=button ? IM_PARA_NO_WRAP : IM_PARA_WRAP,
         .align=button ? IM_PARA_ALIGN_CENTER : rtl ? IM_PARA_ALIGN_RIGHT : IM_PARA_ALIGN_LEFT,
-        .base_dir=rtl ? IM_BIDI_BASE_RTL : IM_BIDI_BASE_LTR};
+        .base_dir=IM_BIDI_BASE_AUTO};
     im_paragraph para;
     if (!im_paragraph_build(&para,paint->alloc,text,n,&run,1,&style)) return false;
     bool ok=im_layer_push_clip_rect(s->layers,r);

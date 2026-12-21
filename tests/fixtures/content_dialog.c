@@ -337,6 +337,25 @@ static int render(char **paths) {
         CHECK(pixels[180*420+210]!=0xabcdef);
         CHECK(!layers.frame_count);
     }
+    /* A right-aligned English sentence still reads left to right. Compare the
+       ink in the first and last quarters of a wide word followed by a question mark. */
+    surface.palette.theme=m.palette.theme=IM_LIGHT;
+    options.content="MMMMMMMM          ?";
+    options.rtl=true;
+    CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,1000,NULL,NULL));
+    int left=345,right=75;
+    for (int y=150;y<170;++y) for (int x=75;x<345;++x) {
+        if ((pixels[y*420+x]&255)>128) continue;
+        if (left>x) left=x;
+        if (right<x) right=x;
+    }
+    CHECK(right-left>80 && right>330);
+    int lead=0,trail=0;
+    for (int y=150;y<170;++y) for (int x=0;x<(right-left)/4;++x) {
+        if ((pixels[y*420+left+x]&255)<=128) ++lead;
+        if ((pixels[y*420+right-x]&255)<=128) ++trail;
+    }
+    CHECK(lead>trail);
     /* ContentDialog_Partial.cpp only accents the default while the
        command area has no focus or the default itself has focus. */
     options.default_button=IM_DIALOG_DEFAULT_PRIMARY;
