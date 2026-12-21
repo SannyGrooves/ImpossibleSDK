@@ -227,7 +227,8 @@ class LivePass(unittest.TestCase):
                             if rparen != -1 and stat[rparen + 2 : rparen + 3] == "Z":
                                 gone = True
                                 break
-                        except FileNotFoundError:
+                        except (FileNotFoundError, ProcessLookupError):
+                            # The child can exit between opening and reading /proc/PID/stat.
                             gone = True
                             break
                     try:

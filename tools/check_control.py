@@ -138,7 +138,9 @@ def has_raw_color_literal(c_source: str) -> list[str]:
 
 
 def find_c_func_body(c_clean: str, pattern: str) -> str | None:
-    m = re.search(rf"\b(?:{pattern})\s*\([^)]*\)\s*\{{", c_clean, re.S)
+    # Allow callback declarators without consuming a prototype or the next body.
+    params = r"(?:[^();{}]|\([^();{}]*\))*"
+    m = re.search(rf"\b(?:{pattern})\s*\({params}\)\s*\{{", c_clean, re.S)
     if not m:
         return None
     start = m.end()

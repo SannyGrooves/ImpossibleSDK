@@ -595,7 +595,7 @@ class Generated(unittest.TestCase):
 
 class TemplateCompiler(unittest.TestCase):
     def test_generated_outputs_refuse_linked_and_special_destinations(self):
-        from tools.winui import resources
+        from winui import resources
         with tempfile.TemporaryDirectory() as td:
             directory = Path(td).resolve()
             output = directory / "template_data.c"
@@ -3725,6 +3725,23 @@ class Drawing(unittest.TestCase):
             kv.append(f"item={_esc(it)}")
         kv.extend(font_kv)
         return kv
+
+    def test_title_bar_contrast_uses_button_and_highlight_text(self):
+        sys.path.insert(0, str(ROOT / "reference"))
+        import run as ref_run
+        spec = {"control": "TitleBar", "theme": "Contrast",
+                "properties": {"Width": 480, "Title": "Calculator", "Subtitle": "Standard"}}
+        colors = ["FF000000", "FFFFFFFF", "FF000000", "FFFF0000", "FF0000FF", "FF00FF00", "FF808080"]
+        kv = self._spec_to_control_file_kv(spec, 480, 32, colors,
+                                           ["font=" + ref_run.to_win_path(ROOT / "fonts/selawk.ttf")])
+        with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root()) as folder:
+            path = Path(folder) / "contrast.txt"
+            path.write_text("\n".join(kv) + "\n", encoding="utf-8")
+            pixels = private_desktop.run([str(BUILD / "test/control-shots.exe"), "--control-file",
+                                          ref_run.to_win_path(path)], capture_output=True, check=True, timeout=60).stdout
+        self.assertEqual(len(pixels), 480 * 32 * 4)
+        self.assertGreater(sum(r > 100 and g == 0 for r, g in zip(pixels[2::4], pixels[1::4])), 50)
+        self.assertGreater(sum(g > 100 and r == 0 for r, g in zip(pixels[2::4], pixels[1::4])), 50)
 
     def test_title_bar_requires_the_actual_state(self):
         sys.path.insert(0, str(ROOT / "reference"))
@@ -10282,6 +10299,12 @@ class ControlsContractTests(unittest.TestCase):
                 _inv_mod.sync_inventory(tr, tr / "nonexistent_os_repo", _inv_mod.DEFAULT_PIN_COMMIT)
             self.assertEqual((tr / "docs" / "inventory" / "controls.md").read_bytes(), before_ctrl)
 
+    def test_gallery_function_with_inspection_callback(self):
+        from check_control import find_c_func_body
+        signature = "bool gallery_page_bar(int x, bool (*inspect)(bar *))"
+        self.assertIsNone(find_c_func_body(signature + "; void next(void) { init(); }", "gallery_page_bar"))
+        self.assertEqual(find_c_func_body(signature + " { init(); }", "gallery_page_bar"), " init(); ")
+
     def test_new_control_passes_structure_fails_first_test_and_check_control_catches_each_removed_point(self):
         # Repository-wide --all audit passes on the real tree.
         r_all = subprocess.run(
@@ -11007,7 +11030,7 @@ class ControlsContractTests(unittest.TestCase):
         )
         self.assertEqual(rc.returncode, 0, rc.stdout + rc.stderr)
         self.assertIn("391 items mapped, 37 required items answered", rc.stdout)
-        from tools import check_roadmap
+        import check_roadmap
         self.assertEqual(check_roadmap.generate_answers_doc(ROOT),
                          (ROOT / "docs/os-roadmap-answers.md").read_text(encoding="utf-8"))
 
