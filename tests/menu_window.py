@@ -3,6 +3,7 @@ import struct
 
 
 def state_matrix(specs):
+    specs = {k: v for k, v in specs.items() if not v.get("script")}
     required = {
         "MenuFlyoutItem": "Normal PointerOver Pressed Disabled NoPlaceholder CheckPlaceholder IconPlaceholder "
                           "CheckAndIconPlaceholder DefaultPadding NarrowPadding KeyboardAcceleratorTextCollapsed "
@@ -94,3 +95,10 @@ def composite_menu(record, raw, width, height, ground):
             for k in range(3):
                 frame[dst+k] = min(255, raw[src+k] + (inv*ground[k]+127)//255)
     return bytes(frame)
+
+
+def check_menu_trace(spec, data, captured):
+    """Compare focus, total invocations and last command after opening and after each key."""
+    trace = [list(row) for row in struct.iter_unpack("<3i", data)]
+    if len(trace) != len(spec["script"])+1 or trace != captured or trace[-1][0] != 0:
+        raise AssertionError(f'{spec["id"]}: SDK {trace}, WinUI {captured}')

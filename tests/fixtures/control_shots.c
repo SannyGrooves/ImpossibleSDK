@@ -11,6 +11,7 @@
 #include "controls/tooltip.h"
 #include "controls/title_bar.h"
 #include "controls/menu.h"
+#include "menu_flyout.h"
 #include "font.h"
 #include "gradient.h"
 #include "layer.h"
@@ -628,6 +629,56 @@ static bool inspect_caption(im_title_bar *bar) {
 bool gallery_page_menu(im_surface *surface, const im_menu_options *options, const im_menu_item *items,
                        size_t count, const im_input_event *events, size_t event_count, bool (*inspect)(im_menu *));
 
+typedef struct menu_actions {
+    int32_t clicks, last;
+} menu_actions;
+
+static bool menu_selected(im_menu *menu, im_menu_action action, size_t index, IM_CONTEXT void *ctx) {
+    (void)menu;
+    menu_actions *actions=ctx;
+    if (action!=IM_MENU_EXECUTE) return false;
+    ++actions->clicks;
+    actions->last=(int32_t)index+1;
+    return true;
+}
+
+static bool menu_script(HANDLE out, im_menu_options options, im_menu_item *items, unsigned count,
+                        const int *keys, unsigned length) {
+    im_peer_tree tree;
+    if (im_peer_tree_init(&tree,options.alloc)!=IM_PEER_OK) return false;
+    im_peer_desc owner={.role=IM_ROLE_BUTTON,.state_flags=IM_PEER_STATE_ENABLED|IM_PEER_STATE_KEYBOARD_FOCUSABLE};
+    im_peer_id anchor;
+    bool ok=im_peer_create(&tree,IM_PEER_NONE,&owner,&anchor)==IM_PEER_OK && im_peer_set_focus(&tree,anchor)==IM_PEER_OK;
+    if (!ok) { im_peer_tree_destroy(&tree); return false; }
+    im_popup_manager manager;
+    im_popup_manager_init(&manager,options.alloc,1024*1024,&tree,anchor);
+    menu_actions actions={0};
+    im_menu_flyout flyout={.manager=&manager,.source=items,.count=count,.options=options,
+        .fallback=menu_selected,.ctx=&actions,.work={0,0,900*IM_ONE,700*IM_ONE}};
+    ok=im_menu_flyout_open(&flyout,(im_rect){0},0);
+    for (unsigned i=0; ok && i<=length; ++i) {
+        if (i) {
+            im_input_event e={.kind=IM_INPUT_KEY_DOWN,.key=keys[i-1],.timestamp_ms=i*500};
+            (void)im_menu_flyout_input(&flyout,&e,IM_ONE);
+            e.kind=IM_INPUT_KEY_UP;
+            (void)im_menu_flyout_input(&flyout,&e,IM_ONE);
+        }
+        int32_t focus=tree.focused_peer==anchor ? 0 : -1;
+        for (size_t d=0; d<flyout.depth; ++d) {
+            im_menu_level *level=&flyout.levels[d];
+            for (size_t j=0; j<level->count; ++j)
+                if (tree.focused_peer==level->rows[j].peer) focus=(int32_t)(d*100+j+1);
+        }
+        int32_t snapshot[]={focus,actions.clicks,actions.last};
+        ok=focus>=0 && write_all(out,snapshot,sizeof(snapshot));
+    }
+    ok=ok && !flyout.depth && tree.focused_peer==anchor;
+    im_menu_flyout_close(&flyout);
+    im_popup_manager_destroy(&manager);
+    im_peer_tree_destroy(&tree);
+    return ok;
+}
+
 static bool inspect_menu(im_menu *menu) {
     im_peer_tree tree;
     if (im_peer_tree_init(&tree,menu->options.alloc) != IM_PEER_OK) return false;
@@ -716,7 +767,8 @@ static int emit_control_file(HANDLE out) {
     char font_path[512] = "";
     im_menu_item menu[16] = {0}, child = {.label="Child"};
     char hints[16][128];
-    unsigned menu_count = 0;
+    unsigned menu_count = 0, key_count = 0;
+    int menu_keys[32];
     bool menu_dump = false;
     lv_shot_items lv_items;
     lv_items.count = 0;
@@ -767,6 +819,11 @@ static int emit_control_file(HANDLE out) {
         else if (str_eq_c(k, "placeholder")) { if (!copy_str_unescaped_checked(placeholder, sizeof(placeholder), v)) return 3; }
         else if (str_eq_c(k, "font")) { if (!copy_str_checked(font_path, sizeof(font_path), v)) return 3; }
         else if (str_eq_c(k,"menu_dump")) { if (!str_eq_c(v,"1")) return 3; menu_dump=true; }
+        else if (str_eq_c(k,"menu_key")) {
+            int key;
+            if (key_count>=32 || !parse_int_c(v,&key) || key<1 || key>255) return 3;
+            menu_keys[key_count++]=key;
+        }
         else if (str_eq_c(k,"menu_kind")) {
             int item;
             if (menu_count>=16 || !parse_int_c(v,&item) || item<0 || item>IM_MENU_SEPARATOR) return 3;
@@ -915,6 +972,7 @@ static int emit_control_file(HANDLE out) {
         for (unsigned i=0; i<menu_count; ++i) menu[i].label=lv_items.items[i];
         im_menu_options options = {.alloc=alloc,.font=font_ptr,.palette=pal,.rtl=rtl,.text_scale=100,
                                    .max_width=log_fw*IM_ONE,.max_height=log_fh*IM_ONE};
+        if (key_count) return menu_script(out,options,menu,menu_count,menu_keys,key_count) ? 0 : 1;
         if (!render_menu(&s,&options,menu,menu_count,state_s,menu_dump)) return 1;
     } else if (str_eq_c(kind, "TitleBar")) {
         if (!font_ptr || ctrl_w != log_fw || ctrl_h != log_fh) return 3;

@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace Reference;
@@ -37,6 +38,42 @@ public partial class App
         if (properties.TryGetValue("KeyboardAcceleratorTextOverride", out var hint) && item is MenuFlyoutItem command)
             command.KeyboardAcceleratorTextOverride = hint.GetString();
         return item;
+    }
+
+    private static async Task<List<int[]>> MenuScript(Window window, Button anchor, MenuFlyout menu,
+                                                         IReadOnlyList<ScriptActionSpec> steps, Task closed)
+    {
+        int clicks = 0, last = 0;
+        for (int i = 0; i < menu.Items.Count; ++i)
+        {
+            int slot = i + 1;
+            if (menu.Items[i] is MenuFlyoutItem command)
+                command.Click += (_, _) => { clicks++; last = slot; };
+        }
+        var trace = new List<int[]>();
+        void Sample()
+        {
+            var current = FocusManager.GetFocusedElement(anchor.XamlRoot);
+            int focus = ReferenceEquals(current, anchor) ? 0 : -1;
+            for (int i = 0; i < menu.Items.Count; ++i)
+            {
+                if (ReferenceEquals(current, menu.Items[i])) focus = i + 1;
+                if (menu.Items[i] is MenuFlyoutSubItem sub && ReferenceEquals(current, sub.Items[0])) focus = 101;
+            }
+            trace.Add(new[] { focus, clicks, last });
+        }
+        if (!menu.Items[0].Focus(FocusState.Keyboard)) throw new InvalidOperationException("No initial menu focus");
+        Sample();
+        foreach (var step in steps)
+        {
+            if (closed.IsCompleted || !step.UseFocused || step.Action != "key_press")
+                throw new InvalidOperationException("Menu script requires an open popup and focused key presses");
+            await Script.RunAsync(window, anchor, new[] { step });
+            await Task.Delay(250);
+            Sample();
+        }
+        await closed.WaitAsync(TimeSpan.FromSeconds(5));
+        return trace;
     }
 
     private static async Task<object> CaptureMenu(Window window, Grid canvas, string folder, CaseSpec spec,
@@ -89,7 +126,7 @@ public partial class App
             File.WriteAllBytes(Path.Combine(folder, file), pixels);
             var layout = Dump.DumpLayout(presenter);
             var automation = Dump.DumpAutomation(presenter, presenter);
-            var script = spec.Script is { Count: > 0 } ? await Script.RunAsync(window, presenter, spec.Script) : null;
+            var script = spec.Script is { Count: > 0 } ? await MenuScript(window, anchor, menu, spec.Script, closed.Task) : null;
             return new { id = spec.Id, control = spec.CaseGroup, xaml_control = spec.Control,
                 theme = spec.Theme, scale = spec.Scale, flow_direction = spec.FlowDirection,
                 logical_width = presenter.ActualWidth, logical_height = presenter.ActualHeight,

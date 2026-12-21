@@ -75,10 +75,19 @@ def _sfnt_ascent_px(font_path: Path, px_size: float) -> float:
 
 
 class LiveTestBinaryLookup(unittest.TestCase):
+    def test_menu_trace_detects_wrong_command_missing_step_or_lost_focus(self):
+        from menu_window import check_menu_trace
+        spec = {"id": "escape", "script": [{"key": "Escape"}]}
+        data = struct.pack("<6i", 1, 0, 0, 0, 0, 0)
+        check_menu_trace(spec, data, [[1, 0, 0], [0, 0, 0]])
+        for bad in ([[0, 0, 0]], [[1, 0, 0], [0, 1, 1]], [[1, 0, 0], [2, 0, 0]]):
+            with self.assertRaises(AssertionError):
+                check_menu_trace(spec, data, bad)
+
     def test_menu_matrix_requires_distinct_states_and_special_rows(self):
         from menu_window import state_matrix
         cases = json.loads((ROOT / "reference/cases/menu.json").read_text())["cases"]
-        specs = {s["id"]: s for s in cases}
+        specs = {s["id"]: s for s in cases if not s.get("script")}
         self.assertEqual(len({s["id"] for s in state_matrix(specs)}), 288)
         for key, spec in specs.items():
             with self.subTest(key=key), self.assertRaises(AssertionError):
@@ -4255,6 +4264,31 @@ class LiveReference(unittest.TestCase):
             0xff202020 if spec["theme"] == "Dark" else 0xfff3f3f3)
         pixels = composite_menu(record, (out / record["file"]).read_bytes(), width, height, struct.pack("<I", ground))
         self.compare_bgra_buffers(cid, pixels, run.stdout[offset:])
+
+    def test_live_menu_keys(self):
+        import run as ref_run
+        import test_ui
+        from menu_window import check_menu_trace
+
+        inputs = ref_run.load_case_specs(ROOT / "reference/cases/menu.json")
+        specs = {k: v for k, v in inputs.items() if v.get("script")}
+        self.assertEqual(set(specs), {"menu-keys-" + k for k in ("enter", "space", "escape", "submenu")})
+        with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="menu-keys-") as tmp:
+            out = Path(tmp) / "out"
+            ref_run.run_reference(self._ref_exe, out, snapshotted_specs=specs, work_dir=tmp)
+            rows = json.loads((out / "cases.json").read_text(encoding="utf-8"))["cases"]
+            self.assertCountEqual([r["id"] for r in rows], specs.keys())
+            source = Path(tmp) / "menu-keys.txt"
+            font = ref_run.to_win_path(ROOT / "fonts/selawk.ttf")
+            for row in rows:
+                spec = specs[row["id"]]
+                frame = spec["frame"]
+                kv = test_ui.Drawing._spec_to_control_file_kv(spec, frame["width"], frame["height"],
+                                                              ["FF000000"]*7, [f"font={font}"])
+                source.write_text("\n".join([*kv, ""]), encoding="utf-8")
+                run = ref_run.run_cmd(str(_test_binary("control-shots.exe")), "--control-file",
+                                      ref_run.to_win_path(source), capture_output=True, timeout=60)
+                check_menu_trace(spec, run.stdout, row["script_log"])
 
     def test_live_menu_presenters(self):
         import run as ref_run

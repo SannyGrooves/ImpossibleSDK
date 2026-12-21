@@ -562,6 +562,240 @@
           }
         }
       ]
+    },
+    {
+      "id": "menu-keys-enter",
+      "case_group": "menu",
+      "control": "MenuFlyout",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 220,
+        "height": 180
+      },
+      "children": [
+        {
+          "control": "MenuFlyoutItem",
+          "properties": {
+            "Text": "First"
+          }
+        },
+        {
+          "control": "MenuFlyoutItem",
+          "properties": {
+            "Text": "Unavailable",
+            "IsEnabled": false
+          }
+        },
+        {
+          "control": "MenuFlyoutItem",
+          "properties": {
+            "Text": "Next"
+          }
+        },
+        {
+          "control": "MenuFlyoutSubItem",
+          "properties": {
+            "Text": "More"
+          }
+        }
+      ],
+      "script": [
+        {
+          "action": "key_press",
+          "key": "Down",
+          "use_focused": true
+        },
+        {
+          "action": "key_press",
+          "key": "Tab",
+          "use_focused": true
+        },
+        {
+          "action": "key_press",
+          "key": "Enter",
+          "use_focused": true
+        }
+      ]
+    },
+    {
+      "id": "menu-keys-space",
+      "case_group": "menu",
+      "control": "MenuFlyout",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 220,
+        "height": 180
+      },
+      "children": [
+        {
+          "control": "MenuFlyoutItem",
+          "properties": {
+            "Text": "First"
+          }
+        },
+        {
+          "control": "MenuFlyoutItem",
+          "properties": {
+            "Text": "Unavailable",
+            "IsEnabled": false
+          }
+        },
+        {
+          "control": "MenuFlyoutItem",
+          "properties": {
+            "Text": "Next"
+          }
+        },
+        {
+          "control": "MenuFlyoutSubItem",
+          "properties": {
+            "Text": "More"
+          }
+        }
+      ],
+      "script": [
+        {
+          "action": "key_press",
+          "key": "Down",
+          "use_focused": true
+        },
+        {
+          "action": "key_press",
+          "key": "Up",
+          "use_focused": true
+        },
+        {
+          "action": "key_press",
+          "key": "Space",
+          "use_focused": true
+        }
+      ]
+    },
+    {
+      "id": "menu-keys-escape",
+      "case_group": "menu",
+      "control": "MenuFlyout",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 220,
+        "height": 180
+      },
+      "children": [
+        {
+          "control": "MenuFlyoutItem",
+          "properties": {
+            "Text": "First"
+          }
+        },
+        {
+          "control": "MenuFlyoutItem",
+          "properties": {
+            "Text": "Unavailable",
+            "IsEnabled": false
+          }
+        },
+        {
+          "control": "MenuFlyoutItem",
+          "properties": {
+            "Text": "Next"
+          }
+        },
+        {
+          "control": "MenuFlyoutSubItem",
+          "properties": {
+            "Text": "More"
+          }
+        }
+      ],
+      "script": [
+        {
+          "action": "key_press",
+          "key": "Down",
+          "use_focused": true
+        },
+        {
+          "action": "key_press",
+          "key": "Up",
+          "use_focused": true
+        },
+        {
+          "action": "key_press",
+          "key": "Escape",
+          "use_focused": true
+        }
+      ]
+    },
+    {
+      "id": "menu-keys-submenu",
+      "case_group": "menu",
+      "control": "MenuFlyout",
+      "theme": "Light",
+      "scale": 1.0,
+      "flow_direction": "LeftToRight",
+      "frame": {
+        "width": 220,
+        "height": 180
+      },
+      "children": [
+        {
+          "control": "MenuFlyoutItem",
+          "properties": {
+            "Text": "First"
+          }
+        },
+        {
+          "control": "MenuFlyoutItem",
+          "properties": {
+            "Text": "Unavailable",
+            "IsEnabled": false
+          }
+        },
+        {
+          "control": "MenuFlyoutItem",
+          "properties": {
+            "Text": "Next"
+          }
+        },
+        {
+          "control": "MenuFlyoutSubItem",
+          "properties": {
+            "Text": "More"
+          }
+        }
+      ],
+      "script": [
+        {
+          "action": "key_press",
+          "key": "Down",
+          "use_focused": true
+        },
+        {
+          "action": "key_press",
+          "key": "Down",
+          "use_focused": true
+        },
+        {
+          "action": "key_press",
+          "key": "Right",
+          "use_focused": true
+        },
+        {
+          "action": "key_press",
+          "key": "Left",
+          "use_focused": true
+        },
+        {
+          "action": "key_press",
+          "key": "Escape",
+          "use_focused": true
+        }
+      ]
     }
   ]
 }

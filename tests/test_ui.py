@@ -3705,6 +3705,12 @@ class Drawing(unittest.TestCase):
             return str(val).replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")
 
         if ctrl_kind == "MenuFlyout":
+            keycodes = {"Tab": 9, "Enter": 13, "Escape": 27, "Space": 32, "Left": 37, "Up": 38,
+                        "Right": 39, "Down": 40, "Home": 36, "End": 35}
+            for step in spec.get("script", []):
+                if step["action"] != "key_press" or not step.get("use_focused") or step.get("modifiers"):
+                    raise ValueError(f"unsupported menu action {step}")
+                kv.append(f"menu_key={keycodes[step['key']]}")
             kinds = ("MenuFlyoutItem", "ToggleMenuFlyoutItem", "RadioMenuFlyoutItem", "MenuFlyoutSubItem",
                      "SplitMenuFlyoutItem", "MenuFlyoutSeparator")
             for item in spec["children"]:
