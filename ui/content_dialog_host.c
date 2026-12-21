@@ -1,5 +1,5 @@
 /* Modal lifetime and result ordering from pinned WinUI ContentDialog_Partial.cpp (MIT). */
-#include "controls/content_dialog.h"
+#include "content_dialog_internal.h"
 #include "command.h"
 #include "popup.h"
 #include "text.h"
@@ -41,15 +41,6 @@ static void popup_closed(im_popup_id id, im_popup_close_reason reason, void *ctx
         d->popup=IM_POPUP_NONE;
         im_content_dialog_destroy(d);
     }
-}
-
-static im_peer_result invoke(im_peer_tree *tree, im_peer_id peer, void *ctx) {
-    im_content_dialog *d=ctx;
-    if (d->owner && d->tree==tree)
-        for (unsigned i=0;i<3;++i)
-            if (d->actions[i]==peer)
-                return im_content_dialog_activate(d,(im_dialog_button)i) ? IM_PEER_OK : IM_PEER_ERR_DISABLED;
-    return IM_PEER_ERR_REMOVED;
 }
 
 /* Popup::TruncateAutomationName limits fallback content to one line and twenty words. */
@@ -98,7 +89,7 @@ static bool host_open(im_content_dialog *d, im_popup_manager *manager) {
         if (shortened) name=shortened;
     }
     im_popup_desc desc={.modal=true,.move_focus_in=true,.trap_focus=true,.draw_overlay=true,
-        .title_utf8=name,.bounds=d->layout.bounds,.inventory_id=IM_CONTENT_DIALOG_INVENTORY_ID,
+        .title_utf8=name,.bounds=d->layout.bounds,
         .reduced_motion=d->options.reduced_motion,.request_close=automation_close,.on_closed=popup_closed,
         .fallback_focus_peer=manager->peer_parent,.user_ctx=d};
     im_popup_id id=IM_POPUP_NONE;
@@ -119,21 +110,7 @@ static bool host_open(im_content_dialog *d, im_popup_manager *manager) {
     for (uint32_t i=0;i<manager->count;++i)
         if (manager->stack[i].id==id) d->peer=manager->stack[i].peer_id;
     if (!d->peer) return false;
-    static const im_peer_pattern_ops ops={.invoke=invoke};
-    for (unsigned i=0;i<3;++i) {
-        const char *label=d->options.buttons[i].label;
-        if (!label || !*label) continue;
-        bool enabled=im_content_dialog_enabled(d,(im_dialog_button)i);
-        if (generation!=d->generation) return false;
-        im_peer_desc action={.role=IM_ROLE_BUTTON,.class_name="Button",.inventory_id="controls:Button",
-            .explicit_name=label,.bounds=d->layout.buttons[i],.pattern_mask=IM_PAT_INVOKE,.pattern_ctx=d,
-            .pattern_ops=&ops,.state_flags=IM_PEER_STATE_CONTROL_ELEMENT|IM_PEER_STATE_CONTENT_ELEMENT|
-                (enabled ? IM_PEER_STATE_ENABLED|IM_PEER_STATE_KEYBOARD_FOCUSABLE : 0)};
-        im_peer_id child;
-        if (im_peer_create(tree,d->peer,&action,&child)!=IM_PEER_OK || generation!=d->generation) return false;
-        d->actions[i]=child;
-    }
-    return d->focus>=IM_DIALOG_CONTENT || im_peer_set_focus(tree,d->actions[d->focus])==IM_PEER_OK;
+    return im_content_dialog_create_peer(d);
 }
 
 im_dialog_status im_content_dialog_show(im_content_dialog *d, im_dialog_window *window,
@@ -247,11 +224,8 @@ bool im_content_dialog_enabled(im_content_dialog *d, im_dialog_button button) {
     return allowed && action.command->enabled && !action.command->destroy_pending;
 }
 
-bool im_content_dialog_activate(im_content_dialog *d, im_dialog_button button) {
-    if (!im_content_dialog_enabled(d,button)) return false;
-    d->button=button;
-    return request(d,IM_DIALOG_CLICK,button==IM_DIALOG_PRIMARY ? IM_DIALOG_RESULT_PRIMARY :
-                   button==IM_DIALOG_SECONDARY ? IM_DIALOG_RESULT_SECONDARY : IM_DIALOG_RESULT_NONE);
+bool im_content_dialog_click(im_content_dialog *d, im_dialog_result result) {
+    return request(d,IM_DIALOG_CLICK,result);
 }
 
 bool im_content_dialog_hide(im_content_dialog *d) {

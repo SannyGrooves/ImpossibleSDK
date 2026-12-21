@@ -1,5 +1,53 @@
 /* Keyboard routing follows pinned ContentDialog_Partial.cpp (MIT). */
-#include "content_dialog.h"
+#include "content_dialog_internal.h"
+
+const char *im_template_content_dialog(void) {
+    return IM_CONTENT_DIALOG_TEMPLATE_KEY;
+}
+
+bool im_content_dialog_activate(im_content_dialog *ctl, im_dialog_button button) {
+    im_content_dialog *d=ctl;
+    if (!im_content_dialog_enabled(d,button)) return false;
+    d->button=button;
+    return im_content_dialog_click(d,button==IM_DIALOG_PRIMARY ? IM_DIALOG_RESULT_PRIMARY :
+                   button==IM_DIALOG_SECONDARY ? IM_DIALOG_RESULT_SECONDARY : IM_DIALOG_RESULT_NONE);
+}
+
+static im_peer_result invoke(im_peer_tree *tree, im_peer_id peer, void *ctx) {
+    im_content_dialog *d=ctx;
+    if (d->owner && d->tree==tree)
+        for (unsigned i=0;i<3;++i)
+            if (d->actions[i]==peer)
+                return im_content_dialog_activate(d,(im_dialog_button)i) ? IM_PEER_OK : IM_PEER_ERR_DISABLED;
+    return IM_PEER_ERR_REMOVED;
+}
+
+bool im_content_dialog_create_peer(im_content_dialog *d) {
+    if (!d || !d->owner || !d->tree || !d->peer) return false;
+    im_peer_tree *tree=d->tree;
+    im_peer_info info;
+    if (im_peer_get_info(tree,d->peer,&info)!=IM_PEER_OK || info.role!=IM_ROLE_WINDOW ||
+        !(info.effective_state_flags & IM_PEER_STATE_MODAL)) return false;
+    uint64_t generation=d->generation;
+    if (im_peer_set_inventory_id(tree,d->peer,IM_CONTENT_DIALOG_INVENTORY_ID,
+                                 sizeof(IM_CONTENT_DIALOG_INVENTORY_ID)-1)!=IM_PEER_OK ||
+        generation!=d->generation) return false;
+    static const im_peer_pattern_ops ops={.invoke=invoke};
+    for (unsigned i=0;i<3;++i) {
+        const char *label=d->options.buttons[i].label;
+        if (!label || !*label) continue;
+        bool enabled=im_content_dialog_enabled(d,(im_dialog_button)i);
+        if (generation!=d->generation) return false;
+        im_peer_desc action={.role=IM_ROLE_BUTTON,.class_name="Button",.inventory_id="controls:Button",
+            .explicit_name=label,.bounds=d->layout.buttons[i],.pattern_mask=IM_PAT_INVOKE,.pattern_ctx=d,
+            .pattern_ops=&ops,.state_flags=IM_PEER_STATE_CONTROL_ELEMENT|IM_PEER_STATE_CONTENT_ELEMENT|
+                (enabled ? IM_PEER_STATE_ENABLED|IM_PEER_STATE_KEYBOARD_FOCUSABLE : 0)};
+        im_peer_id child;
+        if (im_peer_create(tree,d->peer,&action,&child)!=IM_PEER_OK || generation!=d->generation) return false;
+        d->actions[i]=child;
+    }
+    return d->focus>=IM_DIALOG_CONTENT || im_peer_set_focus(tree,d->actions[d->focus])==IM_PEER_OK;
+}
 
 static im_fixed clamp(int64_t value, im_fixed low, im_fixed high) {
     return value<low ? low : value>high ? high : (im_fixed)value;
@@ -46,13 +94,14 @@ bool im_content_dialog_arrange(im_content_dialog *d, const im_dialog_measure *m)
     l.content=(im_rect){left,top+title+margin,right,bottom-(im_fixed)bar-separator-pad[3]};
     l.limit=clamp(m->content_height-(l.content.bottom-l.content.top),0,INT32_MAX);
     if (count) {
+        bool mirror=d->options.rtl;
         l.commands=(im_rect){x+border[0],bottom-(im_fixed)bar,x+width-border[2],bottom};
         /* A single action occupies the trailing star column in WinUI. */
         int index=count==1 ? 1 : 0;
         for (int i=0;i<3;++i) {
             const char *label=d->options.buttons[i].label;
             if (!label || !*label) continue;
-            int column=d->options.rtl ? columns-1-index : index;
+            int column=mirror ? columns-1-index : index;
             im_fixed start=left+column*gap+space*column/columns;
             im_fixed end=left+column*gap+space*(column+1)/columns;
             l.buttons[i]=(im_rect){start,bottom-pad[3]-button,end,bottom-pad[3]};
@@ -100,11 +149,22 @@ static bool inside(im_rect r, int64_t x, int64_t y) {
     return x>=r.left && x<r.right && y>=r.top && y<r.bottom;
 }
 
-static void pointer_input(im_content_dialog *d, const im_input_event *e) {
+static bool on_pen(const im_input_event *e) {
+    return !(e->pointer_valid_mask&IM_POINTER_HAS_PEN_FLAGS) ||
+           !(e->pen_flags&(IM_PEN_FLAG_ERASER|IM_PEN_FLAG_BARREL));
+}
+
+static im_rect on_touch(im_rect r) {
+    if (r.bottom-r.top<IM_TOUCH_MIN_DIP*IM_ONE) {
+        r.top-=(IM_TOUCH_MIN_DIP*IM_ONE-(r.bottom-r.top))/2;
+        r.bottom=r.top+IM_TOUCH_MIN_DIP*IM_ONE;
+    }
+    return r;
+}
+
+static void on_pointer(im_content_dialog *d, const im_input_event *e) {
     if (d->captured && e->pointer_id!=d->pointer) return;
-    if (e->kind==IM_INPUT_POINTER_CANCEL || (e->device==IM_DEVICE_PEN &&
-        (e->pointer_valid_mask&IM_POINTER_HAS_PEN_FLAGS) &&
-        (e->pen_flags&(IM_PEN_FLAG_ERASER|IM_PEN_FLAG_BARREL)))) {
+    if (e->kind==IM_INPUT_POINTER_CANCEL || (e->device==IM_DEVICE_PEN && !on_pen(e))) {
         d->captured=false;
         d->hover=IM_DIALOG_ROOT;
         return;
@@ -132,10 +192,7 @@ static void pointer_input(im_content_dialog *d, const im_input_event *e) {
     for (unsigned i=0;i<3;++i) {
         im_rect r=d->layout.buttons[i];
         if (r.right<=r.left) continue;
-        if (e->device==IM_DEVICE_TOUCH && r.bottom-r.top<IM_TOUCH_MIN_DIP*IM_ONE) {
-            r.top-=(IM_TOUCH_MIN_DIP*IM_ONE-(r.bottom-r.top))/2;
-            r.bottom=r.top+IM_TOUCH_MIN_DIP*IM_ONE;
-        }
+        if (e->device==IM_DEVICE_TOUCH) r=on_touch(r);
         if (inside(r,x,y)) target=(im_dialog_button)i;
     }
     d->hover=target;
@@ -154,16 +211,7 @@ static void pointer_input(im_content_dialog *d, const im_input_event *e) {
     }
 }
 
-bool im_content_dialog_input(im_content_dialog *d, const im_input_event *event, bool content_handled) {
-    if (!d || !d->owner || !event) return false;
-    if (d->busy || content_handled) return true;
-    if (event->kind==IM_INPUT_FOCUS_LOST) {
-        d->captured=false;
-        d->hover=IM_DIALOG_ROOT;
-    }
-    if (event->kind<=IM_INPUT_POINTER_WHEEL || event->kind==IM_INPUT_POINTER_LEAVE)
-        pointer_input(d,event);
-    if (event->kind!=IM_INPUT_KEY_DOWN) return true;
+static bool on_key(im_content_dialog *d, const im_input_event *event) {
     if (event->mods & (IM_INPUT_MOD_CTRL|IM_INPUT_MOD_ALT)) return true;
     switch (event->key) {
     case 0x21: case 0x22: {
@@ -190,4 +238,17 @@ bool im_content_dialog_input(im_content_dialog *d, const im_input_event *event, 
     }
     }
     return true;
+}
+
+bool im_content_dialog_input(im_content_dialog *d, const im_input_event *event, bool content_handled) {
+    if (!d || !d->owner || !event) return false;
+    if (d->busy || content_handled) return true;
+    if (event->kind==IM_INPUT_FOCUS_LOST) {
+        d->captured=false;
+        d->hover=IM_DIALOG_ROOT;
+    }
+    if (event->kind<=IM_INPUT_POINTER_WHEEL || event->kind==IM_INPUT_POINTER_LEAVE)
+        on_pointer(d,event);
+    if (event->kind!=IM_INPUT_KEY_DOWN) return true;
+    return on_key(d,event);
 }

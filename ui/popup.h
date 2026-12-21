@@ -112,7 +112,6 @@ typedef struct im_popup_desc {
     IM_CONTEXT void *user_ctx;
     bool reduced_motion;             /* This popup can also opt out independently of the owner. */
     im_peer_id return_focus_peer;   /* Optional owner when replacing a focus-taking sibling. */
-    const char *inventory_id;
     im_peer_id fallback_focus_peer;
     bool (*request_close)(IM_CONTEXT void *ctx); /* True only when the requested close completed. */
 } im_popup_desc;

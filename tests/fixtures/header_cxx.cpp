@@ -35,6 +35,7 @@
 #include "clip.h"
 #include "command.h"
 #include "controls/button.h"
+#include "content_dialog_internal.h"
 #include "controls/content_dialog.h"
 #include "controls/listview.h"
 #include "controls/menu.h"

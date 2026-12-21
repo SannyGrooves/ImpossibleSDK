@@ -86,6 +86,9 @@ typedef struct im_content_dialog {
     bool deferred, busy;
 } im_content_dialog;
 
+/* The generated template registry key for the pinned dialog. */
+const char *im_template_content_dialog(void);
+
 /* Initialize once before the first show. Reuse the same storage after closing. */
 void im_content_dialog_init(im_content_dialog *dialog);
 

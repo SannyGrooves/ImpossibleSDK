@@ -444,7 +444,6 @@ bool im_popup_mgr_open(im_popup_manager *mgr, const im_popup_desc *desc, uint32_
                          (desc->modal ? IM_PEER_STATE_MODAL : 0u);
         pd.bounds = desc->bounds;
         pd.class_name = "Popup";
-        pd.inventory_id = desc->inventory_id;
         pd.explicit_name = desc->title_utf8;
         pd.pattern_mask = IM_PAT_WINDOW;
         pd.pattern_ops = &g_popup_window_ops;

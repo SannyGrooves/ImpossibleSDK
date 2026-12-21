@@ -1,5 +1,6 @@
 #include "command.h"
 #include "popup.h"
+#include "template_data.h"
 #include <stdlib.h>
 #include "controls/content_dialog.h"
 #include <stdio.h>
@@ -233,6 +234,8 @@ static int automation(void) {
 }
 
 int main(void) {
+    CHECK(!strcmp(im_template_content_dialog(),IM_CONTENT_DIALOG_TEMPLATE_KEY));
+    CHECK(!strcmp(im_template_content_dialog(),im_templates[IM_TEMPLATE_CONTENT_DIALOG].key));
     CHECK(!automation());
     CHECK(!geometry());
     CHECK(!keys());

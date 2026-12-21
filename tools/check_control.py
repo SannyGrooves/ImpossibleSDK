@@ -655,6 +655,7 @@ def check_control(root: pathlib.Path, name: str) -> list[tuple[str, str]]:
         "textbox": "IM_ROLE_EDIT",
         "listview": "IM_ROLE_LIST",
         "menu": "IM_ROLE_MENU",
+        "content_dialog": "IM_ROLE_WINDOW",
     }
     want_role = phase1_roles.get(name)
     role_ok = (
