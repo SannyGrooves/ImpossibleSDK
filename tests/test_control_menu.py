@@ -15,6 +15,16 @@ import private_desktop
 
 
 class MenuTemplates(unittest.TestCase):
+    def test_control_spacing_replaces_older_themed_defaults(self):
+        import io
+        resources = templates.res_mod.Dictionary()
+        start = '<ResourceDictionary xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">'
+        resources.add(io.StringIO(start + '<ResourceDictionary.ThemeDictionaries>'
+            '<ResourceDictionary x:Key="Light"><Thickness x:Key="Padding">1</Thickness></ResourceDictionary>'
+            '</ResourceDictionary.ThemeDictionaries></ResourceDictionary>'))
+        resources.add(io.StringIO(start + '<Thickness x:Key="Padding">0,2,0,2</Thickness></ResourceDictionary>'))
+        self.assertEqual(resources.find("Light", "Padding").text, "0,2,0,2")
+
     def test_pinned_styles(self):
         checkout = Path(os.environ.get("IMPOSSIBLE_WINUI", Path.home() / ".cache/impossible-sdk/winui"))
         compiler = templates.compile_checkout(checkout)

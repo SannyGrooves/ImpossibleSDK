@@ -6269,8 +6269,8 @@ const int32_t im_theme_values[3][IM_VALUE_COUNT][4] = {
     {32768}, /* AppBarSeparatorCornerRadius */
     {131072, 524288, 131072, 524288}, /* AppBarSeparatorMargin */
     {65536}, /* AppBarSeparatorWidth */
-    {2621440}, /* AppBarThemeCompactHeight */
-    {3670016}, /* AppBarThemeMinHeight */
+    {3145728}, /* AppBarThemeCompactHeight */
+    {4194304}, /* AppBarThemeMinHeight */
     {1572864}, /* AppBarThemeMinimalHeight */
     {65536, 65536, 65536, 65536}, /* AppBarToggleButtonBorderThemeThickness */
     {786432, 262144, 786432, 262144}, /* AppBarToggleButtonOverflowCheckMargin */
@@ -6510,19 +6510,19 @@ const int32_t im_theme_values[3][IM_VALUE_COUNT][4] = {
     {0, 0, 0, 0}, /* MenuBarItemBorderThickness */
     {0, 0, 0, 0}, /* MenuFlyoutItemBorderThickness */
     {786432, 720896, 0, 851968}, /* MenuFlyoutItemCheckGlyphMargin */
-    {1572864, 0, 0, 0}, /* MenuFlyoutItemChevronMargin */
+    {1572864, 0, 0, -65536}, /* MenuFlyoutItemChevronMargin */
     {3670016, 0, 0, 0}, /* MenuFlyoutItemDoublePlaceholderThemeThickness */
     {262144, 131072, 262144, 131072}, /* MenuFlyoutItemMargin */
     {1835008, 0, 0, 0}, /* MenuFlyoutItemPlaceholderThemeThickness */
     {65536, 65536, 65536, 65536}, /* MenuFlyoutItemRevealBorderThickness */
-    {720896, 589824, 720896, 655360}, /* MenuFlyoutItemThemePadding */
-    {720896, 262144, 720896, 458752}, /* MenuFlyoutItemThemePaddingNarrow */
+    {720896, 524288, 720896, 589824}, /* MenuFlyoutItemThemePadding */
+    {720896, 262144, 720896, 327680}, /* MenuFlyoutItemThemePaddingNarrow */
     {65536, 65536, 65536, 65536}, /* MenuFlyoutPresenterBorderThemeThickness */
-    {65536, 65536, 65536, 65536}, /* MenuFlyoutPresenterThemePadding */
+    {0, 131072, 0, 131072}, /* MenuFlyoutPresenterThemePadding */
     {0, 262144, 0, 262144}, /* MenuFlyoutScrollerMargin */
     {65536}, /* MenuFlyoutSeparatorHeight */
     {65536}, /* MenuFlyoutSeparatorThemeHeight */
-    {786432, 262144, 786432, 262144}, /* MenuFlyoutSeparatorThemePadding */
+    {-262144, 65536, -262144, 65536}, /* MenuFlyoutSeparatorThemePadding */
     {0, 0, 0, 0}, /* MenuFlyoutSubItemBorderThickness */
     {65536, 65536, 65536, 65536}, /* MenuFlyoutSubItemRevealBorderThickness */
     {2097152}, /* MenuFlyoutThemeMinHeight */
@@ -6576,7 +6576,7 @@ const int32_t im_theme_values[3][IM_VALUE_COUNT][4] = {
     {524288}, /* ScrollBarHorizontalThumbMinHeight */
     {1966080}, /* ScrollBarHorizontalThumbMinWidth */
     {65536, 65536, 65536, 65536}, /* ScrollBarPanningBorderThemeThickness */
-    {1048576}, /* ScrollBarSize */
+    {786432}, /* ScrollBarSize */
     {131072}, /* ScrollBarThumbOffset */
     {393216}, /* ScrollBarThumbStrokeThickness */
     {0}, /* ScrollBarTrackBorderThemeThickness */
@@ -6733,8 +6733,8 @@ const int32_t im_theme_values[3][IM_VALUE_COUNT][4] = {
     {32768}, /* AppBarSeparatorCornerRadius */
     {131072, 524288, 131072, 524288}, /* AppBarSeparatorMargin */
     {65536}, /* AppBarSeparatorWidth */
-    {2621440}, /* AppBarThemeCompactHeight */
-    {3670016}, /* AppBarThemeMinHeight */
+    {3145728}, /* AppBarThemeCompactHeight */
+    {4194304}, /* AppBarThemeMinHeight */
     {1572864}, /* AppBarThemeMinimalHeight */
     {65536, 65536, 65536, 65536}, /* AppBarToggleButtonBorderThemeThickness */
     {786432, 262144, 786432, 262144}, /* AppBarToggleButtonOverflowCheckMargin */
@@ -6974,19 +6974,19 @@ const int32_t im_theme_values[3][IM_VALUE_COUNT][4] = {
     {0, 0, 0, 0}, /* MenuBarItemBorderThickness */
     {0, 0, 0, 0}, /* MenuFlyoutItemBorderThickness */
     {786432, 720896, 0, 851968}, /* MenuFlyoutItemCheckGlyphMargin */
-    {1572864, 0, 0, 0}, /* MenuFlyoutItemChevronMargin */
+    {1572864, 0, 0, -65536}, /* MenuFlyoutItemChevronMargin */
     {3670016, 0, 0, 0}, /* MenuFlyoutItemDoublePlaceholderThemeThickness */
     {262144, 131072, 262144, 131072}, /* MenuFlyoutItemMargin */
     {1835008, 0, 0, 0}, /* MenuFlyoutItemPlaceholderThemeThickness */
     {65536, 65536, 65536, 65536}, /* MenuFlyoutItemRevealBorderThickness */
-    {720896, 589824, 720896, 655360}, /* MenuFlyoutItemThemePadding */
-    {720896, 262144, 720896, 458752}, /* MenuFlyoutItemThemePaddingNarrow */
+    {720896, 524288, 720896, 589824}, /* MenuFlyoutItemThemePadding */
+    {720896, 262144, 720896, 327680}, /* MenuFlyoutItemThemePaddingNarrow */
     {65536, 65536, 65536, 65536}, /* MenuFlyoutPresenterBorderThemeThickness */
-    {65536, 65536, 65536, 65536}, /* MenuFlyoutPresenterThemePadding */
+    {0, 131072, 0, 131072}, /* MenuFlyoutPresenterThemePadding */
     {0, 262144, 0, 262144}, /* MenuFlyoutScrollerMargin */
     {65536}, /* MenuFlyoutSeparatorHeight */
     {65536}, /* MenuFlyoutSeparatorThemeHeight */
-    {786432, 262144, 786432, 262144}, /* MenuFlyoutSeparatorThemePadding */
+    {-262144, 65536, -262144, 65536}, /* MenuFlyoutSeparatorThemePadding */
     {0, 0, 0, 0}, /* MenuFlyoutSubItemBorderThickness */
     {65536, 65536, 65536, 65536}, /* MenuFlyoutSubItemRevealBorderThickness */
     {2097152}, /* MenuFlyoutThemeMinHeight */
@@ -7040,7 +7040,7 @@ const int32_t im_theme_values[3][IM_VALUE_COUNT][4] = {
     {524288}, /* ScrollBarHorizontalThumbMinHeight */
     {1966080}, /* ScrollBarHorizontalThumbMinWidth */
     {65536, 65536, 65536, 65536}, /* ScrollBarPanningBorderThemeThickness */
-    {1048576}, /* ScrollBarSize */
+    {786432}, /* ScrollBarSize */
     {131072}, /* ScrollBarThumbOffset */
     {393216}, /* ScrollBarThumbStrokeThickness */
     {0}, /* ScrollBarTrackBorderThemeThickness */
@@ -7197,8 +7197,8 @@ const int32_t im_theme_values[3][IM_VALUE_COUNT][4] = {
     {32768}, /* AppBarSeparatorCornerRadius */
     {131072, 524288, 131072, 524288}, /* AppBarSeparatorMargin */
     {65536}, /* AppBarSeparatorWidth */
-    {2621440}, /* AppBarThemeCompactHeight */
-    {3670016}, /* AppBarThemeMinHeight */
+    {3145728}, /* AppBarThemeCompactHeight */
+    {4194304}, /* AppBarThemeMinHeight */
     {1572864}, /* AppBarThemeMinimalHeight */
     {65536, 65536, 65536, 65536}, /* AppBarToggleButtonBorderThemeThickness */
     {786432, 262144, 786432, 262144}, /* AppBarToggleButtonOverflowCheckMargin */
@@ -7438,19 +7438,19 @@ const int32_t im_theme_values[3][IM_VALUE_COUNT][4] = {
     {131072, 131072, 131072, 131072}, /* MenuBarItemBorderThickness */
     {0, 0, 0, 0}, /* MenuFlyoutItemBorderThickness */
     {786432, 720896, 0, 851968}, /* MenuFlyoutItemCheckGlyphMargin */
-    {1572864, 0, 0, 0}, /* MenuFlyoutItemChevronMargin */
+    {1572864, 0, 0, -65536}, /* MenuFlyoutItemChevronMargin */
     {3670016, 0, 0, 0}, /* MenuFlyoutItemDoublePlaceholderThemeThickness */
     {262144, 131072, 262144, 131072}, /* MenuFlyoutItemMargin */
     {1835008, 0, 0, 0}, /* MenuFlyoutItemPlaceholderThemeThickness */
     {65536, 65536, 65536, 65536}, /* MenuFlyoutItemRevealBorderThickness */
-    {720896, 589824, 720896, 655360}, /* MenuFlyoutItemThemePadding */
-    {720896, 262144, 720896, 458752}, /* MenuFlyoutItemThemePaddingNarrow */
+    {720896, 524288, 720896, 589824}, /* MenuFlyoutItemThemePadding */
+    {720896, 262144, 720896, 327680}, /* MenuFlyoutItemThemePaddingNarrow */
     {131072, 131072, 131072, 131072}, /* MenuFlyoutPresenterBorderThemeThickness */
-    {65536, 65536, 65536, 65536}, /* MenuFlyoutPresenterThemePadding */
+    {0, 131072, 0, 131072}, /* MenuFlyoutPresenterThemePadding */
     {0, 262144, 0, 262144}, /* MenuFlyoutScrollerMargin */
     {65536}, /* MenuFlyoutSeparatorHeight */
     {65536}, /* MenuFlyoutSeparatorThemeHeight */
-    {786432, 262144, 786432, 262144}, /* MenuFlyoutSeparatorThemePadding */
+    {-262144, 65536, -262144, 65536}, /* MenuFlyoutSeparatorThemePadding */
     {0, 0, 0, 0}, /* MenuFlyoutSubItemBorderThickness */
     {65536, 65536, 65536, 65536}, /* MenuFlyoutSubItemRevealBorderThickness */
     {2097152}, /* MenuFlyoutThemeMinHeight */
@@ -7504,7 +7504,7 @@ const int32_t im_theme_values[3][IM_VALUE_COUNT][4] = {
     {524288}, /* ScrollBarHorizontalThumbMinHeight */
     {1966080}, /* ScrollBarHorizontalThumbMinWidth */
     {65536, 65536, 65536, 65536}, /* ScrollBarPanningBorderThemeThickness */
-    {1048576}, /* ScrollBarSize */
+    {786432}, /* ScrollBarSize */
     {131072}, /* ScrollBarThumbOffset */
     {393216}, /* ScrollBarThumbStrokeThickness */
     {65536}, /* ScrollBarTrackBorderThemeThickness */

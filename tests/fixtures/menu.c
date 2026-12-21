@@ -140,6 +140,12 @@ int main(int argc, char **argv) {
         .max_width=D(600),.max_height=D(120),.text_scale=100,.palette={.theme=IM_LIGHT}};
     im_menu_layout l;
     im_menu_row rows[5];
+    im_menu_item single={.label="Open"};
+    CHECK(im_menu_measure(&o,&single,1,&l,rows));
+    CHECK(l.width==D(98) && l.viewport.right-l.viewport.left==D(96));
+    o.palette.theme=IM_CONTRAST;
+    CHECK(im_menu_measure(&o,&single,1,&l,rows) && l.width==D(100));
+    o.palette.theme=IM_LIGHT;
     items[0].access_key=0xd800;
     CHECK(!im_menu_measure(&o,items,5,&l,rows));
     items[0].access_key=0x110000;
@@ -277,6 +283,11 @@ int main(int argc, char **argv) {
     key.key='O'; key.mods=IM_INPUT_MOD_ALT;
     CHECK(im_menu_input(&menu,&key,IM_ONE) && invoked==1);
     key.mods=0;
+    /* Use five full rows to leave room for several edge ticks and a 20 DIP drag. */
+    im_menu_close(&menu);
+    items[3]=(im_menu_item){.label="Save"};
+    CHECK(im_menu_show(&menu,&o,items,5,rows,handle,NULL));
+    CHECK(menu.layout.extent-menu.layout.height>D(20));
     expanded=0;
     im_input_event move={.kind=IM_INPUT_POINTER_MOVE,.device=IM_DEVICE_MOUSE,
         .dev_x=rows[2].secondary.left+D(3),.dev_y=rows[2].bounds.top+D(2),.timestamp_ms=100};
@@ -363,6 +374,7 @@ int main(int argc, char **argv) {
     CHECK(im_menu_input(&menu,&key,IM_ONE) && !menu.open);
     CHECK(!im_peer_is_alive(&tree,old) && im_peer_invoke(&tree,old)!=IM_PEER_OK);
     im_peer_tree_destroy(&tree);
+    items[3]=(im_menu_item){.kind=IM_MENU_SEPARATOR};
     child=(im_menu_item){.label="Cycle",.kind=IM_MENU_SUBMENU,.children=items,.count=5};
     CHECK(!im_menu_measure(&o,items,5,&l,rows));
     child=(im_menu_item){.label="Bad\xff"};

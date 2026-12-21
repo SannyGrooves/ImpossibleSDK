@@ -122,6 +122,8 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
     int64_t fixed = (int64_t)text + trailing + arrow + (hint ? (int64_t)hint + DIP(24) : 0);
     if (fixed >= o->max_width || o->max_height <= top+bottom) return false;
     im_fixed minimum = im_value(pal,o->touch ? IM_VALUE_FlyoutThemeTouchMinWidth : IM_VALUE_FlyoutThemeMinWidth)[0];
+    /* The presenter binds the inner ScrollViewer minimum to FlyoutContentMinWidth. */
+    minimum += border[0]+padding[0]+padding[2]+border[2];
     im_fixed w = fixed + label > o->max_width ? o->max_width :
                  smaller(o->max_width,larger(minimum,(im_fixed)(fixed+label)));
     im_fixed h = smaller(o->max_height,larger(im_value(pal, IM_VALUE_MenuFlyoutThemeMinHeight)[0],(im_fixed)extent));

@@ -90,6 +90,13 @@ class Dictionary:
 
     def add(self, path):
         root = ET.parse(path).getroot()
+        # Resolve each dictionary as a unit. Its unthemed entries also replace
+        # theme-specific defaults from earlier dictionaries.
+        for item in root:
+            if item.get(KEY):
+                self.any[item.get(KEY)] = item
+                for entries in self.theme.values():
+                    entries.pop(item.get(KEY), None)
         themed = [d for d in root if local(d.tag) == "ResourceDictionary.ThemeDictionaries"]
         for group in themed:
             for dictionary in group:
@@ -101,9 +108,6 @@ class Dictionary:
                 for item in dictionary:
                     if item.get(KEY):
                         self.theme[name][item.get(KEY)] = item
-        for item in root:
-            if item.get(KEY):
-                self.any[item.get(KEY)] = item
 
     def keys(self):
         return sorted(set(self.any).union(*self.theme.values()))
