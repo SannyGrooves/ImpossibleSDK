@@ -7,9 +7,9 @@ Where each phase of [development.md](development.md) stands, what was done, and 
 | 0 | Done here | clones, remotes, toolchain, fork notes | enable Actions on the fork (owner) |
 | 1 | Local half done | full suite run, every failure traced and fixed | three green Builds on the fork |
 | 2 | Done | SDK Studio, 12 commands, 46 tests | none |
-| 3 | Started | import list, IxUI move, one TLS pin (OS branch) | the import, OS build, PE path |
+| 3 | Import done | SDK imported on an OS branch, roadmap corrected, needs filed | OS build, PE path, smoke leg |
 | 4 | Partly done | CD-1 fixed, CD-4 started, CD-3 decided | CD-5, CD-6 are upstream sections |
-| 5 to 7, 9 | Tracked | upstream builds them; the fork verifies | native Studio (Phase 5) |
+| 5 to 7, 9 | Tracked | upstream builds them; the fork verifies | native Studio (Phase 5), deferred |
 | 8 | Waiting | none | needs Phase 3 and the OS toolchain |
 
 ## Decision: what the fork builds and what it tracks
@@ -30,24 +30,34 @@ The full suite ran on this desktop at `ae605edd`: 456 tests, 380 passed, 13 fail
 
 ## Phase 2
 
-`tools/studio/studio.py` ([studio.md](studio.md)): `doctor` reports 11 checks, none failed on this machine; `needs` maps all 208 tier functions to their OS sections (209 with `SetFileInformationByHandle`); `os-pin --dry-run` names what the OS import tool would refuse.
+`tools/studio/studio.py` ([studio.md](studio.md)): `doctor` reports 12 checks, none failed on this machine; `needs` maps all 210 tier functions (with upstream's `AdjustWindowRectExForDpi` and the fork's `SetFileInformationByHandle`) to their OS sections; `os-pin` stages the SDK through the OS's own import tool, also into a checkout inside WSL; `sync` merged upstream's 28 newer commits cleanly on 2026-12-21.
 
 ## Phase 3
 
-In the OS fork, branch `claude/sdk-bridge` (in WSL at `~/impossible/impossible-os`, not pushed yet):
+In the OS fork, branch `claude/sdk-bridge` (pushed to `SannyGrooves/impossible-os`; worked in WSL at `~/impossible/impossible-os`):
 
 - `5375695e` names a roadmap section by subject in a kernel test comment, which lint flagged on `main`.
 - `bf6558bf` adds the twelve top-level entries Impossible SDK has gained to the import's `from` list, without which the OS refuses the import, and moves TODO-08 §13 (IxUI, never built) and §15 (developer SDK) to Impossible SDK (`todo/answers.md` Q181).
 - `09a94856` sets one Mbed TLS pin for both repositories, 3.6.2 (Q182); the SDK side is `6fe907aa`.
+- `c1245c36` files TODO-13 §22 and §23 for the two new tier functions, written by the OS's own `imports.py --file-needs`; `--needs` now names nothing unanswered.
+- `8c28b8eb` stops the lint's TODO-shorthand check from judging vendored code, as every other check already did.
+- `c75c2b29` imports Impossible SDK at `4014b384` into `src/libs/impossible-sdk` (1,550 files, 32 MB) with `studio os-pin`, and adds its `PROVENANCE.md` and `CREDITS.md` rows.
 
-Left: the import itself (`studio os-pin` once the SDK commits are on the fork's `main`), building the SDK's parts in the OS build, the PE loader sections of OS TODO-07, and the OS smoke leg. The OS build needs `clang-19`, `ld.lld-19`, `nasm` and the LLVM tools in WSL, which `bash scripts/setup.sh` installs with `sudo`.
+The OS checks pass on the branch (`imports.py --check`, `todo-plan.py --check`, the staged TODO check, the site check, the roadmap graph); `lint.sh` leaves the two errors `main` also has, which need `scripts/setup.sh`. By the OS's rules an import lands on `main` only after its review passes (a Claude read plus the pinned Astra passes), which this session cannot run, so it stays on the branch.
+
+Left: building the SDK's parts in the OS build and running its tests here (TODO-15 §1 and §2), the PE loader sections of OS TODO-07 (§5 relocations, §6 imports, §7 execution), and the OS smoke leg with the console sample. All of it needs `clang-19`, `ld.lld-19`, `nasm` and the LLVM tools in WSL, which `bash scripts/setup.sh` installs with `sudo`.
 
 ## Phase 4
 
 | Item | State |
 | --- | --- |
-| CD-1 `im_write` | fixed in `89dbedf8`; the regression test fails all 12 checks on the old code |
+| CD-1 `im_write` | fixed (`89dbedf8`, reclaim removed after review); the test fails on the old code |
 | CD-3 UTF-16 in headers | decided: three uses deliberate, three filed for upstream in `todo/findings.md` |
 | CD-4 versions | `b4f11230`: version 0.1.0 in `project.json`, `base.h`, `im_version()`, changelog |
 | CD-5, CD-6 | upstream sections D09 T02 §3, §4, §9, §12, ready there; tracked |
 | CD-2 Bosun wrapper | not used by the fork (no Bosun here); left to upstream |
+
+## Phase 5
+
+The native SDK Studio is deferred, not dropped. It is a thin window over the CLI's views, and nothing blocks it technically: tier 2 has `CreateProcessW`, and the CLI's output can be read through an inheritable file handle. But Impossible UI is still a low-level layer (host, element tree, canvas), and the controls a Studio window wants, text fields, a scroll view and a command bar (D05 T01 §31, §2, §13), are upstream sections not built yet. The command line and `studio serve` already show every view, so it waits for those controls rather than drawing its own.
+
