@@ -311,6 +311,9 @@ bool im_menu_activate(im_menu *ctl, size_t index, bool secondary) {
         }
         if (!ctl->handler(ctl,IM_MENU_EXPAND,index,ctl->ctx)) return false;
         if (ctl->generation == generation) {
+            /* The popup restores its owner on return. While the submenu
+               is pending, keyboard focus stays on the previous item. */
+            ctl->focus = index;
             ctl->expanded = index;
             return publish(ctl);
         }
@@ -471,7 +474,7 @@ static bool on_pointer(im_menu *m, const im_input_event *e, im_fixed x, im_fixed
         m->secondary = secondary;
         m->pointer_y = y;
         m->pending = SIZE_MAX;
-        return focus(m,i,false);
+        return m->items[i].kind==IM_MENU_SUBMENU || focus(m,i,false);
     }
     if (e->kind != IM_INPUT_POINTER_MOVE) return false;
     if (m->hover != i || m->secondary != secondary) {
@@ -483,7 +486,7 @@ static bool on_pointer(im_menu *m, const im_input_event *e, im_fixed x, im_fixed
                 m->pending = i;
                 m->due = e->timestamp_ms + m->delay_ms;
             }
-            return focus(m,i,false);
+            return m->items[i].kind==IM_MENU_SUBMENU || focus(m,i,false);
         }
     }
     return i < m->count;

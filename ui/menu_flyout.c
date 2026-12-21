@@ -425,7 +425,11 @@ static bool open_level(im_menu_flyout *f, const im_menu_item *source, size_t cou
         .parent_popup=d ? f->levels[d-1]->popup : IM_POPUP_NONE,.light_dismiss=d ? IM_LIGHT_DISMISS_PASS_THROUGH : IM_LIGHT_DISMISS_SWALLOW,
         .dismiss_on_escape=true,.dismiss_on_focus_loss=true,.move_focus_in=true,.use_acrylic=true,
         .return_focus_peer=owner,
-        .bounds=level->bounds,.initial_focus_peer=m->focus<count ? m->rows[m->focus].peer : IM_PEER_NONE,
+        .bounds=level->bounds,
+        /* SplitMenuFlyoutItem redirects only keyboard and programmatic focus
+           to its primary button. Its provider reports that button's focus. */
+        .initial_focus_peer=m->focus>=count ? IM_PEER_NONE :
+            (!d && options.pointer_open && m->items[m->focus].kind==IM_MENU_SPLIT) ? m->peer : m->rows[m->focus].peer,
         .reduced_motion=options.reduced_motion,.paint_content=paint_level,.on_closed=closed,.user_ctx=level
     };
     if (!im_popup_mgr_open(f->manager,&desc,f->now_ms,&level->popup) ||
@@ -597,6 +601,7 @@ static bool request_menu(im_menu_context *context, im_menu_trigger origin, im_re
         if (handled || context->flyout != f || f->generation != generation) return true;
     }
     f->options.touch = touch;
+    f->options.pointer_open = origin==IM_MENU_RIGHT_CLICK || origin==IM_MENU_HOLD;
     return im_menu_flyout_open(f,anchor,now);
 }
 

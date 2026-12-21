@@ -55,6 +55,8 @@ typedef struct im_menu_options {
     bool rtl, touch, reduced_motion;
     /* Add mirrored submenu arrows, Home, End and matching-letter cycling to WinUI's arrow and access keys. */
     bool extended_navigation;
+    /* Pointer focus on a split item stays on the container until a button takes focus. */
+    bool pointer_open;
 } im_menu_options;
 
 /* Rectangles are in unscrolled presenter coordinates. Absent parts are empty. */

@@ -581,10 +581,13 @@ int main(int argc, char **argv) {
         CHECK(im_peer_get_info(&tree,view->rows[0].peer,&info)==IM_PEER_OK && !(info.state_flags&IM_PEER_STATE_EXPANDED));
         im_rect parent=f.levels[0]->bounds;
         im_popup_id pid=f.levels[0]->popup;
+        key.key=IM_VK_DOWN;
+        CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && tree.focused_peer==view->rows[1].peer);
         move=(im_input_event){.kind=IM_INPUT_POINTER_MOVE,.device=IM_DEVICE_MOUSE,
             .dev_x=parent.left+D(44),.dev_y=parent.top+D(16),.timestamp_ms=100};
         CHECK(im_menu_flyout_input(&f,&move,IM_ONE));
         CHECK(!im_menu_flyout_tick(&f,pid,499) && f.depth==1);
+        CHECK(tree.focused_peer==view->rows[1].peer && view->focus==1);
         CHECK(im_menu_flyout_tick(&f,pid,500) && f.depth==2);
         im_rect popup=f.levels[1]->bounds;
         move.dev_y=parent.top+D(39);
@@ -787,8 +790,16 @@ int main(int argc, char **argv) {
     CHECK(!toggle.observer_count);
     im_command_destroy(&toggle);
     f.bindings=NULL; f.binding_count=0;
-    f.options.touch=true;
     f.source=&items[2]; f.count=1;
+    f.options.pointer_open=true;
+    CHECK(im_menu_flyout_open(&f,anchor,3000));
+    CHECK(tree.focused_peer!=view->rows[0].peer);
+    im_menu_flyout_close(&f);
+    f.options.pointer_open=false;
+    CHECK(im_menu_flyout_open(&f,anchor,3000));
+    CHECK(tree.focused_peer==view->rows[0].peer);
+    im_menu_flyout_close(&f);
+    f.options.touch=true;
     for (int part=0; part<=1; ++part) {
         CHECK(im_menu_flyout_open(&f,anchor,3000));
         im_rect b=f.levels[0]->bounds;

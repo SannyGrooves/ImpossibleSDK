@@ -1117,6 +1117,8 @@ static int emit_control_file(HANDLE out) {
         im_menu_options options = {.alloc=alloc,.font=font_ptr,.palette=pal,.rtl=rtl,.text_scale=100,
                                    .max_width=log_fw*IM_ONE,.max_height=log_fh*IM_ONE};
         if (key_count) return menu_script(out,options,menu,menu_count,menu_keys,key_count) ? 0 : 1;
+        /* MenuPointer sends mouse movement before ShowAt in the reference. */
+        options.pointer_open=true;
         if (!render_menu(&s,&options,menu,menu_count,state_s,menu_dump)) return 1;
     } else if (str_eq_c(kind, "TitleBar")) {
         if (!font_ptr || ctrl_w != log_fw || ctrl_h != log_fh) return 3;
