@@ -494,6 +494,14 @@ One menu for context menus, drop-down buttons, menu bars and the system menu.
 
 **Corrected 2026-12-21:** The operator ordered menus after the Title bar to free Calculator and Minesweeper. Use the command execution and observer API already in `ui/command.h` lines 152 to 158. Exercise live changes and observer teardown without waiting for the rest of §4. The pinned `MenuFlyout_themeresources.xaml` at line 290 requires vertical scrolling within the presenter. Implement and test that viewport here, including wheel, touch and keyboard access to the last item. The general ScrollView in §2 remains separate.
 
+**Threat model:** Windows x64, Linux or WSL, portable C23 and C++23 consumers, Python 3. Each menu belongs to its window on one UI thread. Treat application models and input as untrusted. Reentrant input, timer, popup and command callbacks can destroy or replace the active chain. Reject stale timers, cyclic trees, malformed UTF-8, out-of-range offsets and invalid command lifetimes. Roll back failed allocations and partial peer registration, release focus and capture safely and test a successful retry. Use the pinned read-only reference inputs and existing generator guards against links, junctions, special files and concurrent writers. Bound child process trees and keep scratch data separate.
+
+**Corrected 2026-12-21:** The separate `reference/scripts/menu.json` and `tests/state_matrix.json` paths do not exist. Follow `docs/control-contract.md` and carry both scripts and state cases in `reference/cases/menu.json`. The live job must exercise every state at each required scale and theme and compare layout, pixels, ordered events, focus and automation.
+
+**Integration:** Keep the command and popup adapters outside `ui/controls/`. Both pull in engine headers, the latter through `ui/shadow.h`. Route secondary input before the primary-only path at `src/host.c` lines 383 to 396, without sending a primary press. Cover promotion of pen or touch to mouse, cancellation, and exactly one context request per gesture. Check the four triggers through the host and the portable menu.
+
+**Reference:** Extend the control checker for the canonical `MenuFlyout` type and exercise a real open flyout through its presenter in the live harness. Capture the popup separately from its owner. Include `controls/dev/RadioMenuFlyoutItem/RadioMenuFlyoutItem_themeresources.xaml` with its ToggleMenuFlyoutItem target and the presenter backdrop. Verify compiled states and presenter parts against the pin. Make roadmap §12 answers required in `tools/check_roadmap.py`. Plant independent failures for command updates, toggles, radio exclusion, shared columns, scrolling, submenu delay and direction, input deduplication, focus restoration and peer patterns in `tests/test_control_menu.py`.
+
 **Build order:**
 
 1. Compile the template and lay it out in `ui/controls/menu.c`. Done when: the rectangles equal real WinUI's dump.
@@ -509,10 +517,10 @@ One menu for context menus, drop-down buttons, menu bars and the system menu.
 - [ ] Raise one context request for right click, hold, the menu key and Shift-F10 in `ui/controls/menu.c`. Done when: four scripts give one event each with its place. Cheaper substitute: right click.
 - [ ] Skip disabled items and return focus on closing in `ui/controls/menu.c`. Done when: the focus log equals real WinUI's. Cheaper substitute: no return.
 - [ ] Restyle for touch with taller items when opened by touch in `ui/controls/menu.c`. Done when: heights match. Cheaper substitute: one height.
-- [ ] Handle arrows, Enter, Space, Escape, Home, End, Alt and letters in `ui/controls/menu.c`. Done when: the script `reference/scripts/menu.json` gives the events and focus real WinUI gives. Cheaper substitute: pointer only.
+- [ ] Handle arrows, Enter, Space, Escape, Home, End, Alt and letters in `ui/controls/menu.c`. Done when: the script `reference/cases/menu.json` gives the events and focus real WinUI gives. Cheaper substitute: pointer only.
 - [ ] Give the automation peer in `ui/controls/menu.c`: Menu and MenuItem with Invoke, Toggle or ExpandCollapse, with name, state and inventory id. Done when: the dump equals real WinUI's. Cheaper substitute: a name.
 - [ ] Mirror right to left, keep a 40 unit touch target and honour reduced animation in `ui/controls/menu.c`. Done when: `tools/check_control.py menu` passes every point of the contract. Cheaper substitute: left to right only.
-- [ ] Add the page `samples/gallery/menu.c` and its row in `tests/state_matrix.json`. Done when: the page shows each state and the row passes. Cheaper substitute: a screenshot.
+- [ ] Add the page `samples/gallery/menu.c` and its state matrix in `reference/cases/menu.json`. Done when: the page shows each state and the row passes. Cheaper substitute: a screenshot.
 - [ ] Answer each item of §12 of `docs/os-roadmap/08-graphics-ui-TODO-19-fluent-component-library.md` in `docs/os-roadmap-answers.md`. Done when: each has a test, a declared need or a reason. Cheaper substitute: a summary.
 - [ ] Commit: `controls: menu flyout and context menu`
 
@@ -612,6 +620,10 @@ The one dialog frame, modal to its window.
 
 **Corrected 2026-12-21:** The operator ordered dialogs after menus for Calculator and Minesweeper. The pinned `ContentDialog_themeresources.xaml` at lines 256 to 258 uses ordinary Button for all three actions. Use D01 T01 §7 directly. Keep the content viewport at line 232 and test scrolling and resize here. The repeat, toggle and hyperlink variants in §6 remain separate.
 
+**Threat model:** Windows x64, Linux or WSL, portable C23 and C++23 consumers, Python 3. Each content dialog belongs to its window on one UI thread. Treat application models and input as untrusted. Reentrant focus, close and asynchronous deferral callbacks can destroy the host or open a replacement. Reject stale deferrals, invalid text and out-of-range sizes. Roll back failed allocations and partial peer registration, release focus and capture safely and test a successful retry. Use the pinned read-only reference inputs and existing generator guards against links, junctions, special files and concurrent writers. Bound child process trees and keep scratch data separate.
+
+**Corrected 2026-12-21:** The separate `reference/scripts/content_dialog.json` and `tests/state_matrix.json` paths do not exist. Follow `docs/control-contract.md` and carry both scripts and state cases in `reference/cases/content_dialog.json`. The live job must exercise every state at each required scale and theme and compare layout, pixels, ordered events, focus and automation.
+
 **Build order:**
 
 1. Compile the template and lay it out in `ui/controls/content_dialog.c`. Done when: the rectangles equal real WinUI's dump.
@@ -626,10 +638,10 @@ The one dialog frame, modal to its window.
 - [ ] Let the program hold or refuse closing, also after a wait in `ui/controls/content_dialog.c`. Done when: a deferral script gives real WinUI's events. Cheaper substitute: closing at once.
 - [ ] Refuse a second dialog in the same window by name in `ui/controls/content_dialog.c`. Done when: the first stays. Cheaper substitute: two.
 - [ ] Scroll content that is too tall and follow a changed window size in `ui/controls/content_dialog.c`. Done when: 320 to 548 units wide match. Cheaper substitute: cutting.
-- [ ] Handle Enter, Escape, Tab and arrows between buttons in `ui/controls/content_dialog.c`. Done when: the script `reference/scripts/content_dialog.json` gives the events and focus real WinUI gives. Cheaper substitute: pointer only.
+- [ ] Handle Enter, Escape, Tab and arrows between buttons in `ui/controls/content_dialog.c`. Done when: the script `reference/cases/content_dialog.json` gives the events and focus real WinUI gives. Cheaper substitute: pointer only.
 - [ ] Give the automation peer in `ui/controls/content_dialog.c`: Window, modal, with its title as the name, with name, state and inventory id. Done when: the dump equals real WinUI's. Cheaper substitute: a name.
 - [ ] Mirror right to left, keep a 40 unit touch target and honour reduced animation in `ui/controls/content_dialog.c`. Done when: `tools/check_control.py content_dialog` passes every point of the contract. Cheaper substitute: left to right only.
-- [ ] Add the page `samples/gallery/content_dialog.c` and its row in `tests/state_matrix.json`. Done when: the page shows each state and the row passes. Cheaper substitute: a screenshot.
+- [ ] Add the page `samples/gallery/content_dialog.c` and its state matrix in `reference/cases/content_dialog.json`. Done when: the page shows each state and the row passes. Cheaper substitute: a screenshot.
 - [ ] Answer each item of §14 of `docs/os-roadmap/08-graphics-ui-TODO-19-fluent-component-library.md` in `docs/os-roadmap-answers.md`. Done when: each has a test, a declared need or a reason. Cheaper substitute: a summary.
 - [ ] Commit: `controls: content dialog`
 
