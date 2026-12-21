@@ -12375,6 +12375,7 @@ int main(void) {
     /* Closing p1 must leave unrelated sibling p_sib open! */
     CHECK(im_popup_mgr_close(&mgr, p1, IM_POPUP_CLOSE_PROGRAMMATIC) && !im_popup_mgr_is_open(&mgr, p1) && im_popup_mgr_is_open(&mgr, p_sib),
           "closing p1 leaves unrelated sibling p_sib open");
+    CHECK(pt.focused_peer == mgr.stack[0].peer_id, "foreground sibling retains focus");
     CHECK(im_popup_mgr_close(&mgr, p_sib, IM_POPUP_CLOSE_PROGRAMMATIC) && mgr.count == 0u, "close p_sib");
     /* Detached focus target fallback: explicitly focus opener first so prev_focus_peer == opener, then detach opener! */
     CHECK(im_peer_set_focus(&pt, opener) == IM_PEER_OK && pt.focused_peer == opener, "refocus opener before detached test");

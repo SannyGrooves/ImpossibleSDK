@@ -162,6 +162,9 @@ bool im_popup_mgr_close(im_popup_manager *mgr, im_popup_id id, im_popup_close_re
 /* Return true when id is currently open in mgr. */
 bool im_popup_mgr_is_open(const im_popup_manager *mgr, im_popup_id id);
 
+/* Resize an over-page popup and its automation peer after a content change. */
+bool im_popup_mgr_set_overlay_bounds(im_popup_manager *mgr, im_popup_id id, im_rect bounds);
+
 /* Return the effective clipped or unclipped visual bounds for an open pop-up given owner_bounds.
    IM_POPUP_HOST_OWN_WINDOW returns the full unclipped bounds even when larger than owner_bounds. */
 bool im_popup_effective_bounds(const im_popup_manager *mgr, im_popup_id id, im_rect owner_bounds, im_rect *out_bounds);

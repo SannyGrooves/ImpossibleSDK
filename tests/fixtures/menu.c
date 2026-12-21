@@ -1,4 +1,5 @@
-#include "controls/menu.h"
+#include "menu_flyout.h"
+#include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -15,6 +16,20 @@ static bool handle(im_menu *menu, im_menu_action action, size_t index, void *ctx
     if (action == IM_MENU_EXECUTE) invoked = index+1;
     if (action == IM_MENU_DISMISS) im_menu_close(menu);
     return true;
+}
+
+static int runs;
+static void reopen(im_command *cmd, void *parameter, void *ctx) {
+    (void)cmd;
+    (void)parameter;
+    im_menu_flyout *f=ctx;
+    im_rect anchor=f->levels[0].bounds;
+    im_menu_flyout_close(f);
+    if (im_menu_flyout_open(f,anchor,250)) ++runs;
+}
+
+static void execute(im_command *cmd, void *parameter, void *ctx) {
+    if (parameter==ctx && cmd->enabled) ++runs;
 }
 
 int main(int argc, char **argv) {
@@ -110,6 +125,59 @@ int main(int argc, char **argv) {
     CHECK(!im_menu_measure(&o,items,5,&l,rows));
     child=(im_menu_item){.label="Bad\xff"};
     CHECK(!im_menu_measure(&o,items,5,&l,rows));
+    child=(im_menu_item){.label="Nested"};
+    im_command command;
+    CHECK(im_command_init_standard(&command,o.alloc,IM_STD_CMD_OPEN));
+    im_command_set_handlers(&command,execute,&runs,NULL,NULL);
+    im_menu_binding binding={.item=&items[0],.command=&command,.parameter=&runs};
+    CHECK(im_peer_tree_init(&tree,o.alloc)==IM_PEER_OK);
+    im_peer_desc owner={.role=IM_ROLE_WINDOW,.state_flags=IM_PEER_STATE_ENABLED|IM_PEER_STATE_KEYBOARD_FOCUSABLE};
+    CHECK(im_peer_create(&tree,IM_PEER_NONE,&owner,&root)==IM_PEER_OK);
+    CHECK(im_peer_set_focus(&tree,root)==IM_PEER_OK);
+    im_popup_manager manager;
+    im_popup_manager_init(&manager,o.alloc,1024*1024,&tree,root);
+    im_menu_flyout f={.manager=&manager,.options=o,.work={0,0,D(700),D(500)},.source=items,.count=5,
+        .bindings=&binding,.binding_count=1,.fallback=handle};
+    im_rect anchor={D(640),D(450),D(675),D(488)};
+    CHECK(im_menu_flyout_open(&f,anchor,100));
+    CHECK(f.depth==1 && manager.count==1 && command.observer_count==1);
+    im_menu *view=&f.levels[0].menu;
+    CHECK(tree.focused_peer==view->rows[0].peer && f.levels[0].bounds.right<=f.work.right);
+    CHECK(im_command_set_label(&command,"Open document"));
+    CHECK(!strcmp(view->items[0].label,"Open document"));
+    CHECK(im_command_set_label(&command,"Open the previous document using the default application"));
+    CHECK(im_peer_get_info(&tree,manager.stack[0].peer_id,&info)==IM_PEER_OK);
+    CHECK(info.bounds.left==f.levels[0].bounds.left && info.bounds.right-info.bounds.left==view->layout.width);
+    CHECK(!im_popup_mgr_set_overlay_bounds(&manager,f.levels[0].popup,(im_rect){0}));
+    CHECK(im_command_set_label(&command,"Open"));
+    im_command_set_enabled(&command,false);
+    CHECK(!im_menu_activate(view,0,false) && !runs && f.depth==1);
+    im_command_set_enabled(&command,true);
+    key.key=0x24;
+    CHECK(im_menu_flyout_input(&f,&key,IM_ONE));
+    key.key=IM_VK_DOWN;
+    CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && view->focus==2);
+    key.key=IM_VK_RIGHT;
+    CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==2);
+    CHECK(tree.focused_peer==f.levels[1].menu.rows[0].peer);
+    key.key=IM_VK_ESCAPE;
+    CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==1);
+    CHECK(tree.focused_peer==view->rows[2].peer);
+    CHECK(im_menu_activate(view,0,false) && runs==1);
+    CHECK(!f.depth && !manager.count && !command.observer_count && tree.focused_peer==root);
+    CHECK(im_menu_flyout_open(&f,anchor,200));
+    im_popup_id stale=f.levels[0].popup;
+    old=view->rows[0].peer;
+    im_command_set_handlers(&command,reopen,&f,NULL,NULL);
+    CHECK(im_menu_activate(view,0,false) && runs==2);
+    CHECK(f.depth==1 && command.observer_count==1 && !im_peer_is_alive(&tree,old));
+    CHECK(tree.focused_peer==view->rows[0].peer && !im_menu_flyout_tick(&f,stale,500));
+    im_command_destroy(&command);
+    CHECK(view->items[0].disabled && !im_menu_activate(view,0,false));
+    im_input_event outside={.kind=IM_INPUT_POINTER_DOWN,.dev_x=D(5),.dev_y=D(5)};
+    CHECK(im_menu_flyout_input(&f,&outside,IM_ONE) && !manager.count);
+    im_popup_manager_destroy(&manager);
+    im_peer_tree_destroy(&tree);
     free(data);
     return 0;
 }

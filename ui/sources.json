@@ -40,6 +40,7 @@
     "list.c",
     "list_view_model.c",
     "material.c",
+    "menu_flyout.c",
     "panels.c",
     "paragraph.c",
     "path.c",
