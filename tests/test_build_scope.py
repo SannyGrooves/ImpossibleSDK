@@ -1,35 +1,54 @@
 """Push proof for work records and the Build that covers their code."""
-import fnmatch
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import build_scope
 
 
 class BuildScope(unittest.TestCase):
-    def test_push_excludes_only_work_records(self):
+    def test_every_push_has_a_build_and_only_records_reuse_proof(self):
         build = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
-        trigger = build.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
-        push, pull = trigger.split("  pull_request:")
-        self.assertFalse(pull.strip())
-        self.assertIn("    branches: [main]", push)
-        patterns = re.findall(r"^      - '([^']+)'$", push.partition("    paths-ignore:\n")[2], re.M)
-        self.assertEqual(patterns, ["todo/**", "docs/reviews/**"])
+        self.assertNotIn("paths-ignore", build)
+        self.assertIn("  push:\n    branches: [main]\n  pull_request:", build)
+        self.assertIn("actions: read", build)
+        self.assertIn("python3 scripts/build_scope.py", build)
+        for job in ("build", "live"):
+            self.assertIn(f"  {job}:\n    needs: scope\n    if: needs.scope.outputs.full != 'false'", build)
 
-        def builds(*paths):
-            return any(not any(fnmatch.fnmatchcase(path, glob) for glob in patterns) for path in paths)
-
-        records = ["todo/plan.json", "todo/07-windows/TODO-01.md", "docs/reviews/a.json", "docs/reviews/a/b.md"]
-        self.assertFalse(builds(*records))
-        for path in ("src/start.c", "tests/test_ui.py", ".github/workflows/build.yml", "CMakeLists.txt",
-                     "docs/guide/first-window.md", "docs/reviews-old/a.md", "todo.md", "README.md"):
-            self.assertTrue(builds(*records, path), path)
+    def test_requires_green_full_build_on_the_exact_code(self):
+        code = "a"*40
+        tip = "b"*40
+        run = dict(head_sha=code, head_branch="main", event="push", status="completed",
+                   conclusion="success", id=10, html_url="https://example.invalid/10")
+        jobs = [dict(name="live", conclusion="success")]
+        for os_name, count in (("windows-latest", 4), ("ubuntu-latest", 2)):
+            jobs.extend(dict(name=f"build ({os_name}, cache, {i+1}/{count})", conclusion="success")
+                        for i in range(count))
+        def prove(runs, checks=jobs):
+            def api(path):
+                if path.endswith("/jobs"):
+                    return {"jobs": checks}
+                return {"workflow_runs": runs.get(path.split("head_sha=")[-1], [])}
+            return build_scope.proof([code, tip], api)
+        self.assertEqual(prove({code: [run]}), run)
+        equivalent = dict(run, head_sha=tip)
+        self.assertEqual(prove({tip: [equivalent]}), equivalent)
+        for change in (dict(conclusion="failure"), dict(status="queued"), dict(event="pull_request"),
+                       dict(head_sha=tip), dict(head_branch="other"), dict(conclusion="cancelled")):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                prove({code: [dict(run, **change)], tip: [equivalent]})
+        with self.assertRaises(RuntimeError):
+            prove({})
+        for checks in (jobs[1:], jobs[:-1], [dict(jobs[0], conclusion="skipped"), *jobs[1:]]):
+            with self.assertRaises(RuntimeError):
+                prove({code: [run]}, checks)
 
     def test_site_checks_work_records_before_publication(self):
         site = (ROOT / ".github/workflows/pages.yml").read_text(encoding="utf-8")
@@ -82,8 +101,22 @@ class BuildScope(unittest.TestCase):
 
             git("init", "-q", "-b", "main")
             first = commit("src/clock.c")
-            commit("todo/plan.json")
-            commit("docs/reviews/a.md")
+            record = commit("todo/plan.json")
+            nxt = commit("docs/reviews/a.md")
+            self.assertEqual(build_scope.candidates("push", record, git), [first, record])
+            self.assertFalse(build_scope.candidates("pull_request", record, git))
+            self.assertFalse(build_scope.candidates("push", "0"*40, git))
+            for path in ("docs/reviews-old/a.md", "todo.md", "README.md", ".github/workflows/build.yml"):
+                before = git("rev-parse", "HEAD")
+                commit(path)
+                commit("todo/" + before)
+                self.assertFalse(build_scope.candidates("push", before, git))
+            before = git("rev-parse", "HEAD")
+            git("mv", "README.md", "todo/moved")
+            git("commit", "-qm", "move into records")
+            self.assertFalse(build_scope.candidates("push", before, git))
+            first = git("rev-parse", "HEAD")
+            commit("docs/reviews/second.md")
             self.assertEqual(proof(), first)
             git("switch", "-qc", "pending")
             commit("tests/test_clock.py")
@@ -93,3 +126,5 @@ class BuildScope(unittest.TestCase):
             merged = git("rev-parse", "HEAD")
             commit("docs/reviews/b.json")
             self.assertEqual(proof(), merged)
+            self.assertFalse(build_scope.candidates("push", nxt, git))
+            self.assertEqual(build_scope.candidates("push", merged, git), [merged])

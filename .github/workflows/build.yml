@@ -3,9 +3,6 @@ name: Build
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - 'todo/**'
-      - 'docs/reviews/**'
   pull_request:
 
 permissions:
@@ -16,7 +13,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      full: ${{ steps.check.outputs.full }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: check
+        name: Select full Build or verify the newest code ancestor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 scripts/build_scope.py
+
   build:
+    needs: scope
+    if: needs.scope.outputs.full != 'false'
     strategy:
       fail-fast: false
       matrix:
@@ -164,6 +181,8 @@ jobs:
           python scripts/todo-graph.py plan --check
 
   live:
+    needs: scope
+    if: needs.scope.outputs.full != 'false'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
