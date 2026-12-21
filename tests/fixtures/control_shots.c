@@ -79,7 +79,7 @@ static bool write_all(HANDLE out, const void *data, size_t size) {
 }
 
 bool gallery_page_title_bar(im_surface *surface, const im_font *font, im_allocator alloc,
-                            const im_title_bar_options *example);
+                            const im_title_bar_options *example, im_engine_state *actual);
 
 static uint8_t shot_arena[4 * 1024 * 1024];
 static size_t shot_arena_used = 0;
@@ -797,14 +797,6 @@ static int emit_control_file(HANDLE out) {
         im_listview_destroy(&lv);
     } else if (str_eq_c(kind, "TitleBar")) {
         if (!font_ptr || ctrl_w != log_fw || ctrl_h != log_fh) return 3;
-        bool known = str_eq_c(state_s, "Normal");
-        const im_template *t = &im_templates[IM_TEMPLATE_TITLE_BAR];
-        for (unsigned i = 0; i < t->group_count; ++i) {
-            const im_template_group *g = &im_template_groups[t->group_start + i];
-            for (unsigned j = 0; j < g->state_count; ++j)
-                if (str_eq_c(state_s, im_template_states[g->state_start + j].name)) known = true;
-        }
-        if (!known) return 3;
         im_title_bar_options options = {
             .width = ctrl_w * IM_ONE, .title = title, .subtitle = subtitle, .flow_rtl = rtl,
             .left_inset = left_inset * IM_ONE, .right_inset = right_inset * IM_ONE,
@@ -815,7 +807,19 @@ static int emit_control_file(HANDLE out) {
             .back = back != 0, .pane = pane != 0, .inactive = inactive != 0,
             .caption = {.kerning = true}, .text_scale = 100
         };
-        if (!gallery_page_title_bar(&s, font_ptr, alloc, &options)) return 1;
+        im_engine_state actual;
+        if (!gallery_page_title_bar(&s, font_ptr, alloc, &options, &actual)) return 1;
+        if (!str_eq_c(state_s, "Normal")) {
+            /* This fixture links the kit provider. Read the actual machine after drawing. */
+            im_state_machine sm;
+            for (size_t k = 0; k < sizeof(sm); ++k) ((unsigned char *)&sm)[k] = ((unsigned char *)actual.opaque)[k];
+            bool matched = false;
+            for (unsigned i = 0; i < im_templates[IM_TEMPLATE_TITLE_BAR].group_count; ++i) {
+                const char *entered = im_states_current(&sm, i);
+                if (entered && str_eq_c(state_s, entered)) matched = true;
+            }
+            if (!matched) return 3;
+        }
     } else if (str_eq_c(kind, "ToolTip")) {
         im_tooltip_service svc;
         im_tooltip_service_init(&svc);

@@ -607,10 +607,14 @@ class TemplateCompiler(unittest.TestCase):
             target.write_text("keep", encoding="utf-8")
             os.link(target, output)
             with self.assertRaises(ValueError):
+                resources.generated_matches(output, "keep")
+            with self.assertRaises(ValueError):
                 resources.write_generated(output, "replacement")
             output.unlink()
             if os.name != "nt":
                 output.symlink_to(target)
+                with self.assertRaises(ValueError):
+                    resources.generated_matches(output, "keep")
                 with self.assertRaises(ValueError):
                     resources.write_generated(output, "replacement")
                 output.unlink()
@@ -2988,6 +2992,7 @@ class ReferenceHarness(unittest.TestCase):
                 '<Style x:Key="DefaultListViewItemStyle" TargetType="ListViewItem"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
                 '<Style x:Key="DefaultThumbStyle" TargetType="Thumb"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
                 '<Style x:Key="DefaultToolTipStyle" TargetType="ToolTip"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
+                '<Style x:Key="DefaultTitleBarStyle" TargetType="TitleBar"><Setter Property="Template"><Setter.Value><ControlTemplate><Grid/></ControlTemplate></Setter.Value></Setter></Style>'
                 '</ResourceDictionary>'
             )
             syn_gx = syn_nuget / "lib/native/Microsoft.UI/Themes/generic.xaml"
@@ -3009,7 +3014,7 @@ class ReferenceHarness(unittest.TestCase):
             syn_pkg["template_diffs"] = {
                 "changed": ["DefaultButtonStyle"],
                 "pin_only": ["PinOnlyStyle"],
-                "package_only": ["DefaultListViewItemStyle", "DefaultListViewStyle", "DefaultTextBoxStyle", "DefaultThumbStyle", "DefaultToolTipStyle", "PkgOnlyStyle"],
+                "package_only": ["DefaultListViewItemStyle", "DefaultListViewStyle", "DefaultTextBoxStyle", "DefaultThumbStyle", "DefaultTitleBarStyle", "DefaultToolTipStyle", "PkgOnlyStyle"],
             }
             syn_pkg["provenance_sha256"] = check_pkg.compute_provenance_sha256(syn_pkg)
             pkg_file.write_text(json.dumps(syn_pkg), encoding="utf-8")
@@ -3028,6 +3033,17 @@ class ReferenceHarness(unittest.TestCase):
             pkg_file.write_text(json.dumps(bad_diff), encoding="utf-8")
             with self.assertRaises(check_pkg.PackageDrift):
                 check_pkg.verify_package(fake, winui_checkout=syn_winui, nuget_pkg=syn_nuget, require_live=True)
+
+    def test_package_matches_compiled_winui_control_names(self):
+        _, check_pkg = self._ref_modules()
+        tpl = ROOT / "ui/template_data.c"
+        compiled = check_pkg.parse_compiled_templates(tpl)
+        self.assertEqual(compiled["DefaultTitleBarStyle"]["target"], "controls:TitleBar")
+        targets = {entry["target"].removeprefix("controls:") for entry in compiled.values()}
+        package = {"missing_controls": []}
+        check_pkg.verify_missing_controls(package, tpl, pkg_target_types=targets)
+        with self.assertRaisesRegex(check_pkg.PackageDrift, "TitleBar.*absent"):
+            check_pkg.verify_missing_controls(package, tpl, pkg_target_types=targets - {"TitleBar"})
 
     def test_package_provenance_live_dll_and_template_diffs(self):
         _, check_pkg = self._ref_modules()
@@ -3709,6 +3725,21 @@ class Drawing(unittest.TestCase):
             kv.append(f"item={_esc(it)}")
         kv.extend(font_kv)
         return kv
+
+    def test_title_bar_requires_the_actual_state(self):
+        sys.path.insert(0, str(ROOT / "reference"))
+        import run as ref_run
+        spec = ref_run.load_case_specs(ROOT / "reference/cases/title_bar.json")["title_bar-BackButtonVisible"]
+        spec["properties"]["Height"] = 48
+        with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root()) as folder:
+            path = Path(folder) / "case.txt"
+            for state, status in (("BackButtonVisible", 0), ("BackButtonCollapsed", 3)):
+                kv = self._spec_to_control_file_kv(dict(spec, state=state), 1200, 72, ["FF000000"] * 7,
+                                                   ["font=" + ref_run.to_win_path(ROOT / "fonts/selawk.ttf")])
+                path.write_text("\n".join(kv) + "\n", encoding="utf-8")
+                done = private_desktop.run([str(BUILD / "test/control-shots.exe"), "--control-file",
+                                            ref_run.to_win_path(path)], capture_output=True, timeout=60)
+                self.assertEqual(done.returncode, status, state)
 
     def test_all_stored_controls_match_winui(self):
         """Render and compare every non-legacy stored case in tests/reference/cases.json and exercise --control-file across all SDK controls."""
@@ -9707,11 +9738,12 @@ class FirstFourControls(unittest.TestCase):
         self.assertEqual(gof.returncode, 0, gof.stdout + gof.stderr)
 
         caption = private_desktop.run(
-            [str(BUILD / "gallery.exe"), "--title-bar", "--one-frame"],
+            [str(BUILD / "gallery.exe"), "--title-bar", "--walk-caption", "--one-frame"],
             capture_output=True, text=True, timeout=60,
         )
         self.assertEqual(caption.returncode, 0, caption.stdout + caption.stderr)
         self.assertIn("gallery --title-bar: ok", caption.stdout)
+        self.assertIn("gallery --walk-caption: ok", caption.stdout)
 
 
 class HostEngineInterface(unittest.TestCase):
@@ -10035,6 +10067,7 @@ class HostEngineInterface(unittest.TestCase):
                 '#include "engine.h"\n'
                 '#include "controls/button.h"\n'
                 '#include "controls/title_bar.h"\n'
+                '#include <initializer_list>\n'
                 'static_assert(sizeof(im_engine_state) == IM_ENGINE_STATE_BYTES);\n'
                 'static_assert(alignof(im_engine_state) == IM_ENGINE_STATE_ALIGN);\n'
                 'int main() {\n'
@@ -10050,6 +10083,18 @@ class HostEngineInterface(unittest.TestCase):
                 '    o.left.present = true; o.pane = true; o.back = false;\n'
                 '    if (!im_title_bar_update(&bar, &o, 1) || bar.layout.height != 48 * IM_ONE) return 4;\n'
                 '    if (im_title_bar_tooltip(&bar, IM_TITLE_BACK) || !im_title_bar_tooltip(&bar, IM_TITLE_PANE)) return 5;\n'
+                '    o.right = {true, 64 * IM_ONE, 32 * IM_ONE}; o.left = o.right; o.content = o.right;\n'
+                '    o.icon = IM_ICON_CALCULATOR; o.name = "Window"; o.back = true; o.back_disabled = true;\n'
+                '    if (!im_title_bar_update(&bar, &o, 2)) return 6;\n'
+                '    for (auto part : {IM_TITLE_LEFT, IM_TITLE_RIGHT, IM_TITLE_CONTENT, IM_TITLE_ICON})\n'
+                '        if (bar.layout.parts[part].right <= bar.layout.parts[part].left) return 7;\n'
+                '    int calls = 0; bar.ctx = &calls;\n'
+                '    bar.request = [](im_title_part p, void *ctx) { *static_cast<int *>(ctx) += p == IM_TITLE_PANE ? 1 : 100; };\n'
+                '    im_input_event key{}; key.kind = IM_INPUT_KEY_DOWN; key.key = IM_VK_TAB;\n'
+                '    if (!im_title_bar_input(&bar, &key, IM_ONE) || bar.focus != IM_TITLE_PANE) return 8;\n'
+                '    if (!im_title_bar_activate(&bar) || calls != 1) return 9;\n'
+                '    o.pane = false; o.name = "Changed";\n'
+                '    if (!im_title_bar_update(&bar, &o, 3) || im_title_bar_activate(&bar) || calls != 1) return 10;\n'
                 '    im_title_bar_destroy(&bar);\n'
                 '    return 0;\n'
                 '}\n',

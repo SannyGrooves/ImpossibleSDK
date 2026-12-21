@@ -80,6 +80,13 @@ static void request(im_title_part part, void *ctx) { ((int *)ctx)[part]++; }
 static void *allocate(void *ctx, size_t size) { (void)ctx; return malloc(size); }
 static void *resize(void *ctx, void *p, size_t old, size_t size) { (void)ctx; (void)old; return realloc(p,size); }
 static void release(void *ctx, void *p, size_t size) { (void)ctx; (void)size; free(p); }
+static void cancel_focus(im_peer_tree *tree,const im_peer_event *event,void *ctx) {
+    (void)tree;
+    if (event->kind==IM_PEER_EVENT_FOCUS_CHANGED && event->peer!=IM_PEER_NONE) {
+        im_input_event lost={.kind=IM_INPUT_FOCUS_LOST};
+        (void)im_title_bar_input(ctx,&lost,IM_ONE);
+    }
+}
 static void close_bar(im_title_part part, void *ctx) { (void)part; im_title_bar_destroy(ctx); }
 int main(int argc, char **argv) {
     CHECK(!strcmp(im_template_title_bar(), IM_TITLE_BAR_TEMPLATE_KEY));
@@ -95,6 +102,11 @@ int main(int argc, char **argv) {
                               .text_scale=100, .icon=IM_ICON_BACK, .name="Workspace"};
     CHECK(im_title_bar_update(&b,&o,0));
     CHECK(b.layout.height == D(32));
+    CHECK(b.layout.parts[IM_TITLE_BACK].left == D(2));
+    o.left_inset = D(7);
+    CHECK(im_title_bar_update(&b,&o,0) && b.layout.parts[IM_TITLE_BACK].left == D(9));
+    o.left_inset = 0;
+    CHECK(im_title_bar_update(&b,&o,0));
     CHECK(im_title_bar_hit(&b,D(660),0,IM_DEVICE_MOUSE)==IM_TITLE_NATIVE);
     CHECK(im_title_bar_hit(&b,D(659),0,IM_DEVICE_MOUSE)==IM_TITLE_DRAG);
     CHECK(im_title_bar_hit(&b,D(2),D(39),IM_DEVICE_TOUCH)==IM_TITLE_BACK);
@@ -104,6 +116,9 @@ int main(int argc, char **argv) {
     im_input_event e = {.kind=IM_INPUT_KEY_DOWN,.key=IM_VK_TAB};
     CHECK(im_title_bar_input(&b,&e,IM_ONE) && b.focus==IM_TITLE_BACK);
     CHECK(im_title_bar_activate(&b) && counts[0]==1);
+    e.mods=IM_INPUT_MOD_CTRL;
+    CHECK(!im_title_bar_input(&b,&e,IM_ONE) && b.focus==IM_TITLE_BACK);
+    e.mods=0;
     CHECK(im_title_bar_input(&b,&e,IM_ONE) && b.focus==IM_TITLE_PANE);
     e.mods = IM_INPUT_MOD_SHIFT;
     CHECK(im_title_bar_input(&b,&e,IM_ONE) && b.focus==IM_TITLE_BACK);
@@ -172,9 +187,11 @@ int main(int argc, char **argv) {
     e.kind=IM_INPUT_POINTER_MOVE; e.timestamp_ms=10;
     CHECK(!im_title_bar_input(&b,&e,IM_ONE) && im_button_visual_state(&b.buttons[1])==IM_HOVER);
     CHECK(!im_engine_states_is_animating(&b.states,10) && !im_engine_states_is_animating(&b.buttons[1].sm,10));
+    im_fixed standard_icon=b.layout.parts[IM_TITLE_ICON].left;
     o.density=1;
     CHECK(im_title_bar_update(&b,&o,11) && b.layout.height==D(48));
     CHECK(b.layout.parts[IM_TITLE_PANE].right-b.layout.parts[IM_TITLE_PANE].left==D(40));
+    CHECK(b.layout.parts[IM_TITLE_ICON].left<standard_icon);
     o.density=2;
     CHECK(!im_title_bar_update(&b,&o,12));
     o.density=0;
@@ -234,6 +251,14 @@ int main(int argc, char **argv) {
     e=(im_input_event){.kind=IM_INPUT_KEY_DOWN,.key=IM_VK_TAB};
     CHECK(im_title_bar_input(&b,&e,IM_ONE) && tree.focused_peer==b.buttons[1].peer_id);
     CHECK(!im_title_bar_input(&b,&e,IM_ONE) && tree.focused_peer==IM_PEER_NONE);
+    uint64_t listener;
+    CHECK(im_peer_add_listener(&tree,cancel_focus,&b,&listener)==IM_PEER_OK);
+    e=(im_input_event){.kind=IM_INPUT_POINTER_DOWN,.device=IM_DEVICE_MOUSE,.dev_x=D(740),.dev_y=D(10)};
+    CHECK(im_title_bar_input(&b,&e,IM_ONE));
+    CHECK(!b.buttons[1].pointer_pressed && b.focus==IM_TITLE_OUTSIDE);
+    e.kind=IM_INPUT_POINTER_UP;
+    CHECK(!im_title_bar_input(&b,&e,IM_ONE) && counts[1]==1);
+    CHECK(im_peer_remove_listener(&tree,listener)==IM_PEER_OK);
     CHECK(im_peer_invoke(&tree,b.buttons[0].peer_id)==IM_PEER_ERR_DISABLED);
     CHECK(im_peer_invoke(&tree,b.buttons[1].peer_id)==IM_PEER_OK && counts[1]==2);
     o.pane=false; o.width=D(800); o.name="New caption";
@@ -261,6 +286,16 @@ int main(int argc, char **argv) {
     CHECK(im_peer_get_info(&tree,id,&info)==IM_PEER_OK && info.child_count==2);
     im_fixed normal=b.layout.parts[IM_TITLE_TEXT].right;
     CHECK(normal>b.layout.parts[IM_TITLE_TEXT].left);
+    im_fixed previous=normal;
+    for(unsigned scale=150;scale<=300;scale+=50) {
+        o.text_scale=scale;
+        o.width=D(1400);
+        CHECK(im_title_bar_update(&b,&o,6));
+        CHECK(b.layout.parts[IM_TITLE_TEXT].right>previous);
+        CHECK(b.layout.height >= (int64_t)o.caption.line_height*scale/100);
+        previous=b.layout.parts[IM_TITLE_TEXT].right;
+    }
+    o.width=D(800);
     o.text_scale=150;
     CHECK(im_title_bar_update(&b,&o,6) && b.layout.parts[IM_TITLE_TEXT].right>normal);
     o.width=D(420);

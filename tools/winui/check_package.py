@@ -245,6 +245,11 @@ def _resolve_missing_control_template(entry, compiled_c, repo_root):
     return compiled_c[tpl]
 
 
+def package_target(compiled):
+    """Use the package's local type name for pinned Microsoft.UI.Xaml.Controls styles."""
+    return compiled["target"].removeprefix("controls:")
+
+
 def verify_missing_controls(pkg_data, template_c_path, pkg_target_types=None, pin_target_types=None):
     """Verify every missing_controls entry is absent from the package and backed by its own compiled template."""
     missing = pkg_data.get("missing_controls")
@@ -265,7 +270,7 @@ def verify_missing_controls(pkg_data, template_c_path, pkg_target_types=None, pi
         if pkg_target_types is not None and ctrl in pkg_target_types:
             raise PackageDrift(f"reference/package.json: {ctrl!r} is listed as missing but exists in package generic.xaml")
         info = _resolve_missing_control_template(entry, compiled, repo_root)
-        if info["target"] != ctrl:
+        if package_target(info) != ctrl:
             raise PackageDrift(
                 f"reference/package.json: missing_controls {ctrl!r} points to unrelated template {tpl!r} (target={info['target']!r})"
             )
@@ -296,7 +301,7 @@ def verify_missing_controls(pkg_data, template_c_path, pkg_target_types=None, pi
 
     # If package target types are known, ensure no compiled or pinned control is absent from the package without being listed.
     if pkg_target_types is not None:
-        required_targets = {info["target"] for info in compiled.values()}
+        required_targets = {package_target(info) for info in compiled.values()}
         if pin_target_types is not None:
             required_targets |= set(pin_target_types)
         for target in sorted(required_targets):
@@ -381,7 +386,7 @@ def check_missing_control_case(case_spec, pkg_data, template_c_path):
     repo_root = Path(template_c_path).resolve().parent.parent
     compiled = parse_compiled_templates(template_c_path)
     info = _resolve_missing_control_template(entry, compiled, repo_root)
-    if info["target"] != ctrl:
+    if package_target(info) != ctrl:
         raise PackageDrift(f"case {case_spec.get('id')!r}: compiled template {tpl!r} does not target {ctrl!r}")
     req_state = case_spec.get("state")
     if req_state and req_state not in info.get("states", set()):

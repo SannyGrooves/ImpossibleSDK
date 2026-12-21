@@ -1387,6 +1387,15 @@ static void paint(im_window *window, HWND handle) {
             st->partial_active_dirty = true;
             need_post_full_inval = true;
         } else {
+            /* DWM reads alpha in the glass strip. Ordinary canvases supply
+               BGRX, while backdrop canvases already supply premultiplied BGRA. */
+            if (st->caption_test && !window->backdrop_active) {
+                int glass = dip_to_px(st->caption_height, GetDpiForWindow(handle));
+                for (int y = single_rect.top; y < single_rect.bottom && y < glass; ++y) {
+                    uint32_t *row = canvas.pixels + (size_t)y * canvas.width;
+                    for (int x = single_rect.left; x < single_rect.right; ++x) row[x] |= 0xff000000u;
+                }
+            }
             bool ok = blit_rect(screen, &canvas, single_rect);
             if (!ok) {
                 fail(window);
@@ -1813,6 +1822,16 @@ dispatch:
                 mmi->ptMinTrackSize.y = mh;
             }
         }
+        break;
+    }
+    case WM_NCRBUTTONUP: {
+        /* DefWindowProc sees this part of the extended frame as client area.
+           Route only caption context clicks to the native system menu. */
+        POINT pt = {GET_X_LPARAM(longer), GET_Y_LPARAM(longer)};
+        if (st && st->caption_test && wide == HTCAPTION &&
+            ScreenToClient(handle, &pt) && caption_hit(window, handle, pt.x, pt.y) == HTCAPTION)
+            result = SendMessageW(handle, WM_SYSCOMMAND, SC_KEYMENU, VK_SPACE);
+        else use_default = true;
         break;
     }
     case WM_NCHITTEST: {

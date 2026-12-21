@@ -346,8 +346,8 @@ def emit(brushes, values, type_ramp):
     return {"theme_data.h": "".join(h), "theme_data.c": "".join(c)}
 
 
-def write_generated(path, text):
-    """Publish only regular generated files in a trusted single-writer tree."""
+def validate_generated_path(path):
+    """Require a regular output in a trusted single-writer tree, even for verification."""
     for parent in path.absolute().parents:
         if parent.is_symlink() or getattr(parent, "is_junction", lambda: False)():
             raise ValueError(f"linked output directory: {parent}")
@@ -357,6 +357,15 @@ def write_generated(path, text):
         info = None
     if info and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
         raise ValueError(f"unsafe generated file: {path}")
+    return info is not None
+
+
+def generated_matches(path, text):
+    return validate_generated_path(path) and path.read_text(encoding="utf-8") == text
+
+
+def write_generated(path, text):
+    validate_generated_path(path)
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
         staged = Path(tmp) / path.name
         staged.write_text(text, encoding="utf-8", newline="\n")
@@ -390,7 +399,7 @@ def main():
     for name, text in emit(brushes, values, type_ramp).items():
         path = ROOT / "ui" / name
         if args.check:
-            if not path.is_file() or path.read_text(encoding="utf-8") != text:
+            if not generated_matches(path, text):
                 stale.append(name)
         else:
             write_generated(path, text)

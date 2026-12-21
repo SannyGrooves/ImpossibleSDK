@@ -45,13 +45,13 @@ The kinds of event cover pointer move, down, up, cancel, wheel, and client-area 
 
 ## How do you put controls in the caption?
 
-Run `gallery.exe --title-bar` to try the caption with the gallery controls. Back and Pane update the subtitle with the last request.
+Run `gallery.exe --title-bar` to try the caption with the gallery controls. Type in Search and press Alt+Left. Back updates the subtitle without moving focus out of the text box. Right-click a draggable area or press Alt+Space for the system menu.
 
-After opening the window, call `im_window_set_caption` with a height in DIPs and a read-only hit-test callback. Windows keeps the resize border and its own caption buttons. Use 32 DIPs for a plain title and 48 for a bar with headers or a search box. Pass zero and `NULL` to restore the standard frame.
+After opening the window, call `im_window_set_caption` with a height in DIPs and a read-only hit-test callback. Windows keeps the resize border and its own caption buttons. Use 32 DIPs for a plain title and 48 for a bar with headers or a search box. If larger text increases the measured height, use the new height rounded up to whole DIPs. Pass zero and `NULL` to restore the standard frame.
 
 Read `im_window_caption_metrics` again after resizing, activation or a DPI change. Convert each physical inset to 16.16 DIPs using 64-bit arithmetic (`pixels * 96 * IM_ONE / dpi`). Supply both insets and the client width to `im_title_bar_update`. The bar arranges its parts in logical units. Paint it over the window backdrop with `im_title_bar_draw` and paint your own header and content controls in their returned rectangles. Use the appearance snapshot for the palette, text scale, reduced motion and `accent_title_bars`. Set `inactive` when the window loses activation.
 
-Convert the callback coordinates to the same logical units before calling `im_title_bar_hit`. Return `IM_CAPTION_ICON` for the icon, `IM_CAPTION_DRAG` for draggable space and `IM_CAPTION_CLIENT` for controls. Pass interactive content bounds relative to the content slot. Enable `auto_refresh` to read the current bounds on each hit, or call `im_title_bar_recompute` after layout to replace the snapshot. Forward client events to `im_title_bar_input` and leave Alt-Space unhandled for Windows. The bar reports Back and Pane requests through its callback. Use `im_title_bar_tooltip` for button hints. Release the bar with `im_title_bar_destroy` before its borrowed data goes away.
+Convert the callback coordinates to the same logical units before calling `im_title_bar_hit`. Return `IM_CAPTION_ICON` for the icon, `IM_CAPTION_DRAG` for draggable space and `IM_CAPTION_CLIENT` for controls. Pass interactive content bounds relative to the content slot. Enable `auto_refresh` to read the current bounds on each hit, or call `im_title_bar_recompute` after layout to replace the snapshot. Keep sending pointer events to the control that captured the pointer, even across the caption boundary. Forward caption events to `im_title_bar_input`, cancel presses on deactivation, focus loss and DPI changes, and leave Alt-Space unhandled for Windows. The bar reports Back and Pane requests through its callback. Use `im_title_bar_tooltip` for button hints. Release the bar with `im_title_bar_destroy` before its borrowed data goes away.
 
 ## What happens on a screen at 150 percent?
 

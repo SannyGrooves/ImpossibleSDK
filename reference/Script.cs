@@ -803,11 +803,14 @@ public static class Script
                             back.KeyboardAccelerators.Add(shortcut);
                             try
                             {
-                                if (!back.Focus(FocusState.Keyboard)) throw new InvalidOperationException("Back focus failed");
+                                if (bar.Content is not Grid slot || slot.Children[0] is not TextBox search ||
+                                    !search.Focus(FocusState.Keyboard)) throw new InvalidOperationException("Search focus failed");
+                                Record("CaptionSearchFocused");
                                 await Task.Delay(80);
                                 SendKeyChord(hwnd, (ushort)VirtualKey.Left, false, currentStep, caption: true);
                                 for (int attempt = 0; requests == 0 && attempt < 40; ++attempt) await Task.Delay(25);
                                 await Task.Delay(100);
+                                Record("CaptionAfterBack");
                                 if (requests != 1) throw new InvalidOperationException($"Alt-Left raised {requests} Back requests");
                             }
                             finally

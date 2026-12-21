@@ -919,10 +919,7 @@ public partial class App : Application
                 subtitle.Subtitle = val.GetString() ?? "";
                 break;
             case "IconSource" when el is TitleBar iconBar && val.GetString() == "App":
-                iconBar.IconSource = new PathIconSource
-                {
-                    Data = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, 16, 16) }
-                };
+                iconBar.IconSource = new ImageIconSource { ImageSource = captionIcon };
                 break;
             case "LeftHeader" when el is TitleBar leftBar:
                 leftBar.LeftHeader = new Button { Content = val.GetString(), Width = 64, FontFamily = leftBar.FontFamily };
@@ -931,7 +928,13 @@ public partial class App : Application
                 rightBar.RightHeader = new Button { Content = val.GetString(), Width = 64, FontFamily = rightBar.FontFamily };
                 break;
             case "Content" when el is TitleBar contentBar:
-                contentBar.Content = new TextBox { PlaceholderText = val.GetString(), Width = 160, FontFamily = contentBar.FontFamily };
+                var searchBox = new TextBox { Name = "CaptionSearch", PlaceholderText = val.GetString(),
+                    Width = 160, FontFamily = contentBar.FontFamily };
+                var searchSlot = new Grid { Width = 160, Height = 32 };
+                searchSlot.Children.Add(searchBox);
+                searchSlot.Children.Add(new Image { Source = searchIcon, Width = 16, Height = 16, IsHitTestVisible = false,
+                    HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0,0,8,0) });
+                contentBar.Content = searchSlot;
                 break;
             case "Content":
                 if (el is ContentControl cc) cc.Content = val.GetString() ?? "";
@@ -2057,6 +2060,21 @@ public partial class App : Application
         return items;
     }
 
+    private static SvgImageSource? captionIcon, searchIcon;
+
+    private static async Task<SvgImageSource> LoadCaptionIcon(string name, double scale, bool dark)
+    {
+        string file = name + (scale * 16 > 18 ? ".20.svg" : ".svg");
+        using var source = typeof(App).Assembly.GetManifestResourceStream(file) ?? throw new FileNotFoundException(file);
+        using var reader = new StreamReader(source);
+        var xml = reader.ReadToEnd().Replace("currentColor", dark ? "white" : "black");
+        using var bytes = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(xml));
+        var image = new SvgImageSource { RasterizePixelWidth = (int)Math.Round(16 * scale) };
+        var status = await image.SetSourceAsync(bytes.AsRandomAccessStream());
+        if (status != SvgImageSourceLoadStatus.Success) throw new InvalidOperationException(file + ": " + status);
+        return image;
+    }
+
     private static async Task RunCases(Window window, Grid canvas, string folder, string? casesPath)
     {
         double hostDpi = canvas.XamlRoot.RasterizationScale;
@@ -2090,6 +2108,12 @@ public partial class App : Application
                 ? ParseColor(spec.Id, "frame.background", spec.Frame.Background)
                 : (theme == ElementTheme.Dark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 243, 243, 243));
 
+            if (spec.Control == "TitleBar")
+            {
+                bool dark = theme == ElementTheme.Dark || (theme == ElementTheme.Default && canvas.ActualTheme == ElementTheme.Dark);
+                captionIcon = await LoadCaptionIcon("Calculator", scale, dark);
+                searchIcon = await LoadCaptionIcon("Search", scale, dark);
+            }
             bool isProbe = string.Equals(spec.CaseGroup, "probe", StringComparison.Ordinal);
             // When hostDpi matches spec.Scale (native-dpi), render innerFrame directly at logicalW x logicalH so
             // WinUI measures and rounds layout natively at that DPI. Otherwise (hostDpi == 1.0 and scale != 1.0),
@@ -2162,13 +2186,14 @@ public partial class App : Application
             canvas.Children.Clear();
             canvas.Children.Add(captureTarget);
             bool hostedCaption = element is TitleBar && spec.Script?.Any(step =>
-                step.Action is "caption_alt_left" or "caption_alt_space") == true;
+                step.Action is "caption_alt_left" or "caption_alt_space" or "caption_right_click") == true;
             if (hostedCaption)
             {
                 if (!nativeScaleMatch) throw new InvalidOperationException("Hosted caption requires native scale");
                 captureTarget.VerticalAlignment = VerticalAlignment.Top;
                 captureTarget.HorizontalAlignment = HorizontalAlignment.Left;
                 window.ExtendsContentIntoTitleBar = true;
+                window.AppWindow.ResizeClient(new Windows.Graphics.SizeInt32(logicalW, 452));
                 window.SetTitleBar(element);
             }
             await Task.Delay(80);
@@ -2187,6 +2212,8 @@ public partial class App : Application
                 }
             }
 
+            // Capture the idle frame on both hosts before moving focus into Search.
+            var captionFrame = hostedCaption ? await CaptureCaptionAsync(window, folder, spec.Id) : null;
             ScriptResultDto? scriptResult = null;
             if (spec.Script != null && spec.Script.Count > 0)
             {
@@ -2322,7 +2349,7 @@ public partial class App : Application
             }
             if (hostedCaption)
             {
-                entry["caption"] = await CaptureCaptionAsync(window, folder, spec.Id);
+                entry["caption"] = captionFrame;
                 window.SetTitleBar(null);
                 window.ExtendsContentIntoTitleBar = false;
             }

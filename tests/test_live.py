@@ -4179,6 +4179,30 @@ class LiveReference(unittest.TestCase):
                     x, y, stride = caption["x"], caption["y"], caption["width"]
                     self.assertTrue(0 <= x <= stride - w and 0 <= y <= caption["height"] - h)
                     hosted = b"".join(frame[4*(row*stride+x):4*(row*stride+x+w)] for row in range(y, y+h))
+                    from caption_window import capture_gallery
+                    sdk = capture_gallery(_sample_binary("gallery.exe"))
+                    self.assertEqual(sdk["dpi"], 96)
+                    self.assertEqual(sdk["client_width"], w)
+                    self.assertEqual((sdk["width"], sdk["x"], sdk["y"]), (stride, x, y))
+                    self.assertEqual(sdk["buttons"], (l, t, r, b))
+                    self.assertEqual(len(sdk["pixels"]), stride * sdk["height"] * 4)
+                    self.assertGreaterEqual(sdk["height"], y + h)
+                    sdk_strip = b"".join(sdk["pixels"][4*(row*stride+x):4*(row*stride+x+w)]
+                                         for row in range(y, y+h))
+                    self.compare_bgra_buffers(cid + " SDK window", hosted, sdk_strip)
+                    # Compare the native area separately so matching client pixels
+                    # cannot conceal a blank or displaced system button strip.
+                    def button_pixels(data):
+                        return b"".join(data[4*(row*stride+l):4*(row*stride+r)] for row in range(t,b))
+                    self.compare_bgra_buffers(cid + " native buttons", button_pixels(frame), button_pixels(sdk["pixels"]))
+                    def focus_at(name):
+                        return [e["Focused"] for e in case["script_log"]["Events"] if e["Event"] == name]
+                    self.assertEqual(focus_at("CaptionSearchFocused"), ["TextBox:CaptionSearch"])
+                    self.assertEqual(len(focus_at("CaptionAfterBack")), 1)
+                    self.assertEqual(sdk["events"], [peer["ControlType"] + "=" + peer["Name"],
+                                                    f"Enabled={peer['IsEnabled']}", f"Focused={peer['HasKeyboardFocus']}",
+                                                    "SearchFocused", "BackRequested",
+                                                    "AfterBack=" + focus_at("CaptionAfterBack")[0], "PaneRequested"])
                     self.compare_caption(tmp, cid, spec, hosted, w, h, ["FF000000"] * 7,
                                          (case["left_inset"], case["right_inset"]))
                     continue

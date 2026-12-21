@@ -113,11 +113,21 @@ static im_rect place(im_fixed x, im_fixed width, im_fixed height, im_fixed bar_h
     return (im_rect){x, y, x + width, y + height};
 }
 
+/* The Windows setting stops at 225%. Explicit control scaling can go to 300%. */
+static im_text_style caption_style(const im_title_bar_options *o) {
+    if (o->text_scale <= IM_APPEARANCE_TEXT_SCALE_MAX)
+        return im_text_style_scaled(&o->caption, o->text_scale);
+    im_text_style t = o->caption;
+    t.font_size = (im_fixed)(((int64_t)t.font_size * o->text_scale + 50) / 100);
+    t.line_height = (im_fixed)(((int64_t)t.line_height * o->text_scale + 50) / 100);
+    return t;
+}
+
 static bool measure(const im_title_bar_options *o, const char *text, im_fixed *width) {
     *width = 0;
     if (!text || !*text) return true;
     if (!o->caption.font || !o->alloc.alloc || !o->alloc.realloc || !o->alloc.free) return false;
-    im_text_style style = im_text_style_scaled(&o->caption, o->text_scale);
+    im_text_style style = caption_style(o);
     style.max_width = 0;
     style.wrap = IM_TEXT_NO_WRAP;
     im_fixed height;
@@ -128,7 +138,9 @@ static bool arrange(const im_title_bar_options *o, im_title_layout *layout) {
     if (o->width < 0 || o->left_inset < 0 || o->right_inset < 0 ||
         o->left_inset > o->width - o->right_inset || (unsigned)o->palette.theme > IM_CONTRAST ||
         (unsigned)o->icon >= IM_ICON_COUNT || (unsigned)o->density > 1 ||
-        o->text_scale < 100 || o->text_scale > 225 || !valid_slot(o->left) ||
+        o->text_scale < 100 || o->text_scale > 300 || o->caption.font_size < 0 ||
+        o->caption.font_size > INT32_MAX / 3 || o->caption.line_height < 0 ||
+        o->caption.line_height > INT32_MAX / 3 || !valid_slot(o->left) ||
         !valid_slot(o->right) || !valid_slot(o->content) || !valid_regions(o->regions, o->region_count) ||
         !valid_text(o->title) || !valid_text(o->subtitle) || !valid_text(o->name)) return false;
     im_fixed title, subtitle;
@@ -137,8 +149,15 @@ static bool arrange(const im_title_bar_options *o, im_title_layout *layout) {
     const im_palette *p = &o->palette;
     bool tall = o->content.present || o->left.present || o->right.present || o->tablet;
     im_fixed h = im_value(p, tall ? IM_VALUE_TitleBarExpandedHeight : IM_VALUE_TitleBarCompactHeight)[0];
+    if (title || subtitle) {
+        im_text_style text = caption_style(o);
+        if (text.line_height > h) h = text.line_height;
+        if (text.font_size > h) h = text.font_size;
+    }
     layout->height = o->fullscreen ? 0 : h;
     if (o->fullscreen) return true;
+    /* TitleBar::UpdatePadding replaces the two XAML column widths with
+       the window insets, including zero. Button margins are additional. */
     im_fixed x = o->flow_rtl ? o->right_inset : o->left_inset;
     im_fixed end = o->width - (o->flow_rtl ? o->left_inset : o->right_inset);
     im_rect *r = layout->parts;
@@ -163,7 +182,7 @@ static bool arrange(const im_title_bar_options *o, im_title_layout *layout) {
         r[IM_TITLE_LEFT] = place(x, w, lesser(h, o->left.height), h);
         x += w;
     }
-    x += lesser(end - x, im_value(p, o->back == o->pane ? IM_VALUE_TitleBarLeftHeaderPaddingWidth :
+    x += lesser(end - x, im_value(p, !o->density && o->back == o->pane ? IM_VALUE_TitleBarLeftHeaderPaddingWidth :
                                  IM_VALUE_TitleBarHeaderNegativeInsetPaddingWidth)[0]);
     if (o->icon != IM_ICON_NONE) {
         im_fixed w = lesser(end - x, im_value(p, IM_VALUE_TitleBarIconMaxWidth)[0]);
@@ -224,7 +243,7 @@ static void im_state_title_bar(im_title_bar *bar, uint32_t now) {
     im_engine_states_go_to(&bar->states, bar->layout.height == im_value(&o->palette, IM_VALUE_TitleBarExpandedHeight)[0] ?
                            "ExpandedHeight" : "CompactHeight", now);
     im_engine_states_go_to(&bar->states, bar->layout.compact ? "Compact" : "Expanded", now);
-    im_engine_states_go_to(&bar->states, o->back == o->pane ? "DefaultSpacing" : "NegativeInsetSpacing", now);
+    im_engine_states_go_to(&bar->states, !o->density && o->back == o->pane ? "DefaultSpacing" : "NegativeInsetSpacing", now);
 }
 
 static void set_focus(im_title_bar *bar, im_title_part part, uint32_t now) {
@@ -353,10 +372,12 @@ static bool on_key(im_title_bar *bar, const im_input_event *ev) {
             return false; /* Alt-Space belongs to the window manager. */
         if (ev->mods & (IM_INPUT_MOD_CTRL | IM_INPUT_MOD_SHIFT)) return false;
         if (ev->key_repeat) return true;
-        set_focus(bar, IM_TITLE_BACK, ev->timestamp_ms);
-        return im_title_bar_activate(bar);
+        /* An accelerator invokes the action without moving keyboard focus. */
+        im_input_event enter = {.kind = IM_INPUT_KEY_DOWN, .key = IM_VK_RETURN};
+        return im_button_handle_event(&bar->buttons[0], &enter, bar->layout.parts[0],
+                                      IM_ONE, NULL, ev->timestamp_ms, NULL);
     }
-    if (ev->kind == IM_INPUT_KEY_DOWN && ev->key == IM_VK_TAB) {
+    if (ev->kind == IM_INPUT_KEY_DOWN && ev->key == IM_VK_TAB && !(ev->mods & IM_INPUT_MOD_CTRL)) {
         int step = ev->mods & IM_INPUT_MOD_SHIFT ? -1 : 1;
         int i = bar->focus <= IM_TITLE_PANE ? (int)bar->focus : (step > 0 ? -1 : 2);
         cancel(bar, ev->timestamp_ms);
@@ -396,10 +417,13 @@ static bool on_pointer(im_title_bar *bar, const im_input_event *ev, im_fixed sca
         }
     }
     if (part > IM_TITLE_PANE) return false;
-    if (ev->kind == IM_INPUT_POINTER_DOWN) set_focus(bar, part, ev->timestamp_ms);
     im_rect bounds = bar->layout.parts[part];
     if (ev->device == IM_DEVICE_TOUCH) bounds = on_touch(bounds);
-    return im_button_handle_event(&bar->buttons[part], ev, bounds, scale, NULL, ev->timestamp_ms, NULL);
+    bool handled = im_button_handle_event(&bar->buttons[part], ev, bounds, scale, NULL, ev->timestamp_ms, NULL);
+    /* Focus listeners can cancel the press or destroy the bar synchronously.
+       Publish focus last so no pending press is armed after the callback. */
+    if (handled && ev->kind == IM_INPUT_POINTER_DOWN) set_focus(bar, part, ev->timestamp_ms);
+    return handled;
 }
 
 bool im_title_bar_input(im_title_bar *bar, const im_input_event *ev, im_fixed scale) {
@@ -509,7 +533,7 @@ static im_rect device_rect(im_rect r, im_fixed scale) {
 
 static bool draw_label(const im_title_bar_options *o, im_surface *s, im_rect rect, const char *text,
                        enum im_brush_id brush) {
-    im_text_style t = im_text_style_scaled(&o->caption, o->text_scale);
+    im_text_style t = caption_style(o);
     size_t n = length(text);
     if (n > UINT32_MAX) return false;
     im_para_run run = {

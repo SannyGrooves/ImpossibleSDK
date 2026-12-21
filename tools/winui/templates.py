@@ -2786,7 +2786,7 @@ def main():
     for name, text in emit(compiler).items():
         path = out_dir / name
         if args.check:
-            if not path.is_file() or path.read_text(encoding="utf-8") != text:
+            if not res_mod.generated_matches(path, text):
                 stale.append(name)
         else:
             res_mod.write_generated(path, text)
