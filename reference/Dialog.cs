@@ -141,6 +141,36 @@ public partial class App
                 var peer = FrameworkElementAutomationPeer.CreatePeerForElement(popup);
                 modal = peer?.GetPattern(PatternInterface.Window) is IWindowProvider provider && provider.IsModal;
                 automation = Dump.DumpAutomation(popup, popup);
+                if (!dialog.IsSecondaryButtonEnabled)
+                {
+                    static IEnumerable<AutomationPeer> Descendants(AutomationPeer root)
+                    {
+                        var children = root.GetChildren();
+                        if (children == null) yield break;
+                        foreach (var child in children)
+                        {
+                            yield return child;
+                            foreach (var nested in Descendants(child)) yield return nested;
+                        }
+                    }
+                    var disabled = Descendants(peer!).Single(p => p.GetAutomationControlType() == AutomationControlType.Button &&
+                        p.GetName() == dialog.SecondaryButtonText);
+                    var invoke = (IInvokeProvider)disabled.GetPattern(PatternInterface.Invoke);
+                    var focused = FocusManager.GetFocusedElement(canvas.XamlRoot);
+                    int before = trace.Count;
+                    try
+                    {
+                        invoke.Invoke();
+                        throw new InvalidOperationException("Disabled secondary action accepted Invoke");
+                    }
+                    catch (Exception error) when (error.HResult == unchecked((int)0x80040200)) // UIA_E_ELEMENTNOTENABLED
+                    {
+                        if (trace.Count != before || closed.Task.IsCompleted ||
+                            !ReferenceEquals(focused, FocusManager.GetFocusedElement(canvas.XamlRoot)))
+                            throw new InvalidOperationException("Disabled Invoke changed the dialog");
+                        trace.Add("invoke-disabled");
+                    }
+                }
             }
             void Focus()
             {

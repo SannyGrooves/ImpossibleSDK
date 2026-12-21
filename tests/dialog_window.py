@@ -13,7 +13,7 @@ SCRIPTS = "enter secondary escape tab reverse disabled arrows cancel".split()
 EVENTS = (
     "opened primary secondary close closing-None closing-Primary closing-Secondary "
     "closed-None closed-Primary closed-Secondary click-cancel closing-cancel focus-opener "
-    "focus-dialog focus-PrimaryButton focus-SecondaryButton focus-CloseButton result-None result-Primary result-Secondary"
+    "focus-dialog focus-PrimaryButton focus-SecondaryButton focus-CloseButton result-None result-Primary result-Secondary invoke-disabled"
 ).split()
 
 
@@ -31,7 +31,7 @@ def state_matrix(specs):
     yield from scripts
 
 
-def check_trace(data, expected):
+def check_trace(data, expected, *, disabled=False):
     if not data or len(data) % 4:
         raise AssertionError("Invalid dialog event stream")
     trace = []
@@ -39,6 +39,8 @@ def check_trace(data, expected):
         if not 1 <= code <= len(EVENTS):
             raise AssertionError(f"Unknown dialog event {code}")
         trace.append(EVENTS[code-1])
+    if trace.count("invoke-disabled") != int(disabled):
+        raise AssertionError(f"Wrong disabled invocation count in {trace}")
     if trace != expected:
         raise AssertionError(f"SDK {trace}, WinUI {expected}")
 
@@ -87,4 +89,4 @@ def check_dialog_dump(spec, data, record):
             if len(inline) != 1:
                 raise AssertionError(f"{cid} missing in-place provider for {label}")
             check_rect(f"{cid} {label} provider", boxes[i], inline[0]["Rect"])
-    check_trace(names[4], record["script_log"])
+    check_trace(names[4], record["script_log"], disabled=not spec["properties"].get("IsSecondaryButtonEnabled", True))

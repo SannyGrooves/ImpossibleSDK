@@ -942,6 +942,13 @@ static bool inspect_dialog(im_content_dialog *d) {
         rects[i+4]=info.bounds;
         if (info.effective_state_flags & IM_PEER_STATE_ENABLED) enabled |= 1u<<i;
     }
+    if (d->options.buttons[1].disabled) {
+        im_peer_id focused = d->tree->focused_peer;
+        int before = shot->length;
+        if (im_peer_invoke(d->tree,d->actions[1])!=IM_PEER_ERR_DISABLED || !d->owner ||
+            shot->length!=before || d->tree->focused_peer!=focused) return false;
+        dialog_record(shot,21);
+    }
     if (shot->count && !dialog_focus(shot,d)) return false;
     for (int i=0;i<shot->count;++i) {
         shot->flags=shot->steps[i];

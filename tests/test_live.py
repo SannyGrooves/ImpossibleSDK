@@ -80,6 +80,7 @@ class LiveTestBinaryLookup(unittest.TestCase):
         cases = json.loads((ROOT / "reference/cases/content_dialog.json").read_text())["cases"]
         specs = {s["id"]: s for s in cases}
         matrix = list(state_matrix(specs))
+        self.assertIs(specs["dialog-keys-disabled"]["properties"]["IsSecondaryButtonEnabled"], False)
         self.assertEqual(len(matrix), 19*12 + 8)
         self.assertEqual(len({s["id"] for s in matrix}), len(matrix))
         for index in (0, -1):
@@ -116,6 +117,16 @@ class LiveTestBinaryLookup(unittest.TestCase):
         for change in (dict(Name="Other"), dict(IsEnabled=False), dict(Patterns=[])):
             with self.assertRaises(AssertionError):
                 check_dialog_dump(spec, data, dict(record, automation=dict(root, Children=[dict(button, **change)])))
+
+    def test_dialog_requires_disabled_invocation_even_if_both_skip_it(self):
+        from dialog_window import check_trace
+        missing = struct.pack("<ii", 1, 15)
+        with self.assertRaisesRegex(AssertionError, "disabled invocation"):
+            check_trace(missing, ["opened", "focus-PrimaryButton"], disabled=True)
+        attempted = struct.pack("<iii", 1, 21, 15)
+        check_trace(attempted, ["opened", "invoke-disabled", "focus-PrimaryButton"], disabled=True)
+        with self.assertRaisesRegex(AssertionError, "WinUI"):
+            check_trace(attempted, ["opened", "focus-PrimaryButton"], disabled=True)
 
     def test_dialog_trace_detects_lost_focus_or_deferral(self):
         from dialog_window import check_trace
