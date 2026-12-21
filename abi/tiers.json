@@ -62,6 +62,7 @@
           "SetEndOfFile",
           "SetEvent",
           "SetFilePointerEx",
+          "SetFileInformationByHandle",
           "Sleep",
           "SleepConditionVariableSRW",
           "SwitchToThread",

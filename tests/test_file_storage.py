@@ -381,6 +381,14 @@ class FileStorageWindows(unittest.TestCase):
         self.assertEqual(rc, 0, f"read-input-oom failed:\n{out}\n{err}")
         self.assertIn("READ_INPUT_OOM_IM_FAILED_OK", out)
 
+    def test_a_staging_file_is_held_until_it_is_published(self):
+        """CD-1: no other program can replace, delete or write im_write's staging file by name before it is
+        published; a stopped writer's leftover is reclaimed and a live writer's staging file is left alone."""
+        with tempfile.TemporaryDirectory(prefix="fst_hold_") as td:
+            rc, out, err = run_with_watchdog([str(self.exe), "stage-hold", td])
+            self.assertEqual(rc, 0, f"stage-hold failed:\n{out}\n{err}")
+            self.assertIn("stage-hold: ok", out)
+
     def test_two_process_rmw_contention(self):
         with tempfile.TemporaryDirectory(prefix="fst_rmw_") as td:
             target = str(Path(td) / "counter.txt")

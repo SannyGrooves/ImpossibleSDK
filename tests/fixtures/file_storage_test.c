@@ -1334,6 +1334,89 @@ static int cmd_read_input_oom(void) {
     return 1;
 }
 
+/* CD-1 of the fork's report (todo/findings.md, im_write): between flushing its staging file and publishing it, a
+   writer must not let another program replace, delete or write that file by name; a leftover from a writer that
+   stopped must not block the name, and a live writer's staging file must not be taken. */
+typedef struct {
+    int attack; /* 1 replace by name, 2 delete by name, 3 write by name */
+    bool attack_succeeded;
+    const char *evil_path;
+} hold_attack;
+
+static void attack_observer(im_file_tx_stage stage, const char *target_path, const char *stage_path, void *user) {
+    hold_attack *a = (hold_attack *)user;
+    (void)target_path;
+    if (stage != IM_FILE_TX_AFTER_FLUSH_BEFORE_REPLACE || !a || !a->attack) return;
+    wchar_t *ws = im_wide(stage_path);
+    if (!ws) return;
+    if (a->attack == 1) {
+        wchar_t *we = im_wide(a->evil_path);
+        a->attack_succeeded = we && MoveFileExW(we, ws, MOVEFILE_REPLACE_EXISTING) != 0;
+        im_free(we);
+    } else if (a->attack == 2) {
+        a->attack_succeeded = DeleteFileW(ws) != 0;
+    } else {
+        HANDLE h = CreateFileW(ws, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                               OPEN_EXISTING, 0, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            DWORD wrote = 0;
+            a->attack_succeeded = WriteFile(h, "EVIL", 4, &wrote, NULL) && wrote == 4;
+            CloseHandle(h);
+        }
+    }
+    im_free(ws);
+}
+
+static void test_stage_is_held_until_published(const char *root) {
+    char *dir = join2(root, "s_hold");
+    check(im_make_folder(dir) == IM_OK, "mkdir s_hold");
+    char *target = join2(dir, "doc.txt");
+    char *evil = join2(dir, "evil.bin");
+    static const char *refused[] = {"", "another program cannot replace the staging file by name",
+                                    "another program cannot delete the staging file by name",
+                                    "another program cannot write the staging file by name"};
+    for (int attack = 1; attack <= 3; attack++) {
+        check(im_write(evil, "EVIL", 4u, true, "e") == IM_OK, "seed the other program's file");
+        hold_attack a = {.attack = attack, .attack_succeeded = false, .evil_path = evil};
+        im_file_test_reset();
+        im_file_test_set_observer(attack_observer, &a);
+        im_result r = im_write(target, "good-bytes", 10u, true, "h");
+        im_file_test_set_observer(NULL, NULL);
+        check(!a.attack_succeeded, refused[attack]);
+        check(r == IM_OK, "the write is published despite the attempt");
+        check(bytes_eq(target, "good-bytes", 10u), "the published bytes are the writer's own");
+    }
+    im_file_test_reset();
+
+    char *stage = join2(dir, "doc.txt.h.part");
+    wchar_t *wstage = im_wide(stage);
+    HANDLE left = CreateFileW(wstage, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    DWORD wrote = 0;
+    check(left != INVALID_HANDLE_VALUE && WriteFile(left, "old", 3, &wrote, NULL), "plant a stopped writer's leftover");
+    if (left != INVALID_HANDLE_VALUE) CloseHandle(left);
+    check(im_write(target, "after", 5u, true, "h") == IM_OK, "a stopped writer's leftover does not block the name");
+    check(bytes_eq(target, "after", 5u), "the write after a leftover is published");
+    check(!im_exists(stage), "no staging file remains after the reclaimed write");
+
+    HANDLE live = CreateFileW(wstage, GENERIC_WRITE | DELETE, FILE_SHARE_READ, NULL, CREATE_NEW, 0, NULL);
+    check(live != INVALID_HANDLE_VALUE, "hold a live writer's staging file");
+    check(im_write(target, "second", 6u, true, "h") == IM_FAILED, "a live writer's staging file is not taken");
+    check(bytes_eq(target, "after", 5u), "the refused write leaves the target as it was");
+    if (live != INVALID_HANDLE_VALUE) CloseHandle(live);
+    check(im_exists(stage) && DeleteFileW(wstage), "the live writer's staging file was left in place");
+    im_free(wstage);
+    im_free(stage);
+    im_free(evil);
+    im_free(target);
+    im_free(dir);
+}
+
+static int cmd_stage_hold(const char *root) {
+    test_stage_is_held_until_published(root);
+    say(g_fails == 0 ? "stage-hold: ok\n" : "stage-hold: FAILED\n");
+    return g_fails == 0 ? 0 : 1;
+}
+
 int im_main(void) {
     int argc = 0;
     char **argv = im_args(&argc);
@@ -1348,6 +1431,7 @@ int im_main(void) {
         test_lock_and_fault_boundaries(argv[2]);
         test_move_oom_disk_full_and_observers(argv[2]);
         test_publish_dir_and_faults(argv[2]);
+        test_stage_is_held_until_published(argv[2]);
         if (g_fails == 0) {
             say("file-storage-test: ok\n");
             rc = 0;
@@ -1367,6 +1451,8 @@ int im_main(void) {
         rc = cmd_clean_abandoned(argv[2]);
     } else if (im_equal(argv[1], "read-input-oom")) {
         rc = cmd_read_input_oom();
+    } else if (im_equal(argv[1], "stage-hold") && argc == 3) {
+        rc = cmd_stage_hold(argv[2]);
     } else if (im_equal(argv[1], "write-pause") && argc == 6) {
         rc = cmd_write_pause(argv[2], argv[3], parse_u32(argv[4]), argv[5]);
     }
