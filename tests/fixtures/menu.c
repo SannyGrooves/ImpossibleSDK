@@ -155,6 +155,17 @@ int main(int argc, char **argv) {
     CHECK(rows[2].secondary.left==rows[2].primary.right && rows[2].secondary.right==rows[2].bounds.right);
     CHECK(rows[0].label.left>=rows[0].icon.right && rows[0].label.right<rows[0].hint.left);
     im_fixed left=rows[0].label.left, width=l.width, height=rows[0].bounds.bottom-rows[0].bounds.top;
+    o.density=IM_MENU_STANDARD;
+    CHECK(im_menu_measure(&o,items,5,&l,rows));
+    im_fixed normal_height=rows[0].bounds.bottom-rows[0].bounds.top;
+    o.density=IM_MENU_COMPACT;
+    CHECK(im_menu_measure(&o,items,5,&l,rows));
+    CHECK(normal_height==rows[0].bounds.bottom-rows[0].bounds.top+D(8));
+    items[1].hint="Ctrl+O";
+    CHECK(im_menu_measure(&o,items,5,&l,rows));
+    CHECK(rows[0].hint.top-rows[0].label.top==D(4) && rows[1].hint.top==rows[1].label.top);
+    items[1].hint=NULL;
+    o.density=IM_MENU_STANDARD;
     o.rtl=true;
     CHECK(im_menu_measure(&o,items,5,&l,rows));
     CHECK(rows[0].label.right==width-left && rows[2].primary.left==rows[2].secondary.right);
@@ -177,12 +188,38 @@ int main(int argc, char **argv) {
     im_menu menu;
     im_menu_init(&menu);
     items[1].disabled=true;
-    o.rtl=false; o.touch=false; o.text_scale=100;
+    o.rtl=false; o.touch=false; o.text_scale=100; o.density=IM_MENU_AUTO;
     CHECK(im_menu_show(&menu,&o,items,5,rows,handle,NULL));
     CHECK(menu.focus==0);
     uint32_t *canvas=calloc(800*500,sizeof(uint32_t));
     CHECK(canvas);
     im_surface surface={.pixels=canvas,.width=800,.height=500,.stride=800,.scale=IM_ONE,.palette=o.palette};
+    /* A clipped label retains the wide rendering up to the right edge. */
+    im_menu_item long_label={.label="WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"};
+    im_menu clipped={0};
+    im_menu_row clip_row;
+    im_menu_options constrained=o;
+    uint32_t *wide=calloc(800*500,sizeof(uint32_t));
+    CHECK(wide && im_menu_show(&clipped,&constrained,&long_label,1,&clip_row,handle,NULL));
+    im_surface full=surface;
+    full.pixels=wide;
+    for (size_t k=0; k<800*500; ++k) wide[k]=canvas[k]=0xffffff;
+    CHECK(im_menu_draw(&clipped,&full,0,0,0));
+    im_menu_close(&clipped);
+    constrained.max_width=D(120);
+    CHECK(im_menu_show(&clipped,&constrained,&long_label,1,&clip_row,handle,NULL));
+    CHECK(im_menu_draw(&clipped,&surface,0,0,0));
+    size_t ink_pixels=0;
+    for (int y=clip_row.label.top/IM_ONE; y<clip_row.label.bottom/IM_ONE; ++y) {
+        size_t start=y*800+clip_row.label.left/IM_ONE;
+        for (int x=0; x<(clip_row.label.right-clip_row.label.left)/IM_ONE; ++x)
+            ink_pixels+=canvas[start+x]!=canvas[y*800+8];
+        CHECK(!memcmp(canvas+start,wide+start,(clip_row.label.right-clip_row.label.left)/IM_ONE*sizeof(uint32_t)));
+    }
+    CHECK(ink_pixels>30);
+    free(wide);
+    im_menu_close(&clipped);
+    memset(canvas,0,800*500*sizeof(uint32_t));
     im_rect backdrop={0,0,menu.layout.width,menu.layout.height};
     CHECK(im_material_draw(&surface,NULL,backdrop,(im_radii){0},IM_MATERIAL_ACRYLIC_BACKDROP,NULL,&o.palette,false,false));
     CHECK(im_menu_draw(&menu,&surface,0,0,0));

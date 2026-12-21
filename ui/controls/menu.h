@@ -41,8 +41,8 @@ typedef struct im_menu_item {
     const char *access_sequence; /* UTF-8 key sequence registered by the command bridge. */
 } im_menu_item;
 
-/* Compact rows use narrow padding even in a touch menu. */
-typedef enum im_menu_density { IM_MENU_STANDARD, IM_MENU_COMPACT } im_menu_density;
+/* Automatic padding follows the input device. Explicit densities apply to mouse and touch. */
+typedef enum im_menu_density { IM_MENU_AUTO, IM_MENU_STANDARD, IM_MENU_COMPACT } im_menu_density;
 
 /* Available work area in 16.16 DIPs. Text scale is a percentage independent of DPI. */
 typedef struct im_menu_options {

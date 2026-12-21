@@ -70,6 +70,10 @@ static im_rect mirror(im_rect r, im_fixed w) {
     return (im_rect){w-r.right,r.top,w-r.left,r.bottom};
 }
 
+static bool default_padding(const im_menu_options *o) {
+    return o->density == IM_MENU_STANDARD || (o->density == IM_MENU_AUTO && o->touch);
+}
+
 bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t count,
                      im_menu_layout *layout, im_menu_row *rows) {
     const im_menu_item *path[16];
@@ -81,7 +85,7 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
     const im_fixed *border = im_value(pal, IM_VALUE_MenuFlyoutPresenterBorderThemeThickness);
     const im_fixed *padding = im_value(pal, IM_VALUE_MenuFlyoutPresenterThemePadding);
     const im_fixed *margin = im_value(pal, IM_VALUE_MenuFlyoutItemMargin);
-    const im_fixed *pad = im_value(pal, o->touch && o->density == IM_MENU_STANDARD ? IM_VALUE_MenuFlyoutItemThemePadding :
+    const im_fixed *pad = im_value(pal, default_padding(o) ? IM_VALUE_MenuFlyoutItemThemePadding :
                                                                IM_VALUE_MenuFlyoutItemThemePaddingNarrow);
     const im_fixed *sep = im_value(pal, IM_VALUE_MenuFlyoutSeparatorThemePadding);
     im_fixed line = menu_style(o,false).line_height;
@@ -140,8 +144,10 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
                 r.icon = (im_rect){ix,middle-DIP(8),ix+DIP(16),middle+DIP(8)};
             }
             r.label = (im_rect){text,middle-line/2,end-arrow-(hint ? hint+DIP(24) : 0),middle+(line-line/2)};
-            if (item->hint && *item->hint)
+            if (item->hint && *item->hint) {
                 r.hint = (im_rect){end-arrow-hint,r.label.top,end-arrow,r.label.bottom};
+                if (item->kind == IM_MENU_COMMAND) r.hint.top += DIP(4);
+            }
             if (item->kind == IM_MENU_SPLIT || item->kind == IM_MENU_SUBMENU)
                 r.chevron = (im_rect){end-DIP(12),middle-DIP(6),end,middle+DIP(6)};
             if (o->rtl) {
@@ -671,7 +677,7 @@ static void im_state_menu(const im_menu *m, size_t i, im_engine_state *state, ui
         im_engine_states_go_to(state,checks ? (icons ? "CheckAndIconPlaceholder" : "CheckPlaceholder") :
                                               (icons ? "IconPlaceholder" : "NoPlaceholder"),now);
     }
-    im_engine_states_go_to(state,m->options.touch && m->options.density == IM_MENU_STANDARD ? "DefaultPadding" : "NarrowPadding",now);
+    im_engine_states_go_to(state,default_padding(&m->options) ? "DefaultPadding" : "NarrowPadding",now);
     if (item->kind != IM_MENU_SPLIT && item->kind != IM_MENU_SUBMENU)
         im_engine_states_go_to(state,item->hint && *item->hint ? "KeyboardAcceleratorTextVisible" :
                                                                  "KeyboardAcceleratorTextCollapsed",now);
@@ -684,12 +690,16 @@ static bool menu_text(const im_menu_options *o, im_surface *s, im_rect r, const 
     im_para_run run = {.byte_end=(uint32_t)n,.font=t.font,.font_size=scale_dip(t.font_size,s->scale),
                        .color=ink,.kerning=true};
     im_para_style style = {.max_width=r.right-r.left,.line_height=scale_dip(t.line_height,s->scale),
-        .max_lines=1,.trim=IM_PARA_TRIM_CHAR_ELLIPSIS,.wrap=IM_PARA_NO_WRAP,
+        .max_lines=1,.trim=IM_PARA_TRIM_NONE,.wrap=IM_PARA_NO_WRAP,
         .align=o->rtl != hint ? IM_PARA_ALIGN_RIGHT : IM_PARA_ALIGN_LEFT,
         .base_dir=o->rtl ? IM_BIDI_BASE_RTL : IM_BIDI_BASE_LTR};
     im_paragraph para;
     if (!im_paragraph_build(&para,o->alloc,text,n,&run,1,&style)) return false;
-    bool ok = im_paragraph_draw(s,o->alloc,&para,r.left,r.top+(r.bottom-r.top-para.height)/2);
+    bool ok = im_layer_push_clip_rect(s->layers,r);
+    if (ok) {
+        ok = im_paragraph_draw(s,o->alloc,&para,r.left,r.top+(r.bottom-r.top-para.height)/2);
+        im_layer_pop_clip(s->layers);
+    }
     im_paragraph_destroy(&para);
     return ok;
 }
