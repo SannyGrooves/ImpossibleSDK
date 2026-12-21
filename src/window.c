@@ -197,6 +197,10 @@ typedef HRESULT (WINAPI *dwm_set_attr_fn)(HWND, DWORD, LPCVOID, DWORD);
 typedef struct dwm_margins { int left, right, top, bottom; } dwm_margins; /* MARGINS */
 typedef HRESULT (WINAPI *dwm_extend_fn)(HWND, const dwm_margins *);
 
+typedef BOOL (WINAPI *dwm_proc_fn)(HWND, UINT, WPARAM, LPARAM, LRESULT *);
+typedef HRESULT (WINAPI *dwm_get_attr_fn)(HWND, DWORD, PVOID, DWORD);
+static dwm_proc_fn g_dwm_proc;
+static dwm_get_attr_fn g_dwm_get_attr;
 static bool g_dwm_probed = false;
 static dwm_set_attr_fn g_dwm_set_attr = NULL;
 static dwm_extend_fn g_dwm_extend = NULL;
@@ -815,6 +819,38 @@ static void cancel_mouse_leave(im_window *window, HWND handle) {
     }
 }
 
+/* DWM can decline a hit on a desktop without composition. Use the frame's
+   accessibility rectangles in screen coordinates before consulting the app. */
+static int native_button_at(HWND handle, POINT point) {
+    TITLEBARINFOEX info = {.cbSize = sizeof(info)};
+    SendMessageW(handle, WM_GETTITLEBARINFOEX, 0, (LPARAM)&info);
+    for (int i = 2; i <= 5; ++i) {
+        RECT r = info.rgrect[i];
+        if (point.x >= r.left && point.x < r.right && point.y >= r.top && point.y < r.bottom) {
+            if (i == 2) return HTMINBUTTON;
+            if (i == 3) return HTMAXBUTTON;
+            if (i == 5) return HTCLOSE;
+        }
+    }
+    return HTNOWHERE;
+}
+
+static LRESULT caption_hit(const im_window *window, HWND handle, int x, int y) {
+    if (x < 0 || y < 0) return HTCLIENT;
+    im_window_state *st = window->state;
+    int dpi = (int)GetDpiForWindow(handle);
+    if (dpi <= 0) dpi = 96;
+    if (!st || !st->caption_test)
+        return y < dip_to_px(window->title_bar_height, dpi) ? HTCAPTION : HTCLIENT;
+    if (y >= dip_to_px(st->caption_height, dpi)) return HTCLIENT;
+    switch (st->caption_test(window, x, y, (unsigned)dpi)) {
+    case IM_CAPTION_ICON: return HTSYSMENU;
+    case IM_CAPTION_CLIENT: return HTCLIENT;
+    case IM_CAPTION_DRAG: return HTCAPTION;
+    default: return HTCLIENT;
+    }
+}
+
 static bool point_in_interactive_client(const im_window *window, HWND handle, int x, int y) {
     if (g_fail_next_client_rect > 0) {
         g_fail_next_client_rect--;
@@ -822,13 +858,7 @@ static bool point_in_interactive_client(const im_window *window, HWND handle, in
     }
     RECT rc = {0};
     if (!GetClientRect(handle, &rc) || rc.right <= 0 || rc.bottom <= 0) return false;
-    int caption_h = 0;
-    if (window->title_bar_height > 0) {
-        int dpi = (int)GetDpiForWindow(handle);
-        if (dpi <= 0) dpi = 96;
-        caption_h = (window->title_bar_height * dpi + 48) / 96;
-    }
-    return x >= 0 && x < rc.right && y >= caption_h && y < rc.bottom;
+    return x >= 0 && x < rc.right && y >= 0 && y < rc.bottom && caption_hit(window, handle, x, y) == HTCLIENT;
 }
 
 static bool native_is_active_for_hwnd(const im_window *window, HWND handle, HWND active_hwnd) {
@@ -1520,7 +1550,26 @@ static LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wide, LPARAM
         goto done;
     }
 dispatch:
+    if (st && st->caption_test && g_dwm_proc &&
+        (message == WM_NCHITTEST || message == WM_NCMOUSELEAVE ||
+         (message >= WM_NCMOUSEMOVE && message <= WM_NCXBUTTONDBLCLK)) &&
+        g_dwm_proc(handle, message, wide, longer, &result)) goto done;
     switch (message) {
+    case WM_NCCALCSIZE: {
+        if (!st || !st->caption_test || !wide || !longer) {
+            use_default = true;
+            break;
+        }
+        /* Keep the native left, right and bottom resize frame. At the top keep
+           just the matching resize inset, replacing the native title row. */
+        RECT *client = &((NCCALCSIZE_PARAMS *)longer)->rgrc[0];
+        RECT outer = *client;
+        DefWindowProcW(handle, message, wide, longer);
+        client->top = outer.top + (client->left - outer.left);
+        if (client->top > client->bottom) client->top = client->bottom;
+        result = 0;
+        break;
+    }
     case WM_PAINT: paint(window, handle); break;
     case WM_DISPLAYCHANGE:
         send(window, handle, (im_event){.kind = IM_DISPLAYS_CHANGED});
@@ -1768,15 +1817,11 @@ dispatch:
     }
     case WM_NCHITTEST: {
         LRESULT hit = DefWindowProcW(handle, message, wide, longer);
-        if (hit == HTCLIENT && window->title_bar_height > 0) {
+        if (hit == HTCLIENT && ((st && st->caption_test) || window->title_bar_height > 0)) {
             POINT pt = {GET_X_LPARAM(longer), GET_Y_LPARAM(longer)};
-            ScreenToClient(handle, &pt);
-            int dpi = (int)GetDpiForWindow(handle);
-            if (dpi <= 0) dpi = 96;
-            int strip_px = (window->title_bar_height * dpi + 48) / 96;
-            if (pt.y >= 0 && pt.y < strip_px) {
-                hit = HTCAPTION;
-            }
+            int native = st && st->caption_test ? native_button_at(handle, pt) : HTNOWHERE;
+            if (native != HTNOWHERE) hit = native;
+            else if (ScreenToClient(handle, &pt)) hit = caption_hit(window, handle, pt.x, pt.y);
         }
         result = hit;
         break;
@@ -2221,6 +2266,11 @@ dispatch:
         uint32_t my_gen = 0u;
         if (window->state == st && st && st->instance_id == sid) {
             st->current_dpi = dpi;
+            if (st->caption_test && !window->backdrop_active && g_dwm_extend) {
+                dwm_margins margins = {0, 0, dip_to_px(st->caption_height, dpi), 0};
+                (void)g_dwm_extend(handle, &margins);
+                if (window->state != st || st->instance_id != sid || st->closing) break;
+            }
             my_gen = ++st->dpi_fit_gen;
             st->dpi_commit_gen++;
         }
@@ -2343,6 +2393,8 @@ static void dwm_probe_once(void) {
     HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
     if (dwm) {
         g_dwm_set_attr = (dwm_set_attr_fn)(void *)GetProcAddress(dwm, "DwmSetWindowAttribute");
+        g_dwm_proc = (dwm_proc_fn)(void *)GetProcAddress(dwm, "DwmDefWindowProc");
+        g_dwm_get_attr = (dwm_get_attr_fn)(void *)GetProcAddress(dwm, "DwmGetWindowAttribute");
         g_dwm_extend = (dwm_extend_fn)(void *)GetProcAddress(dwm, "DwmExtendFrameIntoClientArea");
     }
     if (g_dwm_dark_fault != 0) dwm_apply_test_fault();
@@ -2365,7 +2417,12 @@ static void apply_native_frame_theme(const im_window *window, HWND handle, im_th
     (void)g_dwm_set_attr(handle, 20u /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &use_dark, sizeof(use_dark));
 }
 
-static bool apply_native_backdrop(HWND handle, im_backdrop_kind backdrop) {
+static dwm_margins caption_margins(HWND handle, int height, bool backdrop) {
+    return backdrop ? (dwm_margins){-1, -1, -1, -1} :
+        (dwm_margins){0, 0, dip_to_px(height, (int)GetDpiForWindow(handle)), 0};
+}
+
+static bool apply_native_backdrop(HWND handle, im_backdrop_kind backdrop, int caption_height) {
     dwm_probe_once();
     if (!g_dwm_set_attr || !g_dwm_extend) return false;
     DWORD val = 1u; /* DWMSBT_NONE */
@@ -2376,7 +2433,7 @@ static bool apply_native_backdrop(HWND handle, im_backdrop_kind backdrop) {
     if (!SUCCEEDED(hr)) return false;
     /* The backdrop shows through the client only where the frame reaches it: the whole client while one is set
        (the canvas then carries premultiplied alpha), none once cleared. */
-    dwm_margins margins = backdrop == IM_BACKDROP_NONE ? (dwm_margins){0, 0, 0, 0} : (dwm_margins){-1, -1, -1, -1};
+    dwm_margins margins = caption_margins(handle, caption_height, backdrop != IM_BACKDROP_NONE);
     if (!SUCCEEDED(g_dwm_extend(handle, &margins))) {
         DWORD none = 1u;
         (void)g_dwm_set_attr(handle, 38u, &none, sizeof(none));
@@ -2428,7 +2485,7 @@ bool im_window_set_backdrop(im_window *window, im_backdrop_kind backdrop) {
         return false;
     }
     HWND handle = window->state->native;
-    if (!apply_native_backdrop(handle, backdrop)) {
+    if (!apply_native_backdrop(handle, backdrop, window->state->caption_height)) {
         return false;
     }
     window->backdrop = backdrop;
@@ -3195,6 +3252,62 @@ bool im_window_set_placement(im_window *window, const im_window_placement *place
     }
     window->last_error = IM_WINDOW_OK;
     return true;
+}
+
+bool im_window_caption_metrics(const im_window *window, im_caption_metrics *out) {
+    if (!out || !im_win_is_ui_thread() || !window_is_live(window) || !window->state->caption_test) return false;
+    HWND handle = window->state->native;
+    RECT buttons, outer, client;
+    POINT pt = {0, 0};
+    if (!g_dwm_get_attr || FAILED(g_dwm_get_attr(handle, 5u /* DWMWA_CAPTION_BUTTON_BOUNDS */,
+                                                 &buttons, sizeof buttons)) ||
+        !GetWindowRect(handle, &outer) || !GetClientRect(handle, &client) || !ClientToScreen(handle, &pt) ||
+        buttons.right <= buttons.left || buttons.bottom <= buttons.top) return false;
+    int left = buttons.left + (outer.left - pt.x), right = buttons.right + (outer.left - pt.x);
+    if (right <= 0 || left >= client.right) return false;
+    im_caption_metrics metrics = {.dpi = GetDpiForWindow(handle)};
+    if (left < client.right - right) metrics.left_inset = right < client.right ? right : client.right;
+    else metrics.right_inset = left > 0 ? client.right - left : client.right;
+    if (!metrics.dpi) return false;
+    *out = metrics;
+    return true;
+}
+
+bool im_window_set_caption(im_window *window, int height_dip, im_caption_test test) {
+    if (!im_win_is_ui_thread() || !window_is_live(window) || height_dip < 0 || height_dip > 32767 ||
+        ((test == NULL) != (height_dip == 0))) return false;
+    im_window_state *st = window->state;
+    if (st->fullscreen || st->preview || st->changing_caption) return false;
+    if (st->caption_test == test && st->caption_height == height_dip) return true;
+    HWND handle = st->native;
+    uint64_t sid = st->instance_id;
+    dwm_probe_once();
+    if (!g_dwm_proc || !g_dwm_extend || !g_dwm_get_attr) return false;
+    int old_height = st->caption_height;
+    im_caption_test old_test = st->caption_test;
+    dwm_margins margins = caption_margins(handle, height_dip, window->backdrop_active);
+    st->changing_caption = true;
+    bool extended = SUCCEEDED(g_dwm_extend(handle, &margins));
+    if (!window_is_live(window) || window->state != st || st->instance_id != sid) return false;
+    if (!extended) {
+        st->changing_caption = false;
+        return false;
+    }
+    st->caption_test = test;
+    st->caption_height = height_dip;
+    bool ok = SetWindowPos(handle, NULL, 0, 0, 0, 0,
+                           SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED) != 0;
+    if (!window_is_live(window) || window->state != st || st->instance_id != sid) return false;
+    if (!ok) {
+        st->caption_test = old_test;
+        st->caption_height = old_height;
+        margins = caption_margins(handle, old_height, window->backdrop_active);
+        (void)g_dwm_extend(handle, &margins);
+        if (!window_is_live(window) || window->state != st || st->instance_id != sid) return false;
+    }
+    st->changing_caption = false;
+    if (ok) (void)window_invalidate_full(window, handle);
+    return ok;
 }
 
 bool im_window_set_title_bar_height(im_window *window, int height_dip) {

@@ -13,6 +13,7 @@
     "controls/button.c",
     "controls/listview.c",
     "controls/textbox.c",
+    "controls/title_bar.c",
     "controls/toggle.c",
     "controls/tooltip.c",
     "dirty.c",

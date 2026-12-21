@@ -13,6 +13,7 @@ import fnmatch
 import io
 import json
 import re
+import stat
 import subprocess
 import sys
 import tarfile
@@ -183,6 +184,12 @@ def numbers(item):
     return values
 
 
+EXTRA_DICTIONARIES = (
+    "controls/dev/Materials/Acrylic/AcrylicBrush_themeresources.xaml",
+    "controls/dev/TitleBar/TitleBar_themeresources.xaml",
+)
+
+
 def load(checkout):
     resources = Dictionary()
     resources.add(checkout / PIN["base"])
@@ -192,28 +199,14 @@ def load(checkout):
     # The shared dictionaries come first, so a control's own file can replace them.
     for path in sorted(files, key=lambda f: not f.name.startswith(("Common_", "CornerRadius_"))):
         resources.add(path)
-    acrylic = checkout / "controls/dev/Materials/Acrylic/AcrylicBrush_themeresources.xaml"
-    if acrylic.is_file():
-        resources.add(acrylic)
-    elif (checkout / ".git").exists():
-        res = subprocess.run(
-            ["git", "-C", str(checkout), "show", "HEAD:controls/dev/Materials/Acrylic/AcrylicBrush_themeresources.xaml"],
-            capture_output=True, text=True,
-        )
-        if res.returncode == 0 and res.stdout:
-            root = ET.fromstring(res.stdout)
-            for group in [d for d in root if local(d.tag) == "ResourceDictionary.ThemeDictionaries"]:
-                for dictionary in group:
-                    name = dictionary.get(KEY)
-                    if name == "Dark":
-                        name = "Default"
-                    if name in resources.theme:
-                        for item in dictionary:
-                            if item.get(KEY):
-                                resources.theme[name][item.get(KEY)] = item
-            for item in root:
-                if item.get(KEY):
-                    resources.any[item.get(KEY)] = item
+    for relative in EXTRA_DICTIONARIES:
+        path = checkout / relative
+        if path.is_file():
+            resources.add(path)
+        elif (checkout / ".git").exists():
+            res = subprocess.run(["git", "-C", str(checkout), "show", f"HEAD:{relative}"], capture_output=True)
+            if res.returncode == 0 and res.stdout:
+                resources.add(io.BytesIO(res.stdout))
     return resources
 
 
@@ -353,6 +346,23 @@ def emit(brushes, values, type_ramp):
     return {"theme_data.h": "".join(h), "theme_data.c": "".join(c)}
 
 
+def write_generated(path, text):
+    """Publish only regular generated files in a trusted single-writer tree."""
+    for parent in path.absolute().parents:
+        if parent.is_symlink() or getattr(parent, "is_junction", lambda: False)():
+            raise ValueError(f"linked output directory: {parent}")
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        info = None
+    if info and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
+        raise ValueError(f"unsafe generated file: {path}")
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / path.name
+        staged.write_text(text, encoding="utf-8", newline="\n")
+        staged.replace(path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("checkout", type=Path)
@@ -366,7 +376,7 @@ def main():
     if head != PIN["commit"]:
         raise SystemExit(f"error: the checkout is at {head}, the pin is {PIN['commit']}")
     with tempfile.TemporaryDirectory() as folder:  # the commit's own files, whatever lies in the checkout
-        archive = subprocess.run(["git", "-c", f"safe.directory={safe_dir}", "-C", str(args.checkout), "archive", "--format=tar", PIN["commit"], "--", PIN["base"], PIN["controls"].split("*")[0].rstrip("/"), "controls/dev/Materials/Acrylic/AcrylicBrush_themeresources.xaml"],
+        archive = subprocess.run(["git", "-c", f"safe.directory={safe_dir}", "-C", str(args.checkout), "archive", "--format=tar", PIN["commit"], "--", PIN["base"], PIN["controls"].split("*")[0].rstrip("/"), *EXTRA_DICTIONARIES],
                                  capture_output=True, check=True).stdout
         with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
             bundle.extractall(folder, filter="data")
@@ -383,7 +393,7 @@ def main():
             if not path.is_file() or path.read_text(encoding="utf-8") != text:
                 stale.append(name)
         else:
-            path.write_text(text, encoding="utf-8", newline="\n")
+            write_generated(path, text)
     if stale:
         raise SystemExit(f"error: not what the pinned WinUI gives: {', '.join(stale)}")
 

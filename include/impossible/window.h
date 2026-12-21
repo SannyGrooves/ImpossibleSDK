@@ -324,6 +324,26 @@ bool im_window_get_placement(const im_window *window, im_window_placement *out);
    Returns false without mutating prior configuration or live state on invalid arguments, wrong thread, or native failure. */
 bool im_window_set_placement(im_window *window, const im_window_placement *placement);
 
+/* The app classifies the client portion of an extended caption. Native buttons and resize borders take priority. */
+typedef enum im_caption_hit {
+    IM_CAPTION_DRAG, IM_CAPTION_CLIENT, IM_CAPTION_ICON
+} im_caption_hit;
+
+/* Read-only hit test on the UI thread. Coordinates are client device pixels. Do not dispatch messages or mutate window. */
+typedef im_caption_hit (*im_caption_test)(const im_window *window, int x, int y, unsigned dpi);
+
+/* Device-pixel reservations for the native caption buttons. */
+typedef struct im_caption_metrics {
+    int left_inset, right_inset;
+    unsigned dpi;
+} im_caption_metrics;
+
+/* Extend the top-level frame into the client, retaining native caption buttons. Pass zero and NULL to restore it. */
+bool im_window_set_caption(im_window *window, int height_dip, im_caption_test test);
+
+/* Query the current native insets for an extended caption after layout, activation or a DPI change. */
+bool im_window_caption_metrics(const im_window *window, im_caption_metrics *out);
+
 /* Set per-window custom title-bar drag strip height in 96-DPI client DIPs (0 disables and restores default hit testing). */
 bool im_window_set_title_bar_height(im_window *window, int height_dip);
 

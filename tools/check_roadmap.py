@@ -15,6 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 ANSWER_REQUIRED_SECTIONS: set[tuple[str, int]] = {
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 1),
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 3),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 22),
     ("08-graphics-ui-TODO-05-widget-library-core.md", 7),
     ("08-graphics-ui-TODO-05-widget-library-core.md", 8),
     ("08-graphics-ui-TODO-06-widget-dialogs.md", 7),
@@ -76,7 +77,7 @@ ROADMAP_SECTION_MAP: dict[tuple[str, int], str] = {
     ("10-platform-services-TODO-01-audio-system.md", 6): "D06 T01 §7",
 }
 
-# Detailed item-level answers for TODO-19 S1 & S3 and TODO-05 S7 & S8.
+# Detailed item-level answers for TODO-19 S1, S3 & S22 and TODO-05 S7 & S8 and TODO-06 S7.
 DETAILED_ANSWERS: dict[tuple[str, int, int], tuple[str, str]] = {
     # TODO-19 §1 (Control Authoring Contract)
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 1, 1): (
@@ -132,6 +133,39 @@ DETAILED_ANSWERS: dict[tuple[str, int, int], tuple[str, str]] = {
         "test",
         "Delivered in D01 T01 §7 (ui/controls/toggle.c).",
     ),
+    # TODO-19 §22 (Title Bar Control)
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 22, 1): (
+        "test",
+        "tests/test_control_title_bar.py exercises both buttons, the icon, labels, slots and physical caption insets.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 22, 2): (
+        "test",
+        "tests/test_control_title_bar.py verifies the 32 and 48 DIP heights independently of compact label layout.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 22, 3): (
+        "test",
+        "tests/fixtures/test_windows.c checks native caption hit testing and tests/test_live.py exercises the system menu.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 22, 4): (
+        "test",
+        "tests/test_live.py checks native caption button bounds and pixels. Windows owns the snap flyout over its maximise button.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 22, 5): (
+        "test",
+        "tests/test_control_title_bar.py checks foreground changes and transparent backdrop coverage. Windows supplies the accent preference.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 22, 6): (
+        "reason",
+        "Only the OS window manager can decorate classic windows that do not host the SDK. It can supply their icon and title to TitleBar.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 22, 7): (
+        "reason",
+        "The OS compositor owns TODO-08 §2 decoration rendering. It can reuse the portable TitleBar template and supply its own caption insets.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 22, 8): (
+        "test",
+        "tests/test_control_title_bar.py covers the Title bar implementation in D05 T01 §27.",
+    ),
     # TODO-05 §7 (Theming)
     ("08-graphics-ui-TODO-05-widget-library-core.md", 7, 1): (
         "test",
@@ -165,6 +199,39 @@ DETAILED_ANSWERS: dict[tuple[str, int, int], tuple[str, str]] = {
     ("08-graphics-ui-TODO-05-widget-library-core.md", 8, 4): (
         "reason",
         "Replaced by D05 T01 §5 automation peers and D07 T01 §8 UIA bridge; stub-only ARIA strings are not shipped.",
+    ),
+    # TODO-06 §7 (Tooltip Integration)
+    ("08-graphics-ui-TODO-06-widget-dialogs.md", 7, 1): (
+        "test",
+        "Portable tooltip registration and shared ToolTipService live in ui/controls/tooltip.h and ui/controls/tooltip.c; verified by ToolTipTests in tests/test_ui.py and tests/test_control_tooltip.py.",
+    ),
+    ("08-graphics-ui-TODO-06-widget-dialogs.md", 7, 2): (
+        "test",
+        "Tooltip timer progression (im_tooltip_step_timers in ui/controls/tooltip.c) drives WinUI's 1000 ms default hover delay (configurable to OS roadmap 400 ms via svc->initial_delay_ms), 400 ms instant reshow, and 5000 ms auto-close paused over owner or tooltip; verified by ToolTipTests in tests/test_ui.py.",
+    ),
+    ("08-graphics-ui-TODO-06-widget-dialogs.md", 7, 3): (
+        "test",
+        "Compiled WinUI DefaultToolTipStyle Closed/Opened visual state transitions and reduced-motion snapping live in ui/controls/tooltip.c and ui/template_data.c; verified by ToolTipTests in tests/test_ui.py.",
+    ),
+    ("08-graphics-ui-TODO-06-widget-dialogs.md", 7, 4): (
+        "test",
+        "Pointer-move and pointer-leave auto-hide while staying open over owner or tooltip plus Escape/Ctrl keyboard dismissal live in ui/controls/tooltip.c; verified by ToolTipTests in tests/test_ui.py.",
+    ),
+    ("08-graphics-ui-TODO-06-widget-dialogs.md", 7, 5): (
+        "reason",
+        "Window-manager chrome button wiring in src/desktop/wm.c is OS-side; the SDK delivers the portable tooltip control and service API for both Windows apps and Impossible OS.",
+    ),
+    ("08-graphics-ui-TODO-06-widget-dialogs.md", 7, 6): (
+        "reason",
+        "Legacy OS ctrl_toolbar_add_button wiring is OS-side; SDK controls attach tooltips via im_tooltip_init and im_tooltip_set_text.",
+    ),
+    ("08-graphics-ui-TODO-06-widget-dialogs.md", 7, 7): (
+        "reason",
+        "OS desktop_init/desktop_shutdown lifecycle hooks are OS-side; SDK apps initialize im_tooltip_service_init and im_tooltip_destroy explicitly.",
+    ),
+    ("08-graphics-ui-TODO-06-widget-dialogs.md", 7, 8): (
+        "test",
+        "Delivered by D05 T01 §14 (ui/controls/tooltip.h, ui/controls/tooltip.c, samples/gallery/tooltip.c, reference/cases/tooltip.json, tests/test_control_tooltip.py) passing 14/14 points in tools/check_control.py.",
     ),
 }
 
@@ -225,9 +292,9 @@ def generate_answers_doc(root: pathlib.Path) -> str:
     lines: list[str] = [
         "# OS Roadmap Answers and Section Mapping",
         "",
-        "Every checklist item in `docs/os-roadmap/` is mapped below by stable item identity (`<file>::S<section>::<index>::<hash8>`) to its owning SDK section in `todo/`, and every item of `08-graphics-ui-TODO-19-fluent-component-library.md` §1 and §3 plus `08-graphics-ui-TODO-05-widget-library-core.md` §7 and §8 carries an explicit answer (`test`, `need`, or `reason`). Verified by `python3 tools/check_roadmap.py`.",
+        "Every checklist item in `docs/os-roadmap/` is mapped below by stable item identity (`<file>::S<section>::<index>::<hash8>`) to its owning SDK section in `todo/`, and every item of `08-graphics-ui-TODO-19-fluent-component-library.md` §1, §3 and §22 plus `08-graphics-ui-TODO-05-widget-library-core.md` §7 and §8 and `08-graphics-ui-TODO-06-widget-dialogs.md` §7 carries an explicit answer (`test`, `need`, or `reason`). Verified by `python3 tools/check_roadmap.py`.",
         "",
-        "## Detailed Answers (TODO-19 §1, §3 and TODO-05 §7, §8)",
+        "## Detailed Answers (TODO-19 §1, §3, §22 and TODO-05 §7, §8 and TODO-06 §7)",
         "",
     ]
 

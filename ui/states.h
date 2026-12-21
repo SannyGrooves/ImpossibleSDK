@@ -13,7 +13,7 @@ extern "C" {
 #endif
 
 /* Maximum number of independent visual state groups in a single control template. */
-#define IM_MAX_STATE_GROUPS 8
+#define IM_MAX_STATE_GROUPS 11
 
 /* Maximum number of caller-supplied binding values (e.g. TemplateSettings.* or PlaceholderForeground). */
 #define IM_MAX_STATE_BINDINGS 16

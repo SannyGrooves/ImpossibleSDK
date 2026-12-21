@@ -298,7 +298,9 @@
           "RegGetValueW"
         ],
         "dwmapi.dll": [
+          "DwmDefWindowProc",
           "DwmExtendFrameIntoClientArea",
+          "DwmGetWindowAttribute",
           "DwmSetWindowAttribute"
         ],
         "kernel32.dll": [

@@ -59,6 +59,7 @@ void im_appearance_defaults(im_appearance *out) {
     out->palette.slot[IM_SLOT_COLOR_DISABLED_TEXT]  = 0xFFA6A6A6u;
     out->palette.slot[IM_SLOT_COLOR_CONTROL_ACCENT] = 0xFF0078D4u;
     out->transparency_enabled = true;
+    out->accent_title_bars = false;
     out->text_scale_percent = IM_APPEARANCE_TEXT_SCALE_MIN;
     out->reduced_animation = false;
     out->caret_blink_ms = IM_APPEARANCE_DEFAULT_CARET_BLINK_MS;
@@ -73,6 +74,7 @@ bool im_appearance_equal(const im_appearance *a, const im_appearance *b) {
         if (a->palette.slot[i] != b->palette.slot[i]) return false;
     }
     return a->transparency_enabled == b->transparency_enabled &&
+           a->accent_title_bars == b->accent_title_bars &&
            a->text_scale_percent == b->text_scale_percent &&
            a->reduced_animation == b->reduced_animation &&
            a->caret_blink_ms == b->caret_blink_ms &&

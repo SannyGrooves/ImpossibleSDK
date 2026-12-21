@@ -75,7 +75,7 @@ class TestControlTooltip(unittest.TestCase):
             '#include "ui/template_data.h"\n'
             'int main(void) {\n'
             '    const char *tpl = im_template_tooltip();\n'
-            '    if (!tpl || strcmp(tpl, IM_CONTROL_TEMPLATE_KEY) != 0) return 2;\n'
+            '    if (!tpl || strcmp(tpl, IM_TOOLTIP_TEMPLATE_KEY) != 0) return 2;\n'
             '    for (int i = 0; i < IM_TEMPLATE_COUNT; i++) {\n'
             '        if (im_templates[i].key && strcmp(tpl, im_templates[i].key) == 0) return 0;\n'
             '    }\n'

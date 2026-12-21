@@ -18,8 +18,11 @@ extern "C" {
 
 /* Source-qualified inventory identifier for ToolTip (inventory.json). */
 #define IM_TOOLTIP_INVENTORY_ID "controls:ToolTip"
-#define IM_CONTROL_TEMPLATE_KEY "DefaultToolTipStyle"
-#define IM_CONTROL_STATES "Closed,Opened"
+#define IM_TOOLTIP_TEMPLATE_KEY "DefaultToolTipStyle"
+#define IM_TOOLTIP_STATES "Closed,Opened"
+/* Compatibility with consumers of the original ToolTip-only contract. */
+#define IM_CONTROL_TEMPLATE_KEY IM_TOOLTIP_TEMPLATE_KEY
+#define IM_CONTROL_STATES IM_TOOLTIP_STATES
 #define IM_THEME_HIGH_CONTRAST 2
 #define IM_DENSITY_STANDARD 0
 #define IM_DENSITY_COMPACT 1

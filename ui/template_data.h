@@ -19,7 +19,8 @@ typedef enum im_template_id {
     IM_TEMPLATE_LIST_VIEW_ITEM = 10,
     IM_TEMPLATE_LIST_VIEW_ITEM_EXPANDED = 11,
     IM_TEMPLATE_TOOL_TIP = 12,
-    IM_TEMPLATE_COUNT = 13
+    IM_TEMPLATE_TITLE_BAR = 13,
+    IM_TEMPLATE_COUNT = 14
 } im_template_id;
 
 /* Top-level compiled templates table. */

@@ -801,6 +801,46 @@ static int test_native_popups(void) {
 
 /* ---------- 4. Per-window min size, state, title-bar strip, and icon ownership ---------- */
 
+static im_caption_hit probe_caption(const im_window *w, int x, int y, unsigned dpi) {
+    (void)w;
+    (void)y;
+    if (x < (int)dpi / 4) return IM_CAPTION_ICON;
+    if (x < (int)dpi / 2) return IM_CAPTION_CLIENT;
+    return IM_CAPTION_DRAG;
+}
+
+/* Keep menu input on this HWND, including on a private desktop. */
+static WNDPROC caption_original;
+static bool caption_select, caption_timeout;
+static int caption_opened, caption_closed, vetoes;
+static LRESULT CALLBACK observe_caption_menu(HWND h, UINT msg, WPARAM w, LPARAM l) {
+    if (msg == WM_INITMENUPOPUP && HIWORD(l)) {
+        ++caption_opened;
+        if (caption_select) {
+            PostMessageW(h, WM_KEYDOWN, VK_UP, 1);
+            PostMessageW(h, WM_KEYDOWN, VK_RETURN, 1);
+        } else {
+            PostMessageW(h, WM_KEYDOWN, VK_ESCAPE, 1);
+            PostMessageW(h, WM_KEYDOWN, VK_ESCAPE, 1);
+        }
+    }
+    if (msg == WM_EXITMENULOOP) ++caption_closed;
+    return caption_original(h, msg, w, l);
+}
+
+static void CALLBACK cancel_stuck_menu(HWND h, UINT msg, UINT_PTR timer, DWORD time) {
+    (void)msg; (void)time;
+    caption_timeout = true;
+    KillTimer(h, timer);
+    SendMessageW(h, WM_CANCELMODE, 0, 0);
+}
+
+static bool veto_caption_close(im_window *window) {
+    (void)window;
+    ++vetoes;
+    return false;
+}
+
 static int test_frame_and_icons(void) {
     im_window wa = { .title = L"FrameA", .width = 300, .height = 240, .min_width = 240, .min_height = 180, .title_bar_height = 32, .paint = simple_paint };
     im_window wb = { .title = L"FrameB", .width = 200, .height = 150, .min_width = 0, .min_height = 0, .title_bar_height = 0, .paint = simple_paint };
@@ -853,6 +893,80 @@ static int test_frame_and_icons(void) {
           "disable FrameA title bar strip");
     CHECK(SendMessageW(ha, WM_NCHITTEST, 0, MAKELPARAM(pt_strip.x, pt_strip.y)) == HTCLIENT,
           "FrameA after disabling strip returns HTCLIENT");
+
+    POINT before_caption = {0, 0};
+    ClientToScreen(ha, &before_caption);
+    CHECK(im_window_set_caption(&wa, 48, probe_caption), "enable extended caption");
+    POINT caption_top = {0, 0};
+    ClientToScreen(ha, &caption_top);
+    CHECK(caption_top.y < before_caption.y, "only one caption, client extends into frame");
+    im_caption_metrics metrics = {0};
+    CHECK(im_window_caption_metrics(&wa, &metrics) && metrics.dpi == (unsigned)dpi_a &&
+          metrics.right_inset > 0, "native caption reservation");
+    int cy = caption_top.y + dpi_a / 5;
+    CHECK(SendMessageW(ha, WM_NCHITTEST, 0, MAKELPARAM(caption_top.x + dpi_a / 8, cy)) == HTSYSMENU,
+          "icon selects native system menu");
+    CHECK(SendMessageW(ha, WM_NCHITTEST, 0, MAKELPARAM(caption_top.x + dpi_a / 3, cy)) == HTCLIENT,
+          "interactive element receives client clicks");
+    CHECK(SendMessageW(ha, WM_NCHITTEST, 0, MAKELPARAM(caption_top.x + dpi_a * 2 / 3, cy)) == HTCAPTION,
+          "unclaimed space drags");
+    CHECK(SendMessageW(hb, WM_NCHITTEST, 0, MAKELPARAM(pt_b.x, pt_b.y)) == HTCLIENT,
+          "second window keeps default frame");
+    CHECK(SendMessageW(ha, WM_NCHITTEST, 0, MAKELPARAM(oa.left + 1, cy)) == HTLEFT,
+          "extended caption retains its left resize border");
+    RECT caption_client;
+    CHECK(GetClientRect(ha, &caption_client), "read caption client bounds");
+    bool saw_min = false, saw_max = false, saw_close = false;
+    for (int y = 0; y < dpi_a / 3; y += 3) {
+        for (int x = caption_client.right - metrics.right_inset; x < caption_client.right; x += 2) {
+            LRESULT hit = SendMessageW(ha, WM_NCHITTEST, 0, MAKELPARAM(caption_top.x + x, caption_top.y + y));
+            saw_min |= hit == HTMINBUTTON;
+            saw_max |= hit == HTMAXBUTTON;
+            saw_close |= hit == HTCLOSE;
+        }
+    }
+    CHECK(saw_min, "native minimise button");
+    CHECK(saw_max, "native maximise button for snap layouts");
+    CHECK(saw_close, "native close button");
+    LPARAM drag = MAKELPARAM(caption_top.x + dpi_a * 2 / 3, cy);
+    SendMessageW(ha, WM_NCLBUTTONDBLCLK, HTCAPTION, drag);
+    CHECK(im_window_get_state(&wa) == IM_WINDOW_MAXIMIZED, "double click maximises extended caption");
+    SendMessageW(ha, WM_NCLBUTTONDBLCLK, HTCAPTION, drag);
+    CHECK(im_window_get_state(&wa) == IM_WINDOW_NORMAL, "second double click restores");
+    SendMessageW(ha, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+    CHECK(im_window_get_state(&wa) == IM_WINDOW_MINIMIZED, "system command minimises");
+    SendMessageW(ha, WM_SYSCOMMAND, SC_RESTORE, 0);
+    CHECK(im_window_get_state(&wa) == IM_WINDOW_NORMAL, "system command restores");
+    vetoes = 0;
+    wa.on_close = veto_caption_close;
+    SendMessageW(ha, WM_SYSCOMMAND, SC_CLOSE, 0);
+    CHECK(vetoes == 1 && wa.state && wa.state->native == ha, "extended caption respects close veto");
+    caption_original = (WNDPROC)SetWindowLongPtrW(ha, GWLP_WNDPROC, (LONG_PTR)observe_caption_menu);
+    CHECK(caption_original, "observe native caption menu");
+    caption_opened = caption_closed = 0;
+    for (int select = 0; select < 2; ++select) {
+        caption_select = select != 0;
+        caption_timeout = false;
+        UINT_PTR timer = SetTimer(ha, 0x7755, 2000, cancel_stuck_menu);
+        CHECK(timer, "caption menu deadline");
+        SendMessageW(ha, WM_SYSCOMMAND, SC_KEYMENU, VK_SPACE);
+        KillTimer(ha, timer);
+        CHECK(!caption_timeout, "caption menu responded to the posted keys");
+        MSG msg;
+        while (PeekMessageW(&msg, ha, WM_SYSCOMMAND, WM_SYSCOMMAND, PM_REMOVE))
+            DispatchMessageW(&msg);
+        if (PeekMessageW(&msg, ha, WM_CLOSE, WM_CLOSE, PM_REMOVE)) DispatchMessageW(&msg);
+        CHECK(caption_opened == 1 + select, "native system menu opened");
+        CHECK(caption_closed == 1 + select, "native system menu dismissed");
+        CHECK(vetoes == 1 + select, "cancel leaves window alone and Close reaches veto");
+    }
+    SetWindowLongPtrW(ha, GWLP_WNDPROC, (LONG_PTR)caption_original);
+    wa.on_close = NULL;
+    CHECK(!im_window_set_caption(&wa, -1, probe_caption), "refuse bad caption height");
+    CHECK(im_window_set_caption(&wa, 0, NULL), "restore native caption");
+    POINT restored_caption = {0, 0};
+    ClientToScreen(ha, &restored_caption);
+    CHECK(restored_caption.y == before_caption.y, "restore original client origin");
 
     /* Native display state transitions (both SDK setter and direct ShowWindow) + paint/geometry read-back. */
     CHECK(im_window_get_state(&wa) == IM_WINDOW_NORMAL, "FrameA starts NORMAL");
@@ -4227,6 +4341,7 @@ static bool read_dwm_dark_attr(HWND hwnd, BOOL *out_val) {
 }
 
 typedef struct theme_mode_app_ctx {
+    DWORD accent_caption;
     DWORD light_theme;
     bool high_contrast;
     bool fail_accent;
@@ -4241,6 +4356,12 @@ static LONG tm_fake_reg_get(void *user, HKEY key, LPCWSTR subkey, LPCWSTR value,
     theme_mode_app_ctx *ctx = (theme_mode_app_ctx *)user;
     if (!ctx || !value || !pcb) return ERROR_FILE_NOT_FOUND;
     if (ctx->fail_all) return ERROR_FILE_NOT_FOUND;
+    if (wcs_contains(value, L"ColorPrevalence") && subkey && wcs_contains(subkey, L"DWM")) {
+        if (type) *type = REG_DWORD;
+        if (data && *pcb >= sizeof(DWORD)) *(DWORD *)data = ctx->accent_caption;
+        *pcb = sizeof(DWORD);
+        return ERROR_SUCCESS;
+    }
     if (value[0] == L'A' && value[1] == L'p') { /* AppsUseLightTheme */
         if (type) *type = REG_DWORD;
         if (data && *pcb >= sizeof(DWORD)) *(DWORD *)data = ctx->light_theme;
@@ -4486,6 +4607,16 @@ static int test_native_frame_theme_mode(void) {
         return 1;
     }
     HWND hw = w.state->native;
+    for (int i = 1; i >= 0; --i) {
+        app.accent_caption = (DWORD)i;
+        SendMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+        if (w.state->last_appearance.accent_title_bars != (i != 0)) {
+            write_str("theme_mode: live caption accent setting lost\n");
+            im_window_close(&w);
+            im_win_set_appearance_ops(NULL);
+            return 1;
+        }
+    }
     if (!read_dwm_dark_attr(hw, &val) || val != FALSE) {
         write_str("theme_mode: initial AUTO light not FALSE\n");
         im_window_close(&w); im_win_set_appearance_ops(NULL); return 1;
@@ -6427,6 +6558,7 @@ int im_main(void) {
     if (wcs_contains(cmdline, L"--only-on-close-callback")) return test_on_close_callback() != 0 ? 11 : 0;
     if (wcs_contains(cmdline, L"--only-cancel-capture")) return test_cancel_capture() != 0 ? 12 : 0;
     if (wcs_contains(cmdline, L"--only-theme-mode")) return test_native_frame_theme_mode() != 0 ? 13 : 0;
+    if (wcs_contains(cmdline, L"--only-caption")) return test_frame_and_icons() != 0 ? 4 : 0;
     if (wcs_contains(cmdline, L"--only-mouse-buttons")) return test_mouse_buttons_and_double_click() != 0 ? 14 : 0;
     if (wcs_contains(cmdline, L"--only-key-repeat")) return test_key_repeat_delivery() != 0 ? 15 : 0;
     if (wcs_contains(cmdline, L"--only-minimize-session")) return test_minimize_and_session_lock_events() != 0 ? 16 : 0;

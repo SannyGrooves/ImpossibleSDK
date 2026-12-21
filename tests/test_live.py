@@ -4074,6 +4074,123 @@ class LiveReference(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 verify_inertia(sdk_free, win_free, bad_end, win_bounce, raw_free_n, raw_bounce_n)
 
+    def compare_bgra_buffers(self, cid, win_bytes, sdk_bytes, check_backdrop=True):
+        self.assertEqual(len(win_bytes), len(sdk_bytes), f"{cid}: byte length mismatch")
+        win_bg = win_bytes[:4]
+        sdk_bg = sdk_bytes[:4]
+        if check_backdrop:
+            bg_diff = max(abs(win_bg[k] - sdk_bg[k]) for k in range(3))
+            self.assertLessEqual(bg_diff, 16, f"{cid}: backdrop color diverged win={list(win_bg)} sdk={list(sdk_bg)}")
+        win_fg_count = 0
+        sdk_fg_count = 0
+        inter_fg = 0
+        union_fg = 0
+        total_rgb = 0
+        for i in range(0, len(win_bytes), 4):
+            w_fg = max(abs(win_bytes[i + k] - win_bg[k]) for k in range(3)) > 6
+            s_fg = max(abs(sdk_bytes[i + k] - sdk_bg[k]) for k in range(3)) > 6
+            if w_fg:
+                win_fg_count += 1
+            if s_fg:
+                sdk_fg_count += 1
+            if w_fg and s_fg:
+                inter_fg += 1
+            if w_fg or s_fg:
+                union_fg += 1
+            total_rgb += abs(win_bytes[i] - sdk_bytes[i]) + abs(win_bytes[i + 1] - sdk_bytes[i + 1]) + abs(win_bytes[i + 2] - sdk_bytes[i + 2])
+        self.assertGreater(win_fg_count, 100, f"{cid}: live WinUI capture blank")
+        self.assertGreater(sdk_fg_count, 100, f"{cid}: SDK capture blank")
+        fg_iou = inter_fg / float(union_fg) if union_fg else 0.0
+        fg_overlap = inter_fg / float(min(win_fg_count, sdk_fg_count))
+        self.assertGreaterEqual(fg_iou, 0.20, f"{cid}: foreground shapes disjoint/misaligned (IoU={fg_iou:.3f}, win_fg={win_fg_count}, sdk_fg={sdk_fg_count})")
+        self.assertGreaterEqual(fg_overlap, 0.35, f"{cid}: foreground overlap too low ({fg_overlap:.3f})")
+        mean_rgb = total_rgb / (3.0 * (len(win_bytes) // 4))
+        self.assertLess(mean_rgb, 48.0, f"{cid}: RGB pixel buffer diverged (mean RGB diff={mean_rgb:.1f})")
+
+    def compare_caption(self, tmp, cid, spec, pixels, w, h, colors, insets=(0, 0)):
+        import run as ref_run
+        import test_ui
+
+        font = ref_run.to_win_path(ROOT / "fonts/selawk.ttf")
+        if "frame" in spec:
+            spec = {**spec, "properties": {"Width": spec["frame"]["width"], **spec["properties"], "Height": spec["frame"]["height"]}}
+        kv = test_ui.Drawing._spec_to_control_file_kv(spec, w, h, colors, [f"font={font}"])
+        kv.extend([f"left_inset={insets[0]}", f"right_inset={insets[1]}"])
+        source = Path(tmp) / "shot.txt"
+        source.write_text("\n".join(kv) + "\n", encoding="utf-8")
+        run = ref_run.run_cmd(str(_test_binary("control-shots.exe")), "--control-file",
+                              ref_run.to_win_path(source), capture_output=True, timeout=60)
+        self.compare_bgra_buffers(cid, pixels, run.stdout)
+
+    def test_live_title_bar(self):
+        import run as ref_run
+
+        def descendants(node):
+            yield node
+            for child in node["Children"]:
+                yield from descendants(child)
+
+        # Native caption buttons and glyphs are live-only. Exercise every case
+        # explicitly, including those ineligible for the portable image store.
+        specs = ref_run.load_case_specs(ROOT / "reference/cases/title_bar.json")
+        self.assertEqual(len({s["state"] for s in specs.values() if s.get("state")}), 30)
+        with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="caption-") as tmp:
+            out = Path(tmp) / "out"
+            ref_run.run_reference(self._ref_exe, out, snapshotted_specs=specs, work_dir=tmp)
+            manifest = json.loads((out / "cases.json").read_text(encoding="utf-8"))
+            cases = {case["id"]: case for case in manifest["cases"]}
+            self.assertEqual(len(cases), len(manifest["cases"]))
+            self.assertEqual(cases.keys(), specs.keys())
+            compared = set()
+            for cid, spec in specs.items():
+                case = cases[cid]
+                pixels = (out / case["file"]).read_bytes()
+                w, h = case["width"], case["height"]
+                self.assertEqual(len(pixels), 4*w*h, cid)
+                self.assertEqual((w, h), tuple(round(spec["frame"][key]*spec["scale"]) for key in ("width","height")), cid)
+                peer = case["automation"]
+                self.assertEqual(peer["ControlType"], "TitleBar", cid)
+                self.assertEqual(peer["Name"], spec["properties"].get("Title", ""), cid)
+                nodes = {node["Name"]: node for node in descendants(case["layout"]) if node["Name"]}
+                self.assertIn("PART_LayoutRoot", nodes, cid)
+                if "state" in spec:
+                    self.assertEqual(case["state"], spec["state"], cid)
+                    if spec["properties"].get("IsBackButtonVisible"):
+                        self.assertIn("PART_BackButton", nodes, cid)
+                    self.compare_caption(tmp, cid, spec, pixels, w, h, ["FF000000"] * 7,
+                                         (case["left_inset"], case["right_inset"]))
+                    continue
+                if spec.get("script"):
+                    self.assertEqual(cid, "title_bar-hosted")
+                    events = [e["Event"] for e in case["script_log"]["Events"]]
+                    self.assertEqual(events.count("BackRequested"), 1)
+                    self.assertEqual(events.count("SystemMenuDismissed"), 1)
+                    self.assertEqual(events.count("CaptionRightClickDismissed"), 1)
+                    caption = case["caption"]
+                    self.assertTrue(caption["maximized"] and caption["restored"])
+                    self.assertGreater(caption["inset"], 0)
+                    frame = (out / (cid + ".window.bgra")).read_bytes()
+                    self.assertEqual(len(frame), caption["width"] * caption["height"] * 4)
+                    l, t, r, b = caption["buttons"]
+                    self.assertTrue(0 <= l < r <= caption["width"] and 0 <= t < b <= caption["height"])
+                    colors = {frame[k:k+3] for y in range(t,b) for x in range(l,r)
+                              for k in [4*(y*caption["width"]+x)]}
+                    self.assertGreater(len(colors), 1, "missing native caption buttons")
+                    x, y, stride = caption["x"], caption["y"], caption["width"]
+                    self.assertTrue(0 <= x <= stride - w and 0 <= y <= caption["height"] - h)
+                    hosted = b"".join(frame[4*(row*stride+x):4*(row*stride+x+w)] for row in range(y, y+h))
+                    self.compare_caption(tmp, cid, spec, hosted, w, h, ["FF000000"] * 7,
+                                         (case["left_inset"], case["right_inset"]))
+                    continue
+                self.assertEqual(nodes["PART_LayoutRoot"]["Rect"]["Height"], 32, cid)
+                self.assertGreater(nodes["PART_TitleText"]["Rect"]["Width"], 0, cid)
+                self.assertGreater(nodes["PART_SubtitleText"]["Rect"]["Width"], 0, cid)
+                self.compare_caption(tmp, cid, spec, pixels, w, h, ["FF000000"] * 7)
+                compared.add((spec["theme"], spec["scale"]))
+            self.assertEqual(compared, {(theme, scale) for theme in ("Light","Dark","Default")
+                                        for scale in (1, 1.5, 2, 3)})
+            self.assertIn("title_bar-hosted", cases)
+
     def test_live_first_four_controls_and_listview_selection_match_sdk(self):
         """D01 T01 s7: first four controls, native clipboard gallery walk, TextBox/ListView scripts, and pixel-compared live WinUI captures."""
         tc_bin = _test_binary("test-controls.exe")
@@ -4163,6 +4280,20 @@ class LiveReference(unittest.TestCase):
                 self.assertIn(hcid, hc_info.get("captures", {}), f"missing HighContrast capture {hcid}")
                 hc_win_buffers[hcid] = (hc_dir / hc_info["captures"][hcid]["file"]).read_bytes()
 
+            def caption_color(key):
+                color = hc_info[key]
+                return f"FF{color & 255:02X}{(color >> 8) & 255:02X}{(color >> 16) & 255:02X}"
+
+            colors = [caption_color("window_sys_color"), caption_color("text_sys_color")] + ["FF000000"] * 5
+            for pct in (100, 150, 200, 300):
+                cid = f"hc-caption-{pct}"
+                item = hc_info["captures"][cid]
+                w, h = 480 * pct // 100, 32 * pct // 100
+                self.assertEqual((item["w"], item["h"]), (w, h))
+                spec = {"control": "TitleBar", "theme": "Contrast", "scale": pct / 100,
+                        "properties": {"Width": 480, "Title": "Calculator", "Subtitle": "Standard"}}
+                self.compare_caption(tmp, cid, spec, (hc_dir / item["file"]).read_bytes(), w, h, colors)
+
             cases = [
                 {"id": "ctrl-btn-dark-100", "control": "Button", "theme": "Dark", "scale": 1.0,
                  "frame": {"width": 160, "height": 64},
@@ -4242,60 +4373,27 @@ class LiveReference(unittest.TestCase):
             by_id = {c["id"]: c for c in out_manifest.get("cases", [])}
 
             # Full 3-channel RGB (B, G, R) + spatial foreground-IoU pixel comparison (rejects disjoint foregrounds and G/R-only corruption).
-            def compare_bgra_buffers(cid, win_bytes, sdk_bytes, check_backdrop=True):
-                self.assertEqual(len(win_bytes), len(sdk_bytes), f"{cid}: byte length mismatch")
-                win_bg = win_bytes[:4]
-                sdk_bg = sdk_bytes[:4]
-                if check_backdrop:
-                    bg_diff = max(abs(win_bg[k] - sdk_bg[k]) for k in range(3))
-                    self.assertLessEqual(bg_diff, 16, f"{cid}: backdrop color diverged win={list(win_bg)} sdk={list(sdk_bg)}")
-                win_fg_count = 0
-                sdk_fg_count = 0
-                inter_fg = 0
-                union_fg = 0
-                total_rgb = 0
-                for i in range(0, len(win_bytes), 4):
-                    w_fg = max(abs(win_bytes[i + k] - win_bg[k]) for k in range(3)) > 6
-                    s_fg = max(abs(sdk_bytes[i + k] - sdk_bg[k]) for k in range(3)) > 6
-                    if w_fg:
-                        win_fg_count += 1
-                    if s_fg:
-                        sdk_fg_count += 1
-                    if w_fg and s_fg:
-                        inter_fg += 1
-                    if w_fg or s_fg:
-                        union_fg += 1
-                    total_rgb += abs(win_bytes[i] - sdk_bytes[i]) + abs(win_bytes[i + 1] - sdk_bytes[i + 1]) + abs(win_bytes[i + 2] - sdk_bytes[i + 2])
-                self.assertGreater(win_fg_count, 100, f"{cid}: live WinUI capture blank")
-                self.assertGreater(sdk_fg_count, 100, f"{cid}: SDK capture blank")
-                fg_iou = inter_fg / float(union_fg) if union_fg else 0.0
-                fg_overlap = inter_fg / float(min(win_fg_count, sdk_fg_count))
-                self.assertGreaterEqual(fg_iou, 0.20, f"{cid}: foreground shapes disjoint/misaligned (IoU={fg_iou:.3f}, win_fg={win_fg_count}, sdk_fg={sdk_fg_count})")
-                self.assertGreaterEqual(fg_overlap, 0.35, f"{cid}: foreground overlap too low ({fg_overlap:.3f})")
-                mean_rgb = total_rgb / (3.0 * (len(win_bytes) // 4))
-                self.assertLess(mean_rgb, 48.0, f"{cid}: RGB pixel buffer diverged (mean RGB diff={mean_rgb:.1f})")
-
             for cid, entry in sdk_bgra.items():
                 sdk_bytes = bytes.fromhex(entry["bgra"])
                 if cid in hc_win_buffers:
-                    compare_bgra_buffers(cid, hc_win_buffers[cid], sdk_bytes, check_backdrop=False)
+                    self.compare_bgra_buffers(cid, hc_win_buffers[cid], sdk_bytes, check_backdrop=False)
                 else:
                     self.assertIn(cid, by_id, f"missing live capture for {cid}")
                     win_bytes = (out_dir / by_id[cid]["file"]).read_bytes()
-                    compare_bgra_buffers(cid, win_bytes, sdk_bytes)
+                    self.compare_bgra_buffers(cid, win_bytes, sdk_bytes)
             # Planted divergence checks: (a) inverted buffer, (b) Green+Red-only corruption (Blue untouched), AND (c) disjoint 800-px foregrounds!
             sample_cid = "ctrl-btn-dark-100"
             sample_win = (out_dir / by_id[sample_cid]["file"]).read_bytes()
             sample_sdk = bytes.fromhex(sdk_bgra[sample_cid]["bgra"])
             inverted = bytes(255 - b for b in sample_sdk)
             with self.assertRaises(AssertionError):
-                compare_bgra_buffers(sample_cid, sample_win, inverted)
+                self.compare_bgra_buffers(sample_cid, sample_win, inverted)
             gr_corrupted = bytearray(sample_sdk)
             for i in range(4, len(gr_corrupted), 4):
                 gr_corrupted[i + 1] = 255 - gr_corrupted[i + 1]  # G
                 gr_corrupted[i + 2] = 255 - gr_corrupted[i + 2]  # R (B untouched!)
             with self.assertRaises(AssertionError):
-                compare_bgra_buffers(sample_cid, sample_win, bytes(gr_corrupted))
+                self.compare_bgra_buffers(sample_cid, sample_win, bytes(gr_corrupted))
             disjoint_a = bytearray(b"\x20\x20\x20\xff" * (160 * 64))
             disjoint_b = bytearray(b"\x20\x20\x20\xff" * (160 * 64))
             for y in range(10, 30):
@@ -4305,7 +4403,7 @@ class LiveReference(unittest.TestCase):
                     off2 = ((y + 24) * 160 + (x + 80)) * 4
                     disjoint_b[off2:off2 + 4] = b"\xff\xff\xff\xff"
             with self.assertRaises(AssertionError):
-                compare_bgra_buffers("planted-disjoint", bytes(disjoint_a), bytes(disjoint_b))
+                self.compare_bgra_buffers("planted-disjoint", bytes(disjoint_a), bytes(disjoint_b))
 
             # Ordered exact TextBox intermediate state sequence verification across all 10 editing/navigation/clipboard/undo/redo steps.
             tb_events = [ev.get("State", "") for ev in by_id["ctrl-tb-script-light-300"]["script_log"]["Events"]]

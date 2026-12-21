@@ -58,6 +58,7 @@ typedef struct im_palette {
 typedef struct im_appearance {
     im_palette palette;        /* theme (Light, Dark, Contrast), 7 accent shades, and 8 system colors */
     bool transparency_enabled; /* user transparency effects preference */
+    bool accent_title_bars;    /* use the system accent on active captions outside high contrast */
     uint32_t text_scale_percent; /* Ease of Access text scale factor in percent, clamped to [100, 225] */
     bool reduced_animation;    /* true when client-area animations are disabled */
     uint32_t caret_blink_ms;   /* caret blink period in ms; 0 or IM_APPEARANCE_CARET_STEADY means steady */

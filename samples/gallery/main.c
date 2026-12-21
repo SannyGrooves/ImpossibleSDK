@@ -11,6 +11,7 @@
 #include "controls/listview.h"
 #include "controls/textbox.h"
 #include "controls/toggle.h"
+#include "controls/title_bar.h"
 #include "draw.h"
 #include "focus.h"
 #include "font.h"
@@ -54,6 +55,9 @@ typedef struct gallery_state {
     im_host walk_host;
     walk_clip_buf walk_clip;
     bool use_recording_clipboard;
+    bool show_caption, caption_ready, caption_painted;
+    im_title_bar caption;
+    const char *last_action;
 
     im_win_font_buffer font_buf;
     im_font font;
@@ -341,6 +345,15 @@ static bool gallery_init_ui(gallery_state *st, im_window *window) {
     st->n_textbox->absolute_rect  = (im_rect){ FX(24), FX(124), FX(324), FX(156) };
     st->n_listview->absolute_rect = (im_rect){ FX(24), FX(176), FX(324), FX(376) };
 
+    if (st->show_caption) {
+        st->root->absolute_rect = (im_rect){0, 0, FX(720), FX(452)};
+        for (uint32_t i = 0; i < st->root->child_count; ++i) {
+            im_node *n = st->root->children[i];
+            n->absolute_rect.top += FX(32);
+            n->absolute_rect.bottom += FX(32);
+        }
+    }
+
     if (!im_focus_init(&st->focus, &st->tree)) goto fail;
     st->has_focus = true;
     st->focus.on_focus_changed = on_gallery_focus_changed;
@@ -389,6 +402,11 @@ static bool gallery_init_ui(gallery_state *st, im_window *window) {
         rdesc.automation_id = "GalleryRoot";
         rdesc.class_name = "ImpossibleGalleryWindow";
         if (im_peer_create(&st->peers, IM_PEER_NONE, &rdesc, &st->p_root) == IM_PEER_OK) {
+            if (st->show_caption) {
+                im_peer_id peer;
+                if (im_title_bar_create_peer(&st->caption, &st->peers, st->p_root, &peer) != IM_PEER_OK)
+                    goto fail;
+            }
             if (im_button_create_peer(&st->button, &st->peers, st->p_root, &st->p_button) == IM_PEER_OK) {
                 (void)im_peer_set_bounds(&st->peers, st->p_button, st->n_button->absolute_rect);
                 (void)im_peer_set_name(&st->peers, st->p_button, "Press me", 8u);
@@ -428,6 +446,7 @@ static void gallery_destroy_ui(gallery_state *st) {
     if (st->window) {
         im_uia_detach(st->window);
     }
+    if (st->show_caption) im_title_bar_destroy(&st->caption);
     im_button_destroy(&st->button);
     im_toggle_destroy(&st->toggle);
     if (st->has_textbox) {
@@ -470,6 +489,43 @@ static im_rect scale_rect(im_rect r, im_fixed scale) {
     };
 }
 
+static im_fixed caption_dips(int px, unsigned dpi) {
+    int64_t value = (int64_t)px * 96 * IM_ONE / dpi;
+    return value > INT32_MAX ? INT32_MAX : (im_fixed)value;
+}
+
+static im_caption_hit gallery_caption_hit(const im_window *window, int x, int y, unsigned dpi) {
+    gallery_state *st = window->user;
+    im_title_part part = im_title_bar_hit(&st->caption, caption_dips(x, dpi), caption_dips(y, dpi), IM_DEVICE_MOUSE);
+    if (part == IM_TITLE_ICON) return IM_CAPTION_ICON;
+    return part == IM_TITLE_DRAG ? IM_CAPTION_DRAG : IM_CAPTION_CLIENT;
+}
+
+static void gallery_caption_action(im_title_part part, IM_CONTEXT void *ctx) {
+    gallery_state *st = ctx;
+    st->last_action = part == IM_TITLE_BACK ? "Back requested" : "Navigation requested";
+    (void)im_window_invalidate(st->window, 0, 0, 4096, 256);
+}
+
+static bool gallery_caption_paint(gallery_state *st, im_surface *surface, uint32_t now) {
+    if (!st->has_font) return false;
+    im_caption_metrics m;
+    if (!im_window_caption_metrics(st->window, &m)) return false;
+    const im_appearance *app = &st->last_app;
+    im_title_bar_options options = {
+        .alloc = im_host_allocator(&st->host), .palette = app->palette,
+        .width = caption_dips(surface->width, m.dpi),
+        .left_inset = caption_dips(m.left_inset, m.dpi), .right_inset = caption_dips(m.right_inset, m.dpi),
+        .title = "Impossible UI Gallery", .subtitle = st->last_action,
+        .caption = {.font = &st->font, .font_size = im_type_ramp(IM_TYPE_CAPTION)->font_size,
+                    .line_height = im_type_ramp(IM_TYPE_CAPTION)->line_height, .kerning = true},
+        .text_scale = app->text_scale_percent, .reduced_motion = app->reduced_animation,
+        .inactive = !im_window_is_active(st->window), .accent_title_bars = app->accent_title_bars,
+        .back = true, .pane = true, .icon = IM_ICON_CALCULATOR
+    };
+    return im_title_bar_update(&st->caption, &options, now) && im_title_bar_draw(&st->caption, surface);
+}
+
 static void gallery_paint(im_window *window, im_canvas *canvas) {
     gallery_state *st = (gallery_state *)window->user;
     if (!gallery_init_ui(st, window)) return;
@@ -494,6 +550,10 @@ static void gallery_paint(im_window *window, im_canvas *canvas) {
         .premul_alpha = window->backdrop_active
     };
     im_allocator alloc = im_host_allocator(&st->host);
+    if (st->show_caption) {
+        if (!st->caption_ready) st->caption_ready = im_window_set_caption(window, 32, gallery_caption_hit);
+        st->caption_painted = st->caption_ready && gallery_caption_paint(st, &surf, now_ms);
+    }
     im_button_draw(&st->button, &surf, scale_rect(st->n_button->absolute_rect, scale), alloc, now_ms);
     im_toggle_draw(&st->toggle, &surf, scale_rect(st->n_toggle->absolute_rect, scale), alloc, now_ms);
     im_textbox_draw(&st->textbox, &surf, scale_rect(st->n_textbox->absolute_rect, scale), now_ms);
@@ -507,6 +567,26 @@ static bool gallery_event(im_window *window, const im_event *wev) {
     if (!gallery_init_ui(st, window)) return false;
     im_input_event iev;
     if (!im_win_event_to_input(wev, &iev)) return false;
+    if (st->caption_ready) {
+        im_title_bar *bar = &st->caption;
+        bool pointer = iev.kind == IM_INPUT_POINTER_DOWN || iev.kind == IM_INPUT_POINTER_UP ||
+                       iev.kind == IM_INPUT_POINTER_MOVE || iev.kind == IM_INPUT_POINTER_CANCEL;
+        bool captured = bar->buttons[0].pointer_pressed || bar->buttons[1].pointer_pressed;
+        bool inside = pointer && iev.dev_y >= 0 && iev.dev_y < 32 * st->router.scale;
+        if ((inside && iev.kind == IM_INPUT_POINTER_DOWN) ||
+            (iev.kind == IM_INPUT_KEY_DOWN && (iev.mods & IM_INPUT_MOD_ALT) && iev.key == IM_VK_LEFT))
+            (void)im_focus_set(&st->focus, NULL, IM_FOCUS_PROGRAMMATIC);
+        if (iev.kind == IM_INPUT_POINTER_DOWN && !inside && !captured) {
+            im_input_event lost = {.kind = IM_INPUT_FOCUS_LOST, .timestamp_ms = iev.timestamp_ms};
+            (void)im_title_bar_input(bar, &lost, st->router.scale);
+        }
+        if (pointer || bar->focus != IM_TITLE_OUTSIDE || (iev.mods & IM_INPUT_MOD_ALT) ||
+            (iev.key == IM_VK_TAB && !st->focus.focused)) {
+            bool handled = im_title_bar_input(bar, &iev, st->router.scale);
+            (void)im_window_invalidate(window, 0, 0, 4096, 256);
+            if (handled || inside || (pointer && captured)) return handled;
+        }
+    }
     im_input_result res = im_input_route(&st->router, &iev);
     if (res.needs_repaint) {
         (void)im_window_invalidate(window, 0, 0, 4096, 4096);
@@ -982,7 +1062,19 @@ int im_main(void) {
         .title = L"Impossible UI Gallery", .width = 480, .height = 420,
         .user = &st, .paint = gallery_paint, .event = gallery_event, .tick = gallery_tick
     };
+    st.show_caption = im_has_argument(L"--title-bar");
+    if (st.show_caption) {
+        window.width = 720;
+        window.height = 452;
+        im_title_bar_init(&st.caption);
+        st.caption.request = gallery_caption_action;
+        st.caption.ctx = &st;
+    }
     bool ok = im_window_run(&window, one_frame);
+    if (st.show_caption) {
+        ok = ok && st.caption_painted;
+        if (ok && one_frame) (void)im_print("gallery --title-bar: ok\n");
+    }
     gallery_destroy_ui(&st);
     return ok ? 0 : 1;
 }

@@ -302,6 +302,11 @@ bool im_win_read_appearance_with_ops(const im_win_appearance_ops *explicit_ops,
         }
     }
 
+    DWORD prevalence = 0, size = sizeof(prevalence);
+    snap.accent_title_bars = !hc_on &&
+        call_reg_get_value(ops, HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM",
+                           L"ColorPrevalence", RRF_RT_REG_DWORD, NULL, &prevalence, &size) == ERROR_SUCCESS &&
+        size == sizeof(prevalence) && prevalence != 0;
     snap.transparency_enabled = trans;
     snap.text_scale_percent = text_scale;
     snap.reduced_animation = (client_anim == FALSE);

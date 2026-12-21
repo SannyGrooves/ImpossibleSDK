@@ -307,13 +307,13 @@ class Generated(unittest.TestCase):
         res = subprocess.run([sys.executable, script, str(WINUI), "--check"], capture_output=True, text=True, timeout=120)
         self.assertEqual(res.returncode, 0, res.stderr)
 
-        # Round-trip listing must match the complete ordered element, state, and transition inventory for all 12 templates.
+        # Round-trip listing must match the complete ordered element, state, and transition inventory for all compiled templates.
         listed = subprocess.run([sys.executable, script, str(WINUI), "--list"], capture_output=True, text=True, timeout=120, check=True).stdout
         blocks = {}
         current = None
         for line in listed.splitlines():
             if line.startswith("TEMPLATE["):
-                current = line.split("] ", 1)[1].split(":", 1)[0]
+                current = line.split("] ", 1)[1].split(": setters=", 1)[0]
                 blocks[current] = []
             elif current is not None:
                 blocks[current].append(line.strip())
@@ -497,6 +497,71 @@ class Generated(unittest.TestCase):
                 "STATE Closed: setters=0 anims=1",
                 "STATE Opened: setters=0 anims=1",
             ],
+            "DefaultTitleBarStyle (controls:TitleBar)": [
+                "ELEM[0] parent=-1 IM_ELEM_GRID name=PART_LayoutRoot",
+                "ELEM[1] parent=0 IM_ELEM_COLUMN_DEFINITION name=LeftPaddingColumn",
+                "ELEM[2] parent=0 IM_ELEM_COLUMN_DEFINITION name=-",
+                "ELEM[3] parent=0 IM_ELEM_COLUMN_DEFINITION name=-",
+                "ELEM[4] parent=0 IM_ELEM_COLUMN_DEFINITION name=-",
+                "ELEM[5] parent=0 IM_ELEM_COLUMN_DEFINITION name=LeftHeaderPaddingColumn",
+                "ELEM[6] parent=0 IM_ELEM_COLUMN_DEFINITION name=-",
+                "ELEM[7] parent=0 IM_ELEM_COLUMN_DEFINITION name=-",
+                "ELEM[8] parent=0 IM_ELEM_COLUMN_DEFINITION name=-",
+                "ELEM[9] parent=0 IM_ELEM_COLUMN_DEFINITION name=-",
+                "ELEM[10] parent=0 IM_ELEM_COLUMN_DEFINITION name=-",
+                "ELEM[11] parent=0 IM_ELEM_COLUMN_DEFINITION name=-",
+                "ELEM[12] parent=0 IM_ELEM_COLUMN_DEFINITION name=RightPaddingColumn",
+                "ELEM[13] parent=0 IM_ELEM_BUTTON name=PART_BackButton",
+                "ELEM[14] parent=0 IM_ELEM_BUTTON name=PART_PaneToggleButton",
+                "ELEM[15] parent=0 IM_ELEM_CONTENT_PRESENTER name=PART_LeftHeaderPresenter",
+                "ELEM[16] parent=0 IM_ELEM_VIEWBOX name=PART_Icon",
+                "ELEM[17] parent=0 IM_ELEM_TEXT_BLOCK name=PART_TitleText",
+                "ELEM[18] parent=0 IM_ELEM_TEXT_BLOCK name=PART_SubtitleText",
+                "ELEM[19] parent=0 IM_ELEM_GRID name=PART_ContentPresenterGrid",
+                "ELEM[20] parent=19 IM_ELEM_CONTENT_PRESENTER name=PART_ContentPresenter",
+                "ELEM[21] parent=0 IM_ELEM_CONTENT_PRESENTER name=PART_RightHeaderPresenter",
+                "GROUP BackButtonGroup: states=3 transitions=0",
+                "STATE BackButtonCollapsed: setters=0 anims=0",
+                "STATE BackButtonVisible: setters=1 anims=0",
+                "STATE BackButtonDeactivated: setters=2 anims=0",
+                "GROUP PaneToggleButtonGroup: states=3 transitions=0",
+                "STATE PaneToggleButtonCollapsed: setters=0 anims=0",
+                "STATE PaneToggleButtonVisible: setters=1 anims=0",
+                "STATE PaneToggleButtonDeactivated: setters=2 anims=0",
+                "GROUP LeftHeaderGroup: states=3 transitions=0",
+                "STATE LeftHeaderCollapsed: setters=0 anims=0",
+                "STATE LeftHeaderVisible: setters=1 anims=0",
+                "STATE LeftHeaderDeactivated: setters=2 anims=0",
+                "GROUP IconGroup: states=3 transitions=0",
+                "STATE IconCollapsed: setters=0 anims=0",
+                "STATE IconVisible: setters=1 anims=0",
+                "STATE IconDeactivated: setters=2 anims=0",
+                "GROUP TitleTextGroup: states=3 transitions=0",
+                "STATE TitleTextCollapsed: setters=0 anims=0",
+                "STATE TitleTextVisible: setters=1 anims=0",
+                "STATE TitleTextDeactivated: setters=2 anims=0",
+                "GROUP SubtitleTextGroup: states=3 transitions=0",
+                "STATE SubtitleTextCollapsed: setters=0 anims=0",
+                "STATE SubtitleTextVisible: setters=1 anims=0",
+                "STATE SubtitleTextDeactivated: setters=2 anims=0",
+                "GROUP ContentGroup: states=3 transitions=0",
+                "STATE ContentCollapsed: setters=0 anims=0",
+                "STATE ContentVisible: setters=1 anims=0",
+                "STATE ContentDeactivated: setters=2 anims=0",
+                "GROUP RightHeaderGroup: states=3 transitions=0",
+                "STATE RightHeaderCollapsed: setters=0 anims=0",
+                "STATE RightHeaderVisible: setters=1 anims=0",
+                "STATE RightHeaderDeactivated: setters=2 anims=0",
+                "GROUP HeightGroup: states=2 transitions=0",
+                "STATE CompactHeight: setters=0 anims=0",
+                "STATE ExpandedHeight: setters=1 anims=0",
+                "GROUP DisplayModeGroup: states=2 transitions=0",
+                "STATE Expanded: setters=0 anims=0",
+                "STATE Compact: setters=4 anims=0",
+                "GROUP LeftHeaderSpacingGroup: states=2 transitions=0",
+                "STATE DefaultSpacing: setters=0 anims=0",
+                "STATE NegativeInsetSpacing: setters=1 anims=0",
+            ],
         }
         self.assertEqual(blocks, expected_inventory)
 
@@ -529,6 +594,36 @@ class Generated(unittest.TestCase):
 
 
 class TemplateCompiler(unittest.TestCase):
+    def test_generated_outputs_refuse_linked_and_special_destinations(self):
+        from tools.winui import resources
+        with tempfile.TemporaryDirectory() as td:
+            directory = Path(td).resolve()
+            output = directory / "template_data.c"
+            output.mkdir()
+            with self.assertRaises(ValueError):
+                resources.write_generated(output, "replacement")
+            output.rmdir()
+            target = directory / "target"
+            target.write_text("keep", encoding="utf-8")
+            os.link(target, output)
+            with self.assertRaises(ValueError):
+                resources.write_generated(output, "replacement")
+            output.unlink()
+            if os.name != "nt":
+                output.symlink_to(target)
+                with self.assertRaises(ValueError):
+                    resources.write_generated(output, "replacement")
+                output.unlink()
+            resources.write_generated(output, "fresh")
+            self.assertEqual(output.read_text(encoding="utf-8"), "fresh")
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep")
+
+    def test_title_bar_uses_sdk_tooltip_labels(self):
+        compiled = (ROOT / "ui/template_data.c").read_text(encoding="utf-8")
+        tooltips = [line for line in compiled.splitlines() if '"ToolTipService.ToolTip"' in line]
+        for name in ("Go back", "Toggle navigation"):
+            self.assertTrue(any(f'"{name}"' in line for line in tooltips), name)
+
     def _run_fixture(self, xaml, name="fixture.xaml"):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / name
@@ -3593,6 +3688,13 @@ class Drawing(unittest.TestCase):
         def _esc(val):
             return str(val).replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")
 
+        if ctrl_kind == "TitleBar":
+            for field, key in (("back", "IsBackButtonVisible"), ("pane", "IsPaneToggleButtonVisible"),
+                               ("left_header", "LeftHeader"), ("right_header", "RightHeader"), ("icon", "IconSource")):
+                kv.append(f"{field}={int(bool(props.get(key)))}")
+            kv.append(f"inactive={int((spec.get('state') or '').endswith('Deactivated'))}")
+            kv.append(f"title={_esc(props.get('Title', ''))}")
+            kv.append(f"subtitle={_esc(props.get('Subtitle', ''))}")
         if "Content" in props and isinstance(props["Content"], str):
             kv.append(f"content={_esc(props['Content'])}")
         if "OnContent" in props:
@@ -9604,6 +9706,13 @@ class FirstFourControls(unittest.TestCase):
         )
         self.assertEqual(gof.returncode, 0, gof.stdout + gof.stderr)
 
+        caption = private_desktop.run(
+            [str(BUILD / "gallery.exe"), "--title-bar", "--one-frame"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(caption.returncode, 0, caption.stdout + caption.stderr)
+        self.assertIn("gallery --title-bar: ok", caption.stdout)
+
 
 class HostEngineInterface(unittest.TestCase):
     """D06 T01 s1: standalone ui/engine.h, abi/engine.json contract, zero transitive engine headers in controls, and two-engine proof."""
@@ -9687,13 +9796,14 @@ class HostEngineInterface(unittest.TestCase):
         self.assertEqual(header_sigs, json_sigs, "ui/engine.h signatures must match abi/engine.json exactly")
         declared_names = set(json_sigs.keys())
 
-        # 2. Compiler-derived transitive include check on all 4 controls: zero forbidden engine headers.
+        # 2. Compiler-derived transitive include check on controls: zero forbidden engine headers.
         forbidden = set(spec["forbidden_control_headers"])
         controls = [
             ROOT / "ui" / "controls" / "button.c",
             ROOT / "ui" / "controls" / "toggle.c",
             ROOT / "ui" / "controls" / "textbox.c",
             ROOT / "ui" / "controls" / "listview.c",
+            ROOT / "ui" / "controls" / "title_bar.c",
         ]
         def deps_of(src_path: Path, extra_inc=()):
             cmd = [str(cc), "-MM", "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"), "-I", str(ROOT / "parts" / "unicode")]
@@ -9848,6 +9958,7 @@ class HostEngineInterface(unittest.TestCase):
             ROOT / "ui" / "controls" / "toggle.c",
             ROOT / "ui" / "controls" / "textbox.c",
             ROOT / "ui" / "controls" / "listview.c",
+            ROOT / "ui" / "controls" / "title_bar.c",
         ]
 
         with tempfile.TemporaryDirectory(prefix="eng_two_") as td:
@@ -9923,6 +10034,7 @@ class HostEngineInterface(unittest.TestCase):
                 '#include <cstddef>\n'
                 '#include "engine.h"\n'
                 '#include "controls/button.h"\n'
+                '#include "controls/title_bar.h"\n'
                 'static_assert(sizeof(im_engine_state) == IM_ENGINE_STATE_BYTES);\n'
                 'static_assert(alignof(im_engine_state) == IM_ENGINE_STATE_ALIGN);\n'
                 'int main() {\n'
@@ -9932,6 +10044,13 @@ class HostEngineInterface(unittest.TestCase):
                 '    im_button btn{};\n'
                 '    im_button_init(&btn, IM_BUTTON, &pal);\n'
                 '    im_button_destroy(&btn);\n'
+                '    im_title_bar bar{}; im_title_bar_init(&bar);\n'
+                '    im_title_bar_options o{}; o.text_scale = 100; o.width = 480 * IM_ONE; o.back = true;\n'
+                '    if (!im_title_bar_update(&bar, &o, 0) || bar.layout.height != 32 * IM_ONE) return 3;\n'
+                '    o.left.present = true; o.pane = true; o.back = false;\n'
+                '    if (!im_title_bar_update(&bar, &o, 1) || bar.layout.height != 48 * IM_ONE) return 4;\n'
+                '    if (im_title_bar_tooltip(&bar, IM_TITLE_BACK) || !im_title_bar_tooltip(&bar, IM_TITLE_PANE)) return 5;\n'
+                '    im_title_bar_destroy(&bar);\n'
                 '    return 0;\n'
                 '}\n',
                 encoding="utf-8",
@@ -9952,7 +10071,7 @@ class HostEngineInterface(unittest.TestCase):
             cxx_alt = tdp / "engine_cxx23_alt.exe"
             rca = subprocess.run(
                 [str(cxx), "-std=c++23", "-I", str(ROOT / "include"), "-I", str(ROOT / "ui"),
-                 str(cxx_src), ctrl_objs[0], str(alt_c_obj), *non_eng_objs,
+                 str(cxx_src), *ctrl_objs, str(alt_c_obj), *non_eng_objs,
                  str(BUILD / "libImpossibleParts.a"), "-o", str(cxx_alt)],
                 capture_output=True, text=True, timeout=60,
             )
@@ -10292,7 +10411,7 @@ class ControlsContractTests(unittest.TestCase):
             # Compiler-backed template registry regression (Findings #1, #2, #10):
             # 1) passes when sample_widget returns its own registered template ("Button");
             # 2) fails when returning an unregistered template ("AppBar");
-            # 3) fails when returning a WRONG-but-registered template ("ToggleSwitch" != IM_CONTROL_TEMPLATE_KEY "Button");
+            # 3) fails when returning a WRONG-but-registered template ("ToggleSwitch" != IM_SAMPLE_WIDGET_TEMPLATE_KEY "Button");
             # 4) deterministic init: pre-filling im_sample_widget with 0xA5 bytes yields visual_state == 0 after init.
             test_env = os.environ.copy()
             if not (shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")):
@@ -10443,7 +10562,7 @@ class ControlsContractTests(unittest.TestCase):
                 "    def test_early_reg(self):\n"
                 "        self.assertTrue(True)\n"
                 "        return\n"
-                "        self.assertTrue('im_template_sample_widget' and 'IM_CONTROL_TEMPLATE_KEY' and 'im_templates' and 'IM_TEMPLATE_COUNT')\n"
+                "        self.assertTrue('im_template_sample_widget' and 'IM_SAMPLE_WIDGET_TEMPLATE_KEY' and 'im_templates' and 'IM_TEMPLATE_COUNT')\n"
                 "    def test_early_beh(self):\n"
                 "        self.assertTrue(True)\n"
                 "        return\n"
@@ -10565,7 +10684,7 @@ class ControlsContractTests(unittest.TestCase):
             t_path.write_text(
                 "import unittest\nclass TestControlSampleWidget(unittest.TestCase):\n"
                 "    def test_sample_widget_template_in_registry(self):\n"
-                "        # im_template_sample_widget IM_CONTROL_TEMPLATE_KEY im_templates IM_TEMPLATE_COUNT\n"
+                "        # im_template_sample_widget IM_SAMPLE_WIDGET_TEMPLATE_KEY im_templates IM_TEMPLATE_COUNT\n"
                 "        pass\n"
                 "    def test_sample_widget_activation_implemented(self):\n"
                 "        # im_sample_widget_activate im_sample_widget_init\n"
@@ -10613,10 +10732,10 @@ class ControlsContractTests(unittest.TestCase):
             self.assertIn("[matrix_row]", r_wc.stderr)
             j_path.write_text(orig_j, encoding="utf-8")
 
-            # Finding #6: commenting out IM_CONTROL_STATES in .h must fail [states].
-            h_path.write_text(orig_h.replace('#define IM_CONTROL_STATES', '/* #define IM_CONTROL_STATES') .replace('"Normal,PointerOver,Pressed,Disabled,Focused"', '"Normal,PointerOver,Pressed,Disabled,Focused" */'), encoding="utf-8")
+            # Finding #6: commenting out IM_SAMPLE_WIDGET_STATES in .h must fail [states].
+            h_path.write_text(orig_h.replace('#define IM_SAMPLE_WIDGET_STATES', '/* #define IM_SAMPLE_WIDGET_STATES') .replace('"Normal,PointerOver,Pressed,Disabled,Focused"', '"Normal,PointerOver,Pressed,Disabled,Focused" */'), encoding="utf-8")
             r_cs = subprocess.run([sys.executable, str(ROOT / "tools" / "check_control.py"), "sample_widget", "--root", str(tr)], capture_output=True, text=True, timeout=30)
-            self.assertNotEqual(r_cs.returncode, 0, "commented-out IM_CONTROL_STATES must fail [states]")
+            self.assertNotEqual(r_cs.returncode, 0, "commented-out IM_SAMPLE_WIDGET_STATES must fail [states]")
             self.assertIn("[states]", r_cs.stderr)
             h_path.write_text(orig_h, encoding="utf-8")
 
@@ -10842,7 +10961,10 @@ class ControlsContractTests(unittest.TestCase):
             cwd=str(ROOT), capture_output=True, text=True, timeout=30,
         )
         self.assertEqual(rc.returncode, 0, rc.stdout + rc.stderr)
-        self.assertIn("391 items mapped, 29 required items answered", rc.stdout)
+        self.assertIn("391 items mapped, 37 required items answered", rc.stdout)
+        from tools import check_roadmap
+        self.assertEqual(check_roadmap.generate_answers_doc(ROOT),
+                         (ROOT / "docs/os-roadmap-answers.md").read_text(encoding="utf-8"))
 
         with tempfile.TemporaryDirectory() as td:
             tr = Path(td)
@@ -10854,6 +10976,7 @@ class ControlsContractTests(unittest.TestCase):
                 "docs/control-contract.md", "ui/controls/tooltip.h", "ui/controls/tooltip.c",
                 "ui/template_data.c", "samples/gallery/tooltip.c", "reference/cases/tooltip.json",
                 "tests/test_control_tooltip.py",
+                "tests/test_control_title_bar.py", "tests/test_live.py", "tests/fixtures/test_windows.c",
             ):
                 dst = tr / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
