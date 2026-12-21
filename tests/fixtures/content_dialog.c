@@ -34,7 +34,59 @@ static void execute(im_command *cmd, void *parameter, void *ctx) {
     e->log[e->n++]=*(char *)parameter;
 }
 
+static bool query(const im_command *cmd, void *parameter, void *ctx) {
+    (void)cmd;
+    (void)parameter;
+    im_content_dialog *d=ctx;
+    return !im_content_dialog_hide(d);
+}
+
+static int keys(void) {
+    im_dialog_window owner={0};
+    im_content_dialog dialog={0};
+    events e={0};
+    im_dialog_options options={.notify=observe,.ctx=&e,.default_button=IM_DIALOG_DEFAULT_SECONDARY,
+        .buttons={{.label="First"},{.label="Next"},{.label="Cancel",.disabled=true}}};
+    im_input_event key={.kind=IM_INPUT_KEY_DOWN,.key=9};
+    CHECK(im_content_dialog_show(&dialog,&owner,&options)==IM_DIALOG_OK && dialog.focus==IM_DIALOG_SECONDARY);
+    CHECK(im_content_dialog_input(&dialog,&key,false) && dialog.focus==IM_DIALOG_PRIMARY);
+    key.mods=IM_INPUT_MOD_SHIFT;
+    CHECK(im_content_dialog_input(&dialog,&key,false) && dialog.focus==IM_DIALOG_SECONDARY);
+    key.mods=0;
+    key.key=0x25;
+    CHECK(im_content_dialog_input(&dialog,&key,false) && dialog.focus==IM_DIALOG_PRIMARY);
+    key.key=13;
+    CHECK(im_content_dialog_input(&dialog,&key,true) && owner.current);
+    CHECK(im_content_dialog_input(&dialog,&key,false) && !owner.current && e.answer==IM_DIALOG_RESULT_PRIMARY);
+    options.content_focusable=true;
+    options.buttons[1].disabled=true;
+    CHECK(im_content_dialog_show(&dialog,&owner,&options)==IM_DIALOG_OK && dialog.focus==IM_DIALOG_CONTENT);
+    CHECK(im_content_dialog_input(&dialog,&key,false) && owner.current);
+    key.key=27;
+    CHECK(im_content_dialog_input(&dialog,&key,true) && owner.current);
+    CHECK(im_content_dialog_input(&dialog,&key,false) && !owner.current && !strcmp(e.log,"OBCAOCA"));
+    options.buttons[2].disabled=false;
+    options.default_button=IM_DIALOG_DEFAULT_NONE;
+    CHECK(im_content_dialog_show(&dialog,&owner,&options)==IM_DIALOG_OK);
+    CHECK(im_content_dialog_input(&dialog,&key,false) && !owner.current && !strcmp(e.log,"OBCAOCAOBCA"));
+    options.buttons[2].label=NULL;
+    CHECK(im_content_dialog_show(&dialog,&owner,&options)==IM_DIALOG_OK);
+    CHECK(im_content_dialog_input(&dialog,&key,false) && !owner.current && !strcmp(e.log,"OBCAOCAOBCAOCA"));
+    im_command command;
+    im_command_init(&command,(im_allocator){0});
+    im_command_set_handlers(&command,execute,&e,query,&dialog);
+    options.content_focusable=false;
+    options.buttons[0].command=&command;
+    CHECK(im_content_dialog_show(&dialog,&owner,&options)==IM_DIALOG_OK);
+    CHECK(owner.current==&dialog && dialog.focus==IM_DIALOG_PRIMARY);
+    CHECK(im_content_dialog_enabled(&dialog,IM_DIALOG_PRIMARY));
+    im_content_dialog_destroy(&dialog);
+    im_command_destroy(&command);
+    return 0;
+}
+
 int main(void) {
+    CHECK(!keys());
     im_dialog_window owner={0}, other={0};
     events e={0}, second={0};
     im_content_dialog a,b;

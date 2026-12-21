@@ -31,12 +31,26 @@ im_dialog_status im_content_dialog_show(im_content_dialog *d, im_dialog_window *
                                        const im_dialog_options *options) {
     if (!d || !window || !options) return IM_DIALOG_INVALID;
     if (window->current || d->owner) return IM_DIALOG_ALREADY_OPEN;
+    if ((unsigned)options->default_button>IM_DIALOG_DEFAULT_CLOSE) return IM_DIALOG_INVALID;
     if (!valid_text(options->title) || !valid_text(options->content) || !valid_text(options->accessible_name))
         return IM_DIALOG_INVALID;
     for (unsigned i=0; i<3; ++i)
         if (!valid_text(options->buttons[i].label)) return IM_DIALOG_INVALID;
     *d=(im_content_dialog){.owner=window,.options=*options,.generation=d->generation+1,.token=d->token};
     window->current=d;
+    uint64_t generation=d->generation;
+    d->focus=options->content_focusable ? IM_DIALOG_CONTENT : IM_DIALOG_ROOT;
+    if (d->focus==IM_DIALOG_ROOT) {
+        for (int i=-1; i<3; ++i) {
+            im_dialog_button candidate=(im_dialog_button)(i<0 ? (int)d->options.default_button-1 : i);
+            bool available=im_content_dialog_enabled(d,candidate);
+            if (d->generation!=generation) return IM_DIALOG_OK;
+            if (available) {
+                d->focus=candidate;
+                break;
+            }
+        }
+    }
     (void)notify(d,IM_DIALOG_OPENED);
     return IM_DIALOG_OK;
 }
@@ -91,10 +105,21 @@ static bool request(im_content_dialog *d, im_dialog_event event, im_dialog_resul
     return true;
 }
 
-bool im_content_dialog_activate(im_content_dialog *d, im_dialog_button button) {
+bool im_content_dialog_enabled(im_content_dialog *d, im_dialog_button button) {
     if (!d || !d->owner || d->busy || (unsigned)button>IM_DIALOG_CLOSE) return false;
     im_dialog_action action=d->options.buttons[button];
     if (action.disabled || !action.label || !action.label[0]) return false;
+    uint64_t generation=d->generation;
+    if (!action.command) return true;
+    d->busy=true;
+    bool allowed=im_command_can_execute(action.command,action.parameter);
+    if (d->generation!=generation) return false;
+    d->busy=false;
+    return allowed && action.command->enabled && !action.command->destroy_pending;
+}
+
+bool im_content_dialog_activate(im_content_dialog *d, im_dialog_button button) {
+    if (!im_content_dialog_enabled(d,button)) return false;
     d->button=button;
     return request(d,IM_DIALOG_CLICK,button==IM_DIALOG_PRIMARY ? IM_DIALOG_RESULT_PRIMARY :
                    button==IM_DIALOG_SECONDARY ? IM_DIALOG_RESULT_SECONDARY : IM_DIALOG_RESULT_NONE);

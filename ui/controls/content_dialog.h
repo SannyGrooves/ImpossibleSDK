@@ -24,7 +24,10 @@ typedef struct im_dialog_window {
     struct im_content_dialog *current;
 } im_dialog_window;
 
-typedef enum im_dialog_button { IM_DIALOG_PRIMARY, IM_DIALOG_SECONDARY, IM_DIALOG_CLOSE } im_dialog_button;
+typedef enum im_dialog_button { IM_DIALOG_PRIMARY, IM_DIALOG_SECONDARY, IM_DIALOG_CLOSE, IM_DIALOG_CONTENT, IM_DIALOG_ROOT } im_dialog_button;
+typedef enum im_dialog_default {
+    IM_DIALOG_DEFAULT_NONE, IM_DIALOG_DEFAULT_PRIMARY, IM_DIALOG_DEFAULT_SECONDARY, IM_DIALOG_DEFAULT_CLOSE
+} im_dialog_default;
 typedef enum im_dialog_result { IM_DIALOG_RESULT_NONE, IM_DIALOG_RESULT_PRIMARY, IM_DIALOG_RESULT_SECONDARY } im_dialog_result;
 typedef enum im_dialog_status { IM_DIALOG_OK, IM_DIALOG_ALREADY_OPEN, IM_DIALOG_INVALID, IM_DIALOG_FAILED } im_dialog_status;
 typedef enum im_dialog_event { IM_DIALOG_OPENED, IM_DIALOG_CLICK, IM_DIALOG_CLOSING, IM_DIALOG_CLOSED } im_dialog_event;
@@ -42,6 +45,8 @@ typedef struct im_dialog_action {
 typedef struct im_dialog_options {
     const char *title, *content, *accessible_name;
     im_dialog_action buttons[3];
+    im_dialog_default default_button;
+    bool content_focusable, rtl;
     im_dialog_response (*notify)(struct im_content_dialog *, im_dialog_event, im_dialog_result,
                                  uint64_t token, IM_CONTEXT void *ctx);
     IM_CONTEXT void *ctx;
@@ -53,7 +58,7 @@ typedef struct im_content_dialog {
     im_dialog_options options;
     uint64_t generation, token;
     im_dialog_event stage;
-    im_dialog_button button;
+    im_dialog_button button, focus;
     im_dialog_result result;
     bool deferred, busy;
 } im_content_dialog;
@@ -64,6 +69,12 @@ void im_content_dialog_init(im_content_dialog *dialog);
 /* Open a modal dialog, leaving an existing dialog on this window unchanged. */
 im_dialog_status im_content_dialog_show(im_content_dialog *dialog, im_dialog_window *window,
                                        const im_dialog_options *options);
+
+/* Route modal input after the content has first refusal. An open dialog consumes owner shortcuts. */
+bool im_content_dialog_input(im_content_dialog *dialog, const im_input_event *event, bool content_handled);
+
+/* Query a visible action and its command on the owning UI thread. */
+bool im_content_dialog_enabled(im_content_dialog *dialog, im_dialog_button button);
 
 /* Request a button action. Click and Closing may each independently defer or cancel. */
 bool im_content_dialog_activate(im_content_dialog *dialog, im_dialog_button button);

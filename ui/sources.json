@@ -12,6 +12,7 @@
     "command.c",
     "content_dialog_host.c",
     "controls/button.c",
+    "controls/content_dialog.c",
     "controls/listview.c",
     "controls/menu.c",
     "controls/textbox.c",
