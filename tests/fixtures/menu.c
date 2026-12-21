@@ -133,6 +133,7 @@ int main(int argc, char **argv) {
     CHECK(rows[0].label.left==rows[1].label.left && rows[1].label.left==rows[2].label.left);
     CHECK(rows[0].hint.left==rows[4].hint.left && rows[0].icon.left>rows[1].check.left);
     CHECK(rows[2].secondary.left==rows[2].primary.right && rows[2].secondary.right==rows[2].bounds.right);
+    CHECK(rows[0].label.left>=rows[0].icon.right && rows[0].label.right<rows[0].hint.left);
     im_fixed left=rows[0].label.left, width=l.width, height=rows[0].bounds.bottom-rows[0].bounds.top;
     o.rtl=true;
     CHECK(im_menu_measure(&o,items,5,&l,rows));
@@ -141,11 +142,18 @@ int main(int argc, char **argv) {
     CHECK(im_menu_measure(&o,items,5,&l,rows));
     CHECK(rows[2].secondary.right-rows[2].secondary.left>=D(40));
     CHECK(rows[2].bounds.bottom-rows[2].bounds.top>=D(40) && rows[0].bounds.bottom-rows[0].bounds.top>height);
+    im_fixed unscaled=rows[0].label.bottom-rows[0].label.top;
+    /* Above the 40 DIP touch floor, the two pinned paddings differ by 8 DIPs. */
+    o.text_scale=200;
+    CHECK(im_menu_measure(&o,items,5,&l,rows));
+    im_fixed standard=rows[0].bounds.bottom-rows[0].bounds.top;
     o.density=IM_MENU_COMPACT;
     CHECK(im_menu_measure(&o,items,5,&l,rows) && rows[0].bounds.bottom-rows[0].bounds.top>=D(40));
+    CHECK(rows[0].bounds.bottom-rows[0].bounds.top==standard-D(8));
     o.density=IM_MENU_STANDARD;
     o.text_scale=300;
     CHECK(im_menu_measure(&o,items,5,&l,rows) && l.width>width);
+    CHECK(rows[0].label.bottom-rows[0].label.top>2*unscaled);
     im_menu menu;
     im_menu_init(&menu);
     items[1].disabled=true;
@@ -235,6 +243,18 @@ int main(int argc, char **argv) {
     im_menu_close(&menu);
     CHECK(im_menu_show(&menu,&o,items,5,rows,handle,NULL));
     CHECK(!im_menu_tick(&menu,generation,900));
+    im_input_event drag={.kind=IM_INPUT_POINTER_DOWN,.device=IM_DEVICE_TOUCH,.pointer_id=17,
+                         .dev_x=2*rows[2].primary.right-D(12),.dev_y=2*rows[2].bounds.top+D(8)};
+    CHECK(im_menu_input(&menu,&drag,D(2)) && menu.pressed==2 && !menu.secondary);
+    drag.kind=IM_INPUT_POINTER_MOVE;
+    drag.dev_y-=D(40);
+    CHECK(im_menu_input(&menu,&drag,D(2)) && menu.offset==D(20) && menu.panning);
+    drag.kind=IM_INPUT_POINTER_UP;
+    invoked=0;
+    CHECK(!im_menu_input(&menu,&drag,D(2)) && !invoked && !menu.captured);
+    drag.kind=IM_INPUT_POINTER_WHEEL;
+    drag.wheel_dy=120;
+    CHECK(im_menu_input(&menu,&drag,D(2)) && !menu.offset);
     im_peer_tree tree;
     im_peer_id root;
     CHECK(im_peer_tree_init(&tree,o.alloc)==IM_PEER_OK);
