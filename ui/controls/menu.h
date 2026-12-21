@@ -76,11 +76,10 @@ typedef enum im_menu_action {
     IM_MENU_EXECUTE, IM_MENU_EXPAND, IM_MENU_COLLAPSE, IM_MENU_DISMISS, IM_MENU_FOCUS
 } im_menu_action;
 
-typedef struct im_menu im_menu;
-typedef bool (*im_menu_handler)(im_menu *menu, im_menu_action action, size_t index, IM_CONTEXT void *ctx);
-
 /* One presenter per level, at a stable address until callbacks return. Initialize to zero.
    The caller owns the item array and count row records while open. */
+typedef struct im_menu im_menu;
+typedef bool (*im_menu_handler)(im_menu *menu, im_menu_action action, size_t index, IM_CONTEXT void *ctx);
 struct im_menu {
     im_menu_options options;
     const im_menu_item *items;

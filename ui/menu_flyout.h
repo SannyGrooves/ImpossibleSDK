@@ -18,16 +18,13 @@ typedef struct im_menu_binding {
     IM_CONTEXT void *parameter;
 } im_menu_binding;
 
-/* Window-owned popup chain shared by the presenter levels. */
-typedef struct im_menu_flyout im_menu_flyout;
-
 /* Stable storage for one level. Work area, anchor and popup bounds are in logical DIPs. */
 typedef struct im_menu_level {
     im_menu menu;
     im_accelerator_table accelerators;
     im_access_key_manager access;
     size_t selected;
-    im_menu_flyout *owner;
+    struct im_menu_flyout *owner;
     im_popup_id popup;
     im_rect bounds;
     const im_menu_item *source;
@@ -44,7 +41,7 @@ typedef struct im_menu_level {
    Bindings are borrowed. Destruction while subscribed clears the command in the binding.
    Unbind a closed menu before freeing a command it references.
    Each invocation of an unbound action goes to the application's fallback handler. */
-struct im_menu_flyout {
+typedef struct im_menu_flyout {
     im_menu_level levels[IM_POPUP_MAX_OPEN];
     im_popup_manager *manager;
     im_menu_options options;
@@ -60,7 +57,7 @@ struct im_menu_flyout {
     uint32_t now_ms;
     size_t depth;
     bool preparing;
-};
+} im_menu_flyout;
 
 /* Origin of a context request, before placement adjusts its logical anchor. */
 typedef enum im_menu_trigger {
