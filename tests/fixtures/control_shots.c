@@ -770,17 +770,14 @@ static bool write_menu_identity(HANDLE out, const im_peer_info *info) {
 }
 
 static bool inspect_menu(im_menu *menu) {
-    im_peer_tree tree;
-    if (im_peer_tree_init(&tree,menu->options.alloc) != IM_PEER_OK) return false;
-    im_peer_id root;
+    im_peer_tree *tree=menu->tree;
+    im_peer_id root=menu->peer;
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     uint32_t count = (uint32_t)menu->count;
     im_peer_info presenter;
-    bool ok = im_menu_create_peer(menu,&tree,IM_PEER_NONE,&root) == IM_PEER_OK &&
-              (menu->focus == SIZE_MAX || im_peer_set_focus(&tree,menu->rows[menu->focus].peer) == IM_PEER_OK) &&
-              write_all(out,&menu->layout.width,sizeof(im_fixed)) &&
+    bool ok = tree && write_all(out,&menu->layout.width,sizeof(im_fixed)) &&
               write_all(out,&menu->layout.height,sizeof(im_fixed)) && write_all(out,&count,sizeof(count)) &&
-              im_peer_get_info(&tree,root,&presenter)==IM_PEER_OK && write_menu_identity(out,&presenter);
+              im_peer_get_info(tree,root,&presenter)==IM_PEER_OK && write_menu_identity(out,&presenter);
     for (size_t i=0; ok && i<menu->count; ++i) {
         im_menu_row *row = &menu->rows[i];
         if (menu->items[i].kind==IM_MENU_SEPARATOR) {
@@ -790,11 +787,15 @@ static bool inspect_menu(im_menu *menu) {
         im_peer_info info;
         char text[256];
         size_t len;
-        if (im_peer_get_info(&tree,row->peer,&info) != IM_PEER_OK || info.parent != root ||
-            im_peer_compute_name(&tree,row->peer,text,sizeof(text),&len) != IM_PEER_OK || len>=sizeof(text)) {
+        if (im_peer_get_info(tree,row->peer,&info) != IM_PEER_OK || info.parent != root ||
+            im_peer_compute_name(tree,row->peer,text,sizeof(text),&len) != IM_PEER_OK || len>=sizeof(text)) {
             ok = false;
             break;
         }
+        info.bounds.left-=menu->peer_left;
+        info.bounds.right-=menu->peer_left;
+        info.bounds.top-=menu->peer_top;
+        info.bounds.bottom-=menu->peer_top;
         const im_rect boxes[] = {row->bounds,row->primary,row->secondary,row->check,row->icon,
                                  row->label,row->hint,row->chevron,info.bounds};
         uint32_t flags[] = { !!(info.effective_state_flags & IM_PEER_STATE_ENABLED),
@@ -803,20 +804,18 @@ static bool inspect_menu(im_menu *menu) {
         int32_t values[2]={-1,-1};
         if (info.pattern_mask & IM_PAT_TOGGLE) {
             im_peer_toggle_state state;
-            if (im_peer_get_toggle_state(&tree,row->peer,&state)!=IM_PEER_OK) { ok=false; break; }
+            if (im_peer_get_toggle_state(tree,row->peer,&state)!=IM_PEER_OK) { ok=false; break; }
             values[0]=(int32_t)state;
         }
         if (info.pattern_mask & IM_PAT_EXPAND_COLLAPSE) {
             im_peer_expand_state state;
-            if (im_peer_get_expand_state(&tree,row->peer,&state)!=IM_PEER_OK) { ok=false; break; }
+            if (im_peer_get_expand_state(tree,row->peer,&state)!=IM_PEER_OK) { ok=false; break; }
             values[1]=(int32_t)state;
         }
         ok = role && write_menu_identity(out,&info) && write_all(out,values,sizeof(values)) &&
              write_all(out,boxes,sizeof(boxes)) && write_all(out,flags,sizeof(flags)) &&
              write_all(out,role,str_len_c(role)+1) && write_all(out,text,len+1);
     }
-    im_menu_close(menu);
-    im_peer_tree_destroy(&tree);
     return ok;
 }
 
@@ -825,8 +824,10 @@ static bool render_menu(im_surface *surface, im_menu_options *options, im_menu_i
     im_menu_layout layout;
     im_menu_row rows[16];
     if (str_eq_c(state,"DefaultPadding")) {
+        im_peer_tree tree;
+        if (im_peer_tree_init(&tree,options->alloc)!=IM_PEER_OK) return false;
         im_popup_manager manager;
-        im_popup_manager_init(&manager,options->alloc,1024*1024,NULL,IM_PEER_NONE);
+        im_popup_manager_init(&manager,options->alloc,1024*1024,&tree,IM_PEER_NONE);
         im_menu_flyout flyout={.manager=&manager,.source=items,.count=count,.options=*options,
             .work={0,0,900*IM_ONE,700*IM_ONE}};
         im_menu_context context;
@@ -844,6 +845,7 @@ static bool render_menu(im_surface *surface, im_menu_options *options, im_menu_i
         }
         im_menu_flyout_close(&flyout);
         im_popup_manager_destroy(&manager);
+        im_peer_tree_destroy(&tree);
         return ok;
     }
     if (!im_menu_measure(options,items,count,&layout,rows)) return false;
