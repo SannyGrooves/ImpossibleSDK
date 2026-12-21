@@ -42,7 +42,9 @@ typedef struct im_menu_level {
    Unbind a closed menu before freeing a command it references.
    Each invocation of an unbound action goes to the application's fallback handler. */
 typedef struct im_menu_flyout {
-    im_menu_level levels[IM_POPUP_MAX_OPEN];
+    /* Keep callbacks at stable addresses while staging a replacement sibling. */
+    im_menu_level storage[IM_POPUP_MAX_OPEN+1];
+    im_menu_level *levels[IM_POPUP_MAX_OPEN], *spare;
     im_popup_manager *manager;
     im_menu_options options;
     im_rect work;

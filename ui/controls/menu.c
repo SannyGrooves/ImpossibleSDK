@@ -571,7 +571,7 @@ im_peer_result im_menu_sync_peers(im_menu *m, im_fixed left, im_fixed top) {
         if (m->generation != generation || m->tree != tree) return IM_PEER_ERR_REMOVED;
         const char *hint = m->items[i].hint;
         if (result == IM_PEER_OK) result = im_peer_set_accelerator_key(tree,id,hint,length(hint));
-        char key[4];
+        char key[4] = {0};
         const char *sequence = m->items[i].access_sequence;
         size_t n = sequence ? length(sequence) : access_key_utf8(m->items[i].access_key,key);
         if (result == IM_PEER_OK) result = im_peer_set_access_key(tree,id,sequence ? sequence : key,n);

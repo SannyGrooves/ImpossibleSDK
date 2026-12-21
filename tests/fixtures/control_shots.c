@@ -658,7 +658,7 @@ static bool menu_script(HANDLE out, im_menu_options options, im_menu_item *items
     ok=im_menu_flyout_open(&flyout,(im_rect){0},0);
     for (unsigned i=0; ok && i<=length; ++i) {
         if (i && !keys[i-1]) {
-            im_menu_level *parent=&flyout.levels[0];
+            im_menu_level *parent=flyout.levels[0];
             if (flyout.depth!=1 || !count || items[count-1].kind!=IM_MENU_SUBMENU) { ok=false; break; }
             im_rect row=parent->rows[count-1].bounds;
             im_input_event move={.kind=IM_INPUT_POINTER_MOVE,.device=IM_DEVICE_MOUSE,.timestamp_ms=i*1000,
@@ -677,7 +677,7 @@ static bool menu_script(HANDLE out, im_menu_options options, im_menu_item *items
         }
         int32_t focus=tree.focused_peer==anchor ? 0 : -1;
         for (size_t d=0; d<flyout.depth; ++d) {
-            im_menu_level *level=&flyout.levels[d];
+            im_menu_level *level=flyout.levels[d];
             for (size_t j=0; j<level->count; ++j)
                 if (tree.focused_peer==level->rows[j].peer) focus=(int32_t)(d*100+j+1);
         }

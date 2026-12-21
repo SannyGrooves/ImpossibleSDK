@@ -111,6 +111,7 @@ typedef struct im_popup_desc {
     im_popup_closed_fn on_closed;
     IM_CONTEXT void *user_ctx;
     bool reduced_motion;             /* This popup can also opt out independently of the owner. */
+    im_peer_id return_focus_peer;   /* Optional owner when replacing a focus-taking sibling. */
 } im_popup_desc;
 
 /* One live pop-up slot inside an im_popup_manager. */

@@ -429,7 +429,8 @@ bool im_popup_mgr_open(im_popup_manager *mgr, const im_popup_desc *desc, uint32_
         if (cur >= 0) mgr->stack[cur].host_popup_handle = (uint64_t)hpid;
     }
     if (mgr->peer_tree) {
-        im_peer_id prev_focus = mgr->peer_tree->focused_peer;
+        im_peer_id prev_focus = desc->return_focus_peer && im_peer_is_alive(mgr->peer_tree,desc->return_focus_peer)
+                                ? desc->return_focus_peer : mgr->peer_tree->focused_peer;
         int32_t cur = popup_find_index(mgr, id);
         if (cur >= 0) mgr->stack[cur].prev_focus_peer = prev_focus;
         im_peer_desc pd;

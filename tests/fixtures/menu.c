@@ -48,8 +48,8 @@ static bool handle(im_menu *menu, im_menu_action action, size_t index, void *ctx
 
 static void close_parent(im_peer_tree *tree, const im_peer_event *ev, void *ctx) {
     im_menu_flyout *f=ctx;
-    if (ev->kind==IM_PEER_EVENT_FOCUS_CHANGED && f->depth==2 && f->levels[0].rows &&
-        tree->focused_peer==f->levels[0].rows[0].peer) im_menu_flyout_close(f);
+    if (ev->kind==IM_PEER_EVENT_FOCUS_CHANGED && f->depth==2 && f->levels[0]->rows &&
+        tree->focused_peer==f->levels[0]->rows[0].peer) im_menu_flyout_close(f);
 }
 
 static void changed_property(im_peer_tree *tree, const im_peer_event *ev, void *ctx) {
@@ -89,7 +89,7 @@ static void reopen(im_command *cmd, void *parameter, void *ctx) {
     (void)cmd;
     (void)parameter;
     im_menu_flyout *f=ctx;
-    im_rect anchor=f->levels[0].bounds;
+    im_rect anchor=f->levels[0]->bounds;
     im_menu_flyout_close(f);
     if (im_menu_flyout_open(f,anchor,250)) ++runs;
 }
@@ -104,7 +104,7 @@ static bool replace_on_query(const im_command *cmd, void *parameter, void *ctx) 
     (void)parameter;
     im_menu_flyout *f=ctx;
     if (f->depth==1) {
-        im_rect anchor=f->levels[0].bounds;
+        im_rect anchor=f->levels[0]->bounds;
         im_menu_flyout_close(f);
         return im_menu_flyout_open(f,anchor,2700);
     }
@@ -312,17 +312,17 @@ int main(int argc, char **argv) {
     im_rect anchor={D(640),D(450),D(675),D(488)};
     CHECK(im_menu_flyout_open(&f,anchor,100));
     CHECK(f.depth==1 && manager.count==1 && command.observer_count==1);
-    CHECK(im_popup_open_progress(&manager,f.levels[0].popup,100)==0);
-    CHECK(im_popup_manager_paint(&manager,&surface,f.work,300) && f.levels[0].painted);
+    CHECK(im_popup_open_progress(&manager,f.levels[0]->popup,100)==0);
+    CHECK(im_popup_manager_paint(&manager,&surface,f.work,300) && f.levels[0]->painted);
     free(canvas);
-    im_menu *view=&f.levels[0].menu;
-    CHECK(tree.focused_peer==view->rows[0].peer && f.levels[0].bounds.right<=f.work.right);
+    im_menu *view=&f.levels[0]->menu;
+    CHECK(tree.focused_peer==view->rows[0].peer && f.levels[0]->bounds.right<=f.work.right);
     CHECK(im_command_set_label(&command,"Open document"));
     CHECK(!strcmp(view->items[0].label,"Open document"));
     CHECK(im_command_set_label(&command,"Open the previous document using the default application"));
     CHECK(im_peer_get_info(&tree,manager.stack[0].peer_id,&info)==IM_PEER_OK);
-    CHECK(info.bounds.left==f.levels[0].bounds.left && info.bounds.right-info.bounds.left==view->layout.width);
-    CHECK(!im_popup_mgr_set_overlay_bounds(&manager,f.levels[0].popup,(im_rect){0}));
+    CHECK(info.bounds.left==f.levels[0]->bounds.left && info.bounds.right-info.bounds.left==view->layout.width);
+    CHECK(!im_popup_mgr_set_overlay_bounds(&manager,f.levels[0]->popup,(im_rect){0}));
     CHECK(im_command_set_label(&command,"Open"));
     im_command_set_enabled(&command,false);
     CHECK(!im_menu_activate(view,0,false) && !runs && f.depth==1);
@@ -334,22 +334,22 @@ int main(int argc, char **argv) {
     CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && view->focus==2);
     key.key=IM_VK_RIGHT;
     CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==2);
-    CHECK(tree.focused_peer==f.levels[1].menu.rows[0].peer);
+    CHECK(tree.focused_peer==f.levels[1]->menu.rows[0].peer);
     key.key=IM_VK_ESCAPE;
     CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==1);
     CHECK(tree.focused_peer==view->rows[2].peer);
     key.key=IM_VK_RIGHT;
     CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==2);
     im_input_event click={.kind=IM_INPUT_POINTER_DOWN,.device=IM_DEVICE_MOUSE,
-        .dev_x=f.levels[0].bounds.left+D(24),.dev_y=f.levels[0].bounds.top+view->rows[0].bounds.top+D(8)};
+        .dev_x=f.levels[0]->bounds.left+D(24),.dev_y=f.levels[0]->bounds.top+view->rows[0].bounds.top+D(8)};
     CHECK(im_menu_flyout_input(&f,&click,IM_ONE) && f.depth==1 && view->captured);
     click.kind=IM_INPUT_POINTER_UP;
     CHECK(im_menu_flyout_input(&f,&click,IM_ONE) && runs==1);
     CHECK(!f.depth && !manager.count && !command.observer_count && tree.focused_peer==root);
     f.options.reduced_motion=true;
     CHECK(im_menu_flyout_open(&f,anchor,200));
-    CHECK(im_popup_open_progress(&manager,f.levels[0].popup,200)==IM_ONE);
-    im_popup_id stale=f.levels[0].popup;
+    CHECK(im_popup_open_progress(&manager,f.levels[0]->popup,200)==IM_ONE);
+    im_popup_id stale=f.levels[0]->popup;
     old=view->rows[0].peer;
     im_command_set_handlers(&command,reopen,&f,NULL,NULL);
     CHECK(im_menu_activate(view,0,false) && runs==2);
@@ -386,7 +386,7 @@ int main(int argc, char **argv) {
     CHECK(im_menu_context_input(&context,&trigger,D(2)));
     trigger.kind=IM_INPUT_SECONDARY_UP;
     CHECK(im_menu_context_input(&context,&trigger,D(2)) && f.depth==1);
-    CHECK(f.levels[0].bounds.left==D(40) && f.levels[0].bounds.top==D(50));
+    CHECK(f.levels[0]->bounds.left==D(40) && f.levels[0]->bounds.top==D(50));
     CHECK(!im_menu_context_input(&context,&trigger,D(2)));
     im_menu_flyout_close(&f);
     trigger=(im_input_event){.kind=IM_INPUT_POINTER_DOWN,.device=IM_DEVICE_TOUCH,.timestamp_ms=100,
@@ -394,7 +394,7 @@ int main(int argc, char **argv) {
     im_menu_context_input(&context,&trigger,IM_ONE);
     CHECK(!im_menu_context_frame(&context,599) && !f.depth);
     CHECK(im_menu_context_frame(&context,600) && f.depth==1 && view->options.touch);
-    CHECK(f.levels[0].bounds.left==D(20) && f.levels[0].bounds.top==D(30));
+    CHECK(f.levels[0]->bounds.left==D(20) && f.levels[0]->bounds.top==D(30));
     trigger.kind=IM_INPUT_POINTER_UP;
     trigger.timestamp_ms=650;
     CHECK(im_menu_context_input(&context,&trigger,IM_ONE));
@@ -403,7 +403,7 @@ int main(int argc, char **argv) {
     trigger=(im_input_event){.kind=IM_INPUT_KEY_DOWN,.key=0x5d};
     for (int k=0; k<2; ++k) {
         CHECK(im_menu_context_input(&context,&trigger,IM_ONE) && f.depth==1 && !view->options.touch);
-        CHECK(f.levels[0].bounds.bottom==anchor.top);
+        CHECK(f.levels[0]->bounds.bottom==anchor.top);
         im_menu_flyout_close(&f);
         trigger.key_repeat=true;
         CHECK(!im_menu_context_input(&context,&trigger,IM_ONE) && !f.depth);
@@ -435,19 +435,19 @@ int main(int argc, char **argv) {
         CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==2);
         CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==1 && tree.focused_peer==view->rows[0].peer);
         CHECK(im_peer_get_info(&tree,view->rows[0].peer,&info)==IM_PEER_OK && !(info.state_flags&IM_PEER_STATE_EXPANDED));
-        im_rect parent=f.levels[0].bounds;
-        im_popup_id pid=f.levels[0].popup;
+        im_rect parent=f.levels[0]->bounds;
+        im_popup_id pid=f.levels[0]->popup;
         move=(im_input_event){.kind=IM_INPUT_POINTER_MOVE,.device=IM_DEVICE_MOUSE,
             .dev_x=parent.left+D(44),.dev_y=parent.top+D(16),.timestamp_ms=100};
         CHECK(im_menu_flyout_input(&f,&move,IM_ONE));
         CHECK(!im_menu_flyout_tick(&f,pid,499) && f.depth==1);
         CHECK(im_menu_flyout_tick(&f,pid,500) && f.depth==2);
-        im_rect popup=f.levels[1].bounds;
+        im_rect popup=f.levels[1]->bounds;
         move.dev_y=parent.top+D(39);
         move.dev_x=rtl ? parent.left+D(4) : parent.right-D(4);
         move.timestamp_ms=520;
         CHECK(im_menu_flyout_input(&f,&move,IM_ONE) && f.depth==2);
-        CHECK(tree.focused_peer==f.levels[1].rows[0].peer);
+        CHECK(tree.focused_peer==f.levels[1]->rows[0].peer);
         move.dev_x=popup.left+D(20); move.dev_y=popup.top+D(16); move.timestamp_ms=565;
         CHECK(im_menu_flyout_input(&f,&move,IM_ONE));
         CHECK(!im_menu_flyout_tick(&f,pid,960) && f.depth==2);
@@ -510,7 +510,7 @@ int main(int argc, char **argv) {
     key.key='O';
     CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && runs==4);
     im_input_event syschar={.kind=IM_INPUT_TEXT,.mods=IM_INPUT_MOD_ALT,.codepoint='o'};
-    CHECK(im_menu_flyout_input(&f,&syschar,IM_ONE) && runs==4 && im_access_key_is_active(&f.levels[0].access));
+    CHECK(im_menu_flyout_input(&f,&syschar,IM_ONE) && runs==4 && im_access_key_is_active(&f.levels[0]->access));
     key.key='P';
     CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && toggle.checked && runs==5);
     syschar.codepoint='p';
@@ -554,7 +554,7 @@ int main(int argc, char **argv) {
     CHECK(im_peer_remove_listener(&tree,listener)==IM_PEER_OK);
     for (int i=0; i<2; ++i) {
         CHECK(im_menu_flyout_open(&f,anchor,600) && im_menu_activate(view,0,true));
-        CHECK(im_menu_activate(&f.levels[1].menu,0,true) && f.depth==3);
+        CHECK(im_menu_activate(&f.levels[1]->menu,0,true) && f.depth==3);
         im_input_event dismiss={.kind=i ? IM_INPUT_FOCUS_LOST : IM_INPUT_POINTER_DOWN};
         CHECK(im_menu_flyout_input(&f,&dismiss,IM_ONE) && !manager.count && !f.depth && tree.focused_peer==root);
     }
@@ -611,9 +611,9 @@ int main(int argc, char **argv) {
     }
     f.source=top; f.count=3; f.bindings=NULL; f.binding_count=0;
     CHECK(im_menu_flyout_open(&f,anchor,2000));
-    im_popup_id root_popup=f.levels[0].popup;
+    im_popup_id root_popup=f.levels[0]->popup;
     im_input_event pen={.device=IM_DEVICE_PEN,.kind=IM_INPUT_POINTER_MOVE,.pointer_id=55,.timestamp_ms=2010,
-                        .dev_x=f.levels[0].bounds.left+D(30),.dev_y=f.levels[0].bounds.top+D(16)};
+                        .dev_x=f.levels[0]->bounds.left+D(30),.dev_y=f.levels[0]->bounds.top+D(16)};
     CHECK(im_menu_flyout_input(&f,&pen,IM_ONE) && view->pending==0);
     pen.kind=IM_INPUT_POINTER_LEAVE;
     CHECK(im_menu_flyout_input(&f,&pen,IM_ONE) && !im_menu_flyout_tick(&f,root_popup,2500));
@@ -629,15 +629,15 @@ int main(int argc, char **argv) {
     binding=(im_menu_binding){.item=&middle,.command=&toggle,.parameter=&runs};
     f.bindings=&binding; f.binding_count=1;
     CHECK(im_menu_flyout_open(&f,anchor,2000));
-    root_popup=f.levels[0].popup;
+    root_popup=f.levels[0]->popup;
     old=view->rows[0].peer;
     pen.kind=IM_INPUT_POINTER_MOVE;
     pen.timestamp_ms=2100;
     CHECK(im_menu_flyout_input(&f,&pen,IM_ONE) && view->pending==0);
     (void)im_menu_flyout_tick(&f,root_popup,2600);
-    CHECK(f.depth==1 && manager.count==1 && f.levels[0].popup!=root_popup);
+    CHECK(f.depth==1 && manager.count==1 && f.levels[0]->popup!=root_popup);
     CHECK(tree.focused_peer==view->rows[0].peer && !im_peer_is_alive(&tree,old));
-    CHECK(!view->captured && !f.levels[1].items && toggle.observer_count==1);
+    CHECK(!view->captured && !f.levels[1]->items && toggle.observer_count==1);
     CHECK(!im_menu_flyout_tick(&f,root_popup,3000) && f.depth==1);
     im_menu_flyout_close(&f);
     CHECK(!toggle.observer_count);
@@ -647,7 +647,7 @@ int main(int argc, char **argv) {
     f.source=&items[2]; f.count=1;
     for (int part=0; part<=1; ++part) {
         CHECK(im_menu_flyout_open(&f,anchor,3000));
-        im_rect b=f.levels[0].bounds;
+        im_rect b=f.levels[0]->bounds;
         im_rect region=part ? view->rows[0].secondary : view->rows[0].primary;
         im_input_event tap={.kind=IM_INPUT_POINTER_DOWN,.device=IM_DEVICE_TOUCH,.pointer_id=78,
             .dev_x=b.left+(region.left+region.right)/2,.dev_y=b.top+(region.top+region.bottom)/2};
@@ -664,7 +664,7 @@ int main(int argc, char **argv) {
     for (size_t k=0; k<3; ++k) {
         f.source=k<2 ? &malformed[k] : NULL; f.count=k<2 ? 1 : 0;
         CHECK(!im_menu_flyout_open(&f,anchor,3100) && !f.depth && !manager.count);
-        CHECK(!f.levels[0].items && !f.levels[0].rows && tree.focused_peer==root);
+        CHECK(!f.levels[0]->items && !f.levels[0]->rows && tree.focused_peer==root);
         f.source=top; f.count=3;
         CHECK(im_menu_flyout_open(&f,anchor,3200));
         old=view->rows[0].peer;
@@ -691,10 +691,10 @@ int main(int argc, char **argv) {
     CHECK(im_peer_get_info(&tree,view->rows[0].peer,&info)==IM_PEER_OK && (info.state_flags&IM_PEER_STATE_OFFSCREEN));
     CHECK(im_peer_get_info(&tree,view->rows[1].peer,&info)==IM_PEER_OK && info.bounds.top==view->layout.viewport.top+D(16));
     view->offset=0;
-    CHECK(im_menu_sync_peers(view,f.levels[0].bounds.left,f.levels[0].bounds.top)==IM_PEER_OK);
+    CHECK(im_menu_sync_peers(view,f.levels[0]->bounds.left,f.levels[0]->bounds.top)==IM_PEER_OK);
     CHECK(im_peer_get_info(&tree,view->rows[11].peer,&info)==IM_PEER_OK && (info.state_flags&IM_PEER_STATE_OFFSCREEN));
     CHECK(im_peer_expand(&tree,view->rows[11].peer)==IM_PEER_OK && f.depth==2);
-    CHECK(view->offset>0 && view->focus==11 && f.levels[1].bounds.top>=f.levels[0].bounds.top);
+    CHECK(view->offset>0 && view->focus==11 && f.levels[1]->bounds.top>=f.levels[0]->bounds.top);
     CHECK(im_peer_get_info(&tree,view->rows[11].peer,&info)==IM_PEER_OK && !(info.state_flags&IM_PEER_STATE_OFFSCREEN));
     im_menu_flyout_close(&f);
     f.work=work;
@@ -726,6 +726,52 @@ int main(int argc, char **argv) {
         if (!hit) break;
     }
     CHECK(failed>=3);
+    /* Replacement must preserve the first branch through every failed allocation. */
+    im_menu_item shared={.kind=IM_MENU_TOGGLE,.label="Shared"};
+    im_menu_item siblings[]={middle,middle};
+    siblings[0].children=siblings[1].children=&shared;
+    CHECK(im_command_init_standard(&toggle,o.alloc,IM_STD_CMD_OPEN));
+    im_command_set_handlers(&toggle,execute,&runs,NULL,NULL);
+    binding=(im_menu_binding){.item=&shared,.command=&toggle,.parameter=&runs};
+    f.bindings=&binding; f.binding_count=1;
+    f.source=siblings; f.count=2;
+    failed=0;
+    for (size_t k=1; k<=128; ++k) {
+        failures fault={0};
+        im_allocator alloc={fault_alloc,fault_resize,fault_release,&fault};
+        f.options.alloc=alloc;
+        CHECK(im_peer_tree_init(&tree,alloc)==IM_PEER_OK);
+        CHECK(im_peer_create(&tree,IM_PEER_NONE,&owner,&root)==IM_PEER_OK);
+        CHECK(im_peer_set_focus(&tree,root)==IM_PEER_OK);
+        im_popup_manager_init(&manager,alloc,1024*1024,&tree,root);
+        CHECK(im_menu_flyout_open(&f,anchor,3500));
+        CHECK(im_peer_expand(&tree,view->rows[0].peer)==IM_PEER_OK);
+        im_popup_id original=f.levels[1]->popup;
+        old=tree.focused_peer;
+        fault.fail_at=fault.call+k;
+        bool replaced=im_peer_expand(&tree,view->rows[1].peer)==IM_PEER_OK;
+        bool hit=fault.call>=fault.fail_at;
+        fault.fail_at=0;
+        if (!replaced) {
+            ++failed;
+            CHECK(f.depth==2 && manager.count==2 && view->expanded==0 && f.levels[1]->popup==original);
+            CHECK(tree.focused_peer==old && im_peer_is_alive(&tree,old));
+            key=(im_input_event){.kind=IM_INPUT_KEY_DOWN,.key='O',.mods=IM_INPUT_MOD_CTRL};
+            bool before=toggle.checked;
+            CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && toggle.checked!=before);
+            CHECK(im_peer_expand(&tree,view->rows[1].peer)==IM_PEER_OK);
+        }
+        CHECK(f.depth==2 && view->expanded==1 && !im_peer_is_alive(&tree,old));
+        CHECK(tree.focused_peer==f.levels[1]->menu.rows[0].peer);
+        CHECK(im_peer_collapse(&tree,view->rows[1].peer)==IM_PEER_OK && tree.focused_peer==view->rows[1].peer);
+        im_menu_flyout_close(&f);
+        im_popup_manager_destroy(&manager);
+        im_peer_tree_destroy(&tree);
+        CHECK(!fault.live);
+        if (!hit) break;
+    }
+    CHECK(failed>=3);
+    im_command_destroy(&toggle);
     free(data);
     return 0;
 }
