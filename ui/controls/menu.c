@@ -91,7 +91,7 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
     im_fixed line = menu_style(o,false).line_height;
     if (line <= 0 || line > DIP(1024)) return false;
     im_fixed height = larger(line,DIP(16)) + pad[1] + pad[3] + margin[1] + margin[3];
-    if (o->touch) height = larger(height,DIP(IM_TOUCH_MIN_DIP));
+    if (o->touch) height = larger(height,DIP(IM_TOUCH_MIN_DIP)+margin[1]+margin[3]);
     im_fixed separator = sep[1] + im_value(pal, IM_VALUE_MenuFlyoutSeparatorHeight)[0] + sep[3];
     im_fixed top = border[1]+padding[1], bottom = border[3]+padding[3];
     int64_t extent = top + bottom;
@@ -134,8 +134,9 @@ bool im_menu_measure(const im_menu_options *o, const im_menu_item *items, size_t
             im_fixed middle = y + (next-y)/2;
             r.primary = r.bounds;
             if (item->kind == IM_MENU_SPLIT) {
-                r.secondary = r.bounds;
-                r.secondary.left = r.primary.right = r.bounds.right - secondary;
+                r.primary = (im_rect){r.bounds.left+margin[0],y+margin[1],
+                                      r.bounds.right-margin[2]-secondary,next-margin[3]};
+                r.secondary = (im_rect){r.primary.right,r.primary.top,r.bounds.right-margin[2],r.primary.bottom};
             }
             if (item->kind == IM_MENU_TOGGLE || item->kind == IM_MENU_RADIO)
                 r.check = (im_rect){x,middle-DIP(6),x+DIP(12),middle+DIP(6)};
@@ -407,6 +408,8 @@ static bool on_pointer(im_menu *m, const im_input_event *e, im_fixed x, im_fixed
     size_t i = 0;
     while (i < m->count && !inside(m->rows[i].bounds,x,y+m->offset)) ++i;
     bool secondary = i < m->count && inside(m->rows[i].secondary,x,y+m->offset);
+    if (i < m->count && m->items[i].kind == IM_MENU_SPLIT && !secondary &&
+        !inside(m->rows[i].primary,x,y+m->offset)) i = m->count;
     if (e->kind == IM_INPUT_POINTER_UP) {
         bool invoke = m->captured && !m->panning && m->pressed == i && m->secondary == secondary;
         cancel_pointer(m);
@@ -732,10 +735,12 @@ static bool draw_row(const im_menu *m, size_t i, im_surface *s, im_fixed x, im_f
     const im_fixed *margin = im_value(&s->palette,IM_VALUE_MenuFlyoutItemMargin);
     for (unsigned part=0; part<(split ? 2u : 1u); ++part) {
         im_rect area = translate(part ? row->secondary : row->primary,x,y);
-        if (area.left == bounds.left) area.left += margin[0];
-        if (area.right == bounds.right) area.right -= margin[2];
-        area.top += margin[1];
-        area.bottom -= margin[3];
+        if (!split) {
+            area.left += margin[0];
+            area.right -= margin[2];
+            area.top += margin[1];
+            area.bottom -= margin[3];
+        }
         const char *target = !split ? "LayoutRoot" : part ? "SecondaryButton" : "PrimaryButton";
         uint32_t fill = state_color(s,&state,target,"Background",IM_BRUSH_MenuFlyoutItemBackground,now);
         im_fill_argb(s,device_rect(area,s->scale),radii,fill);

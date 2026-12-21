@@ -28,9 +28,9 @@ public partial class App
             "ToggleMenuFlyoutItem" => new ToggleMenuFlyoutItem { Text = label, IsChecked = check, Icon = icon },
             "RadioMenuFlyoutItem" => new RadioMenuFlyoutItem { Text = label, IsChecked = check, Icon = icon },
             "MenuFlyoutSubItem" => new MenuFlyoutSubItem { Text = label, Icon = icon,
-                Items = { new MenuFlyoutItem { Text = "Child" } } },
+                Items = { new MenuFlyoutItem { Text = "Child" }, new MenuFlyoutItem { Text = "Other" } } },
             "SplitMenuFlyoutItem" => new SplitMenuFlyoutItem { Text = label, Icon = icon,
-                Items = { new MenuFlyoutItem { Text = "Child" } } },
+                Items = { new MenuFlyoutItem { Text = "Child" }, new MenuFlyoutItem { Text = "Other" } } },
             "MenuFlyoutSeparator" => new MenuFlyoutSeparator(),
             _ => throw new InvalidOperationException(row.Control)
         };
@@ -50,6 +50,13 @@ public partial class App
             int slot = i + 1;
             if (menu.Items[i] is MenuFlyoutItem command)
                 command.Click += (_, _) => { clicks++; last = slot; };
+            if (menu.Items[i] is MenuFlyoutSubItem sub)
+                for (int j = 0; j < sub.Items.Count; ++j)
+                {
+                    int child = 101 + j;
+                    if (sub.Items[j] is MenuFlyoutItem action)
+                        action.Click += (_, _) => { clicks++; last = child; };
+                }
         }
         var trace = new List<int[]>();
         void Sample()
@@ -59,7 +66,9 @@ public partial class App
             for (int i = 0; i < menu.Items.Count; ++i)
             {
                 if (ReferenceEquals(current, menu.Items[i])) focus = i + 1;
-                if (menu.Items[i] is MenuFlyoutSubItem sub && ReferenceEquals(current, sub.Items[0])) focus = 101;
+                if (menu.Items[i] is MenuFlyoutSubItem sub)
+                    for (int j = 0; j < sub.Items.Count; ++j)
+                        if (ReferenceEquals(current, sub.Items[j])) focus = 101 + j;
             }
             trace.Add(new[] { focus, clicks, last });
         }

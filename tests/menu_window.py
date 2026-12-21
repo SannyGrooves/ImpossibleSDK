@@ -4,14 +4,18 @@ import struct
 
 def state_matrix(specs):
     specs = {k: v for k, v in specs.items() if not v.get("script")}
+    common = "Normal PointerOver Pressed Disabled "
+    placeholders = "NoPlaceholder CheckPlaceholder IconPlaceholder CheckAndIconPlaceholder "
+    padding = "DefaultPadding NarrowPadding "
+    hints = "KeyboardAcceleratorTextCollapsed KeyboardAcceleratorTextVisible"
+    toggle = common + "Unchecked Checked UncheckedWithIcon CheckedWithIcon " + padding + hints
     required = {
-        "MenuFlyoutItem": "Normal PointerOver Pressed Disabled NoPlaceholder CheckPlaceholder IconPlaceholder "
-                          "CheckAndIconPlaceholder DefaultPadding NarrowPadding KeyboardAcceleratorTextCollapsed "
-                          "KeyboardAcceleratorTextVisible",
-        "ToggleMenuFlyoutItem": "Unchecked Checked UncheckedWithIcon CheckedWithIcon",
-        "RadioMenuFlyoutItem": "Checked",
-        "MenuFlyoutSubItem": "SubMenuOpened",
-        "SplitMenuFlyoutItem": "PrimaryPointerOver PrimaryPressed SecondaryPointerOver SecondaryPressed SubMenuOpened",
+        "MenuFlyoutItem": common + placeholders + padding + hints,
+        "ToggleMenuFlyoutItem": toggle,
+        "RadioMenuFlyoutItem": toggle,
+        "MenuFlyoutSubItem": common + "SubMenuOpened " + placeholders + padding,
+        "SplitMenuFlyoutItem": "Normal PrimaryPointerOver PrimaryPressed SecondaryPointerOver SecondaryPressed "
+                               "SubMenuOpened Disabled " + placeholders + padding,
     }
     expected = {(control, state, False) for control, names in required.items() for state in names.split()}
     expected.add(("MenuFlyoutItem", "Normal", True))
@@ -62,13 +66,25 @@ def check_menu_dump(spec, data, record):
         check_rect(label, boxes[0], row["Rect"])
         check_rect(label + ".peer", boxes[8], peer["Rect"])
         props = {node["Name"]: node["Rect"] for node in walk(row) if node["Visibility"] == "Visible"}
-        for key, index in (("TextBlock", 5), ("KeyboardAcceleratorTextBlock", 6),
-                           ("IconRoot", 4), ("CheckGlyph", 3), ("SubItemChevron", 7)):
+        split = item["control"] == "SplitMenuFlyoutItem"
+        parts = [("TextBlock", 5), ("KeyboardAcceleratorTextBlock", 6), ("IconRoot", 4),
+                 ("CheckGlyph", 3), ("FlyoutButtonChevron" if split else "SubItemChevron", 7)]
+        if split:
+            parts.extend([("PrimaryButton", 1), ("SecondaryButton", 2)])
+        for key, index in parts:
             box = boxes[index]
-            if box[2] <= box[0] or key not in props or not props[key]["Width"]:
+            expected = props.get(key)
+            shown = expected is not None and expected["Width"] > 0 and expected["Height"] > 0
+            if not shown and box == (0, 0, 0, 0):
                 continue
-            expected = props[key]
-            x = box[2]/65536 - expected["Width"] if spec["flow_direction"] == "RightToLeft" else box[0]/65536
+            if not shown or box[2] <= box[0] or box[3] <= box[1]:
+                raise AssertionError(f"{label}.{key}: SDK {box}, WinUI {expected}")
+            if index not in (5, 6):
+                check_rect(label + "." + key, box, expected)
+                continue
+            # Text occupies its measured ink slot within the available column.
+            right = (spec["flow_direction"] == "RightToLeft") != (index == 6)
+            x = box[2]/65536 - expected["Width"] if right else box[0]/65536
             if abs(x - expected["X"]) > 1 or abs((box[3]+box[1])/131072 - expected["Y"] - expected["Height"]/2) > 1:
                 raise AssertionError(f"{label}.{key}: SDK {box}, WinUI {expected}")
         patterns = {0: [], 1: ["Invoke"], 2: ["Toggle"], 16: ["ExpandCollapse"],
@@ -100,5 +116,9 @@ def composite_menu(record, raw, width, height, ground):
 def check_menu_trace(spec, data, captured):
     """Compare focus, total invocations and last command after opening and after each key."""
     trace = [list(row) for row in struct.iter_unpack("<3i", data)]
+    for previous, current, step in zip(trace, trace[1:], spec["script"]):
+        if previous[0] > 100 and step.get("key") in ("Enter", "Space"):
+            if current[1:] != [previous[1]+1, previous[0]]:
+                raise AssertionError(f'{spec["id"]}: wrong submenu command {previous} -> {current}')
     if len(trace) != len(spec["script"])+1 or trace != captured or trace[-1][0] != 0:
         raise AssertionError(f'{spec["id"]}: SDK {trace}, WinUI {captured}')

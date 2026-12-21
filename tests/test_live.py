@@ -94,11 +94,23 @@ class LiveTestBinaryLookup(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 check_menu_trace(spec, data, [*trace[:i], trace[i-1], *trace[i+1:]])
 
+    def test_menu_child_invocation_requires_the_focused_action(self):
+        from menu_window import check_menu_trace
+        spec = {"id": "child", "script": [{"key": "Right"}, {"key": "Down"}, {"key": "Enter"}]}
+        for result in ([0, 1, 102], [0, 1, 101], [0, 1, 2], [0, 0, 0]):
+            trace = [[1, 0, 0], [101, 0, 0], [102, 0, 0], result]
+            data = b"".join(struct.pack("<3i", *row) for row in trace)
+            if result == [0, 1, 102]:
+                check_menu_trace(spec, data, trace)
+            else:
+                with self.assertRaises(AssertionError):
+                    check_menu_trace(spec, data, trace)
+
     def test_menu_matrix_requires_distinct_states_and_special_rows(self):
         from menu_window import state_matrix
         cases = json.loads((ROOT / "reference/cases/menu.json").read_text())["cases"]
         specs = {s["id"]: s for s in cases if not s.get("script")}
-        self.assertEqual(len({s["id"] for s in state_matrix(specs)}), 288)
+        self.assertEqual(len({s["id"] for s in state_matrix(specs)}), 61*12)
         for key, spec in specs.items():
             with self.subTest(key=key), self.assertRaises(AssertionError):
                 list(state_matrix({**specs, key: {**spec, "children": cases[0]["children"], "state": "Invalid"}}))
@@ -113,7 +125,28 @@ class LiveTestBinaryLookup(unittest.TestCase):
         root = dict(ControlType="Menu", Rect=rect, Children=[peer])
         record = dict(layout=row, automation=root, width=1, height=1)
         box = (0, 0, 120 << 16, 32 << 16)
-        dump = struct.pack("<iiI36i3I", *box[2:], 1, *(box * 9), 1, 1, 1) + b"MenuItem\0Open\0"
+        spec["flow_direction"] = "LeftToRight"
+        empty = (0, 0, 0, 0)
+        def encode(boxes):
+            return struct.pack("<iiI36i3I", *box[2:], 1, *sum(boxes, ()), 1, 1, 1) + b"MenuItem\0Open\0"
+        boxes = [box, box, empty, empty, empty, box, empty, empty, box]
+        dump = encode(boxes)
+        text = dict(row, Name="TextBlock", Type="TextBlock")
+        row["Children"] = [text]
+        for name, index in (("IconRoot", 4), ("CheckGlyph", 3), ("KeyboardAcceleratorTextBlock", 6),
+                            ("SubItemChevron", 7), ("PrimaryButton", 1), ("SecondaryButton", 2)):
+            split = name.endswith("Button")
+            kind = "SplitMenuFlyoutItem" if split else "MenuFlyoutItem"
+            mutated = dict(spec, children=[{"control": kind}])
+            part = dict(text, Name=name)
+            layout = dict(row, Type=kind, Children=[text, part])
+            damaged = boxes.copy()
+            damaged[index] = empty
+            with self.subTest(name=name), self.assertRaises(AssertionError):
+                check_menu_dump(mutated, encode(damaged), dict(record, layout=layout))
+            damaged[index] = box
+            with self.subTest(missing=name), self.assertRaises(AssertionError):
+                check_menu_dump(mutated, encode(damaged), dict(record, layout=dict(row, Type=kind)))
         check_menu_dump(spec, dump, record)
         for delta in (dict(HasKeyboardFocus=False), dict(Patterns=["Toggle"]), dict(Rect=dict(rect, X=3))):
             with self.subTest(delta=delta), self.assertRaises(AssertionError):
@@ -4282,7 +4315,7 @@ class LiveReference(unittest.TestCase):
 
         inputs = ref_run.load_case_specs(ROOT / "reference/cases/menu.json")
         specs = {k: v for k, v in inputs.items() if v.get("script")}
-        self.assertEqual(set(specs), {"menu-keys-" + k for k in ("enter", "space", "escape", "submenu", "rtl", "bounds", "hover")})
+        self.assertEqual(set(specs), {"menu-keys-" + k for k in ("enter", "space", "escape", "submenu", "rtl", "bounds", "hover", "child", "child-second")})
         with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="menu-keys-") as tmp:
             out = Path(tmp) / "out"
             ref_run.run_reference(self._ref_exe, out, snapshotted_specs=specs, work_dir=tmp)
@@ -4305,7 +4338,7 @@ class LiveReference(unittest.TestCase):
         from menu_window import state_matrix
         specs = {s["id"]: s for s in state_matrix(ref_run.load_case_specs(ROOT / "reference/cases/menu.json"))
                  if s["theme"] != "Contrast"}
-        self.assertEqual(len(specs), 192)
+        self.assertEqual(len(specs), 61*8)
         with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="menu-") as tmp:
             out = Path(tmp) / "out"
             ref_run.run_reference(self._ref_exe, out, snapshotted_specs=specs, work_dir=tmp)
@@ -4551,7 +4584,7 @@ class LiveReference(unittest.TestCase):
             from menu_window import state_matrix as menu_matrix
             menus = {s["id"]: s for s in menu_matrix(ref_run.load_case_specs(ROOT / "reference/cases/menu.json"))
                      if s["theme"] == "Contrast"}
-            self.assertEqual(len(menus), 96)
+            self.assertEqual(len(menus), 61*4)
             contrast.update(menus)
             case_file = Path(tmp) / "caption-contrast.json"
             case_file.write_text(json.dumps({"cases": [{**s, "theme": "Default"} for s in contrast.values()]}),

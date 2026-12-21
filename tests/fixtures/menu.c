@@ -152,7 +152,9 @@ int main(int argc, char **argv) {
     CHECK(l.height==D(120) && l.extent>l.height && l.width<=D(600));
     CHECK(rows[0].label.left==rows[1].label.left && rows[1].label.left==rows[2].label.left);
     CHECK(rows[0].hint.left==rows[4].hint.left && rows[0].icon.left>rows[1].check.left);
-    CHECK(rows[2].secondary.left==rows[2].primary.right && rows[2].secondary.right==rows[2].bounds.right);
+    CHECK(rows[2].secondary.left==rows[2].primary.right && rows[2].secondary.right==rows[2].bounds.right-D(4));
+    CHECK(rows[2].primary.left==rows[2].bounds.left+D(4) && rows[2].primary.top==rows[2].bounds.top+D(2));
+    CHECK(rows[2].secondary.bottom==rows[2].bounds.bottom-D(2) && rows[2].secondary.right-rows[2].secondary.left==D(38));
     CHECK(rows[0].label.left>=rows[0].icon.right && rows[0].label.right<rows[0].hint.left);
     im_fixed left=rows[0].label.left, width=l.width, height=rows[0].bounds.bottom-rows[0].bounds.top;
     o.density=IM_MENU_STANDARD;

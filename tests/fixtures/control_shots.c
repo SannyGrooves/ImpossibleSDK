@@ -634,11 +634,11 @@ typedef struct menu_actions {
 } menu_actions;
 
 static bool menu_selected(im_menu *menu, im_menu_action action, size_t index, IM_CONTEXT void *ctx) {
-    (void)menu;
+    im_menu_level *level=menu->ctx;
     menu_actions *actions=ctx;
     if (action!=IM_MENU_EXECUTE) return false;
     ++actions->clicks;
-    actions->last=(int32_t)index+1;
+    actions->last=(int32_t)(level->depth*100+index+1);
     return true;
 }
 
@@ -777,7 +777,7 @@ static int emit_control_file(HANDLE out) {
     char text_val[256] = "";
     char placeholder[256] = "";
     char font_path[512] = "";
-    im_menu_item menu[16] = {0}, child = {.label="Child"};
+    im_menu_item menu[16] = {0}, child[] = {{.label="Child"},{.label="Other"}};
     char hints[16][128];
     unsigned menu_count = 0, key_count = 0;
     int menu_keys[32];
@@ -845,7 +845,7 @@ static int emit_control_file(HANDLE out) {
             if (menu_count>=16 || !parse_int_c(v,&item) || item<0 || item>IM_MENU_SEPARATOR) return 3;
             im_menu_item *m = &menu[menu_count++];
             m->kind = (im_menu_kind)item;
-            if (item==IM_MENU_SUBMENU || item==IM_MENU_SPLIT) { m->children=&child; m->count=1; }
+            if (item==IM_MENU_SUBMENU || item==IM_MENU_SPLIT) { m->children=child; m->count=2; }
         } else if (menu_count && str_eq_c(k,"menu_hint")) {
             if (!copy_str_unescaped_checked(hints[menu_count-1],sizeof(hints[0]),v)) return 3;
             menu[menu_count-1].hint=hints[menu_count-1];
