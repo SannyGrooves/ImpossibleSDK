@@ -22,12 +22,24 @@ def _git(*args):
     return run(["git", "-C", str(ROOT), *args], timeout=60)
 
 
+def wsl_location(path):
+    """(distribution or None, Linux path) of a Windows path: C:\\x -> (None, /mnt/c/x),
+    \\\\wsl.localhost\\Ubuntu\\home\\me -> (Ubuntu, /home/me); \\\\wsl$\\ is read the same way."""
+    p = PureWindowsPath(path)
+    if p.drive.endswith(":"):
+        return None, "/mnt/" + p.drive[0].lower() + "/" + "/".join(p.parts[1:])
+    unc = p.drive.lstrip("\\").split("\\")
+    if len(unc) == 2 and unc[0].lower() in ("wsl.localhost", "wsl$") and unc[1]:
+        return unc[1], "/" + "/".join(p.parts[1:])
+    raise StudioError(f"{path} is neither on a Windows drive nor in a WSL distribution")
+
+
 def wsl_path(path):
     """C:\\Users\\me\\x -> /mnt/c/Users/me/x."""
-    p = PureWindowsPath(path)
-    if not p.drive or not p.drive.endswith(":"):
-        raise StudioError(f"{path} is not on a Windows drive")
-    return "/mnt/" + p.drive[0].lower() + "/" + "/".join(p.parts[1:])
+    distro, linux = wsl_location(path)
+    if distro is not None:
+        raise StudioError(f"{path} is inside WSL ({distro}), not on a Windows drive")
+    return linux
 
 
 def plan(os_root, git=_git, ledger=None):
@@ -66,8 +78,9 @@ def command(os_root, info, os_name=None):
     pull = ["python3", "scripts/imports.py", "--pull", SOURCE, "--to", info["commit"]]
     if os_name != "nt":
         return pull, {"IMPOSSIBLE_REMOTE": info["remote"]}, str(os_root)
-    distro = local_config().get("studio", {}).get("wsl_distro")
-    wsl = ["wsl.exe", *(["-d", distro] if distro else []), "--cd", wsl_path(os_root), "--",
+    inside, linux = wsl_location(os_root)
+    distro = inside or local_config().get("studio", {}).get("wsl_distro")
+    wsl = ["wsl.exe", *(["-d", distro] if distro else []), "--cd", linux, "--",
            "env", f"IMPOSSIBLE_REMOTE={info['remote']}", *pull]
     return wsl, {}, None
 

@@ -475,6 +475,14 @@ class OsPin(Workspace):
         self.assertEqual(cmd[0], "python3")
         self.assertEqual(env, {"IMPOSSIBLE_REMOTE": "https://github.com/me"})
 
+    def test_a_checkout_inside_wsl_runs_in_its_own_distribution(self):
+        for root in ("\\\\wsl.localhost\\Ubuntu-26.04\\home\\me\\impossible-os", "\\\\wsl$\\Ubuntu-26.04\\home\\me\\impossible-os"):
+            with self.subTest(root=root), mock.patch.object(ospin, "local_config", lambda: {}):
+                cmd, _, _ = ospin.command(root, {"commit": self.head, "remote": "https://github.com/me"}, os_name="nt")
+                self.assertEqual(cmd[:5], ["wsl.exe", "-d", "Ubuntu-26.04", "--cd", "/home/me/impossible-os"])
+        with self.assertRaisesRegex(common.StudioError, "neither"):
+            ospin.wsl_location("\\\\server\\share\\x")
+
     def test_a_blocked_pin_runs_nothing_and_a_refusal_is_reported(self):
         ran = []
         runner = lambda cmd, **k: ran.append(cmd) or subprocess.CompletedProcess(cmd, 2, "", "imports: no")
