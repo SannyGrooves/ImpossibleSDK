@@ -360,6 +360,7 @@ public static class Script
         var observed = Task.Run(async () =>
         {
             bool opened = false;
+            uint flags = 0;
             try
             {
                 for (int n = 0; n < 100; ++n)
@@ -367,17 +368,20 @@ public static class Script
                     await Task.Delay(25);
                     var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
                     if (!GetGUIThreadInfo(0, ref info) || GetForegroundWindow() != hwnd) continue;
+                    flags |= info.Flags;
                     if (info.MenuOwner != hwnd)
                     {
                         if (opened) return true;
                         continue;
                     }
-                    if ((info.Flags & 8u) != 0) opened = true;
+                    // GUI_INMENUMODE includes the caption popup even when
+                    // Windows does not enter the keyboard system-menu mode.
+                    if ((info.Flags & 4u) != 0) opened = true;
                     if (!opened) continue;
                     SendKeyChord(hwnd, (ushort)VirtualKey.Escape, false, step);
                     await Task.Delay(100);
                 }
-                return false;
+                throw new InvalidOperationException($"{step}: caption popup opened={opened}, GUI flags={flags:X}");
             }
             finally
             {

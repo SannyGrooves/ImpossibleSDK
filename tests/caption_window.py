@@ -4,7 +4,61 @@ from ctypes import wintypes as w
 import os
 import subprocess
 import sys
+import struct
 import time
+
+
+def state_matrix(specs):
+    """Expand the pinned state inputs without duplicating their definitions."""
+    rows = [s for s in specs.values() if s.get("state")]
+    if len(rows) != 30 or len({s["state"] for s in rows}) != 30:
+        raise AssertionError("each of the 30 caption states must have one source case")
+    for row in rows:
+        for theme in ("Light", "Dark", "Contrast"):
+            for pct in (100, 150, 200, 300):
+                yield {**row, "theme": theme, "scale": pct / 100,
+                       "id": f'{row["id"]}-{theme}-{pct}'}
+
+
+PARTS = ("BackButton", "PaneToggleButton", "LeftHeaderPresenter", "Icon",
+         "TitleText", "SubtitleText", "ContentPresenter", "RightHeaderPresenter")
+
+
+def check_caption_dump(cid, data, case):
+    """Compare the eight arranged parts and the peer of the bar that drew the frame."""
+    coords = struct.unpack_from("<36i", data)
+    enabled, focused, patterns = struct.unpack_from("<3I", data, 144)
+    inventory, role, aid, name, end = data[156:].decode("utf-8").split("\0")
+    peer = case["automation"]
+    if end or inventory != "controls:TitleBar" or patterns or peer["Patterns"]:
+        raise AssertionError(f"{cid}: unexpected caption identity or patterns {inventory}, {patterns}, {peer['Patterns']}")
+    observed = role, name, aid, enabled, focused
+    expected = tuple(peer[key] for key in ("ControlType", "Name", "AutomationId", "IsEnabled", "HasKeyboardFocus"))
+    if observed != expected:
+        raise AssertionError(f"{cid}: caption peer {observed} differs from WinUI {expected}")
+
+    def walk(node):
+        yield node
+        for child in node["Children"]:
+            yield from walk(child)
+
+    parts = {n["Name"]: n for n in walk(case["layout"]) if n["Name"]}
+    for i, part in enumerate((*PARTS, "peer")):
+        node = peer if part == "peer" else parts.get("PART_" + part)
+        l, t, r, b = (v / 65536 for v in coords[4*i:4*i+4])
+        visible = bool(node and node.get("Visibility") != "Collapsed" and node["Rect"]["Width"] > 0 and
+                       node["Rect"]["Height"] > 0)
+        if visible != (r > l and b > t):
+            raise AssertionError(f"{cid}.{part}: visibility differs, SDK {(l,t,r,b)}, WinUI {visible}")
+        if visible:
+            for axis, value in zip(("X", "Y", "Width", "Height"), (l, t, r-l, b-t)):
+                target = node["Rect"][axis]
+                if abs(value - target) > 1:
+                    raise AssertionError(f"{cid}.{part}.{axis}: SDK {value}, WinUI {target}")
+
+
+class TitleBarInfo(c.Structure):
+    _fields_ = [("size", w.DWORD), ("rect", w.RECT), ("state", w.DWORD * 6), ("buttons", w.RECT * 6)]
 
 
 class ThreadInfo(c.Structure):
@@ -58,8 +112,33 @@ def compare_buttons(reference, actual, stride, rect):
                     for x in range(x0 + 4, x1 - 4)
                     for k in (4 * (y * stride + x),) if max(frame[k:k+3]) < 180}
         a, b = ink(reference), ink(actual)
-        if min(len(a), len(b)) < 6 or len(a & b) < 0.7 * len(a | b):
-            raise AssertionError(f"native button {name}: pixels {len(a)}, {len(b)}, overlap {len(a & b)}")
+        if min(len(a), len(b)) < 6:
+            raise AssertionError(f"native button {name}: missing ink {len(a)}, {len(b)}")
+        # Measure placement separately from shape. Both native presenters
+        # rasterize a ten-pixel glyph, with one pixel of rounding at 96 DPI.
+        def bounds(points):
+            xs, ys = zip(*points)
+            return min(xs), min(ys), max(xs), max(ys)
+        ra, rb = bounds(a), bounds(b)
+        if any(abs(x - y) > 1 for x, y in zip(ra, rb)):
+            raise AssertionError(f"native button {name}: ink bounds {ra}, {rb}")
+        centered = {(x - rb[0] + ra[0], y - rb[1] + ra[1]) for x, y in b}
+        if len(a & centered) < 0.7 * len(a | centered):
+            raise AssertionError(f"native button {name}: pixels {len(a)}, {len(b)}, overlap {len(a & centered)}")
+        for channel in range(3):
+            # Check the background independently of antialiased edges and the
+            # mean channel difference over the entire button, including ink.
+            error = background = count = 0
+            for y in range(top, bottom):
+                for x in range(x0, x1):
+                    k = 4 * (y * stride + x) + channel
+                    diff = abs(reference[k] - actual[k])
+                    error += diff
+                    if (x, y) not in a and (x, y) not in b:
+                        background += diff
+                        count += 1
+            if not count or background > 16 * count or error >= 48 * (bottom - top) * (x1 - x0):
+                raise AssertionError(f"native button {name}: channel {channel} differs")
 
 
 def capture_frame(hwnd, width, height, screen_rect=None):
@@ -153,6 +232,8 @@ def drag_caption(child, hwnd, origin, drag_x, search_x, y, max_x, max_y):
     if drag(search_x, 24) != before:
         raise AssertionError("Search moved its owner")
 
+    nearby = set()
+
     def snap_windows():
         found = set()
 
@@ -161,10 +242,10 @@ def drag_caption(child, hwnd, origin, drag_x, search_x, y, max_x, max_y):
             other, rect, name = w.HWND(handle), w.RECT(), c.create_unicode_buffer(128)
             if (handle != hwnd.value and user.IsWindowVisible(other) and user.GetWindowRect(other, c.byref(rect))
                     and user.GetClassNameW(other, name, len(name)) and
-                    name.value in ("XamlExplorerHostIslandWindow", "Windows.UI.Core.CoreWindow") and
-                    rect.left <= max_x <= rect.right and abs(rect.top - max_y) < 96 and
-                    rect.right - rect.left >= 150 and rect.bottom - rect.top >= 64):
-                found.add(handle)
+                    rect.left <= max_x <= rect.right and rect.right - rect.left >= 150 and rect.bottom - rect.top >= 64):
+                nearby.add((name.value, rect.left, rect.top, rect.right, rect.bottom))
+                if name.value in ("XamlExplorerHostIslandWindow", "Windows.UI.Core.CoreWindow") and abs(rect.top - max_y) < 96:
+                    found.add(handle)
             return True
         user.EnumWindows(visit, 0)
         return found
@@ -174,7 +255,10 @@ def drag_caption(child, hwnd, origin, drag_x, search_x, y, max_x, max_y):
     try:
         version = sys.getwindowsversion()
         if version.product_type == 1 and version.build >= 22000:
-            wait_for(child, lambda: snap_windows() - old, "native Snap Layouts flyout absent")
+            try:
+                wait_for(child, lambda: snap_windows() - old, "native Snap Layouts flyout absent")
+            except AssertionError as error:
+                raise AssertionError(f"{error} at {max_x},{max_y}, nearby windows {sorted(nearby)}") from error
             print("caption: native Snap Layouts flyout observed")
         else:
             print("caption: native Maximize hit verified, Windows 11 shell observation outstanding")
@@ -249,6 +333,13 @@ def capture_gallery(program):
         outer = w.RECT()
         if not user.GetWindowRect(hwnd, c.byref(outer)):
             raise c.WinError()
+        info = TitleBarInfo(c.sizeof(TitleBarInfo))
+        user.SendMessageW(hwnd, 0x033F, 0, c.byref(info))  # WM_GETTITLEBARINFOEX
+        minimize, maximize, close = (info.buttons[i] for i in (2, 3, 5))
+        if not (minimize.left < minimize.right == maximize.left < maximize.right == close.left < close.right):
+            raise AssertionError("incomplete native caption accessibility bounds")
+        button_bounds = (minimize.left - outer.left, minimize.top - outer.top,
+                         close.right - outer.left, close.bottom - outer.top)
         pixels = capture_frame(hwnd, width, height, outer if live else None)
 
         # The probe uses the light theme. Fully transparent dark glyphs on
@@ -271,6 +362,16 @@ def capture_gallery(program):
         if not {8, 9, 20} <= native:
             raise AssertionError(f"missing native buttons {native}, rect {buttons.left} {buttons.right} origin {origin.x} {origin.y} offset {x} {y} width {width}")
         search = next(column for column in range(px(220), client_width - px(150), 4) if hit(column, px(20)) == 1)
+        transitions = []
+        drag = ((origin.y + px(22)) & 65535) << 16 | ((origin.x + px(210)) & 65535)
+        for maximized in (True, False):
+            pt = w.POINT(px(210), px(22))
+            if not user.ClientToScreen(hwnd, c.byref(pt)):
+                raise c.WinError()
+            post(0xA3, 2, ((pt.y & 65535) << 16) | (pt.x & 65535))
+            wait_for(child, lambda: bool(user.IsZoomed(hwnd)) == maximized, "maximize/restore")
+            transitions.append("Maximized" if user.IsZoomed(hwnd) else "Restored")
+        wait_for(child, geometry, "caption geometry after restore")
         if live:
             drag_caption(child, hwnd, origin, px(210), search + 8, px(20),
                          outer.left + (buttons.left + buttons.right) // 2,
@@ -280,7 +381,6 @@ def capture_gallery(program):
             post(0x202, 0, (px(20) << 16) | (search + 8))
         post(0x104, 0x25, 0x20000001)  # WM_SYSKEYDOWN, Alt+Left
         post(0x105, 0x25, 0xE0000001)
-        drag = ((origin.y + px(22)) & 65535) << 16 | ((origin.x + px(210)) & 65535)
         for message, key, param in ((0xA5, 2, drag), (0x106, 0x20, 0x20000001)):
             # WM_NCRBUTTONUP on HTCAPTION and WM_SYSCHAR for Alt+Space.
             post(message, key, param)
@@ -290,9 +390,7 @@ def capture_gallery(program):
                     post(0x100, 0x1B, 1)
                     time.sleep(0.1)
             wait_for(child, lambda: not menu_active(), "system menu stayed open")
-        for maximized in (True, False):
-            post(0xA3, 2, drag)  # WM_NCLBUTTONDBLCLK, HTCAPTION
-            wait_for(child, lambda: bool(user.IsZoomed(hwnd)) == maximized, "maximize/restore")
+            transitions.append("CaptionRightClickDismissed" if message == 0xA5 else "SystemMenuDismissed")
         # Pane closes this probe in its invocation callback. Returning to
         # dispatch must not use a destroyed window or invoke the action twice.
         pane = (px(16) << 16) | px(64)
@@ -302,8 +400,8 @@ def capture_gallery(program):
         if child.returncode or not out.endswith(b"PaneRequested\n"):
             raise AssertionError((child.returncode, out, err))
         return dict(dpi=dpi, width=width, height=height, x=x, y=y, client_width=client_width, pixels=pixels,
-                    buttons=(buttons.left, buttons.top, buttons.right, buttons.bottom),
-                    events=out.decode("utf-8").splitlines())
+                    buttons=button_bounds,
+                    transitions=transitions, events=out.decode("utf-8").splitlines())
     finally:
         if previous_dpi:
             user.SetThreadDpiAwarenessContext(w.HANDLE(previous_dpi))

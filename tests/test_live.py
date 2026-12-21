@@ -75,6 +75,45 @@ def _sfnt_ascent_px(font_path: Path, px_size: float) -> float:
 
 
 class LiveTestBinaryLookup(unittest.TestCase):
+    def test_caption_matrix_rejects_missing_and_duplicate_states(self):
+        from caption_window import state_matrix
+        sys.path.insert(0, str(ROOT / "reference"))
+        import run as ref_run
+        cases = ref_run.load_case_specs(ROOT / "reference/cases/title_bar.json")
+        rows = list(state_matrix(cases))
+        self.assertEqual(len(rows), 360)
+        self.assertEqual(len({(s["theme"], s["state"], s["scale"]) for s in rows}), 360)
+        self.assertEqual(len({s["id"] for s in rows}), 360)
+        key = next(k for k,v in cases.items() if v.get("state"))
+        with self.assertRaises(AssertionError):
+            list(state_matrix({**cases, "duplicate": cases[key]}))
+        cases.pop(key)
+        with self.assertRaises(AssertionError):
+            list(state_matrix(cases))
+
+    def test_caption_dump_rejects_geometry_and_peer_drift(self):
+        from caption_window import check_caption_dump
+        rect = dict(X=0, Y=0, Width=480, Height=32)
+        title = dict(X=8, Y=8, Width=48, Height=16)
+        peer = dict(ControlType="TitleBar", Name="Calculator", AutomationId="", IsEnabled=True,
+                    HasKeyboardFocus=False, Patterns=[], Rect=rect)
+        node = dict(Name="PART_TitleText", Rect=title, Children=[])
+        case = dict(automation=peer, layout=node)
+        coords = [0]*16 + [8,8,56,24] + [0]*12 + [0,0,480,32]
+        data = struct.pack("<36i3I", *(v*65536 for v in coords), 1, 0, 0)
+        data += b"controls:TitleBar\0TitleBar\0\0Calculator\0"
+        check_caption_dump("bar", data, case)
+        for key, value in (("Name", ""), ("AutomationId", "other"), ("IsEnabled", False),
+                           ("HasKeyboardFocus", True), ("Patterns", ["Invoke"]), ("ControlType", "Pane"),
+                           ("Rect", dict(rect, Width=400))):
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                check_caption_dump("bar", data, dict(case, automation=dict(peer, **{key: value})))
+        with self.assertRaisesRegex(AssertionError, "identity"):
+            check_caption_dump("bar", data.replace(b"controls:", b"wrong:"), case)
+        for changed in (dict(node, Visibility="Collapsed"), dict(node, Rect=dict(title, Y=0))):
+            with self.assertRaisesRegex(AssertionError, "TitleText"):
+                check_caption_dump("bar", data, dict(case, layout=changed))
+
     def test_hosted_caption_checks_client_and_native_order(self):
         from caption_window import check_button_hits, check_client
         rect = (10, 0, 148, 32)
@@ -100,6 +139,30 @@ class LiveTestBinaryLookup(unittest.TestCase):
                 frame[k:k+4] = bytes(4)
         rect = (0, 0, width, height)
         compare_buttons(frame, frame, width, rect)
+        # DWM and the AppWindow presenter round the system glyphs to
+        # adjacent device pixels. A second pixel is a layout error.
+        for offset in (1, 2):
+            moved = bytearray(white * width * height)
+            for x in (23, 69, 115):
+                for y in range(12, 22):
+                    k = (y * width + x + offset) * 4
+                    moved[k:k+4] = bytes(4)
+            if offset == 1:
+                compare_buttons(frame, moved, width, rect)
+            else:
+                with self.assertRaises(AssertionError):
+                    compare_buttons(frame, moved, width, rect)
+        for fault in ("color", "shape"):
+            changed = frame.copy()
+            for y in range(32):
+                for x in range(46):
+                    k = 4 * (y * width + x)
+                    if fault == "color" and changed[k]:
+                        changed[k] = 220
+                    if fault == "shape" and 12 <= y < 22 and x == 24:
+                        changed[k:k+4] = bytes(4)
+            with self.assertRaisesRegex(AssertionError, "minimize"):
+                compare_buttons(frame, changed, width, rect)
         for x in (23, 69, 115):
             changed = frame.copy()
             for y in range(12, 22):
@@ -4143,7 +4206,7 @@ class LiveReference(unittest.TestCase):
         mean_rgb = total_rgb / (3.0 * (len(win_bytes) // 4))
         self.assertLess(mean_rgb, 48.0, f"{cid}: RGB pixel buffer diverged (mean RGB diff={mean_rgb:.1f})")
 
-    def compare_caption(self, tmp, cid, spec, pixels, w, h, colors, insets=(0, 0)):
+    def compare_caption(self, tmp, cid, spec, pixels, w, h, colors, insets=(0, 0), case=None, *, accent=False):
         import run as ref_run
         import test_ui
 
@@ -4151,14 +4214,29 @@ class LiveReference(unittest.TestCase):
         if "frame" in spec:
             spec = {**spec, "properties": {"Width": spec["frame"]["width"], **spec["properties"], "Height": spec["frame"]["height"]}}
         kv = test_ui.Drawing._spec_to_control_file_kv(spec, w, h, colors, [f"font={font}"])
+        if accent:
+            kv.append("caption_accent=1")
+        if case is not None:
+            kv.append("caption_dump=1")
         kv.extend([f"left_inset={insets[0]}", f"right_inset={insets[1]}"])
         source = Path(tmp) / "shot.txt"
         source.write_text("\n".join(kv) + "\n", encoding="utf-8")
         run = ref_run.run_cmd(str(_test_binary("control-shots.exe")), "--control-file",
                               ref_run.to_win_path(source), capture_output=True, timeout=60)
-        self.compare_bgra_buffers(cid, pixels, run.stdout)
+        if case is not None:
+            from caption_window import check_caption_dump
+            check_caption_dump(cid, run.stdout[:-4*w*h], case)
+        rendered = run.stdout[-4*w*h:] if case is not None else run.stdout
+        self.compare_bgra_buffers(cid, pixels, rendered)
+        return rendered
 
     def test_live_title_bar(self):
+        self.check_title_bar_cases(hosted=False)
+
+    def test_live_hosted_title_bar(self):
+        self.check_title_bar_cases(hosted=True)
+
+    def check_title_bar_cases(self, hosted):
         import run as ref_run
 
         def descendants(node):
@@ -4169,7 +4247,16 @@ class LiveReference(unittest.TestCase):
         # Native caption buttons and glyphs are live-only. Exercise every case
         # explicitly, including those ineligible for the portable image store.
         specs = ref_run.load_case_specs(ROOT / "reference/cases/title_bar.json")
-        self.assertEqual(len({s["state"] for s in specs.values() if s.get("state")}), 30)
+        from caption_window import state_matrix
+        normal = [s for s in state_matrix(specs) if s["theme"] != "Contrast"]
+        specs = {k: v for k, v in specs.items() if not v.get("state") or v["theme"] == "Default"}
+        specs.update({s["id"]: s for s in normal})
+        self.assertEqual(len(normal), 240)
+        # A gesture failure aborts the reference process. Capture it separately
+        # so the state, peer and layout comparisons still run and report.
+        scripts = {k for k, v in specs.items() if v.get("script")}
+        self.assertEqual(scripts, {"title_bar-hosted"})
+        specs = {k: v for k, v in specs.items() if (k in scripts) == hosted}
         with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="caption-") as tmp:
             out = Path(tmp) / "out"
             ref_run.run_reference(self._ref_exe, out, snapshotted_specs=specs, work_dir=tmp)
@@ -4194,7 +4281,7 @@ class LiveReference(unittest.TestCase):
                     if spec["properties"].get("IsBackButtonVisible"):
                         self.assertIn("PART_BackButton", nodes, cid)
                     self.compare_caption(tmp, cid, spec, pixels, w, h, ["FF000000"] * 7,
-                                         (case["left_inset"], case["right_inset"]))
+                                         (case["left_inset"], case["right_inset"]), case)
                     continue
                 if spec.get("script"):
                     self.assertEqual(cid, "title_bar-hosted")
@@ -4214,25 +4301,32 @@ class LiveReference(unittest.TestCase):
                     self.assertGreater(len(colors), 1, "missing native caption buttons")
                     x, y, stride = caption["x"], caption["y"], caption["width"]
                     self.assertTrue(0 <= x <= stride - w and 0 <= y <= caption["height"] - h)
-                    hosted = b"".join(frame[4*(row*stride+x):4*(row*stride+x+w)] for row in range(y, y+h))
+                    hosted_pixels = b"".join(frame[4*(row*stride+x):4*(row*stride+x+w)] for row in range(y, y+h))
                     from caption_window import capture_gallery, compare_buttons, check_client
                     sdk = capture_gallery(_sample_binary("gallery.exe"))
+                    gestures = [e for e in events if e in ("CaptionSearchFocused", "BackRequested", "CaptionAfterBack",
+                                                           "CaptionRightClickDismissed", "SystemMenuDismissed")]
+                    action_names = {"SearchFocused": "CaptionSearchFocused", "BackRequested": "BackRequested",
+                                    "AfterBack": "CaptionAfterBack"}
+                    sdk_actions = [action_names[e.split("=")[0]] for e in sdk["events"][3:-1]]
+                    self.assertEqual(sdk["transitions"][:2] + sdk_actions + sdk["transitions"][2:],
+                                     caption["transitions"] + gestures)
                     self.assertEqual(sdk["dpi"], 96)
                     self.assertEqual(sdk["client_width"], w)
                     self.assertEqual((sdk["width"], sdk["x"], sdk["y"]), (stride, x, y))
-                    self.assertEqual(sdk["buttons"], (l, t, r, b))
+                    for actual, expected in zip(sdk["buttons"], (l, t, r, b), strict=True):
+                        self.assertAlmostEqual(actual, expected, delta=1, msg=str(sdk["buttons"]))
                     self.assertEqual(len(sdk["pixels"]), stride * sdk["height"] * 4)
                     self.assertEqual(sdk["height"], caption["height"])
                     self.compare_bgra_buffers(cid + " full window", frame, sdk["pixels"])
                     check_client(frame, sdk["pixels"], stride, caption["height"], x, y, w, h)
                     sdk_strip = b"".join(sdk["pixels"][4*(row*stride+x):4*(row*stride+x+w)]
                                          for row in range(y, y+h))
-                    self.compare_bgra_buffers(cid + " SDK window", hosted, sdk_strip)
+                    self.compare_bgra_buffers(cid + " SDK window", hosted_pixels, sdk_strip)
                     # Compare the native area separately so matching client pixels
                     # cannot conceal a blank or displaced system button strip.
-                    def button_pixels(data):
-                        return b"".join(data[4*(row*stride+l):4*(row*stride+r)] for row in range(t,b))
-                    self.compare_bgra_buffers(cid + " native buttons", button_pixels(frame), button_pixels(sdk["pixels"]))
+                    # A three-button strip has only 66 dark glyph pixels at
+                    # 96 DPI. Compare ink, location and color per button.
                     compare_buttons(frame, sdk["pixels"], stride, caption["buttons"])
                     def focus_at(name):
                         return [e["Focused"] for e in case["script_log"]["Events"] if e["Event"] == name]
@@ -4242,17 +4336,20 @@ class LiveReference(unittest.TestCase):
                                                     f"Enabled={peer['IsEnabled']}", f"Focused={peer['HasKeyboardFocus']}",
                                                     "SearchFocused", "BackRequested",
                                                     "AfterBack=" + focus_at("CaptionAfterBack")[0], "PaneRequested"])
-                    self.compare_caption(tmp, cid, spec, hosted, w, h, ["FF000000"] * 7,
-                                         (case["left_inset"], case["right_inset"]))
+                    self.compare_caption(tmp, cid, spec, hosted_pixels, w, h, ["FF000000"] * 7,
+                                         (case["left_inset"], case["right_inset"]), case)
                     continue
                 self.assertEqual(nodes["PART_LayoutRoot"]["Rect"]["Height"], 32, cid)
                 self.assertGreater(nodes["PART_TitleText"]["Rect"]["Width"], 0, cid)
                 self.assertGreater(nodes["PART_SubtitleText"]["Rect"]["Width"], 0, cid)
-                self.compare_caption(tmp, cid, spec, pixels, w, h, ["FF000000"] * 7)
+                self.compare_caption(tmp, cid, spec, pixels, w, h, ["FF000000"] * 7,
+                                     (case["left_inset"], case["right_inset"]), case)
                 compared.add((spec["theme"], spec["scale"]))
-            self.assertEqual(compared, {(theme, scale) for theme in ("Light","Dark","Default")
-                                        for scale in (1, 1.5, 2, 3)})
-            self.assertIn("title_bar-hosted", cases)
+            if hosted:
+                self.assertEqual(cases.keys(), scripts)
+            else:
+                self.assertEqual(compared, {(theme, scale) for theme in ("Light","Dark","Default")
+                                            for scale in (1, 1.5, 2, 3)})
 
     def test_live_first_four_controls_and_listview_selection_match_sdk(self):
         """D01 T01 s7: first four controls, native clipboard gallery walk, TextBox/ListView scripts, and pixel-compared live WinUI captures."""
@@ -4334,7 +4431,15 @@ class LiveReference(unittest.TestCase):
                 verify_native_clip_ordered(win_native_clip["steps"], swapped_sdk)
 
             # 2. Real Windows HighContrast 4-control probe (Button, ToggleSwitch, TextBox, ListView) with guaranteed restore.
-            hc_res = subprocess.run([str(exe), str(hc_dir), "--contrast-four-controls"], capture_output=True, text=True, timeout=120)
+            from caption_window import state_matrix
+            inputs = ref_run.load_case_specs(ROOT / "reference/cases/title_bar.json")
+            contrast = {s["id"]: s for s in state_matrix(inputs) if s["theme"] == "Contrast"}
+            self.assertEqual(len(contrast), 120)
+            case_file = Path(tmp) / "caption-contrast.json"
+            case_file.write_text(json.dumps({"cases": [{**s, "theme": "Default"} for s in contrast.values()]}),
+                                 encoding="utf-8")
+            hc_res = ref_run.run_cmd(str(exe), str(hc_dir), "--contrast-four-controls", "--cases",
+                                     ref_run.to_win_path(case_file), capture_output=True, text=True, timeout=600)
             self.assertEqual(hc_res.returncode, 0, hc_res.stdout + hc_res.stderr)
             hc_info = json.loads((hc_dir / "contrast_four.json").read_text(encoding="utf-8"))
             self.assertTrue(hc_info.get("restored"), f"HighContrast was not restored: {hc_info}")
@@ -4347,7 +4452,36 @@ class LiveReference(unittest.TestCase):
                 color = hc_info[key]
                 return f"FF{color & 255:02X}{(color >> 8) & 255:02X}{(color >> 16) & 255:02X}"
 
-            colors = [caption_color("window_sys_color"), caption_color("text_sys_color")] + ["FF000000"] * 5
+            colors = [caption_color(key) for key in ("window_sys_color", "text_sys_color", "button_face",
+                                                       "button_text", "highlight", "highlight_text", "gray_text")]
+            appearance = {}
+            for name in ("active", "inactive", "reactivated", "accent", "plain", "dark", "contrast", "restored"):
+                theme = {"dark": "Dark", "contrast": "Contrast"}.get(name, "Light")
+                spec = {"control": "TitleBar", "theme": theme, "properties": {"Width": 480, "Title": "Calculator"}}
+                if name == "inactive":
+                    spec["state"] = "TitleTextDeactivated"
+                palette = colors if theme == "Contrast" else [hc_info["caption_accent"]] * 7
+                pixels = (hc_dir / (name + ".bgra")).read_bytes()
+                rendered = self.compare_caption(tmp, name, spec, pixels, 480, 32, palette, accent=name == "accent")
+                appearance[name] = pixels, rendered
+            for i, source in enumerate(("WinUI", "SDK")):
+                active = appearance["active"][i]
+                for name in ("reactivated", "plain", "restored"):
+                    self.assertEqual(appearance[name][i], active, f"{source} failed to restore {name}")
+                self.assertNotEqual(appearance["inactive"][i], active, f"{source} ignored deactivation")
+                for name in ("accent", "dark"):
+                    self.assertNotEqual(appearance[name][i][:3], active[:3], f"{source} ignored {name}")
+            rows = json.loads((hc_dir / "cases.json").read_text(encoding="utf-8"))["cases"]
+            self.assertEqual(len(rows), len(contrast))
+            self.assertEqual({item["id"] for item in rows}, contrast.keys())
+            for item in rows:
+                cid = item["id"]
+                spec = contrast[cid]
+                self.assertEqual(item["state"], spec["state"], cid)
+                w, h = (round(spec["frame"][k]*spec["scale"]) for k in ("width", "height"))
+                self.assertEqual((item["width"], item["height"]), (w,h))
+                self.compare_caption(tmp, cid, spec, (hc_dir / item["file"]).read_bytes(), w, h, colors,
+                                     (item["left_inset"], item["right_inset"]), item)
             for pct in (100, 150, 200, 300):
                 cid = f"hc-caption-{pct}"
                 item = hc_info["captures"][cid]

@@ -819,6 +819,32 @@ static void cancel_mouse_leave(im_window *window, HWND handle) {
     }
 }
 
+/* DWM includes a transparent margin around the three buttons. Use their
+   accessibility bounds to reserve only the actual controls horizontally. */
+static bool caption_strip(HWND handle, RECT *strip) {
+    RECT outer;
+    POINT origin = {0};
+    if (!g_dwm_get_attr || FAILED(g_dwm_get_attr(handle, 5u, strip, sizeof(*strip))) ||
+        strip->right <= strip->left || strip->bottom <= strip->top ||
+        !GetWindowRect(handle, &outer) || !ClientToScreen(handle, &origin)) return false;
+    TITLEBARINFOEX info = {.cbSize = sizeof(info)};
+    DefWindowProcW(handle, WM_GETTITLEBARINFOEX, 0, (LPARAM)&info);
+    RECT first = info.rgrect[2], last = info.rgrect[5];
+    strip->left += outer.left - origin.x;
+    strip->right += outer.left - origin.x;
+    strip->top += outer.top - origin.y;
+    strip->bottom += outer.top - origin.y;
+    if (first.right > first.left && last.right > last.left) {
+        int left = (first.left < last.left ? first.left : last.left) - origin.x;
+        int right = (first.right > last.right ? first.right : last.right) - origin.x;
+        if (left >= strip->left && right <= strip->right) {
+            strip->left = left;
+            strip->right = right;
+        }
+    }
+    return true;
+}
+
 /* DWM can decline a hit on a desktop without composition. Use the frame's
    accessibility rectangles in screen coordinates before consulting the app. */
 static int native_button_at(HWND handle, POINT point) {
@@ -1401,11 +1427,17 @@ static void paint(im_window *window, HWND handle) {
         } else {
             /* DWM reads alpha in the glass strip. Ordinary canvases supply
                BGRX, while backdrop canvases already supply premultiplied BGRA. */
-            if (!st->caption_fullscreen && st->caption_test && !window->backdrop_active) {
+            if (!st->caption_fullscreen && st->caption_test) {
                 int glass = dip_to_px(st->caption_height, GetDpiForWindow(handle));
+                RECT strip;
+                bool native = caption_strip(handle, &strip);
                 for (int y = single_rect.top; y < single_rect.bottom && y < glass; ++y) {
                     uint32_t *row = canvas.pixels + (size_t)y * canvas.width;
-                    for (int x = single_rect.left; x < single_rect.right; ++x) row[x] |= 0xff000000u;
+                    for (int x = single_rect.left; x < single_rect.right; ++x) {
+                        if (native && y >= strip.top && y < strip.bottom && x >= strip.left && x < strip.right)
+                            row[x] = 0;
+                        else if (!window->backdrop_active) row[x] |= 0xff000000u;
+                    }
                 }
             }
             bool ok = blit_rect(screen, &canvas, single_rect);
@@ -3298,13 +3330,9 @@ bool im_window_caption_metrics(const im_window *window, im_caption_metrics *out)
     if (!out || !im_win_is_ui_thread() || !window_is_live(window) || !window->state->caption_test ||
         window->state->caption_fullscreen) return false;
     HWND handle = window->state->native;
-    RECT buttons, outer, client;
-    POINT pt = {0, 0};
-    if (!g_dwm_get_attr || FAILED(g_dwm_get_attr(handle, 5u /* DWMWA_CAPTION_BUTTON_BOUNDS */,
-                                                 &buttons, sizeof buttons)) ||
-        !GetWindowRect(handle, &outer) || !GetClientRect(handle, &client) || !ClientToScreen(handle, &pt) ||
-        buttons.right <= buttons.left || buttons.bottom <= buttons.top) return false;
-    int left = buttons.left + (outer.left - pt.x), right = buttons.right + (outer.left - pt.x);
+    RECT buttons, client;
+    if (!caption_strip(handle, &buttons) || !GetClientRect(handle, &client)) return false;
+    int left = buttons.left, right = buttons.right;
     if (right <= 0 || left >= client.right) return false;
     im_caption_metrics metrics = {.dpi = GetDpiForWindow(handle)};
     if (left < client.right - right) metrics.left_inset = right < client.right ? right : client.right;

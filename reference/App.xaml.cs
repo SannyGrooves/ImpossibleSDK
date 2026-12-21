@@ -168,7 +168,7 @@ public partial class App : Application
             }
             else if (contrastFourProbe)
             {
-                await RunContrastFourControlsProbeAsync(canvas, folder);
+                await RunContrastFourControlsProbeAsync(window, canvas, folder, casesPath);
             }
             else
             {
@@ -277,7 +277,17 @@ public partial class App : Application
         File.WriteAllText(Path.Combine(folder, "native_clipboard.json"), json);
     }
 
-    private static async Task RunContrastFourControlsProbeAsync(Grid canvas, string folder)
+    // CaptionTextBlockStyle sets XamlAutoFontFamily locally, overriding the
+    // font requested by the case. Apply the fixture font to both label parts.
+    private static void ApplyCaptionFont(DependencyObject root, FontFamily family)
+    {
+        if (root is TextBlock { Name: "PART_TitleText" or "PART_SubtitleText" } label)
+            label.FontFamily = family;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); ++i)
+            ApplyCaptionFont(VisualTreeHelper.GetChild(root, i), family);
+    }
+
+    private static async Task RunContrastFourControlsProbeAsync(Window window, Grid canvas, string folder, string? casesPath)
     {
         const uint SPI_GETHIGHCONTRAST = 0x0042;
         const uint SPI_SETHIGHCONTRAST = 0x0043;
@@ -290,6 +300,46 @@ public partial class App : Application
         {
             throw new InvalidOperationException("SPI_GETHIGHCONTRAST failed");
         }
+        // Change the same visible title bar throughout the probe. Only the
+        // existing contrast transaction changes a system preference.
+        var title = new TitleBar { Title = "Calculator", Width = 480, FontFamily = new FontFamily("Selawik") };
+        var frame = new Grid { Width = 480, Height = 32 };
+        frame.Children.Add(title);
+        canvas.Children.Add(frame);
+        async Task SaveTitle(string name, ElementTheme theme, Color ground)
+        {
+            frame.RequestedTheme = theme;
+            frame.Background = new SolidColorBrush(ground);
+            await Task.Delay(180);
+            ApplyCaptionFont(title, title.FontFamily);
+            var (pixels, width, height) = await CaptureSettledAsync(frame, name);
+            if (width != 480 || height != 32) throw new InvalidOperationException($"Unexpected {name} size");
+            File.WriteAllBytes(Path.Combine(folder, name + ".bgra"), pixels);
+        }
+        var light = Color.FromArgb(255, 243, 243, 243);
+        await SaveTitle("active", ElementTheme.Light, light);
+        var other = new Window { Content = new Grid() };
+        try
+        {
+            other.Activate();
+            if (GetForegroundWindow() != WinRT.Interop.WindowNative.GetWindowHandle(other))
+                throw new InvalidOperationException("Caption did not deactivate");
+            await SaveTitle("inactive", ElementTheme.Light, light);
+        }
+        finally
+        {
+            other.Close();
+            window.Activate();
+        }
+        await SaveTitle("reactivated", ElementTheme.Light, light);
+        var accent = new UISettings().GetColorValue(UIColorType.AccentDark1);
+        title.Background = new SolidColorBrush(accent);
+        title.Foreground = new SolidColorBrush(Colors.White);
+        await SaveTitle("accent", ElementTheme.Light, light);
+        title.ClearValue(Control.BackgroundProperty);
+        title.ClearValue(Control.ForegroundProperty);
+        await SaveTitle("plain", ElementTheme.Light, light);
+        await SaveTitle("dark", ElementTheme.Dark, Color.FromArgb(255, 32, 32, 32));
         var results = new Dictionary<string, object?>();
         bool restored = false;
         try
@@ -302,9 +352,18 @@ public partial class App : Application
             };
             bool enabledOk = SystemParametersInfoW(SPI_SETHIGHCONTRAST, hcOn.cbSize, ref hcOn, SPIF_SENDCHANGE);
             await Task.Delay(350);
+            results["caption_accent"] = $"{accent.A:X2}{accent.R:X2}{accent.G:X2}{accent.B:X2}";
             results["spi_enabled"] = enabledOk;
+            // SPI reports success before the new palette reaches the window.
+            for (int n = 0; n < 40 && !new AccessibilitySettings().HighContrast; ++n) await Task.Delay(50);
+            await Task.Delay(650);
             results["window_sys_color"] = GetSysColor(5);
             results["text_sys_color"] = GetSysColor(8);
+            results["button_face"] = GetSysColor(15);
+            results["button_text"] = GetSysColor(18);
+            results["highlight"] = GetSysColor(13);
+            results["highlight_text"] = GetSysColor(14);
+            results["gray_text"] = GetSysColor(17);
 
             var items = new (string id, FrameworkElement el, int w, int h)[]
             {
@@ -335,6 +394,9 @@ public partial class App : Application
                 throw new InvalidOperationException("TitleBar requires active high contrast");
             uint rgb = GetSysColor(5);
             var background = Color.FromArgb(255, (byte)rgb, (byte)(rgb >> 8), (byte)(rgb >> 16));
+            canvas.Children.Clear();
+            canvas.Children.Add(frame);
+            await SaveTitle("contrast", ElementTheme.Default, background);
             foreach (int pct in new[] { 100, 150, 200, 300 })
             {
                 canvas.Children.Clear();
@@ -345,11 +407,14 @@ public partial class App : Application
                 canvas.Children.Add(box);
                 await Task.Delay(180);
                 var rtb = new RenderTargetBitmap();
+                ApplyCaptionFont(bar, bar.FontFamily);
                 await rtb.RenderAsync(box, 480 * pct / 100, 32 * pct / 100);
                 string id = $"hc-caption-{pct}";
                 File.WriteAllBytes(Path.Combine(folder, id + ".bgra"), (await rtb.GetPixelsAsync()).ToArray());
                 captures[id] = new { file = id + ".bgra", w = rtb.PixelWidth, h = rtb.PixelHeight };
             }
+            if (casesPath != null)
+                await RunCases(window, canvas, folder, casesPath, background);
             results["captures"] = captures;
         }
         finally
@@ -357,6 +422,9 @@ public partial class App : Application
             origHc.cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<HIGHCONTRASTW>();
             restored = SystemParametersInfoW(SPI_SETHIGHCONTRAST, origHc.cbSize, ref origHc, SPIF_SENDCHANGE);
             results["restored"] = restored;
+            canvas.Children.Clear();
+            canvas.Children.Add(frame);
+            await SaveTitle("restored", ElementTheme.Light, light);
             File.WriteAllText(Path.Combine(folder, "contrast_four.json"), JsonSerializer.Serialize(results));
         }
     }
@@ -2075,7 +2143,7 @@ public partial class App : Application
         return image;
     }
 
-    private static async Task RunCases(Window window, Grid canvas, string folder, string? casesPath)
+    private static async Task RunCases(Window window, Grid canvas, string folder, string? casesPath, Color? contrastGround = null)
     {
         double hostDpi = canvas.XamlRoot.RasterizationScale;
         var specs = LoadCases(casesPath);
@@ -2099,6 +2167,9 @@ public partial class App : Application
             }
             string flowDirName = string.IsNullOrEmpty(spec.FlowDirection) ? "LeftToRight" : spec.FlowDirection;
             var flowDir = ParseEnum<FlowDirection>(spec.Id, "flow_direction", flowDirName);
+            // Measure caption parts from the physical left edge. CreateElement
+            // applies the requested flow to the bar itself.
+            var frameFlow = spec.Control == "TitleBar" ? FlowDirection.LeftToRight : flowDir;
             int logicalW = spec.Frame.Width;
             int logicalH = spec.Frame.Height;
             int pixelW = (int)Math.Round(logicalW * scale);
@@ -2108,6 +2179,7 @@ public partial class App : Application
                 ? ParseColor(spec.Id, "frame.background", spec.Frame.Background)
                 : (theme == ElementTheme.Dark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 243, 243, 243));
 
+            if (contrastGround.HasValue) ground = contrastGround.Value;
             if (spec.Control == "TitleBar")
             {
                 bool dark = theme == ElementTheme.Dark || (theme == ElementTheme.Default && canvas.ActualTheme == ElementTheme.Dark);
@@ -2140,7 +2212,7 @@ public partial class App : Application
                     Width = nativeScaleMatch ? logicalW : pixelW,
                     Height = nativeScaleMatch ? logicalH : pixelH,
                     RequestedTheme = theme,
-                    FlowDirection = flowDir,
+                    FlowDirection = frameFlow,
                     Background = new SolidColorBrush(ground),
                     Children = { element },
                 };
@@ -2155,7 +2227,7 @@ public partial class App : Application
                     Width = logicalW,
                     Height = logicalH,
                     RequestedTheme = theme,
-                    FlowDirection = flowDir,
+                    FlowDirection = frameFlow,
                     Background = new SolidColorBrush(ground),
                     Children = { element },
                 };
@@ -2170,7 +2242,7 @@ public partial class App : Application
                     Width = logicalW,
                     Height = logicalH,
                     RequestedTheme = theme,
-                    FlowDirection = flowDir,
+                    FlowDirection = frameFlow,
                     Background = new SolidColorBrush(ground),
                     Children = { element },
                 };
@@ -2194,8 +2266,14 @@ public partial class App : Application
                 captureTarget.HorizontalAlignment = HorizontalAlignment.Left;
                 canvas.Background = new SolidColorBrush(ground);
                 window.ExtendsContentIntoTitleBar = true;
-                window.AppWindow.ResizeClient(new Windows.Graphics.SizeInt32(logicalW, 452));
                 window.SetTitleBar(element);
+                await Task.Delay(150);
+                // ResizeClient assumes the default top inset even for a custom
+                // frame. Size by the current measured non-client dimensions.
+                var outer = window.AppWindow.Size;
+                var client = window.AppWindow.ClientSize;
+                window.AppWindow.Resize(new Windows.Graphics.SizeInt32(
+                    logicalW + outer.Width - client.Width, 452 + outer.Height - client.Height));
             }
             await Task.Delay(80);
 
@@ -2206,6 +2284,20 @@ public partial class App : Application
                 {
                     throw new InvalidOperationException($"{stSpec.Id}.state: '{stSpec.Control}' is not a Control and has no visual states");
                 }
+                if (ctrl is TitleBar bar && stSpec.State!.EndsWith("Deactivated", StringComparison.Ordinal))
+                {
+                    // TitleBar.cpp changes every visible group together on deactivation.
+                    foreach (var (part, visible) in new[] {
+                        ("BackButton", bar.IsBackButtonVisible), ("PaneToggleButton", bar.IsPaneToggleButtonVisible),
+                        ("Icon", bar.IconSource != null), ("LeftHeader", bar.LeftHeader != null),
+                        ("TitleText", !string.IsNullOrEmpty(bar.Title)), ("SubtitleText", !string.IsNullOrEmpty(bar.Subtitle)),
+                        ("Content", bar.Content != null), ("RightHeader", bar.RightHeader != null) })
+                    {
+                        if (visible && part + "Deactivated" != stSpec.State &&
+                            !VisualStateManager.GoToState(bar, part + "Deactivated", false))
+                            throw new InvalidOperationException($"Missing {part} deactivation state");
+                    }
+                }
                 bool awaited = await ApplyVisualStateAsync(stSpec.Id, ctrl, stSpec.State!, stSpec.UseTransitions, stSpec.StoryboardTimeoutMs);
                 if (ReferenceEquals(stEl, element))
                 {
@@ -2213,6 +2305,7 @@ public partial class App : Application
                 }
             }
 
+            if (element is TitleBar caption) ApplyCaptionFont(caption, caption.FontFamily);
             // Capture the idle frame on both hosts before moving focus into Search.
             var captionFrame = hostedCaption ? await CaptureCaptionAsync(window, folder, spec.Id) : null;
             ScriptResultDto? scriptResult = null;
@@ -2229,6 +2322,16 @@ public partial class App : Application
             double dumpLayoutScale = ((isProbe || spec.LayoutAtScale) && !nativeScaleMatch) ? scale : 1.0;
             double dumpAutoLogicalScale = nativeScaleMatch ? 1.0 : scale;
             LayoutNode layoutDump = Dump.DumpLayout(innerFrame, dumpLayoutScale, includeDesiredSize: spec.LayoutAtScale, includeTextLines: spec.DumpTextLines);
+            // UIA reports the intersection with the host viewport. At 300%
+            // the 2400-pixel bitmap exceeds the monitor. Query the same peer
+            // in its full logical frame after capturing the scaled image.
+            if (element is TitleBar && captureTarget is Viewbox view)
+            {
+                view.Width = logicalW;
+                view.Height = logicalH;
+                view.UpdateLayout();
+                dumpAutoLogicalScale = 1;
+            }
             AutomationNode automationDump = Dump.DumpAutomation(innerFrame, element, dumpAutoLogicalScale, dumpLayoutScale);
 
             var entry = new Dictionary<string, object?>

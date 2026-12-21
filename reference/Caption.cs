@@ -24,6 +24,9 @@ public partial class App
         public uint Used, Important;
     }
 
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    private static extern bool PostCaptionMessage(IntPtr hwnd, uint message, IntPtr key, IntPtr point);
+
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out CaptionRect rect);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hwnd);
@@ -41,12 +44,26 @@ public partial class App
     private static async Task<object> CaptureCaptionAsync(Window window, string folder, string id)
     {
         var hwnd = WindowNative.GetWindowHandle(window);
-        if (!GetWindowRect(hwnd, out var r) ||
-            DwmGetWindowAttribute(hwnd, 5, out var buttons, Marshal.SizeOf<CaptionRect>()) < 0 ||
-            buttons.Left >= buttons.Right || buttons.Top >= buttons.Bottom)
-            throw new InvalidOperationException("Native caption geometry unavailable");
+        // SetTitleBar and ResizeClient post independent non-client layout changes.
+        // Wait for the windowing API to publish its actual button reservation.
+        var bar = window.AppWindow.TitleBar;
+        for (int n = 0; n < 60 && (bar.RightInset <= 0 || bar.Height <= 0 || GetForegroundWindow() != hwnd); ++n)
+            await Task.Delay(50);
         var origin = new WinPoint();
-        if (!ClientToScreen(hwnd, ref origin)) throw new InvalidOperationException("Missing caption client origin");
+        if (!GetWindowRect(hwnd, out var r) || !ClientToScreen(hwnd, ref origin))
+            throw new InvalidOperationException("Missing caption window or client origin");
+        int inset = bar.RightInset;
+        if (inset <= 0 || bar.Height <= 0)
+            throw new InvalidOperationException($"Missing AppWindow caption reservation {inset}x{bar.Height}");
+        // AppWindow can own the strip itself. In that case there is no DWM
+        // button rectangle. Measure the reserved region from the client edge.
+        if (DwmGetWindowAttribute(hwnd, 5, out var buttons, Marshal.SizeOf<CaptionRect>()) < 0 ||
+            buttons.Left >= buttons.Right || buttons.Top >= buttons.Bottom)
+        {
+            int edge = origin.X - r.Left + window.AppWindow.ClientSize.Width;
+            buttons = new CaptionRect { Left = edge - inset, Right = edge, Top = origin.Y - r.Top,
+                                        Bottom = origin.Y - r.Top + bar.Height };
+        }
         int width = r.Right - r.Left, height = r.Bottom - r.Top;
         int count = checked(width * height * 4);
         var pixels = new byte[count];
@@ -85,15 +102,20 @@ public partial class App
         }
         File.WriteAllBytes(Path.Combine(folder, id + ".window.bgra"), pixels);
         var presenter = (OverlappedPresenter)window.AppWindow.Presenter;
-        var inset = window.AppWindow.TitleBar.RightInset;
-        presenter.Maximize();
-        await Task.Delay(300);
-        bool maximized = presenter.State == OverlappedPresenterState.Maximized;
-        presenter.Restore();
-        await Task.Delay(300);
-        if (!maximized || presenter.State != OverlappedPresenterState.Restored)
-            throw new InvalidOperationException("Caption maximize and restore failed");
+        var transitions = new System.Collections.Generic.List<string>();
+        foreach (var state in new[] { OverlappedPresenterState.Maximized, OverlappedPresenterState.Restored })
+        {
+            var pt = new WinPoint { X = 210, Y = 22 };
+            if (!ClientToScreen(hwnd, ref pt) || GetForegroundWindow() != hwnd ||
+                !PostCaptionMessage(hwnd, 0xA3, (IntPtr)2, (IntPtr)((pt.Y << 16) | (pt.X & 65535))))
+                throw new InvalidOperationException("Caption double click failed");
+            for (int n = 0; n < 40 && presenter.State != state; ++n) await Task.Delay(50);
+            if (presenter.State != state) throw new InvalidOperationException($"Expected caption state {state}");
+            transitions.Add(presenter.State.ToString());
+            await Task.Delay(150);
+        }
+        bool maximized = transitions[0] == "Maximized";
         return new { width, height, inset, x = origin.X - r.Left, y = origin.Y - r.Top, buttons = new[] { buttons.Left, buttons.Top, buttons.Right, buttons.Bottom },
-                     maximized, restored = true };
+                     transitions, maximized, restored = presenter.State == OverlappedPresenterState.Restored };
     }
 }
