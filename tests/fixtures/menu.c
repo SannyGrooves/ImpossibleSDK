@@ -363,7 +363,12 @@ int main(int argc, char **argv) {
         move.dev_x=parent.left+D(44); move.dev_y=parent.top+D(50); move.timestamp_ms=1000;
         CHECK(im_menu_flyout_input(&f,&move,IM_ONE));
         CHECK(!im_menu_flyout_tick(&f,pid,1399) && f.depth==2);
-        CHECK(im_menu_flyout_tick(&f,pid,1400) && f.depth==1 && view->focus==1);
+        im_input_event leave={.kind=IM_INPUT_POINTER_LEAVE,.device=move.device};
+        CHECK(im_menu_flyout_input(&f,&leave,IM_ONE));
+        CHECK(!im_menu_flyout_tick(&f,pid,1400) && f.depth==2);
+        move.timestamp_ms=1500;
+        CHECK(im_menu_flyout_input(&f,&move,IM_ONE));
+        CHECK(im_menu_flyout_tick(&f,pid,1900) && f.depth==1 && view->focus==1);
         CHECK(tree.focused_peer==view->rows[1].peer);
         letter=(im_input_event){.kind=IM_INPUT_TEXT,.codepoint='c'};
         CHECK(im_menu_flyout_input(&f,&letter,IM_ONE) && view->focus==2);
@@ -483,6 +488,21 @@ int main(int argc, char **argv) {
         CHECK(!commands[i].observer_count);
         im_command_destroy(&commands[i]);
     }
+    f.source=top; f.count=3; f.bindings=NULL; f.binding_count=0;
+    CHECK(im_menu_flyout_open(&f,anchor,2000));
+    im_popup_id root_popup=f.levels[0].popup;
+    im_input_event pen={.device=IM_DEVICE_PEN,.kind=IM_INPUT_POINTER_MOVE,.pointer_id=55,.timestamp_ms=2010,
+                        .dev_x=f.levels[0].bounds.left+D(30),.dev_y=f.levels[0].bounds.top+D(16)};
+    CHECK(im_menu_flyout_input(&f,&pen,IM_ONE) && view->pending==0);
+    pen.kind=IM_INPUT_POINTER_LEAVE;
+    CHECK(im_menu_flyout_input(&f,&pen,IM_ONE) && !im_menu_flyout_tick(&f,root_popup,2500));
+    pen.kind=IM_INPUT_POINTER_DOWN;
+    CHECK(im_menu_flyout_input(&f,&pen,IM_ONE) && view->captured);
+    pen.kind=IM_INPUT_POINTER_CANCEL;
+    CHECK(im_menu_flyout_input(&f,&pen,IM_ONE) && !view->captured && view->pressed==SIZE_MAX);
+    pen.kind=IM_INPUT_POINTER_UP;
+    CHECK(!im_menu_flyout_input(&f,&pen,IM_ONE) && f.depth==1);
+    im_menu_flyout_close(&f);
     im_popup_manager_destroy(&manager);
     im_peer_tree_destroy(&tree);
     free(data);

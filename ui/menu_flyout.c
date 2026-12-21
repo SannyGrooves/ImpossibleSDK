@@ -402,6 +402,16 @@ bool im_menu_flyout_input(im_menu_flyout *f, const im_input_event *e, im_fixed s
         im_menu_flyout_close(f);
         return true;
     }
+    if (e->kind == IM_INPUT_POINTER_LEAVE || e->kind == IM_INPUT_POINTER_CANCEL) {
+        bool handled = false;
+        for (size_t i=0; i<f->depth; ++i) {
+            im_menu_level *p = &f->levels[i];
+            if (p->menu.captured && p->menu.pointer != e->pointer_id) continue;
+            p->departing = false;
+            handled |= im_menu_input(&p->menu,e,IM_ONE);
+        }
+        return handled;
+    }
     im_menu_level *level = &f->levels[f->depth-1];
     level->selected = SIZE_MAX;
     if (e->kind == IM_INPUT_KEY_DOWN && !e->key_repeat) {
