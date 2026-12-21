@@ -913,6 +913,9 @@ static int test_frame_and_icons(void) {
     POINT caption_top = {0, 0};
     ClientToScreen(ha, &caption_top);
     CHECK(caption_top.y < before_caption.y, "only one caption, client extends into frame");
+    CHECK(caption_top.y == oa.top, "caption starts at the native top edge");
+    CHECK(SendMessageW(ha, WM_NCHITTEST, 0, MAKELPARAM(caption_top.x + 90, oa.top + 1)) == HTTOP,
+          "extended caption keeps its top resize border");
     im_caption_metrics metrics = {0};
     CHECK(im_window_caption_metrics(&wa, &metrics) && metrics.dpi == (unsigned)dpi_a &&
           metrics.right_inset > 0, "native caption reservation");

@@ -823,7 +823,7 @@ static void cancel_mouse_leave(im_window *window, HWND handle) {
    accessibility rectangles in screen coordinates before consulting the app. */
 static int native_button_at(HWND handle, POINT point) {
     TITLEBARINFOEX info = {.cbSize = sizeof(info)};
-    SendMessageW(handle, WM_GETTITLEBARINFOEX, 0, (LPARAM)&info);
+    DefWindowProcW(handle, WM_GETTITLEBARINFOEX, 0, (LPARAM)&info);
     /* On extended frames the accessibility rectangles can end above
        the glyph centers. DWM supplies the composed strip in window space.
        Keep each accessible button's horizontal bounds and identity. */
@@ -1581,12 +1581,13 @@ dispatch:
             use_default = true;
             break;
         }
-        /* Keep the native left, right and bottom resize frame. At the top keep
-           just the matching resize inset, replacing the native title row. */
+        /* AppWindow extends the restored client all the way to the top.
+           Maximized windows still need the off-screen resize inset. */
         RECT *client = &((NCCALCSIZE_PARAMS *)longer)->rgrc[0];
         RECT outer = *client;
         DefWindowProcW(handle, message, wide, longer);
-        client->top = outer.top + (client->left - outer.left);
+        client->top = outer.top;
+        if (GetWindowLongPtrW(handle, GWL_STYLE) & WS_MAXIMIZE) client->top += client->left - outer.left;
         if (client->top > client->bottom) client->top = client->bottom;
         result = 0;
         break;
@@ -1842,7 +1843,7 @@ dispatch:
         POINT pt = {GET_X_LPARAM(longer), GET_Y_LPARAM(longer)};
         if (st && !st->caption_fullscreen && st->caption_test && wide == HTCAPTION &&
             ScreenToClient(handle, &pt) && caption_hit(window, handle, pt.x, pt.y) == HTCAPTION)
-            result = SendMessageW(handle, WM_SYSCOMMAND, SC_KEYMENU, VK_SPACE);
+            result = DefWindowProcW(handle, WM_SYSCOMMAND, SC_KEYMENU, VK_SPACE);
         else use_default = true;
         break;
     }
@@ -1852,7 +1853,15 @@ dispatch:
             POINT pt = {GET_X_LPARAM(longer), GET_Y_LPARAM(longer)};
             int native = st && st->caption_test ? native_button_at(handle, pt) : HTNOWHERE;
             if (native != HTNOWHERE) hit = native;
-            else if (ScreenToClient(handle, &pt)) hit = caption_hit(window, handle, pt.x, pt.y);
+            else if (ScreenToClient(handle, &pt)) {
+                RECT outer;
+                POINT origin = {0};
+                LONG_PTR style = GetWindowLongPtrW(handle, GWL_STYLE);
+                if (st && st->caption_test && (style & (WS_THICKFRAME | WS_MAXIMIZE)) == WS_THICKFRAME &&
+                    GetWindowRect(handle, &outer) && ClientToScreen(handle, &origin) && pt.y < origin.x - outer.left)
+                    hit = HTTOP;
+                else hit = caption_hit(window, handle, pt.x, pt.y);
+            }
         }
         result = hit;
         break;
