@@ -2154,6 +2154,12 @@ class GuideDocs(unittest.TestCase):
 class ReferenceHarness(unittest.TestCase):
     """Store, package, dump, masking, and script-log checks that run on any host without a display session."""
 
+    def test_native_access_key_has_no_second_binding(self):
+        source = (ROOT / "reference/Menu.cs").read_text(encoding="utf-8")
+        self.assertNotIn("KeyboardAccelerators.Add", source)
+        self.assertIn("AccessKeyInvoked +=", source)
+        self.assertIn("AccessKeyScopeOwner", source)
+
     def _ref_modules(self):
         sys.path.insert(0, str(ROOT / "reference"))
         sys.path.insert(0, str(ROOT / "tools/winui"))
