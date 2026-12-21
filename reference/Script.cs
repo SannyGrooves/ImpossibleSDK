@@ -226,6 +226,30 @@ public static class Script
         return pt;
     }
 
+    internal static async Task HoverSubmenuAsync(Window window, MenuFlyoutSubItem owner)
+    {
+        var hwnd = WindowNative.GetWindowHandle(window);
+        var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(owner);
+        var rect = peer.GetBoundingRectangle();
+        if (rect.IsEmpty || !double.IsFinite(rect.X) || !double.IsFinite(rect.Y) || rect.Width <= 0 || rect.Height <= 0)
+            throw new InvalidOperationException("Submenu has no on-screen rectangle");
+        var point = new POINT { X = checked((int)(rect.X + rect.Width / 2)), Y = checked((int)(rect.Y + rect.Height / 2)) };
+        if (!GetCursorPos(out POINT saved)) throw new InvalidOperationException("Cannot save pointer position");
+        try
+        {
+            EnsureForeground(hwnd, "submenu_hover");
+            SendMouse(point, MOUSEEVENTF_MOVE);
+            await WaitSettleAsync(owner.DispatcherQueue, 120);
+            if (owner.Items[0].IsLoaded) throw new InvalidOperationException("Submenu opened without its delay");
+            await WaitSettleAsync(owner.DispatcherQueue, 630);
+            if (!owner.Items[0].IsLoaded) throw new InvalidOperationException("Hover did not open submenu");
+        }
+        finally
+        {
+            SetCursorPos(saved.X, saved.Y);
+        }
+    }
+
     private static void SendMouse(POINT pt, uint flags)
     {
         int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);

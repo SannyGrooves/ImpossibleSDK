@@ -84,6 +84,16 @@ class LiveTestBinaryLookup(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 check_menu_trace(spec, data, bad)
 
+    def test_menu_hover_checks_child_focus_and_return(self):
+        from menu_window import check_menu_trace
+        spec = {"id": "hover", "script": [{"action": "submenu_hover"}, {"key": "Left"}, {"key": "Escape"}]}
+        trace = [[1, 0, 0], [101, 0, 0], [4, 0, 0], [0, 0, 0]]
+        data = b"".join(struct.pack("<3i", *entry) for entry in trace)
+        check_menu_trace(spec, data, trace)
+        for i in (1, 2):
+            with self.assertRaises(AssertionError):
+                check_menu_trace(spec, data, [*trace[:i], trace[i-1], *trace[i+1:]])
+
     def test_menu_matrix_requires_distinct_states_and_special_rows(self):
         from menu_window import state_matrix
         cases = json.loads((ROOT / "reference/cases/menu.json").read_text())["cases"]
@@ -4272,7 +4282,7 @@ class LiveReference(unittest.TestCase):
 
         inputs = ref_run.load_case_specs(ROOT / "reference/cases/menu.json")
         specs = {k: v for k, v in inputs.items() if v.get("script")}
-        self.assertEqual(set(specs), {"menu-keys-" + k for k in ("enter", "space", "escape", "submenu")})
+        self.assertEqual(set(specs), {"menu-keys-" + k for k in ("enter", "space", "escape", "submenu", "rtl", "bounds", "hover")})
         with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="menu-keys-") as tmp:
             out = Path(tmp) / "out"
             ref_run.run_reference(self._ref_exe, out, snapshotted_specs=specs, work_dir=tmp)

@@ -657,8 +657,20 @@ static bool menu_script(HANDLE out, im_menu_options options, im_menu_item *items
         .fallback=menu_selected,.ctx=&actions,.work={0,0,900*IM_ONE,700*IM_ONE}};
     ok=im_menu_flyout_open(&flyout,(im_rect){0},0);
     for (unsigned i=0; ok && i<=length; ++i) {
-        if (i) {
-            im_input_event e={.kind=IM_INPUT_KEY_DOWN,.key=keys[i-1],.timestamp_ms=i*500};
+        if (i && !keys[i-1]) {
+            im_menu_level *parent=&flyout.levels[0];
+            if (flyout.depth!=1 || !count || items[count-1].kind!=IM_MENU_SUBMENU) { ok=false; break; }
+            im_rect row=parent->rows[count-1].bounds;
+            im_input_event move={.kind=IM_INPUT_POINTER_MOVE,.device=IM_DEVICE_MOUSE,.timestamp_ms=i*1000,
+                .dev_x=parent->bounds.left+(row.left+row.right)/2,.dev_y=parent->bounds.top+(row.top+row.bottom)/2};
+            if (!im_menu_flyout_input(&flyout,&move,IM_ONE) ||
+                im_menu_flyout_tick(&flyout,parent->popup,move.timestamp_ms+120) || flyout.depth!=1 ||
+                !im_menu_flyout_tick(&flyout,parent->popup,move.timestamp_ms+750) || flyout.depth!=2) {
+                ok=false;
+                break;
+            }
+        } else if (i) {
+            im_input_event e={.kind=IM_INPUT_KEY_DOWN,.key=keys[i-1],.timestamp_ms=i*1000};
             (void)im_menu_flyout_input(&flyout,&e,IM_ONE);
             e.kind=IM_INPUT_KEY_UP;
             (void)im_menu_flyout_input(&flyout,&e,IM_ONE);
@@ -819,6 +831,10 @@ static int emit_control_file(HANDLE out) {
         else if (str_eq_c(k, "placeholder")) { if (!copy_str_unescaped_checked(placeholder, sizeof(placeholder), v)) return 3; }
         else if (str_eq_c(k, "font")) { if (!copy_str_checked(font_path, sizeof(font_path), v)) return 3; }
         else if (str_eq_c(k,"menu_dump")) { if (!str_eq_c(v,"1")) return 3; menu_dump=true; }
+        else if (str_eq_c(k,"menu_hover")) {
+            if (key_count>=32 || !str_eq_c(v,"1")) return 3;
+            menu_keys[key_count++]=0;
+        }
         else if (str_eq_c(k,"menu_key")) {
             int key;
             if (key_count>=32 || !parse_int_c(v,&key) || key<1 || key>255) return 3;

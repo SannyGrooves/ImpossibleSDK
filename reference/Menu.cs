@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
@@ -66,6 +67,12 @@ public partial class App
         Sample();
         foreach (var step in steps)
         {
+            if (!closed.IsCompleted && step.Action == "submenu_hover" && menu.Items.Last() is MenuFlyoutSubItem sub)
+            {
+                await Script.HoverSubmenuAsync(window, sub);
+                Sample();
+                continue;
+            }
             if (closed.IsCompleted || !step.UseFocused || step.Action != "key_press")
                 throw new InvalidOperationException("Menu script requires an open popup and focused key presses");
             await Script.RunAsync(window, anchor, new[] { step });

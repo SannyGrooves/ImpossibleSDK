@@ -3717,6 +3717,9 @@ class Drawing(unittest.TestCase):
             keycodes = {"Tab": 9, "Enter": 13, "Escape": 27, "Space": 32, "Left": 37, "Up": 38,
                         "Right": 39, "Down": 40, "Home": 36, "End": 35}
             for step in spec.get("script", []):
+                if step == {"action": "submenu_hover"}:
+                    kv.append("menu_hover=1")
+                    continue
                 if step["action"] != "key_press" or not step.get("use_focused") or step.get("modifiers"):
                     raise ValueError(f"unsupported menu action {step}")
                 kv.append(f"menu_key={keycodes[step['key']]}")
