@@ -104,18 +104,49 @@ static void paint(im_window *w, im_canvas *canvas) {
         .caption={.font=&probe.font,.font_size=im_type_ramp(IM_TYPE_CAPTION)->font_size,.kerning=true}
     };
     if (!im_title_bar_update(&probe.bar, &options, 0) || !im_title_bar_draw(&probe.bar, &surface)) return;
-    for (int y = 0; y < HEIGHT; ++y)
-        for (int x = 0; x < WIDTH; ++x) probe.frame[y*WIDTH+x] = canvas->pixels[y*canvas->width+x];
     probe.painted = true;
 }
 
+/* Read the presented client after EndPaint. The application may discard a
+   superseded draw, so the callback buffer is never an observation. */
+static bool read_client(HWND hwnd) {
+    HDC dc = GetDC(hwnd);
+    if (!dc) return false;
+    HDC mem = CreateCompatibleDC(dc);
+    BITMAPINFO bi = {.bmiHeader = {.biSize=sizeof(BITMAPINFOHEADER), .biWidth=WIDTH,
+        .biHeight=-HEIGHT, .biPlanes=1, .biBitCount=32, .biCompression=BI_RGB}};
+    void *bits = NULL;
+    HBITMAP dib = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    bool ok = false;
+    if (mem && dib && bits) {
+        HGDIOBJ old = SelectObject(mem, dib);
+        if (old) {
+            ok = BitBlt(mem, 0, 0, WIDTH, HEIGHT, dc, 0, 0, SRCCOPY) != 0;
+            if (!SelectObject(mem, old)) ok = false;
+            if (ok) for (int i=0; i<WIDTH*HEIGHT; ++i) probe.frame[i] = ((uint32_t *)bits)[i];
+        }
+    }
+    if (mem) DeleteDC(mem);
+    if (dib) DeleteObject(dib);
+    ReleaseDC(hwnd, dc);
+    return ok;
+}
+
 static bool snapshot(im_window *w, bool inactive) {
-    HWND hwnd = w->state->native;
+    for (unsigned attempt=0; attempt<200; ++attempt) {
+        MSG msg;
+        for (int i=0; i<64 && PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE); ++i) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if (probe.painted && w->painted && probe.bar.options.inactive == inactive &&
+            probe.bar.options.accent_title_bars == probe.accent &&
+            probe.bar.options.palette.theme == (probe.contrast ? IM_CONTRAST : probe.dark ? IM_DARK : IM_LIGHT)) break;
+        if (attempt == 199) return false;
+        Sleep(10);
+    }
     probe.painted = false;
-    SendMessageW(hwnd, WM_PAINT, 0, 0);
-    if (!probe.painted || probe.bar.options.inactive != inactive ||
-        probe.bar.options.accent_title_bars != probe.accent ||
-        probe.bar.options.palette.theme != (probe.contrast ? IM_CONTRAST : probe.dark ? IM_DARK : IM_LIGHT)) return false;
+    if (!read_client(w->state->native)) return false;
     DWORD n;
     return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), probe.frame, sizeof(probe.frame), &n, NULL) && n == sizeof(probe.frame);
 }
@@ -129,6 +160,11 @@ static bool change(im_window *w, bool accent, bool dark, bool contrast) {
     return probe.notifications == before + 1 && snapshot(w, false);
 }
 
+static void paint_other(im_window *w, im_canvas *canvas) {
+    (void)w;
+    for (int i=0; i<canvas->width*canvas->height; ++i) canvas->pixels[i] = 0;
+}
+
 int im_main(void) {
     DWORD bytes;
     if (!ReadFile(GetStdHandle(STD_INPUT_HANDLE), probe.colors, sizeof(probe.colors), &bytes, NULL) ||
@@ -139,7 +175,7 @@ int im_main(void) {
     im_win_appearance_ops ops = {.reg_get_value=setting};
     im_win_set_appearance_ops(&ops);
     im_window w = {.title=L"Caption settings", .width=720, .height=180, .paint=paint, .event=observe};
-    im_window other = {.title=L"Activation", .width=160, .height=100, .paint=paint};
+    im_window other = {.title=L"Activation", .width=160, .height=100, .paint=paint_other};
     im_win_host_init(&probe.host, &w);
     im_title_bar_init(&probe.bar);
     int status = 4;

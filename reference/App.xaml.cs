@@ -333,12 +333,7 @@ public partial class App : Application
         }
         await SaveTitle("reactivated", ElementTheme.Light, light);
         var accent = new UISettings().GetColorValue(UIColorType.AccentDark1);
-        title.Background = new SolidColorBrush(accent);
-        title.Foreground = new SolidColorBrush(Colors.White);
-        await SaveTitle("accent", ElementTheme.Light, light);
-        title.ClearValue(Control.BackgroundProperty);
-        title.ClearValue(Control.ForegroundProperty);
-        await SaveTitle("plain", ElementTheme.Light, light);
+        await CheckCaptionAccent(window, title, name => SaveTitle(name, ElementTheme.Light, light));
         await SaveTitle("dark", ElementTheme.Dark, Color.FromArgb(255, 32, 32, 32));
         var results = new Dictionary<string, object?>();
         bool restored = false;

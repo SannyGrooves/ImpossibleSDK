@@ -10,6 +10,59 @@ namespace Reference;
 
 public partial class App
 {
+    private delegate IntPtr SettingProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, nuint id, nuint data);
+    [DllImport("comctl32.dll")] private static extern bool SetWindowSubclass(IntPtr hwnd, SettingProc proc, nuint id, nuint data);
+    [DllImport("comctl32.dll")] private static extern bool RemoveWindowSubclass(IntPtr hwnd, SettingProc proc, nuint id);
+    [DllImport("comctl32.dll")] private static extern IntPtr DefSubclassProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    // WinUI leaves the custom caption background to its application. Drive
+    // that policy at the window boundary using the same per-test setting as
+    // the SDK host. Neither process changes the desktop's DWM preferences.
+    private static async Task CheckCaptionAccent(Window window, Microsoft.UI.Xaml.Controls.TitleBar bar,
+                                                 Func<string, Task> save)
+    {
+        var hwnd = WindowNative.GetWindowHandle(window);
+        var original = bar.Style;
+        var accentStyle = (Style)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+            "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='TitleBar'>" +
+            "<Setter Property='Background' Value='{ThemeResource AccentFillColorDefaultBrush}'/>" +
+            "<Setter Property='Foreground' Value='{ThemeResource TextOnAccentFillColorPrimaryBrush}'/></Style>");
+        bool colorPrevalence = false;
+        int received = 0;
+        Exception? failure = null;
+        SettingProc proc = (h, message, wp, lp, id, data) =>
+        {
+            if (message == 0x001A && lp != IntPtr.Zero && Marshal.PtrToStringUni(lp) == "ImmersiveColorSet")
+            {
+                try
+                {
+                    bar.Style = colorPrevalence ? accentStyle : original;
+                    ++received;
+                }
+                catch (Exception error) { failure = error; }
+            }
+            return DefSubclassProc(h, message, wp, lp);
+        };
+        if (!SetWindowSubclass(hwnd, proc, 1, 0)) throw new InvalidOperationException("No caption settings listener");
+        try
+        {
+            foreach (bool enabled in new[] { true, false })
+            {
+                int before = received;
+                colorPrevalence = enabled;
+                if (SendMessageTimeoutW(hwnd, 0x001A, IntPtr.Zero, "ImmersiveColorSet", 2, 500, out _) == IntPtr.Zero ||
+                    received != before + 1 || failure != null)
+                    throw new InvalidOperationException("Caption setting was not applied", failure);
+                await save(enabled ? "accent" : "plain");
+            }
+        }
+        finally
+        {
+            if (!RemoveWindowSubclass(hwnd, proc, 1)) throw new InvalidOperationException("Caption listener removal failed");
+            GC.KeepAlive(proc);
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct CaptionRect { public int Left, Top, Right, Bottom; }
 
