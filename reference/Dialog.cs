@@ -24,19 +24,33 @@ public partial class App
     {
         var props = spec.Properties ?? throw new InvalidOperationException(spec.Id);
         string Text(string key) => props.TryGetValue(key, out var prop) ? prop.GetString() ?? "" : "";
+        FontFamily Family(bool heading = false) => Text("FontFamily") == "Selawik"
+            ? new FontFamily(heading ? "ms-appx:///fonts/selawksb.ttf#Selawik" : "ms-appx:///fonts/selawk.ttf#Selawik")
+            : new FontFamily(Text("FontFamily"));
         var frame = new Grid { Width = spec.Frame.Width, Height = spec.Frame.Height, RequestedTheme = theme };
         Color ground = contrastGround ?? (theme == ElementTheme.Dark ? Color.FromArgb(255, 32, 32, 32) :
             Color.FromArgb(255, 243, 243, 243));
         frame.Background = new SolidColorBrush(ground);
         var opener = new Button { Content = "Open", Opacity = 0 };
         ContentDialog Create() => new ContentDialog {
-            RequestedTheme = theme, FlowDirection = flow, FontFamily = new FontFamily(Text("FontFamily")),
+            RequestedTheme = theme, FlowDirection = flow, FontFamily = Family(),
             Title = props.ContainsKey("Title") ? Text("Title") : null, Content = Text("Content"), PrimaryButtonText = Text("PrimaryButtonText"),
             SecondaryButtonText = Text("SecondaryButtonText"), CloseButtonText = Text("CloseButtonText"),
             DefaultButton = ParseEnum<ContentDialogButton>(spec.Id, "DefaultButton", Text("DefaultButton")),
             FullSizeDesired = props["FullSizeDesired"].GetBoolean(),
             IsSecondaryButtonEnabled = !props.TryGetValue("IsSecondaryButtonEnabled", out var enabled) || enabled.GetBoolean()
         };
+        // The template sets ContentControlThemeFontFamily locally on the
+        // title and body, overriding the font requested by the case.
+        void ApplyFont(DependencyObject node)
+        {
+            if (node is ContentControl { Name: "Title" } or Button)
+                ((Control)node).FontFamily = Family(node is not Button);
+            if (node is ContentPresenter { Name: "Content" } body)
+                body.FontFamily = Family();
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); ++i)
+                ApplyFont(VisualTreeHelper.GetChild(node, i));
+        }
         var dialog = Create();
         if (props.ContainsKey("Name")) AutomationProperties.SetName(dialog, Text("Name"));
         var trace = new List<string>();
@@ -70,19 +84,24 @@ public partial class App
         try
         {
             await visible.Task.WaitAsync(timeout);
+            ApplyFont(dialog);
             frame.UpdateLayout();
             bool hidden = spec.State == "DialogHidden";
             if (hidden)
             {
                 dialog.Hide();
                 await show.WaitAsync(timeout);
+                // Keep the in-place host at the frame origin after Hide collapses
+                // LayoutRoot. Otherwise the retained Container starts at the centre.
+                dialog.HorizontalAlignment = HorizontalAlignment.Left;
+                dialog.VerticalAlignment = VerticalAlignment.Top;
             }
             else if (!string.IsNullOrEmpty(spec.State))
             {
                 await ApplyVisualStateAsync(spec.Id, dialog, spec.State, false, spec.StoryboardTimeoutMs);
             }
             frame.UpdateLayout();
-            string showing = hidden ? "DialogHidden" : Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(dialog))
+            string showing = Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(dialog))
                 .Select(i => VisualTreeHelper.GetChild(dialog, i)).OfType<FrameworkElement>()
                 .SelectMany(root => VisualStateManager.GetVisualStateGroups(root))
                 .Single(group => group.Name == "DialogShowingStates").CurrentState.Name;
@@ -133,8 +152,14 @@ public partial class App
                     })) throw new InvalidOperationException("Cannot complete closing deferral");
                 };
                 dialog.Closed += (_, args) => { trace.Add("closed-" + args.Result); closed.TrySetResult(true); };
+                // Opened can precede focus transfer from the owner. Observe the
+                // routed event without choosing a button on WinUI's behalf.
+                var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                dialog.GotFocus += (_, _) => entered.TrySetResult(true);
                 show = dialog.ShowAsync().AsTask();
                 await opened.Task.WaitAsync(timeout);
+                if (spec.Script is { Count: > 0 }) await entered.Task.WaitAsync(timeout);
+                ApplyFont(dialog);
                 dialog.UpdateLayout();
                 var popup = VisualTreeHelper.GetOpenPopupsForXamlRoot(canvas.XamlRoot)
                     .Single(p => p.IsOpen && AutomationProperties.GetIsDialog(p));

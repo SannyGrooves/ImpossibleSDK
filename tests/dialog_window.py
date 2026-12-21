@@ -48,6 +48,8 @@ def check_trace(data, expected, *, disabled=False):
 def check_dialog_dump(spec, data, record):
     cid = spec["id"]
     if spec["state"] == "DialogHidden":
+        if record["showing"] != "DialogHidden":
+            raise AssertionError(f"{cid} unexpected showing state {record['showing']}")
         if data or record["automation"] is not None:
             raise AssertionError(f"{cid} exposes a closed dialog")
         return

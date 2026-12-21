@@ -97,7 +97,7 @@ static bool publish_bounds(im_content_dialog *d, const im_dialog_layout *next) {
 static bool arrange(im_content_dialog *d, const im_dialog_measure *m, unsigned text_scale) {
     if (!d || !d->owner || !m || (unsigned)m->palette.theme>IM_CONTRAST ||
         d->arranging || m->scale<0 || m->scale>8*IM_ONE || m->width<=0 || m->height<=0 || m->desired_width<0 || m->title_height<0 ||
-        m->content_height<0 || m->button_height<0) return false;
+        m->title_width<0 || m->content_height<0 || m->button_height<0) return false;
     const im_palette *p=&m->palette;
     const im_fixed *pad=im_value(p,IM_VALUE_ContentDialogPadding);
     const im_fixed *border=im_value(p,IM_VALUE_ContentDialogBorderWidth);
@@ -110,10 +110,13 @@ static bool arrange(im_content_dialog *d, const im_dialog_measure *m, unsigned t
         const char *label=d->options.buttons[i].label;
         if (label && *label) ++count;
     }
-    im_fixed density=m->density_compact ? 24*IM_ONE : im_value(p,IM_VALUE_ContentDialogButtonMinHeight)[0];
+    /* The template hosts ordinary buttons. A measured button includes its
+       padding and border. Use the dialog default only when unmeasured. */
+    im_fixed density=(m->density_compact || m->button_height) ? 24*IM_ONE :
+        im_value(p,IM_VALUE_ContentDialogButtonMinHeight)[0];
     im_fixed line=im_type_ramp(IM_TYPE_BODY)->line_height;
-    im_fixed minimum=density+(im_fixed)((int64_t)line*(text_scale-100)/100);
-    im_fixed button=clamp(m->button_height,minimum,INT32_MAX);
+    im_fixed base=clamp(m->button_height,density,INT32_MAX);
+    im_fixed button=clamp(base+(int64_t)line*(text_scale-100)/100,0,INT32_MAX);
     int64_t bar=count ? (int64_t)button+pad[1]+pad[3] : 0;
     int64_t fixed=bar+border[1]+border[3]+pad[1]+pad[3]+separator+title+margin;
     im_fixed width=clamp(m->desired_width,im_value(p,IM_VALUE_ContentDialogMinWidth)[0],
@@ -130,7 +133,11 @@ static bool arrange(im_content_dialog *d, const im_dialog_measure *m, unsigned t
     l.bounds=(im_rect){x,y,x+width,y+height};
     im_fixed left=x+border[0]+pad[0], right=x+width-border[2]-pad[2];
     im_fixed top=y+border[1]+pad[1], bottom=y+height-border[3];
-    if (title) l.title=(im_rect){left,top,right,top+title};
+    if (title) {
+        im_fixed span=m->title_width ? clamp(m->title_width,0,right-left) : right-left;
+        im_fixed start=d->options.rtl ? right-span : left;
+        l.title=(im_rect){start,top,start+span,top+title};
+    }
     l.content=(im_rect){left,top+title+margin,right,bottom-(im_fixed)bar-separator-pad[3]};
     l.limit=clamp(m->content_height-(l.content.bottom-l.content.top),0,INT32_MAX);
     if (count) {
@@ -371,8 +378,11 @@ static bool label(im_surface *s, const im_dialog_paint *paint, im_rect r, const 
     size_t n=0;
     while (text[n]) ++n;
     const im_type_ramp_style *type=im_type_ramp(title ? IM_TYPE_SUBTITLE : IM_TYPE_BODY);
-    im_fixed size=device(type->font_size,s->scale), line=device(type->line_height,s->scale);
-    im_para_run run={.byte_end=(uint32_t)n,.font=title ? paint->semibold : paint->body,
+    const im_font *font=title ? paint->semibold : paint->body;
+    im_fixed size=device(type->font_size,s->scale);
+    im_fixed line=im_font_scale_units(font,font->metrics.ascent-font->metrics.descent,size);
+    if (line<=0) line=device(type->line_height,s->scale);
+    im_para_run run={.byte_end=(uint32_t)n,.font=font,
         .font_size=(im_fixed)((int64_t)size*paint->text_scale/100),.kerning=true,
         .color=im_brush_over(&s->palette,ink,0,IM_ONE,s->scale)};
     im_para_style style={.max_width=r.right-r.left,.line_height=(im_fixed)((int64_t)line*paint->text_scale/100),

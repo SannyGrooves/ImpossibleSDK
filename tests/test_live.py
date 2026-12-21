@@ -87,6 +87,14 @@ class LiveTestBinaryLookup(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 list(state_matrix({k: v for k, v in specs.items() if k != cases[index]["id"]}))
 
+    def test_hidden_dialog_must_reach_the_hidden_state(self):
+        from dialog_window import check_dialog_dump
+        spec = dict(id="hidden", state="DialogHidden")
+        record = dict(automation=None, showing="DialogHidden")
+        check_dialog_dump(spec, b"", record)
+        with self.assertRaisesRegex(AssertionError, "showing state"):
+            check_dialog_dump(spec, b"", dict(record, showing="DialogShowing"))
+
     def test_dialog_action_name_state_bounds_pattern_and_modal_provider(self):
         from dialog_window import check_dialog_dump
         rect = dict(X=1, Y=2, Width=3, Height=4)

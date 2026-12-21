@@ -15,6 +15,7 @@
 #include "controls/content_dialog.h"
 #include "menu_flyout.h"
 #include "font.h"
+#include "text.h"
 #include "gradient.h"
 #include "layer.h"
 #include "layout.h"
@@ -1268,9 +1269,19 @@ static int emit_control_file(HANDLE out) {
         BOOL read=ReadFile(file,bold_buf,sizeof(bold_buf),&bytes,NULL);
         CloseHandle(file);
         if (!read || !bytes || !im_font_init(&bold,bold_buf,bytes)) return 3;
+        im_fixed body=im_font_scale_units(font_ptr,font_ptr->metrics.ascent-font_ptr->metrics.descent,14*IM_ONE);
+        im_fixed head=im_font_scale_units(&bold,bold.metrics.ascent-bold.metrics.descent,20*IM_ONE);
+        /* WinUI rounds the desired size up at the reference host's 100% DPI. */
+        head=(head+IM_ONE-1)/IM_ONE*IM_ONE;
+        body=(body+IM_ONE-1)/IM_ONE*IM_ONE;
+        const im_fixed *padding=im_value(&pal,IM_VALUE_ButtonPadding);
+        const im_fixed *border=im_value(&pal,IM_VALUE_ButtonBorderThemeThickness);
         im_dialog_measure measure={.palette=pal,.width=log_fw*IM_ONE,.height=log_fh*IM_ONE,.scale=sc,
-            .title_height=title[0] ? 28*IM_ONE : 0,.content_height=content[0] ? 20*IM_ONE : 0,.full=dialog_full!=0};
-        for (const char *c=content; *c; ++c) if (*c=='\n') measure.content_height+=20*IM_ONE;
+            .title_height=title[0] ? head : 0,.content_height=content[0] ? body : 0,.full=dialog_full!=0,
+            .button_height=body+padding[1]+padding[3]+border[1]+border[3]};
+        im_text_style heading={.font=&bold,.font_size=20*IM_ONE,.kerning=true};
+        if (title[0] && !im_text_layout_measure(alloc,title,str_len_c(title),&heading,&measure.title_width,NULL)) return 1;
+        for (const char *c=content; *c; ++c) if (*c=='\n') measure.content_height+=body;
         im_dialog_options options={.title=title[0] ? title : NULL,.content=content,.measure=&measure,.rtl=rtl,
             .accessible_name=dialog_name[0] ? dialog_name : NULL,.default_button=(im_dialog_default)dialog_default,
             .in_place=!str_eq_c(state_s,"DialogShowingWithoutSmokeLayer"),.external_smoke=true,

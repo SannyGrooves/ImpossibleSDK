@@ -113,7 +113,7 @@ Send remaining events to `im_menu_flyout_input` while the menu is open. Pass the
 
 ## How do I ask for a decision in one window?
 
-Keep one zero-initialized `im_dialog_window` from `ui/controls/content_dialog.h` per owner window. Set its `manager` to the window's popup manager for modal focus and automation. Initialize an `im_content_dialog` once with `im_content_dialog_init`. Supply measured sizes in 16.16 DIPs, a title, content and the actions you need. An empty button label hides that action. Call `im_content_dialog_show`. If it returns `IM_DIALOG_ALREADY_OPEN`, the first dialog stays open.
+Keep one zero-initialized `im_dialog_window` from `ui/controls/content_dialog.h` per owner window. Set its `manager` to the window's popup manager for modal focus and automation. Initialize an `im_content_dialog` once with `im_content_dialog_init`. Supply measured sizes in 16.16 DIPs, a title, content and the actions you need. Set `title_width` to the measured width of the heading to align it at the leading edge. Zero reserves the full line. An empty button label hides that action. Call `im_content_dialog_show`. If it returns `IM_DIALOG_ALREADY_OPEN`, the first dialog stays open.
 
 Give the content first chance at input. Pass each event and whether the content used it to `im_content_dialog_input`. A consumed event ends there, including owner shortcuts. On resize call `im_content_dialog_arrange` with the new measurements. Paint with `im_content_dialog_draw` using the elapsed milliseconds since opening. Keep drawing during dismissal until the closed notification releases the owner. With reduced motion the dialog closes immediately. The gallery example in `samples/gallery/content_dialog.c` also shows how to supply your own host without a popup manager.
 

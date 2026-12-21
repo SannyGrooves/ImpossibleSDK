@@ -67,6 +67,7 @@ typedef struct im_dialog_measure {
     im_fixed scale, width, height, desired_width, title_height, content_height, button_height;
     bool full;
     bool density_compact;
+    im_fixed title_width; /* Natural width, or zero to use the available line. */
 } im_dialog_measure;
 
 /* Arranged rectangles in owner DIPs and the largest content scroll offset. */

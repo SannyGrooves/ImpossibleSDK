@@ -176,14 +176,22 @@ static int geometry(void) {
     im_dialog_options options={.title="Title",.content="Details",
         .buttons={{.label="First"},{.label="Second"},{.label="Close"}}};
     im_dialog_measure m={.width=D(320),.height=D(300),.desired_width=D(800),
-        .title_height=D(28),.content_height=D(720),.button_height=D(32)};
+        .title_width=D(92),.title_height=D(28),.content_height=D(720),.button_height=D(32)};
     CHECK(im_content_dialog_show(&d,&owner,&options)==IM_DIALOG_OK);
     CHECK(im_content_dialog_arrange(&d,&m));
     CHECK(d.layout.bounds.left==0 && d.layout.bounds.bottom==D(300));
     CHECK(d.layout.title.left==D(25) && d.layout.content.top==D(65));
+    CHECK(d.layout.title.right==D(117));
+    m.title_width=-1;
+    CHECK(!im_content_dialog_arrange(&d,&m) && d.layout.title.right==D(117));
+    m.title_width=D(92);
     CHECK(d.layout.buttons[0].left==D(25) && d.layout.buttons[2].right==D(295));
     CHECK(d.layout.buttons[1].left-d.layout.buttons[0].right==D(8));
     CHECK(d.layout.buttons[0].bottom==D(275) && d.layout.content.bottom==D(194));
+    m.button_height=D(30);
+    CHECK(im_content_dialog_arrange(&d,&m) && d.layout.buttons[0].top==D(245));
+    m.button_height=D(32);
+    CHECK(im_content_dialog_arrange(&d,&m));
     im_input_event wheel={.kind=IM_INPUT_POINTER_WHEEL,.wheel_dy=INT32_MIN,.dev_x=D(70),.dev_y=D(100)};
     CHECK(im_content_dialog_input(&d,&wheel,false));
     CHECK(d.offset==D(720-129) && d.layout.buttons[0].bottom==D(275));
@@ -226,6 +234,7 @@ static int geometry(void) {
     CHECK(im_content_dialog_show(&d,&owner,&options)==IM_DIALOG_OK);
     CHECK(im_content_dialog_arrange(&d,&m));
     CHECK(d.layout.buttons[0].left==D(51) && d.layout.buttons[0].right==D(296));
+    CHECK(d.layout.title.left==D(457) && d.layout.title.right==D(549));
     im_input_event pointer={.kind=IM_INPUT_POINTER_MOVE,.device=IM_DEVICE_PEN,.pointer_id=4,
         .dev_x=D(120),.dev_y=D(500)};
     m.scale=D(2);
