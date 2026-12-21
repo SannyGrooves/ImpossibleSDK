@@ -150,6 +150,9 @@ static bool arrange(const im_title_bar_options *o, im_title_layout *layout) {
         o->caption.line_height > INT32_MAX / 3 || !valid_slot(o->left) ||
         !valid_slot(o->right) || !valid_slot(o->content) || !valid_regions(o->regions, o->region_count) ||
         !valid_text(o->title) || !valid_text(o->subtitle) || !valid_text(o->name)) return false;
+    const im_picture *image = o->icon_picture;
+    if (image && (o->icon != IM_ICON_NONE || !image->pixels || image->width <= 0 ||
+                  image->height <= 0 || image->stride_pixels < image->width)) return false;
     im_fixed title, subtitle, title_line, subtitle_line;
     if (!measure(o, o->title, &title, &title_line) || !measure(o, o->subtitle, &subtitle, &subtitle_line)) return false;
 
@@ -188,7 +191,7 @@ static bool arrange(const im_title_bar_options *o, im_title_layout *layout) {
     }
     x += lesser(end - x, im_value(p, !o->density && o->back == o->pane ? IM_VALUE_TitleBarLeftHeaderPaddingWidth :
                                  IM_VALUE_TitleBarHeaderNegativeInsetPaddingWidth)[0]);
-    if (o->icon != IM_ICON_NONE) {
+    if (o->icon_picture || o->icon != IM_ICON_NONE) {
         im_fixed w = lesser(end - x, im_value(p, IM_VALUE_TitleBarIconMaxWidth)[0]);
         r[IM_TITLE_ICON] = place(x, w, w, h);
         x += w;
@@ -662,14 +665,16 @@ static im_fixed part_opacity(const im_title_bar_options *o) {
 }
 
 static bool draw_slot(const im_title_bar_options *o, im_title_part part, im_surface *surface, im_rect bounds) {
-    if (!o->draw_slot) return true;
+    if (part != IM_TITLE_ICON && !o->draw_slot) return true;
     im_layer_ctx local;
     bool own = !surface->layers;
     if (own && !im_layer_init(&local, surface, o->alloc, 16u * 1024u * 1024u)) return false;
     im_fixed alpha = part_opacity(o);
     uint8_t opacity = (uint8_t)((alpha * 255 + IM_ONE / 2) / IM_ONE);
     bool pushed = im_layer_push(surface->layers, bounds, opacity, true, (im_radii){0}) != IM_LAYER_ERR;
-    bool ok = pushed && o->draw_slot(part, surface, bounds, o->slot_ctx);
+    bool ok = pushed && (part == IM_TITLE_ICON
+        ? im_picture_draw(surface, o->icon_picture, bounds, IM_STRETCH_UNIFORM)
+        : o->draw_slot(part, surface, bounds, o->slot_ctx));
     if (pushed) im_layer_pop(surface->layers);
     if (own) im_layer_destroy(&local);
     return ok;
@@ -695,7 +700,8 @@ bool im_title_bar_draw(const im_title_bar *bar, im_surface *surface) {
         if (r.right <= r.left || r.bottom <= r.top) continue;
         if (i == IM_TITLE_BACK || i == IM_TITLE_PANE) {
             if (!draw_button(bar, &s, i, r)) return false;
-        } else if (i == IM_TITLE_LEFT || i == IM_TITLE_CONTENT || i == IM_TITLE_RIGHT) {
+        } else if (i == IM_TITLE_LEFT || i == IM_TITLE_CONTENT || i == IM_TITLE_RIGHT ||
+                   (i == IM_TITLE_ICON && o->icon_picture)) {
             if (!draw_slot(o, (im_title_part)i, &s, r)) return false;
         } else if (i == IM_TITLE_ICON) {
             enum im_brush_id ink = accent ? IM_BRUSH_TextOnAccentFillColorPrimaryBrush : IM_BRUSH_TitleBarForegroundBrush;

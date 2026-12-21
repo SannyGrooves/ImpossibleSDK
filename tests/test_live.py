@@ -4806,7 +4806,7 @@ class LiveReference(unittest.TestCase):
 
             colors = [caption_color(key) for key in ("window_sys_color", "text_sys_color", "button_face",
                                                        "button_text", "highlight", "highlight_text", "gray_text")]
-            # Keep the native window, caption and host alive across the eight changes.
+            # Keep the same native window for the eight appearance frames and two app icon frames.
             # Feed only system colors. Activation and setting notifications drive the app.
             steps = ("active", "inactive", "reactivated", "accent", "plain", "dark", "contrast", "restored")
             source_colors = struct.pack("<8I", *(int(value, 16) for value in [hc_info["caption_accent"], *colors]))
@@ -4814,7 +4814,18 @@ class LiveReference(unittest.TestCase):
                                    capture_output=True, timeout=60, check=False)
             self.assertEqual(host.returncode, 0, f"native caption stopped after {len(host.stdout)//61440} frames")
             frame_bytes = 480 * 32 * 4
-            self.assertEqual(len(host.stdout), len(steps)*frame_bytes)
+            self.assertEqual(len(host.stdout), (len(steps)+2)*frame_bytes)
+            active_icon = host.stdout[-2*frame_bytes:-frame_bytes]
+            inactive_icon = host.stdout[-frame_bytes:]
+            for x, bgr in ((16, (0, 0, 255)), (31, (255, 0, 0))):
+                pos = 4*(16*480+x)
+                self.assertEqual(tuple(active_icon[pos:pos+3]), bgr)
+                background = inactive_icon[4*(16*480+15):4*(16*480+15)+3]
+                for channel, ink, ground in zip(inactive_icon[pos:pos+3], bgr, background):
+                    self.assertAlmostEqual(channel, (ink+ground)/2, delta=1)
+            for x in (15, 32):
+                pos = 4*(16*480+x)
+                self.assertEqual(active_icon[pos:pos+3], active_icon[0:3])
             appearance = {}
             for index, name in enumerate(steps):
                 theme = {"dark": "Dark", "contrast": "Contrast"}.get(name, "Light")

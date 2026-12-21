@@ -71,6 +71,7 @@ static int groups(void) {
     return visited == 30 ? 0 : 2;
 }
 #include "controls/title_bar.h"
+#include "picture.h"
 #include "controls/textbox.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -450,6 +451,34 @@ int main(int argc, char **argv) {
             for (int k=0;k<w*h;++k) surface.pixels[k]=0xf3f3f3u;
             CHECK(im_title_bar_draw(&b,&surface));
         }
+        im_title_bar compact;
+        im_title_bar_init(&compact);
+        uint32_t image[64*64];
+        for(int j=0;j<64*64;++j) image[j]=j%64<32 ? 0xffff0000u : 0xff0000ffu;
+        im_picture brand={image,64,64,64};
+        im_title_bar_options app={.width=D(800),.text_scale=100,.alloc=a,.caption=o.caption,
+                                  .left_inset=D(2),.title="Puzzle",.icon_picture=&brand};
+        for (int inactive=0;inactive<2;++inactive) {
+            app.inactive=inactive;
+            CHECK(im_title_bar_update(&compact,&app,0) && compact.layout.height==D(32));
+            im_rect slot=compact.layout.parts[IM_TITLE_ICON];
+            CHECK(slot.left==D(16) && slot.right==D(32) && slot.top==D(8) && slot.bottom==D(24));
+            CHECK(compact.layout.parts[IM_TITLE_TEXT].left==D(48));
+            CHECK(im_title_bar_hit(&compact,D(24),D(16),IM_DEVICE_MOUSE)==IM_TITLE_ICON);
+            memset(surface.pixels,0,(size_t)w*h*4);
+            CHECK(im_title_bar_draw(&compact,&surface));
+            int line=16*scales[i]/IM_ONE*w;
+            CHECK((surface.pixels[line+20*scales[i]/IM_ONE]&0xffffff)==(inactive ? 0x800000 : 0xff0000));
+            CHECK((surface.pixels[line+28*scales[i]/IM_ONE]&0xffffff)==(inactive ? 0x80 : 0xff));
+            CHECK(surface.pixels[line+32*scales[i]/IM_ONE]==0);
+        }
+        app.icon=IM_ICON_BACK;
+        CHECK(!im_title_bar_update(&compact,&app,0));
+        app.icon=IM_ICON_NONE;
+        brand.stride_pixels=63;
+        CHECK(!im_title_bar_update(&compact,&app,0));
+        im_title_bar_destroy(&compact);
+        for (int k=0;k<w*h;++k) surface.pixels[k]=0xf3f3f3u;
         im_button header;
         im_button_init(&header,IM_BUTTON,&o.palette);
         im_button_set_label(&header,&font,"Left",4);
