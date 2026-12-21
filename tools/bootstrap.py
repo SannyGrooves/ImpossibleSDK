@@ -160,6 +160,21 @@ def home(part):
     return _contained_child(tools_root(), f"{name}-{version}-{digest[:8]}")
 
 
+def ensure_llvm():
+    """The installed llvm-mingw folder, for a host compiler of last resort; refuses when it is not installed.
+
+    Tests and tools/check_control.py fall back to it on a machine with no cc, clang or gcc on PATH.
+    It does not download: python tools/bootstrap.py installs it.
+    """
+    part = next((p for p in components() if p["name"] == "llvm-mingw"), None)
+    if part is None:
+        raise FileNotFoundError(f"toolchain.json lists no llvm-mingw for {host()}")
+    folder = home(part)
+    if not (folder / part["probe"]).is_file():
+        raise FileNotFoundError(f"llvm-mingw is not installed at {folder}; run python tools/bootstrap.py")
+    return folder
+
+
 def checkout_dir(part):
     name = _validate_name(part.get("name"), "source name")
     return _contained_child(ROOT / "build", name)

@@ -65,6 +65,24 @@ def _make_host_tool_zip(archive_path, tool_bytes=b"pinned-tool", support_bytes=b
     return arc_hash, tool_hash
 
 
+class EnsureLlvm(unittest.TestCase):
+    """The host compiler of last resort that tests and check_control.py fall back to."""
+
+    def test_it_names_the_installed_pin_and_refuses_a_missing_one(self):
+        part = next(p for p in bootstrap.components() if p["name"] == "llvm-mingw")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(bootstrap, "tools_root", lambda: Path(tmp)):
+            with self.assertRaisesRegex(FileNotFoundError, "run python tools/bootstrap.py"):
+                bootstrap.ensure_llvm()
+            probe = bootstrap.home(part) / part["probe"]
+            probe.parent.mkdir(parents=True)
+            probe.write_bytes(b"")
+            self.assertEqual(bootstrap.ensure_llvm(), bootstrap.home(part))
+
+    def test_its_callers_reach_it(self):
+        for rel in ("tests/test_ui.py", "tools/check_control.py"):
+            self.assertIn("ensure_llvm()", (ROOT / rel).read_text(encoding="utf-8"), rel)
+
+
 class BootstrapTest(unittest.TestCase):
     def _make_repo(self, tmp, manifest):
         repo = tmp / "repo"

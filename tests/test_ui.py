@@ -11314,11 +11314,15 @@ class AutomationPeerTests(unittest.TestCase):
             shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")
             if cxx else shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
         )
-        if not cc:
+        exe_suffix = ".exe" if os.name == "nt" else ""
+
+        def pinned(name):
             sys.path.insert(0, str(ROOT / "tools"))
             import bootstrap as _bs
-            name = ("clang++" if cxx else "clang") + (".exe" if os.name == "nt" else "")
-            cc = str(_bs.ensure_llvm() / "bin" / name)
+            return str(_bs.ensure_llvm() / "bin" / (name + exe_suffix))
+
+        if not cc:
+            cc = pinned("clang++" if cxx else "clang")
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
             ext = ".cpp" if cxx else ".c"
@@ -11332,7 +11336,9 @@ class AutomationPeerTests(unittest.TestCase):
                 *(extra_sources or []),
             ]
             objs: list[str] = []
-            c_cc = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc") or cc
+            # The kit's C sources need a C driver even when the driver program is C++.
+            c_cc = (os.environ.get("CC") or shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+                    or (pinned("clang") if cxx else cc))
             for idx, rel in enumerate(sources):
                 obj = td_p / f"u{idx}.o"
                 wflags = ["-Wall", "-Wextra", "-Werror"] if rel.startswith("ui/peer") else ["-Wall"]
@@ -11991,6 +11997,7 @@ int main() {
     CHECK(g_ev_value_props == lv_ev_before, "tb unchanged >255B value raises 0 events");
     CHECK(im_peer_set_value(&pt, tbp, long2, 300) == IM_PEER_OK, "tb suffix-changed long2");
     CHECK(g_ev_value_props == lv_ev_before + 1, "tb equal-length >255B suffix change raises 1 event");
+    CHECK(g_text_changes > 0, "tb text changes reach on_text_changed");
     im_textbox_destroy(&tb);
 
     /* ListView: all 4 selection modes, shrink & regrowth, stale row rejection, scroll */
@@ -12053,6 +12060,7 @@ int main() {
     CHECK(im_peer_scroll_set_percent(&pt, lvp, IM_FIXED_AUTO, 100 * IM_ONE) == IM_PEER_OK, "1M rows 100% scroll");
     im_peer_scroll_info sinfo{};
     CHECK(im_peer_scroll_get(&pt, lvp, &sinfo) == IM_PEER_OK && sinfo.vertical_percent == 100 * IM_ONE, "1M rows 100% readback");
+    CHECK(g_sel_changes > 0, "lv selection changes reach on_selection_changed");
     im_listview_destroy(&lv);
 
     /* Transactional OOM rollback and clean retry on toggle peer creation + transactional rebind OOM */

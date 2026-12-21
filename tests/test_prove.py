@@ -95,12 +95,19 @@ class HostCompiler(unittest.TestCase):
     def test_a_windows_machine_without_a_compiler_gets_the_pinned_clang(self):
         env = sdk_build._host_compiler_env({"PATH": "C:/Windows"}, self.llvm, which=lambda *a, **k: None, os_name="nt")
         self.assertEqual(env["CC"], str(self.llvm / "bin" / "clang.exe"))
+        self.assertEqual(env["CXX"], str(self.llvm / "bin" / "clang++.exe"))
+
+    def test_c_and_cxx_are_decided_apart(self):
+        which = lambda name, path=None: "C:/bin/gcc.exe" if name == "gcc" else None
+        env = sdk_build._host_compiler_env({"PATH": "C:/bin"}, self.llvm, which=which, os_name="nt")
+        self.assertNotIn("CC", env)
+        self.assertEqual(env["CXX"], str(self.llvm / "bin" / "clang++.exe"))
 
     def test_a_compiler_of_your_own_wins(self):
         for found in ("cc", "clang", "gcc"):
             with self.subTest(found=found):
                 which = lambda name, path=None, found=found: f"C:/bin/{name}.exe" if name == found else None
-                env = sdk_build._host_compiler_env({"PATH": "C:/bin"}, self.llvm, which=which, os_name="nt")
+                env = sdk_build._host_compiler_env({"PATH": "C:/bin", "CXX": "x"}, self.llvm, which=which, os_name="nt")
                 self.assertNotIn("CC", env)
         env = sdk_build._host_compiler_env({"CC": "C:/mine/cc.exe"}, self.llvm, which=lambda *a, **k: None, os_name="nt")
         self.assertEqual(env["CC"], "C:/mine/cc.exe")

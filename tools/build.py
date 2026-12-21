@@ -61,15 +61,19 @@ _MODULE_WEIGHTS = {
 def _host_compiler_env(env, llvm_home, which=shutil.which, os_name=os.name):
     """Give tests that compile a host program a compiler when the machine has none.
 
-    Those tests use CC, else cc, clang or gcc from PATH. CI images carry one; a fresh Windows desktop
-    usually carries none, and the tests then fail rather than skip. There the pinned clang, which
-    targets this machine and brings its own headers, is named as CC. A compiler of your own wins.
+    Those tests use CC, else cc, clang or gcc from PATH (CXX, else c++, clang++ or g++, for C++). CI images
+    carry them; a fresh Windows desktop usually carries none, and the tests then fail rather than skip. There
+    the pinned clang and clang++, which target this machine and bring their own headers, are named as CC and
+    CXX. A compiler of your own wins.
     """
-    if os_name != "nt" or env.get("CC"):
+    if os_name != "nt":
         return env
-    if any(which(name, path=env.get("PATH")) for name in ("cc", "clang", "gcc")):
-        return env
-    return {**env, "CC": str(Path(llvm_home) / "bin" / "clang.exe")}
+    env = dict(env)
+    for var, names, exe in (("CC", ("cc", "clang", "gcc"), "clang.exe"),
+                            ("CXX", ("c++", "clang++", "g++"), "clang++.exe")):
+        if not env.get(var) and not any(which(name, path=env.get("PATH")) for name in names):
+            env[var] = str(Path(llvm_home) / "bin" / exe)
+    return env
 
 
 def _shard_modules(tests_dir, shard):
