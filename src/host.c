@@ -356,6 +356,13 @@ void im_win_gesture_bind_window(im_gesture_recognizer *rec, im_window *window) {
 static bool translate_input(const im_event *wev, im_input_event *out, bool menu) {
     if (!wev || !out) return false;
     memset(out, 0, sizeof(*out));
+    /* Never wrap a menu hit to the opposite edge. Cancellation and leave
+       still release their contacts even without a representable position. */
+    bool positioned = wev->kind == IM_POINTER_MOVE || wev->kind == IM_POINTER_DOWN ||
+                      wev->kind == IM_POINTER_UP || wev->kind == IM_POINTER_WHEEL ||
+                      wev->kind == IM_TOUCH_DOWN || wev->kind == IM_TOUCH_MOVE || wev->kind == IM_TOUCH_UP;
+    if (menu && positioned && (wev->x < INT32_MIN/IM_ONE || wev->x > INT32_MAX/IM_ONE ||
+                               wev->y < INT32_MIN/IM_ONE || wev->y > INT32_MAX/IM_ONE)) return false;
     out->dev_x = (im_fixed)((int64_t)wev->x * (int64_t)IM_ONE);
     out->dev_y = (im_fixed)((int64_t)wev->y * (int64_t)IM_ONE);
     out->wheel_dx = wev->dx;
@@ -381,7 +388,6 @@ static bool translate_input(const im_event *wev, im_input_event *out, bool menu)
     }
     if (menu && wev->mouse_button == IM_MOUSE_BUTTON_SECONDARY &&
         (wev->kind == IM_POINTER_DOWN || wev->kind == IM_POINTER_UP)) {
-        if (wev->x < -32768 || wev->x > 32767 || wev->y < -32768 || wev->y > 32767) return false;
         out->kind = wev->kind == IM_POINTER_DOWN ? IM_INPUT_SECONDARY_DOWN : IM_INPUT_SECONDARY_UP;
         out->device = IM_DEVICE_MOUSE;
         out->pointer_id = 0;

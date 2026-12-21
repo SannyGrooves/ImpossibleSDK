@@ -5452,7 +5452,10 @@ static int test_mouse_buttons_and_double_click(void) {
     im_event apps = {.kind=IM_KEY_DOWN, .key=VK_APPS};
     im_event shift_f10 = {.kind=IM_KEY_DOWN, .key=VK_F10, .mods=IM_INPUT_MOD_SHIFT};
     im_event touch = {.kind=IM_TOUCH_DOWN, .pointer_id=7, .timestamp_ms=120};
-    if (!im_win_event_to_menu_input(&ev_sec_dn, &inp) || inp.kind != IM_INPUT_SECONDARY_DOWN ||
+    im_event far_touch = {.kind=IM_TOUCH_DOWN, .x=32768, .y=22};
+    im_event far_mouse = {.kind=IM_POINTER_MOVE, .x=0, .y=-32769};
+    if (im_win_event_to_menu_input(&far_touch, &inp) || im_win_event_to_menu_input(&far_mouse, &inp) ||
+        !im_win_event_to_menu_input(&ev_sec_dn, &inp) || inp.kind != IM_INPUT_SECONDARY_DOWN ||
         !im_win_event_to_menu_input(&ev_sec_up, &inp) || inp.kind != IM_INPUT_SECONDARY_UP ||
         inp.dev_x != 52*IM_ONE || inp.dev_y != 43*IM_ONE ||
         im_win_event_to_menu_input(&ev_mid_dn, &inp) ||
