@@ -176,6 +176,16 @@ int main(int argc, char **argv) {
         }
         im_menu_close(&held);
     }
+    /* MenuFlyoutKeyPressProcess does not bind bare Home/End or typeahead. */
+    CHECK(im_menu_show(&held,&o,items,5,rows,handle,NULL));
+    im_input_event bare={.kind=IM_INPUT_KEY_DOWN,.key=0x23};
+    (void)im_menu_input(&held,&bare,IM_ONE);
+    CHECK(held.focus==0);
+    bare=(im_input_event){.kind=IM_INPUT_TEXT,.codepoint='q'};
+    (void)im_menu_input(&held,&bare,IM_ONE);
+    CHECK(held.focus==0);
+    im_menu_close(&held);
+    o.extended_navigation=true;
     items[0].access_key=0xd800;
     CHECK(!im_menu_measure(&o,items,5,&l,rows));
     items[0].access_key=0x110000;

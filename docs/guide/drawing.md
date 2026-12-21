@@ -99,6 +99,8 @@ Use one zero-initialized `im_menu_flyout` from `ui/menu_flyout.h` per owner. Set
 
 Call `im_menu_context_init` with the keyboard anchor in logical DIPs. On Windows, bind the context's gesture recognizer with `im_win_gesture_bind_window` and advance it with `im_menu_context_frame` on each requested frame. Translate events with `im_win_event_to_menu_input` from `impossible/win_host.h` and give `im_menu_context_input` the first chance to handle them. A right click or hold requests the menu at the pointer. The menu key and Shift-F10 use the keyboard anchor. The optional `on_requested` callback receives the original position and trigger before placement. Return true to handle the request yourself.
 
+WinUI uses the arrow keys to move between commands. Set `options.extended_navigation` to true for Home, End and cycling through enabled labels by typing the first letter. Registered access keys work in either mode.
+
 Send remaining events to `im_menu_flyout_input` while the menu is open. Pass the popup ID that scheduled each timer to `im_menu_flyout_tick` so a late timer cannot open a submenu on a replacement popup. Paint through `im_popup_manager_paint`. Call `im_menu_flyout_close` before destroying the manager. The portable presenter in `ui/controls/menu.h` also works with a host that supplies its own popup layer.
 
 ## Can Impossible OS take it?
