@@ -182,6 +182,8 @@ static void on_gallery_focus_changed(im_node *old_n, im_node *new_n, im_focus_st
         else if (new_n == st->n_textbox) fp = st->p_textbox;
         else if (new_n == st->n_listview) fp = st->p_listview;
         (void)im_peer_set_focus(&st->peers, fp);
+        if (st->caption_probe && old_n == st->n_textbox && new_n != old_n)
+            (void)im_print("LostFocus\n");
         if (st->caption_probe && new_n == st->n_textbox && st->peers.focused_peer == st->p_textbox)
             (void)im_print("SearchFocused\n");
     }
@@ -819,6 +821,14 @@ static bool gallery_event(im_window *window, const im_event *wev) {
     gallery_state *st = (gallery_state *)window->user;
     if (!gallery_init_ui(st, window)) return false;
     im_title_bar *bar = &st->caption;
+    /* A probe key queued after the native menu loop samples all three focus owners. */
+    if (st->caption_probe && wev->kind == IM_KEY_DOWN && (wev->key == 0x7c || wev->key == 0x7d)) {
+        bool search = st->peers.focused_peer == st->p_textbox && st->textbox.focused &&
+                      st->focus.focused == st->n_textbox && bar->focus == IM_TITLE_OUTSIDE;
+        (void)im_print(wev->key == 0x7c ? "RightClick=" : "AltSpace=");
+        (void)im_print(search ? "TextBox:CaptionSearch\n" : "Other\n");
+        return true;
+    }
     if (st->caption_ready && wev->kind == IM_WINDOW_ACTIVE_CHANGED && !wev->active) {
         im_input_event lost = {.kind = IM_INPUT_FOCUS_LOST, .timestamp_ms = wev->timestamp_ms};
         (void)im_title_bar_input(bar, &lost, st->router.scale);

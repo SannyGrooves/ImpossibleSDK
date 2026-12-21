@@ -279,9 +279,12 @@ def drag_caption(child, hwnd, origin, drag_x, search_x, y, max_x, max_y):
         return position()
 
     before = (origin.x, origin.y)
-    if drag(drag_x, 32) != (origin.x + 32, origin.y) or drag(drag_x, -32) != before:
+    first = drag(drag_x, 32)
+    second = drag(drag_x, -32)
+    if first != (origin.x + 32, origin.y) or second != before:
         raise AssertionError("dragging the native caption did not move the window out and back")
-    if drag(search_x, 24) != before:
+    third = drag(search_x, 24)
+    if third != before:
         raise AssertionError("Search moved its owner")
 
     # Windows 11 can draw this panel without creating an enumerable HWND.
@@ -306,6 +309,22 @@ def drag_caption(child, hwnd, origin, drag_x, search_x, y, max_x, max_y):
     if required:
         wait_for(child, lambda: not visible(), "Snap Layouts did not dismiss")
         print("caption: native Snap Layouts flyout observed and dismissed")
+    return [[end[0]-start[0], end[1]-start[1]] for start, end in
+            ((before, first), (first, second), (second, third))]
+
+
+def check_caption_trace(sdk, caption, trace):
+    """Compare both native motion and every focus and invocation callback in order."""
+    if sdk["moves"] != caption["moves"] or sdk["moves"] != [[32, 0], [-32, 0], [0, 0]]:
+        raise AssertionError(f"caption drag: {sdk['moves']} vs {caption['moves']}")
+    if sdk["transitions"] != caption["transitions"] or sdk["transitions"] != ["Maximized", "Restored"]:
+        raise AssertionError(f"caption state: {sdk['transitions']} vs {caption['transitions']}")
+    actual = sdk["events"][3:]
+    if actual != [*trace, "LostFocus", "PaneRequested"]:
+        raise AssertionError(f"caption callbacks: {actual} vs {trace}")
+    if len(trace) != 5 or trace[:2] != ["SearchFocused", "BackRequested"] or any(
+            not line.startswith(tag + "=") for line, tag in zip(trace[2:], ("AfterBack", "RightClick", "AltSpace"))):
+        raise AssertionError(f"unexpected caption trace {trace}")
 
 
 def capture_gallery(program):
@@ -414,8 +433,9 @@ def capture_gallery(program):
             wait_for(child, lambda: bool(user.IsZoomed(hwnd)) == maximized, "maximize/restore")
             transitions.append("Maximized" if user.IsZoomed(hwnd) else "Restored")
         wait_for(child, geometry, "caption geometry after restore")
+        moves = []
         if live:
-            drag_caption(child, hwnd, origin, px(210), search + 8, px(20),
+            moves = drag_caption(child, hwnd, origin, px(210), search + 8, px(20),
                          outer.left + (buttons.left + buttons.right) // 2,
                          outer.top + (buttons.top + buttons.bottom) // 2)
         else:
@@ -432,7 +452,7 @@ def capture_gallery(program):
                     post(0x100, 0x1B, 1)
                     time.sleep(0.1)
             wait_for(child, lambda: not menu_active(), "system menu stayed open")
-            transitions.append("CaptionRightClickDismissed" if message == 0xA5 else "SystemMenuDismissed")
+            post(0x100, 0x7C if message == 0xA5 else 0x7D, 1)
         # Pane closes this probe in its invocation callback. Returning to
         # dispatch must not use a destroyed window or invoke the action twice.
         pane = (px(16) << 16) | px(64)
@@ -443,7 +463,7 @@ def capture_gallery(program):
             raise AssertionError((child.returncode, out, err))
         return dict(dpi=dpi, width=width, height=height, x=x, y=y, client_width=client_width, pixels=pixels,
                     buttons=button_bounds,
-                    transitions=transitions, events=out.decode("utf-8").splitlines())
+                    moves=moves, transitions=transitions, events=out.decode("utf-8").splitlines())
     finally:
         if previous_dpi:
             user.SetThreadDpiAwarenessContext(w.HANDLE(previous_dpi))

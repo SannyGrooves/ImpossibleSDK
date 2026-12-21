@@ -38,6 +38,8 @@ public sealed class ScriptEventDto
 
 public sealed class ScriptResultDto
 {
+    public int[]? SearchDrag { get; set; }
+    public List<string> CaptionTrace { get; set; } = new();
     public List<ScriptEventDto> Events { get; set; } = new();
     public Dictionary<string, object?> FinalState { get; set; } = new();
     public List<string> CleanupReleases { get; set; } = new();
@@ -353,6 +355,52 @@ public static class Script
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
 
+    // The native move loop blocks dispatcher callbacks until the button is released.
+    private static async Task<int[]> DragAsync(IntPtr hwnd, POINT start, int delta)
+    {
+        var before = new POINT();
+        if (!ClientToScreen(hwnd, ref before) || GetForegroundWindow() != hwnd ||
+            GetAncestor(WindowFromPoint(start), 2) != hwnd)
+            throw new InvalidOperationException("Lost caption drag target");
+        SendMouse(start, MOUSEEVENTF_MOVE);
+        await Task.Delay(100);
+        await Task.Run(async () =>
+        {
+            var point = start;
+            if (GetForegroundWindow() != hwnd) throw new InvalidOperationException("Inactive caption");
+            try
+            {
+                SendMouse(point, MOUSEEVENTF_LEFTDOWN);
+                await Task.Delay(100);
+                for (int n = 1; n <= 4; ++n)
+                {
+                    if (GetForegroundWindow() != hwnd) throw new InvalidOperationException("Lost caption capture");
+                    point.X = start.X + n * delta / 4;
+                    SendMouse(point, MOUSEEVENTF_MOVE);
+                    await Task.Delay(80);
+                }
+            }
+            finally { SendMouse(point, MOUSEEVENTF_LEFTUP); }
+        });
+        await Task.Delay(150);
+        var after = new POINT();
+        if (!ClientToScreen(hwnd, ref after) || GetForegroundWindow() != hwnd)
+            throw new InvalidOperationException("Lost window after drag");
+        return new[] { after.X - before.X, after.Y - before.Y };
+    }
+
+    internal static async Task<int[][]> DragCaptionAsync(Window window)
+    {
+        var hwnd = WindowNative.GetWindowHandle(window);
+        POINT Grip()
+        {
+            var pt = new POINT { X = 210, Y = 20 };
+            if (!ClientToScreen(hwnd, ref pt)) throw new InvalidOperationException("No caption grip");
+            return pt;
+        }
+        return new[] { await DragAsync(hwnd, Grip(), 32), await DragAsync(hwnd, Grip(), -32) };
+    }
+
     private static async Task VerifyCaptionMenuAsync(IntPtr hwnd, string step, POINT? point)
     {
         // Windows runs a nested loop. Escape can leave the menu bar active
@@ -617,6 +665,19 @@ public static class Script
         RoutedEventHandler uncheckedHandler = (_, e) => Record("Unchecked", "", e.OriginalSource);
         SelectionChangedEventHandler selectionChangedHandler = (_, _) => Record("SelectionChanged", "", target);
 
+        // Observe the complete application event stream independently of the routed input log.
+        void TrackBack(TitleBar sender, object args) => result.CaptionTrace.Add("BackRequested");
+        void TrackPane(TitleBar sender, object args) => result.CaptionTrace.Add("PaneRequested");
+        void TrackFocus(object sender, RoutedEventArgs args) =>
+            result.CaptionTrace.Add(DescribeFocused(target.XamlRoot) == "TextBox:CaptionSearch" ? "SearchFocused" : "OtherFocused");
+        void TrackLoss(object sender, RoutedEventArgs args) => result.CaptionTrace.Add("LostFocus");
+        if (target is TitleBar observedBar)
+        {
+            observedBar.BackRequested += TrackBack;
+            observedBar.PaneToggleRequested += TrackPane;
+            observedBar.GotFocus += TrackFocus;
+            observedBar.LostFocus += TrackLoss;
+        }
         target.GotFocus += gotFocus;
         target.LostFocus += lostFocus;
         target.AddHandler(UIElement.PointerEnteredEvent, ptrEntered, true);
@@ -793,6 +854,7 @@ public static class Script
                             bool mouse = step.Action == "caption_right_click";
                             POINT? point = mouse ? TargetScreenPoint(window, bar, 210, 22, true, currentStep) : null;
                             await VerifyCaptionMenuAsync(hwnd, currentStep, point);
+                            result.CaptionTrace.Add((mouse ? "RightClick=" : "AltSpace=") + DescribeFocused(target.XamlRoot));
                             Record(mouse ? "CaptionRightClickDismissed" : "SystemMenuDismissed");
                         }
                         else
@@ -807,13 +869,17 @@ public static class Script
                             back.KeyboardAccelerators.Add(shortcut);
                             try
                             {
-                                if (bar.Content is not Grid slot || slot.Children[0] is not TextBox search ||
-                                    !search.Focus(FocusState.Keyboard)) throw new InvalidOperationException("Search focus failed");
+                                if (bar.Content is not Grid slot || slot.Children[0] is not TextBox search)
+                                    throw new InvalidOperationException("Search missing");
+                                result.SearchDrag = await DragAsync(hwnd, TargetScreenPoint(window, search, 8, 12, true, currentStep), 24);
+                                if (DescribeFocused(target.XamlRoot) != "TextBox:CaptionSearch")
+                                    throw new InvalidOperationException("Search drag did not focus the editor");
                                 Record("CaptionSearchFocused");
                                 await Task.Delay(80);
                                 SendKeyChord(hwnd, (ushort)VirtualKey.Left, false, currentStep, caption: true);
                                 for (int attempt = 0; requests == 0 && attempt < 40; ++attempt) await Task.Delay(25);
                                 await Task.Delay(100);
+                                result.CaptionTrace.Add("AfterBack=" + DescribeFocused(target.XamlRoot));
                                 Record("CaptionAfterBack");
                                 if (requests != 1) throw new InvalidOperationException($"Alt-Left raised {requests} Back requests");
                             }
@@ -1187,6 +1253,13 @@ public static class Script
                 rebItem.CopyingToClipboard -= rebCopyHandler;
                 rebItem.CuttingToClipboard -= rebCutHandler;
                 rebItem.Paste -= rebPasteHandler;
+            }
+            if (target is TitleBar observed)
+            {
+                observed.BackRequested -= TrackBack;
+                observed.PaneToggleRequested -= TrackPane;
+                observed.GotFocus -= TrackFocus;
+                observed.LostFocus -= TrackLoss;
             }
             target.GotFocus -= gotFocus;
             target.LostFocus -= lostFocus;

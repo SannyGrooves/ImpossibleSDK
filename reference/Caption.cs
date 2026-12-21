@@ -124,8 +124,9 @@ public partial class App
             transitions.Add(presenter.State.ToString());
             await Task.Delay(150);
         }
+        var moves = await Script.DragCaptionAsync(window);
         bool maximized = transitions[0] == "Maximized";
         return new { width, height, inset, x = origin.X - r.Left, y = origin.Y - r.Top, buttons = new[] { buttons.Left, buttons.Top, buttons.Right, buttons.Bottom },
-                     transitions, maximized, restored = presenter.State == OverlappedPresenterState.Restored };
+                     moves, transitions, maximized, restored = presenter.State == OverlappedPresenterState.Restored };
     }
 }

@@ -98,6 +98,22 @@ class LiveTestBinaryLookup(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "clipped"):
             check_raster("wide", frame[:900*4] + bytes(1500*4), 2400, 1)
 
+    def test_caption_trace_requires_drag_and_focus_through_both_menus(self):
+        from caption_window import check_caption_trace
+        focus = "TextBox:CaptionSearch"
+        trace = ["SearchFocused", "BackRequested", "AfterBack=" + focus, "RightClick=" + focus, "AltSpace=" + focus]
+        moves = [[32, 0], [-32, 0], [0, 0]]
+        sdk = dict(moves=moves, transitions=["Maximized", "Restored"], events=["peer", "enabled", "focused", *trace, "LostFocus", "PaneRequested"])
+        caption = dict(moves=moves, transitions=sdk["transitions"])
+        check_caption_trace(sdk, caption, trace)
+        for bad in (trace[::-1], trace[:-1], trace + ["BackRequested"], trace[:2] + ["LostFocus"] + trace[2:],
+                    [*trace[:-1], "AltSpace=Other"]):
+            with self.assertRaises(AssertionError):
+                check_caption_trace(sdk, caption, bad)
+        for bad in (moves[:-1], moves[::-1], [*moves[:2], [1, 0]]):
+            with self.assertRaises(AssertionError):
+                check_caption_trace(sdk, dict(caption, moves=bad), trace)
+
     def test_caption_dump_rejects_geometry_and_peer_drift(self):
         from caption_window import check_caption_dump
         rect = dict(X=0, Y=0, Width=480, Height=32)
@@ -4345,13 +4361,9 @@ class LiveReference(unittest.TestCase):
                     hosted_pixels = b"".join(frame[4*(row*stride+x):4*(row*stride+x+w)] for row in range(y, y+h))
                     from caption_window import capture_gallery, compare_buttons, check_client
                     sdk = capture_gallery(_sample_binary("gallery.exe"))
-                    gestures = [e for e in events if e in ("CaptionSearchFocused", "BackRequested", "CaptionAfterBack",
-                                                           "CaptionRightClickDismissed", "SystemMenuDismissed")]
-                    action_names = {"SearchFocused": "CaptionSearchFocused", "BackRequested": "BackRequested",
-                                    "AfterBack": "CaptionAfterBack"}
-                    sdk_actions = [action_names[e.split("=")[0]] for e in sdk["events"][3:-1]]
-                    self.assertEqual(sdk["transitions"][:2] + sdk_actions + sdk["transitions"][2:],
-                                     caption["transitions"] + gestures)
+                    from caption_window import check_caption_trace
+                    log = case["script_log"]
+                    check_caption_trace(sdk, dict(caption, moves=[*caption["moves"], log["SearchDrag"]]), log["CaptionTrace"])
                     self.assertEqual(sdk["dpi"], 96)
                     self.assertEqual(sdk["client_width"], w)
                     self.assertEqual((sdk["width"], sdk["x"], sdk["y"]), (stride, x, y))
@@ -4373,10 +4385,8 @@ class LiveReference(unittest.TestCase):
                         return [e["Focused"] for e in case["script_log"]["Events"] if e["Event"] == name]
                     self.assertEqual(focus_at("CaptionSearchFocused"), ["TextBox:CaptionSearch"])
                     self.assertEqual(len(focus_at("CaptionAfterBack")), 1)
-                    self.assertEqual(sdk["events"], [peer["ControlType"] + "=" + peer["Name"],
-                                                    f"Enabled={peer['IsEnabled']}", f"Focused={peer['HasKeyboardFocus']}",
-                                                    "SearchFocused", "BackRequested",
-                                                    "AfterBack=" + focus_at("CaptionAfterBack")[0], "PaneRequested"])
+                    self.assertEqual(sdk["events"][:3], [peer["ControlType"] + "=" + peer["Name"],
+                                                    f"Enabled={peer['IsEnabled']}", f"Focused={peer['HasKeyboardFocus']}"])
                     self.compare_caption(tmp, cid, spec, hosted_pixels, w, h, ["FF000000"] * 7,
                                          (case["left_inset"], case["right_inset"]), case)
                     continue
