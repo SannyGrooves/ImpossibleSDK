@@ -38,7 +38,9 @@ static bool valid_tree(const im_menu_item *items, size_t count, const im_menu_it
     path[depth] = items;
     for (size_t i = 0; i < count; ++i) {
         const im_menu_item *item = &items[i];
-        if ((unsigned)item->kind > IM_MENU_SEPARATOR || (unsigned)item->icon >= IM_ICON_COUNT ||
+        char key[4];
+        if ((item->access_key && !access_key_utf8(item->access_key,key)) || !valid_text(item->access_sequence) ||
+            (unsigned)item->kind > IM_MENU_SEPARATOR || (unsigned)item->icon >= IM_ICON_COUNT ||
             !valid_text(item->label) || !valid_text(item->hint) ||
             (item->kind != IM_MENU_SEPARATOR && (!item->label || !*item->label))) return false;
         if (item->kind == IM_MENU_SPLIT || item->kind == IM_MENU_SUBMENU) {

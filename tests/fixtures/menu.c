@@ -140,6 +140,11 @@ int main(int argc, char **argv) {
         .max_width=D(600),.max_height=D(120),.text_scale=100,.palette={.theme=IM_LIGHT}};
     im_menu_layout l;
     im_menu_row rows[5];
+    items[0].access_key=0xd800;
+    CHECK(!im_menu_measure(&o,items,5,&l,rows));
+    items[0].access_key=0x110000;
+    CHECK(!im_menu_measure(&o,items,5,&l,rows));
+    items[0].access_key='O';
     /* Eight arrays, four references per branch. Small shared models remain valid. */
     im_menu_item levels[8][4];
     for (size_t k=0; k<8; ++k)
