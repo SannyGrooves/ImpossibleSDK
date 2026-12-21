@@ -82,7 +82,7 @@ Names, connecting with both address families, waiting, stopping and time limits,
 
 ## 3. TLS
 
-A pinned Mbed TLS built freestanding, TLS 1.2 and 1.3, with a pinned root list and the host name always checked. Licence and provenance recorded.
+Mbed TLS 3.6.2 (`MBEDTLS_VERSION_NUMBER 0x03060200`), the release Impossible OS vendors in `src/libs/mbedtls`, built freestanding, TLS 1.2 and 1.3, with a pinned root list and the host name always checked. Licence and provenance recorded. One release serves both repositories: a newer one moves this part and the OS's `src/libs/PROVENANCE.md` row together (decision 2026-12-21, `docs/fork/development.md` Phase 3; OS `todo/answers.md` Q182).
 
 **Phase:** 4
 **Needs:** windows-host
@@ -123,7 +123,7 @@ HTTP/1.1 as a stream: limits, redirects, ranges, validators, chunks and compress
 
 ## 5. JSON
 
-A safe reader and writer of JSON without recursion or floating point.
+A safe reader and writer of JSON without recursion or floating point. Programs on Windows and on Impossible OS use this part; the OS keeps its vendored cJSON 1.7.18 for its own code only, since cJSON keeps numbers as `double` and a part may not use floating point (decision 2026-12-21, OS `todo/answers.md` Q182).
 
 **Phase:** 4
 **Needs:** none
