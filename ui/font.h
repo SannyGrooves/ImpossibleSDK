@@ -62,6 +62,7 @@ typedef struct im_font {
     uint32_t cmap_subtable_off;
     uint32_t cmap_subtable_end;
     uint16_t cmap_format;
+    uint16_t hhea_height; /* horizontal ascender minus descender, before OS/2 overrides */
     uint32_t hmtx_off;
     uint32_t hmtx_len;
     uint32_t loca_off;

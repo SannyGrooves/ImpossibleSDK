@@ -611,7 +611,7 @@ static bool gallery_caption_paint(gallery_state *st, im_surface *surface, uint32
         .left_inset = caption_dips(m.left_inset, m.dpi), .right_inset = caption_dips(m.right_inset, m.dpi),
         .title = st->caption_probe ? "Calculator" : "Impossible UI Gallery", .subtitle = st->last_action,
         .caption = {.font = &st->font, .font_size = im_type_ramp(IM_TYPE_CAPTION)->font_size,
-                    .line_height = im_type_ramp(IM_TYPE_CAPTION)->line_height, .kerning = true},
+                    .kerning = true},
         .text_scale = app->text_scale_percent, .reduced_motion = app->reduced_animation,
         .inactive = !im_window_is_active(st->window), .accent_title_bars = app->accent_title_bars,
         .back = true, .pane = true, .icon = st->caption_probe ? IM_ICON_NONE : IM_ICON_CALCULATOR

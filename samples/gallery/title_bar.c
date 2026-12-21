@@ -32,7 +32,8 @@ static bool gallery_slot(im_title_part part, im_surface *surface, im_rect r, voi
 }
 
 bool gallery_page_title_bar(im_surface *surface, const im_font *font, im_allocator alloc,
-                            const im_title_bar_options *example, im_engine_state *actual) {
+                            const im_title_bar_options *example, im_engine_state *actual,
+                            bool (*inspect)(im_title_bar *bar)) {
     if (!surface || !font || !example) return false;
     im_title_bar bar;
     im_title_bar_init(&bar);
@@ -45,9 +46,10 @@ bool gallery_page_title_bar(im_surface *surface, const im_font *font, im_allocat
     options.alloc = alloc;
     options.caption.font = font;
     options.caption.font_size = im_type_ramp(IM_TYPE_CAPTION)->font_size;
-    options.caption.line_height = im_type_ramp(IM_TYPE_CAPTION)->line_height;
+    options.caption.line_height = 0; /* CaptionTextBlockStyle uses the selected font metrics. */
     bool ok = im_title_bar_update(&bar, &options, 0) && im_title_bar_draw(&bar, surface);
     if (ok && actual) *actual = bar.states;
+    if (ok && inspect) ok = inspect(&bar);
     im_title_bar_destroy(&bar);
     return ok;
 }

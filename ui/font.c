@@ -623,6 +623,7 @@ static bool font_init_face_impl(im_font *font, const uint8_t *data, size_t size,
         return false;
     }
     font->num_hmetrics = num_hm;
+    font->hhea_height = h_asc > h_desc ? (uint16_t)(h_asc - h_desc) : 0;
     font->metrics.ascent = h_asc;
     font->metrics.descent = h_desc;
     font->metrics.line_gap = h_gap;

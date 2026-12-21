@@ -115,23 +115,26 @@ static im_rect place(im_fixed x, im_fixed width, im_fixed height, im_fixed bar_h
 
 /* The Windows setting stops at 225%. Explicit control scaling can go to 300%. */
 static im_text_style caption_style(const im_title_bar_options *o) {
-    if (o->text_scale <= IM_APPEARANCE_TEXT_SCALE_MAX)
-        return im_text_style_scaled(&o->caption, o->text_scale);
     im_text_style t = o->caption;
-    t.font_size = (im_fixed)(((int64_t)t.font_size * o->text_scale + 50) / 100);
-    t.line_height = (im_fixed)(((int64_t)t.line_height * o->text_scale + 50) / 100);
+    if (o->text_scale <= IM_APPEARANCE_TEXT_SCALE_MAX) {
+        t = im_text_style_scaled(&o->caption, o->text_scale);
+    } else {
+        t.font_size = (im_fixed)(((int64_t)t.font_size * o->text_scale + 50) / 100);
+        t.line_height = (im_fixed)(((int64_t)t.line_height * o->text_scale + 50) / 100);
+    }
+    if (!t.line_height && t.font && t.font->hhea_height)
+        t.line_height = im_font_scale_units(t.font, t.font->hhea_height, t.font_size);
     return t;
 }
 
-static bool measure(const im_title_bar_options *o, const char *text, im_fixed *width) {
-    *width = 0;
+static bool measure(const im_title_bar_options *o, const char *text, im_fixed *width, im_fixed *line) {
+    *width = *line = 0;
     if (!text || !*text) return true;
     if (!o->caption.font || !o->alloc.alloc || !o->alloc.realloc || !o->alloc.free) return false;
     im_text_style style = caption_style(o);
     style.max_width = 0;
     style.wrap = IM_TEXT_NO_WRAP;
-    im_fixed height;
-    return im_text_layout_measure(o->alloc, text, length(text), &style, width, &height) && *width >= 0;
+    return im_text_layout_measure(o->alloc, text, length(text), &style, width, line) && *width >= 0 && *line >= 0;
 }
 
 static bool expanded_height(const im_title_bar_options *o) {
@@ -147,16 +150,13 @@ static bool arrange(const im_title_bar_options *o, im_title_layout *layout) {
         o->caption.line_height > INT32_MAX / 3 || !valid_slot(o->left) ||
         !valid_slot(o->right) || !valid_slot(o->content) || !valid_regions(o->regions, o->region_count) ||
         !valid_text(o->title) || !valid_text(o->subtitle) || !valid_text(o->name)) return false;
-    im_fixed title, subtitle;
-    if (!measure(o, o->title, &title) || !measure(o, o->subtitle, &subtitle)) return false;
+    im_fixed title, subtitle, title_line, subtitle_line;
+    if (!measure(o, o->title, &title, &title_line) || !measure(o, o->subtitle, &subtitle, &subtitle_line)) return false;
 
     const im_palette *p = &o->palette;
     im_fixed h = im_value(p, expanded_height(o) ? IM_VALUE_TitleBarExpandedHeight : IM_VALUE_TitleBarCompactHeight)[0];
-    if (title || subtitle) {
-        im_text_style text = caption_style(o);
-        if (text.line_height > h) h = text.line_height;
-        if (text.font_size > h) h = text.font_size;
-    }
+    if (title_line > h) h = title_line;
+    if (subtitle_line > h) h = subtitle_line;
     layout->height = o->fullscreen ? 0 : h;
     if (o->fullscreen) return true;
     /* TitleBar::UpdatePadding replaces the two XAML column widths with
@@ -199,8 +199,11 @@ static bool arrange(const im_title_bar_options *o, im_title_layout *layout) {
         im_fixed w = i == IM_TITLE_TEXT ? title : subtitle;
         if (!w) continue;
         w = lesser(w, end - x);
-        r[i] = place(x, w, h, h);
+        im_fixed line = i == IM_TITLE_TEXT ? title_line : subtitle_line;
+        r[i] = place(x, w, line, h);
         x += w;
+        /* The XAML Auto column reserves a whole DIP for the final fraction. */
+        if (w % IM_ONE) x += lesser(end - x, IM_ONE - w % IM_ONE);
         x += lesser(end - x, im_value(p, i == IM_TITLE_TEXT ? IM_VALUE_TitleBarTitleMargin :
                                      IM_VALUE_TitleBarSubtitleMargin)[2]);
     }

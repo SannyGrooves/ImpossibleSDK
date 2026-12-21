@@ -308,6 +308,16 @@ int main(int argc, char **argv) {
     CHECK(im_title_bar_update(&b,&o,5));
     CHECK(im_peer_compute_name(&tree,id,name,sizeof(name),&len)==IM_PEER_OK && !strcmp(name,o.title));
     CHECK(im_peer_get_info(&tree,id,&info)==IM_PEER_OK && info.child_count==2);
+    im_rect label=b.layout.parts[IM_TITLE_TEXT];
+    CHECK(label.bottom-label.top==o.caption.line_height && label.top+label.bottom==b.layout.height);
+    o.caption.line_height=0;
+    CHECK(im_title_bar_update(&b,&o,5));
+    label=b.layout.parts[IM_TITLE_TEXT];
+    /* The WinUI Selawik 12 DIP caption line measures 14.4 DIPs. */
+    CHECK(abs(label.bottom-label.top-D(144)/10)<IM_ONE/100);
+    CHECK(b.layout.parts[IM_TITLE_SUBTITLE].left==((label.right+IM_ONE-1)/IM_ONE+8)*IM_ONE);
+    o.caption.line_height=im_type_ramp(IM_TYPE_CAPTION)->line_height;
+    CHECK(im_title_bar_update(&b,&o,5));
     im_fixed normal=b.layout.parts[IM_TITLE_TEXT].right;
     CHECK(normal>b.layout.parts[IM_TITLE_TEXT].left);
     im_fixed previous=normal;

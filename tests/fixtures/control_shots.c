@@ -79,7 +79,8 @@ static bool write_all(HANDLE out, const void *data, size_t size) {
 }
 
 bool gallery_page_title_bar(im_surface *surface, const im_font *font, im_allocator alloc,
-                            const im_title_bar_options *example, im_engine_state *actual);
+                            const im_title_bar_options *example, im_engine_state *actual,
+                            bool (*inspect)(im_title_bar *bar));
 
 static uint8_t shot_arena[4 * 1024 * 1024];
 static size_t shot_arena_used = 0;
@@ -595,6 +596,34 @@ static bool lv_shot_get_item(void *ctx, uint32_t index, im_list_item *out_item) 
     return true;
 }
 
+/* Optional binary preamble in front of the same frame. Read from the
+   rendered instance so a different layout or peer cannot pass by accident. */
+static bool inspect_caption(im_title_bar *bar) {
+    im_peer_tree tree;
+    if (im_peer_tree_init(&tree, bar->options.alloc) != IM_PEER_OK) return false;
+    im_peer_id peer;
+    im_peer_info info;
+    char name[256];
+    size_t len;
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    bool ok = im_title_bar_create_peer(bar, &tree, IM_PEER_NONE, &peer) == IM_PEER_OK &&
+              im_peer_get_info(&tree, peer, &info) == IM_PEER_OK &&
+              im_peer_compute_name(&tree, peer, name, sizeof(name), &len) == IM_PEER_OK &&
+              info.role == IM_ROLE_TITLEBAR && info.inventory_id && info.class_name;
+    if (ok) {
+        uint32_t flags[] = { !!(info.effective_state_flags & IM_PEER_STATE_ENABLED),
+                             !!(info.effective_state_flags & IM_PEER_STATE_FOCUSED), info.pattern_mask };
+        const char *aid = info.automation_id ? info.automation_id : "";
+        ok = write_all(out, bar->layout.parts, sizeof(bar->layout.parts)) &&
+             write_all(out, &info.bounds, sizeof(info.bounds)) && write_all(out, flags, sizeof(flags)) &&
+             write_all(out, info.inventory_id, str_len_c(info.inventory_id)+1) &&
+             write_all(out, info.class_name, str_len_c(info.class_name)+1) &&
+             write_all(out, aid, str_len_c(aid)+1) && write_all(out, name, len+1);
+    }
+    im_peer_tree_destroy(&tree);
+    return ok;
+}
+
 /* Render a single control described by a UTF-8 key=value spec file (--control-file <path>). */
 static int emit_control_file(HANDLE out) {
     wchar_t wpath[512];
@@ -621,7 +650,7 @@ static int emit_control_file(HANDLE out) {
     int is_checked = 0;
     int shadow_elev = 32;
     int back = 0, pane = 0, left_header = 0, right_header = 0, icon = 0, inactive = 0;
-    int left_inset = 0, right_inset = 0;
+    int left_inset = 0, right_inset = 0, caption_dump = 0, caption_accent = 0;
     char content[256] = "";
     char on_content[128] = "On";
     char off_content[128] = "Off";
@@ -664,6 +693,8 @@ static int emit_control_file(HANDLE out) {
         else if (str_eq_c(k, "right_header")) { if (!parse_int_c(v, &right_header) || right_header < 0 || right_header > 1) return 3; }
         else if (str_eq_c(k, "icon")) { if (!parse_int_c(v, &icon) || icon < 0 || icon > 1) return 3; }
         else if (str_eq_c(k, "inactive")) { if (!parse_int_c(v, &inactive) || inactive < 0 || inactive > 1) return 3; }
+        else if (str_eq_c(k, "caption_accent")) { if (!str_eq_c(v, "1")) return 3; caption_accent = 1; }
+        else if (str_eq_c(k, "caption_dump")) { if (!str_eq_c(v, "1")) return 3; caption_dump = 1; }
         else if (str_eq_c(k, "left_inset")) { if (!parse_int_c(v, &left_inset) || left_inset < 0 || left_inset > 2400) return 3; }
         else if (str_eq_c(k, "right_inset")) { if (!parse_int_c(v, &right_inset) || right_inset < 0 || right_inset > 2400) return 3; }
         else if (str_eq_c(k, "title")) { if (!copy_str_unescaped_checked(title, sizeof(title), v)) return 3; }
@@ -737,6 +768,12 @@ static int emit_control_file(HANDLE out) {
     if (theme == IM_CONTRAST) {
         pal.slot[IM_SLOT_COLOR_WINDOW] = accents[0];
         pal.slot[IM_SLOT_COLOR_WINDOW_TEXT] = accents[1];
+        pal.slot[IM_SLOT_COLOR_BUTTON_FACE] = accents[2];
+        pal.slot[IM_SLOT_COLOR_BUTTON_TEXT] = accents[3];
+        pal.slot[IM_SLOT_COLOR_HIGHLIGHT] = accents[4];
+        pal.slot[IM_SLOT_COLOR_HIGHLIGHT_TEXT] = accents[5];
+        pal.slot[IM_SLOT_COLOR_GRAY_TEXT] = accents[6];
+        pal.slot[IM_SLOT_COLOR_DISABLED_TEXT] = accents[6];
     }
     im_surface s = {big_pixels, frame_w, frame_h, frame_w, pal, sc, NULL, NULL, NULL, false};
     uint32_t bg = theme ? 0xFFF3F3F3u : 0xFF202020u;
@@ -800,15 +837,15 @@ static int emit_control_file(HANDLE out) {
         im_title_bar_options options = {
             .width = ctrl_w * IM_ONE, .title = title, .subtitle = subtitle, .flow_rtl = rtl,
             .left_inset = left_inset * IM_ONE, .right_inset = right_inset * IM_ONE,
-            .left = {left_header != 0, 64 * IM_ONE, 32 * IM_ONE},
-            .right = {right_header != 0, 64 * IM_ONE, 32 * IM_ONE},
+            .left = {left_header != 0, 64 * IM_ONE, 30 * IM_ONE},
+            .right = {right_header != 0, 64 * IM_ONE, 30 * IM_ONE},
             .content = {content[0] != 0, 160 * IM_ONE, 32 * IM_ONE},
             .icon = icon ? IM_ICON_CALCULATOR : IM_ICON_NONE,
             .back = back != 0, .pane = pane != 0, .inactive = inactive != 0,
-            .caption = {.kerning = true}, .text_scale = 100
+            .accent_title_bars = caption_accent != 0, .caption = {.kerning = true}, .text_scale = 100
         };
         im_engine_state actual;
-        if (!gallery_page_title_bar(&s, font_ptr, alloc, &options, &actual)) return 1;
+        if (!gallery_page_title_bar(&s, font_ptr, alloc, &options, &actual, caption_dump ? inspect_caption : NULL)) return 1;
         if (!str_eq_c(state_s, "Normal")) {
             /* This fixture links the kit provider. Read the actual machine after drawing. */
             im_state_machine sm;
