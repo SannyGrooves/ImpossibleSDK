@@ -230,6 +230,21 @@ public static class Script
         return pt;
     }
 
+    // Keep the saved cursor outside both popup levels between successive key presses.
+    internal sealed class MenuPointer : IDisposable
+    {
+        private readonly POINT saved;
+
+        internal MenuPointer(Window window, Grid canvas)
+        {
+            if (!GetCursorPos(out saved)) throw new InvalidOperationException("Cannot save menu pointer");
+            EnsureForeground(WindowNative.GetWindowHandle(window), "menu_park");
+            SendMouse(TargetScreenPoint(window, canvas, 8, 8, true, "menu_park"), MOUSEEVENTF_MOVE);
+        }
+
+        public void Dispose() => SetCursorPos(saved.X, saved.Y);
+    }
+
     internal static void InvokeMenuAccessN(Window window, MenuFlyoutItem item)
     {
         if (!item.IsLoaded || !item.IsEnabled || item.AccessKey != "N")

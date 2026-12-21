@@ -68,8 +68,18 @@ public partial class App
     }
 
     private static async Task<List<int[]>> MenuScript(Window window, Button anchor, MenuFlyout menu,
-                                                         IReadOnlyList<ScriptActionSpec> steps, Task closed, MenuEvents events)
+        CaseSpec spec, Task closed, MenuEvents events)
     {
+        async Task WaitForDismissal()
+        {
+            try { await closed.WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (TimeoutException ex)
+            {
+                string trace = System.Text.Json.JsonSerializer.Serialize(events.Trace);
+                throw new TimeoutException($"{spec.Id} still open at step {events.Step}, events {trace}", ex);
+            }
+        }
+
         void Sample()
         {
             var current = FocusManager.GetFocusedElement(anchor.XamlRoot);
@@ -84,14 +94,14 @@ public partial class App
             events.Trace.Add(new[] { focus, events.Clicks, events.Last });
             ++events.Step;
         }
-        if (!menu.Items[0].Focus(FocusState.Keyboard)) throw new InvalidOperationException("No initial menu focus");
+        if (!ReferenceEquals(FocusManager.GetFocusedElement(anchor.XamlRoot), menu.Items[0]) && !menu.Items[0].Focus(FocusState.Keyboard)) throw new InvalidOperationException("No initial menu focus");
         Sample();
-        foreach (var step in steps)
+        foreach (var step in spec.Script!)
         {
             if (!closed.IsCompleted && step.Action == "menu_access_n")
             {
                 Script.InvokeMenuAccessN(window, menu.Items.OfType<MenuFlyoutItem>().Single(item => item.AccessKey == "N"));
-                await closed.WaitAsync(TimeSpan.FromSeconds(5));
+                await WaitForDismissal();
                 Sample();
                 continue;
             }
@@ -108,7 +118,7 @@ public partial class App
             await Task.Delay(250);
             Sample();
         }
-        await closed.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitForDismissal();
         return events.Trace;
     }
 
@@ -116,7 +126,9 @@ public partial class App
                                                   ElementTheme theme, FlowDirection flow)
     {
         canvas.Children.Clear();
-        var anchor = new Button { Content = "Menu", RequestedTheme = theme, FlowDirection = flow };
+        var anchor = new Button { Content = "Menu", RequestedTheme = theme, FlowDirection = flow,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            IsHoldingEnabled = true, IsRightTapEnabled = true };
         canvas.Children.Add(anchor);
         canvas.UpdateLayout();
         var menu = new MenuFlyout();
@@ -127,6 +139,8 @@ public partial class App
         var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         menu.Opened += (_, _) => opened.TrySetResult(true);
         menu.Closed += (_, _) => closed.TrySetResult(true);
+        using var pointer = new Script.MenuPointer(window, canvas);
+        await Task.Delay(80);
         anchor.Focus(FocusState.Keyboard);
         var events = spec.Script is { Count: > 0 } ? new MenuEvents(anchor, menu) : null;
         bool touch = spec.State == "DefaultPadding";
@@ -153,7 +167,17 @@ public partial class App
             presenter.UpdateLayout();
             await Task.Delay(100);
             bool awaited = false;
-            if (!touch && !string.IsNullOrEmpty(spec.State))
+            if (spec.State == "SubMenuOpened")
+            {
+                var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(menu.Items[0]);
+                var provider = (Microsoft.UI.Xaml.Automation.Provider.IExpandCollapseProvider)
+                    peer.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.ExpandCollapse);
+                provider.Expand();
+                await Task.Delay(300);
+                if (provider.ExpandCollapseState != Microsoft.UI.Xaml.Automation.ExpandCollapseState.Expanded)
+                    throw new InvalidOperationException(spec.Id + " did not expand");
+            }
+            else if (!touch && !string.IsNullOrEmpty(spec.State))
                 awaited = await ApplyVisualStateAsync(spec.Id, menu.Items[0], spec.State, false, spec.StoryboardTimeoutMs);
             presenter.UpdateLayout();
             var bitmap = new RenderTargetBitmap();
@@ -173,7 +197,7 @@ public partial class App
             File.WriteAllBytes(Path.Combine(folder, file), pixels);
             var layout = Dump.DumpLayout(presenter);
             var automation = Dump.DumpAutomation(presenter, presenter);
-            var script = spec.Script is { Count: > 0 } ? await MenuScript(window, anchor, menu, spec.Script, closed.Task, events!) : null;
+            var script = spec.Script is { Count: > 0 } ? await MenuScript(window, anchor, menu, spec, closed.Task, events!) : null;
             return new { id = spec.Id, control = spec.CaseGroup, xaml_control = spec.Control,
                 theme = spec.Theme, scale = spec.Scale, flow_direction = spec.FlowDirection,
                 logical_width = presenter.ActualWidth, logical_height = presenter.ActualHeight,
