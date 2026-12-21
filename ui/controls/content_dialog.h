@@ -55,6 +55,7 @@ typedef struct im_dialog_options {
     bool reduced_motion, in_place, accent_border;
     im_dialog_default default_button;
     bool content_focusable, rtl;
+    bool external_smoke; /* A separate popup layer already covers the owner. */
     im_dialog_response (*notify)(struct im_content_dialog *, im_dialog_event, im_dialog_result,
                                  uint64_t token, IM_CONTEXT void *ctx);
     IM_CONTEXT void *ctx;
@@ -79,6 +80,11 @@ typedef struct im_dialog_layout {
 typedef struct im_content_dialog {
     im_dialog_window *owner;
     im_dialog_layout layout;
+    im_dialog_measure measured;
+    unsigned text_scale;
+    uint32_t last_frame;
+    bool painted, hiding;
+    const char *showing_state;
     uint32_t popup, observers[3];
     im_peer_id peer, actions[3];
     im_peer_tree *tree;
@@ -115,7 +121,7 @@ typedef struct im_dialog_paint {
     bool keyboard_focus;
 } im_dialog_paint;
 
-/* Paint the arranged modal surface at the supplied elapsed time in milliseconds. */
+/* Paint with milliseconds since show. Keep drawing while hiding until Closed releases the owner. */
 bool im_content_dialog_draw(im_content_dialog *dialog, im_surface *surface, const im_dialog_paint *paint,
                             uint32_t elapsed);
 

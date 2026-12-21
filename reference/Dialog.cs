@@ -82,6 +82,10 @@ public partial class App
                 await ApplyVisualStateAsync(spec.Id, dialog, spec.State, false, spec.StoryboardTimeoutMs);
             }
             frame.UpdateLayout();
+            string showing = hidden ? "DialogHidden" : Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(dialog))
+                .Select(i => VisualTreeHelper.GetChild(dialog, i)).OfType<FrameworkElement>()
+                .SelectMany(root => VisualStateManager.GetVisualStateGroups(root))
+                .Single(group => group.Name == "DialogShowingStates").CurrentState.Name;
             var bitmap = new RenderTargetBitmap();
             int width = (int)Math.Round(spec.Frame.Width * spec.Scale);
             int height = (int)Math.Round(spec.Frame.Height * spec.Scale);
@@ -170,11 +174,12 @@ public partial class App
                     Focus();
                 }
                 if (!closed.Task.IsCompleted) throw new InvalidOperationException(spec.Id + " did not close");
+                trace.Add("result-" + await show.WaitAsync(timeout));
             }
             return new { id = spec.Id, control = spec.CaseGroup, xaml_control = spec.Control,
                 theme = spec.Theme, scale = spec.Scale, flow_direction = spec.FlowDirection,
                 logical_width = frame.ActualWidth, logical_height = frame.ActualHeight, width = bitmap.PixelWidth,
-                height = bitmap.PixelHeight, file, state = spec.State, layout, automation, inlinePeers, modal,
+                height = bitmap.PixelHeight, file, state = spec.State, layout, automation, inlinePeers, modal, showing,
                 script_log = trace.ToArray() };
         }
         finally

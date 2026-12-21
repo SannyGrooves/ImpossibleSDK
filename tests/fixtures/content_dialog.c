@@ -495,19 +495,32 @@ static int render(char **paths) {
     memset(pixels,0,sizeof(pixels));
     CHECK(im_content_dialog_draw(&dialog,&surface,&paint,1000));
     im_rect focused=dialog.layout.buttons[IM_DIALOG_SECONDARY];
-    unsigned changes=0;
+    unsigned changes=0,edges=0;
     for (int y=0;y<360;++y) for (int x=0;x<420;++x) {
         if (pixels[y*420+x]==resting[y*420+x]) continue;
         CHECK(D(x+5)>=focused.left && D(x-5)<=focused.right);
         CHECK(D(y+5)>=focused.top && D(y-5)<=focused.bottom);
+        CHECK(D(x)<focused.left+D(4) || D(x)>=focused.right-D(4) ||
+              D(y)<focused.top+D(4) || D(y)>=focused.bottom-D(4));
+        if (D(x)<focused.left) edges|=1;
+        if (D(x)>=focused.right) edges|=2;
+        if (D(y)<focused.top) edges|=4;
+        if (D(y)>=focused.bottom) edges|=8;
         ++changes;
     }
-    CHECK(changes>100);
+    CHECK(changes>100 && edges==15);
     paint.keyboard_focus=false;
     tab.mods=IM_INPUT_MOD_SHIFT;
     CHECK(im_content_dialog_input(&dialog,&tab,false) && dialog.focus==IM_DIALOG_PRIMARY);
     memset(pixels,0,sizeof(pixels));
     CHECK(im_content_dialog_draw(&dialog,&surface,&paint,1000) && pixels[sample]==accent);
+    paint.text_scale=200;
+    CHECK(im_content_dialog_draw(&dialog,&surface,&paint,1000));
+    first=dialog.layout.buttons[0];
+    CHECK(first.bottom-first.top>=D(40));
+    paint.text_scale=100;
+    CHECK(im_content_dialog_draw(&dialog,&surface,&paint,1000));
+    CHECK(dialog.layout.buttons[0].bottom-dialog.layout.buttons[0].top==D(32));
     im_content_dialog_destroy(&dialog);
     im_input_event key={.kind=IM_INPUT_KEY_DOWN,.key=27};
     pixels[0]=0xabcdef;
@@ -524,6 +537,18 @@ static int render(char **paths) {
     CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,40,NULL,NULL));
     uint32_t intermediate=pixels[0];
     CHECK(intermediate!=0xabcdef && !layers.frame_count && !surface.transform);
+    pixels[0]=0xabcdef;
+    CHECK(im_content_dialog_show(&dialog,&owner,&options)==IM_DIALOG_OK);
+    CHECK(im_content_dialog_arrange(&dialog,&m));
+    CHECK(im_content_dialog_draw(&dialog,&surface,&paint,1000));
+    CHECK(im_content_dialog_hide(&dialog) && owner.current);
+    CHECK(!im_content_dialog_activate(&dialog,IM_DIALOG_PRIMARY));
+    memset(pixels,0,sizeof(pixels));
+    CHECK(im_content_dialog_draw(&dialog,&surface,&paint,1040));
+    CHECK(owner.current && pixels[180*420+210]!=0 && pixels[180*420+210]!=0xffffff);
+    memset(pixels,0,sizeof(pixels));
+    CHECK(im_content_dialog_draw(&dialog,&surface,&paint,1600));
+    CHECK(!owner.current && pixels[180*420+210]==0);
     pixels[0]=0xabcdef;
     options.reduced_motion=true;
     CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,0,NULL,NULL));

@@ -860,12 +860,14 @@ static bool inspect_dialog(im_content_dialog *d) {
         }
         if (!dialog_focus(shot,d)) return false;
     }
+    if (shot->count && !d->owner) dialog_record(shot,18+(int32_t)d->result);
     return !shot->overflow && (!shot->count || !d->owner) &&
         write_all(shot->out,name,sizeof(name)) && write_all(shot->out,rects,sizeof(rects)) &&
         write_all(shot->out,&enabled,sizeof(enabled)) &&
         write_all(shot->out,actions[0],str_len_c(actions[0])+1) &&
         write_all(shot->out,actions[1],str_len_c(actions[1])+1) &&
         write_all(shot->out,actions[2],str_len_c(actions[2])+1) &&
+        write_all(shot->out,d->showing_state,str_len_c(d->showing_state)+1) &&
         write_all(shot->out,shot->log,(size_t)shot->length*sizeof(int32_t));
 }
 
@@ -1166,7 +1168,8 @@ static int emit_control_file(HANDLE out) {
         for (const char *c=content; *c; ++c) if (*c=='\n') measure.content_height+=20*IM_ONE;
         im_dialog_options options={.title=title[0] ? title : NULL,.content=content,.measure=&measure,.rtl=rtl,
             .accessible_name=dialog_name[0] ? dialog_name : NULL,.default_button=(im_dialog_default)dialog_default,
-            .in_place=true,.accent_border=str_eq_c(state_s,"AccentColorBorder"),
+            .in_place=!str_eq_c(state_s,"DialogShowingWithoutSmokeLayer"),.external_smoke=true,
+            .accent_border=str_eq_c(state_s,"AccentColorBorder"),
             .reduced_motion=true,.notify=dialog_notify,.ctx=&dialog};
         for (int i=0;i<3;++i) options.buttons[i].label=lv_items.items[i];
         options.buttons[1].disabled=!dialog_secondary;

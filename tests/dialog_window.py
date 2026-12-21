@@ -13,7 +13,7 @@ SCRIPTS = "enter secondary escape tab reverse disabled arrows cancel".split()
 EVENTS = (
     "opened primary secondary close closing-None closing-Primary closing-Secondary "
     "closed-None closed-Primary closed-Secondary click-cancel closing-cancel focus-opener "
-    "focus-dialog focus-PrimaryButton focus-SecondaryButton focus-CloseButton"
+    "focus-dialog focus-PrimaryButton focus-SecondaryButton focus-CloseButton result-None result-Primary result-Secondary"
 ).split()
 
 
@@ -54,9 +54,12 @@ def check_dialog_dump(spec, data, record):
     name = data[:256].split(b"\0", 1)[0].decode()
     boxes = list(struct.iter_unpack("<4i", data[256:368]))
     enabled, = struct.unpack_from("<I", data, 368)
-    names = data[372:].split(b"\0", 3)
-    if len(names) != 4:
+    names = data[372:].split(b"\0", 4)
+    if len(names) != 5:
         raise AssertionError(f"{cid} truncated SDK action names")
+    expected = "DialogShowingWithoutSmokeLayer" if spec["state"] == "DialogShowingWithoutSmokeLayer" else "DialogShowing"
+    if names[3].decode() != expected or record["showing"] != expected:
+        raise AssertionError(f"{cid} showing state SDK {names[3]!r}, WinUI {record['showing']}")
     peer = record["automation"]
     if not record["modal"] or peer["ControlType"] != "Window" or not peer["IsEnabled"] or peer["Name"] != name:
         raise AssertionError(f"{cid} expected modal Window {name!r}, got {peer}")
@@ -84,4 +87,4 @@ def check_dialog_dump(spec, data, record):
             if len(inline) != 1:
                 raise AssertionError(f"{cid} missing in-place provider for {label}")
             check_rect(f"{cid} {label} provider", boxes[i], inline[0]["Rect"])
-    check_trace(names[3], record["script_log"])
+    check_trace(names[4], record["script_log"])

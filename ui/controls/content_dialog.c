@@ -94,7 +94,7 @@ static bool publish_bounds(im_content_dialog *d, const im_dialog_layout *next) {
     return ok;
 }
 
-bool im_content_dialog_arrange(im_content_dialog *d, const im_dialog_measure *m) {
+static bool arrange(im_content_dialog *d, const im_dialog_measure *m, unsigned text_scale) {
     if (!d || !d->owner || !m || (unsigned)m->palette.theme>IM_CONTRAST ||
         d->arranging || m->scale<0 || m->scale>8*IM_ONE || m->width<=0 || m->height<=0 || m->desired_width<0 || m->title_height<0 ||
         m->content_height<0 || m->button_height<0) return false;
@@ -111,7 +111,9 @@ bool im_content_dialog_arrange(im_content_dialog *d, const im_dialog_measure *m)
         if (label && *label) ++count;
     }
     im_fixed density=m->density_compact ? 24*IM_ONE : im_value(p,IM_VALUE_ContentDialogButtonMinHeight)[0];
-    im_fixed button=clamp(m->button_height,density,INT32_MAX);
+    im_fixed line=im_type_ramp(IM_TYPE_BODY)->line_height;
+    im_fixed minimum=density+(im_fixed)((int64_t)line*(text_scale-100)/100);
+    im_fixed button=clamp(m->button_height,minimum,INT32_MAX);
     int64_t bar=count ? (int64_t)button+pad[1]+pad[3] : 0;
     int64_t fixed=bar+border[1]+border[3]+pad[1]+pad[3]+separator+title+margin;
     im_fixed width=clamp(m->desired_width,im_value(p,IM_VALUE_ContentDialogMinWidth)[0],
@@ -149,10 +151,16 @@ bool im_content_dialog_arrange(im_content_dialog *d, const im_dialog_measure *m)
     l.scale=m->scale ? m->scale : IM_ONE;
     if (d->tree && !publish_bounds(d,&l)) return false;
     d->layout=l;
+    d->measured=*m;
+    d->text_scale=text_scale;
     d->captured=false;
     d->hover=IM_DIALOG_ROOT;
     scroll_by(d,0);
     return true;
+}
+
+bool im_content_dialog_arrange(im_content_dialog *d, const im_dialog_measure *m) {
+    return arrange(d,m,d && d->text_scale ? d->text_scale : 100);
 }
 
 static void set_focus(im_content_dialog *d, im_dialog_button target) {
@@ -327,7 +335,7 @@ static im_dialog_default visual_default(const im_content_dialog *d) {
     return button;
 }
 
-static bool im_state_content_dialog(const im_content_dialog *d, im_engine_state *sm, const im_palette *p) {
+static bool im_state_content_dialog(im_content_dialog *d, im_engine_state *sm, const im_palette *p) {
     static const char *const masks[]={
         "NoneVisible","PrimaryVisible","SecondaryVisible","PrimaryAndSecondaryVisible",
         "CloseVisible","PrimaryAndCloseVisible","SecondaryAndCloseVisible","AllVisible"
@@ -340,8 +348,9 @@ static bool im_state_content_dialog(const im_content_dialog *d, im_engine_state 
         if (d->layout.buttons[i].right) mask |= 1u<<i;
     im_engine_states_init(sm,IM_ENGINE_TEMPLATE_CONTENT_DIALOG,p);
     im_engine_states_set_reduced_motion(sm,d->options.reduced_motion,0);
-    return im_engine_states_go_to(sm,!d->owner ? "DialogHidden" :
-        d->options.in_place ? "DialogShowing" : "DialogShowingWithoutSmokeLayer",0) &&
+    d->showing_state=!d->owner || d->hiding ? "DialogHidden" :
+        d->options.in_place ? "DialogShowing" : "DialogShowingWithoutSmokeLayer";
+    return im_engine_states_go_to(sm,d->hiding ? "DialogShowing" : d->showing_state,0) &&
         im_engine_states_go_to(sm,d->layout.full ? "FullDialogSizing" : "DefaultDialogSizing",0) &&
         im_engine_states_go_to(sm,masks[mask],0) &&
         im_engine_states_go_to(sm,defaults[visual_default(d)],0) &&
@@ -436,15 +445,24 @@ bool im_content_dialog_draw(im_content_dialog *d, im_surface *s, const im_dialog
     if (l->scale!=s->scale || s->scale<=0 || s->scale>8*IM_ONE || !s->layers ||
         !paint->body || !paint->semibold || paint->text_scale<100 || paint->text_scale>300 ||
         !paint->alloc.alloc || !paint->alloc.free || !paint->alloc.realloc) return false;
+    if (d->text_scale!=paint->text_scale && !arrange(d,&d->measured,paint->text_scale)) return false;
     /* ContentDialog_Partial.cpp removes smoke from the in-place template.
        A popup animates its panel and smoke together outside that template. */
     im_engine_state popup;
-    const im_engine_state *motion=&sm;
+    im_engine_state *motion=&sm;
     if (!d->options.in_place && !d->options.reduced_motion) {
         im_engine_states_init(&popup,IM_ENGINE_TEMPLATE_CONTENT_DIALOG,&s->palette);
         if (!im_engine_states_go_to(&popup,"DialogShowing",0)) return false;
         motion=&popup;
     }
+    if (d->hiding) {
+        elapsed-=d->last_frame;
+        if (!im_engine_states_go_to(motion,"DialogHidden",0)) return false;
+        if (!im_engine_states_is_animating(motion,elapsed)) {
+            im_content_dialog_finish_exit(d);
+            return true;
+        }
+    } else d->last_frame=elapsed;
     im_fixed opacity=im_engine_states_sample_fixed(motion,"LayoutRoot","Opacity",elapsed,IM_ONE);
     if (opacity<=0) return true;
     im_fixed zoom=im_engine_states_sample_fixed(motion,"ScaleTransform","ScaleX",elapsed,IM_ONE);
@@ -456,9 +474,11 @@ bool im_content_dialog_draw(im_content_dialog *d, im_surface *s, const im_dialog
     if (saved && !im_transform_multiply(&local,saved,&combined)) return false;
     if (opacity<IM_ONE && im_layer_push(s->layers,canvas,(uint8_t)((opacity*255+IM_ONE/2)/IM_ONE),
                                          false,(im_radii){0})==IM_LAYER_ERR) return false;
-    if (!d->options.in_place) im_fill(s,canvas,(im_radii){0},IM_BRUSH_ContentDialogSmokeFill);
+    if (!d->options.in_place && !d->options.external_smoke) im_fill(s,canvas,(im_radii){0},IM_BRUSH_ContentDialogSmokeFill);
     if (zoom!=IM_ONE) s->transform=&combined;
+    uint64_t generation=d->generation;
     bool ok=draw_panel(d,s,paint,&sm,elapsed);
+    if (ok && generation==d->generation) d->painted=true;
     s->transform=saved;
     if (opacity<IM_ONE) im_layer_pop(s->layers);
     return ok;

@@ -95,11 +95,16 @@ class LiveTestBinaryLookup(unittest.TestCase):
             for name in ("Title", "Content", "CommandSpace", "PrimaryButton")])
         button = dict(Name="Save", ControlType="Button", Patterns=["Invoke"], IsEnabled=True, Rect=rect, Children=[])
         root = dict(Name="Project", ControlType="Window", IsEnabled=True, Children=[button])
-        record = dict(modal=True, layout=frame, automation=root, inlinePeers=root, script_log=["opened"])
+        record = dict(modal=True, layout=frame, automation=root, inlinePeers=root, script_log=["opened"],
+                      showing="DialogShowing")
         spec = dict(id="dialog", state="PrimaryVisible", properties={"PrimaryButtonText": "Save"})
         data = b"Project".ljust(256, b"\0") + box*5 + bytes(32) + struct.pack("<I", 1)
-        data += b"Save\0\0\0" + struct.pack("<i", 1)
+        data += b"Save\0\0\0DialogShowing\0" + struct.pack("<i", 1)
         check_dialog_dump(spec, data, record)
+        with self.assertRaisesRegex(AssertionError, "showing state"):
+            check_dialog_dump(spec, data, dict(record, showing="DialogShowingWithoutSmokeLayer"))
+        with self.assertRaisesRegex(AssertionError, "showing state"):
+            check_dialog_dump(spec, data.replace(b"DialogShowing", b"DialogShowingWithoutSmokeLayer"), record)
         with self.assertRaisesRegex(AssertionError, "SDK action"):
             check_dialog_dump(spec, data.replace(b"Save", b"Lost"), record)
         for change in (dict(modal=False), dict(automation=dict(root, Name="Wrong")),
@@ -114,12 +119,14 @@ class LiveTestBinaryLookup(unittest.TestCase):
 
     def test_dialog_trace_detects_lost_focus_or_deferral(self):
         from dialog_window import check_trace
-        codes = [1, 15, 2, 11, 15, 2, 6, 12, 15, 2, 6, 9, 13]
+        codes = [1, 15, 2, 11, 15, 2, 6, 12, 15, 2, 6, 9, 13, 19]
         events = ["opened", "focus-PrimaryButton", "primary", "click-cancel", "focus-PrimaryButton",
                   "primary", "closing-Primary", "closing-cancel", "focus-PrimaryButton", "primary",
-                  "closing-Primary", "closed-Primary", "focus-opener"]
-        data = struct.pack("<13i", *codes)
+                  "closing-Primary", "closed-Primary", "focus-opener", "result-Primary"]
+        data = struct.pack("<14i", *codes)
         check_trace(data, events)
+        with self.assertRaisesRegex(AssertionError, "result-Secondary"):
+            check_trace(data, [*events[:-1], "result-Secondary"])
         for i in range(len(events)):
             with self.assertRaises(AssertionError):
                 check_trace(data[:4*i] + data[4*i+4:], events)

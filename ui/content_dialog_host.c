@@ -32,7 +32,7 @@ static im_dialog_response notify(im_content_dialog *d, im_dialog_event event) {
 static bool automation_close(void *ctx) {
     im_content_dialog *d=ctx;
     uint64_t generation=d->generation;
-    return im_content_dialog_hide(d) && generation!=d->generation;
+    return im_content_dialog_hide(d) && (generation!=d->generation || d->hiding);
 }
 
 static void popup_closed(im_popup_id id, im_popup_close_reason reason, void *ctx) {
@@ -218,9 +218,13 @@ static void finish(im_content_dialog *d, im_dialog_result result) {
     if (generation!=d->generation) return;
     d->owner->current=NULL;
     d->owner=NULL;
-    d->captured=d->deferred=d->busy=false;
+    d->captured=d->deferred=d->busy=d->hiding=false;
     d->result=result;
     (void)notify(d,IM_DIALOG_CLOSED);
+}
+
+void im_content_dialog_finish_exit(im_content_dialog *d) {
+    if (d && d->owner && d->hiding) finish(d,d->result);
 }
 
 void im_content_dialog_destroy(im_content_dialog *d) {
@@ -239,7 +243,8 @@ static void advance(im_content_dialog *d, im_dialog_response response) {
             return;
         }
         if (d->stage==IM_DIALOG_CLOSING) {
-            finish(d,d->result);
+            if (d->painted && !d->options.reduced_motion) d->hiding=true;
+            else finish(d,d->result);
             return;
         }
         im_dialog_action action=d->options.buttons[d->button];
