@@ -6,3 +6,5 @@ Unscheduled defects noticed while working on another section. Record each entry 
 
 
 - `scripts/campaign_guard.py:959` (2026-12-13, D09 T02 §17): A WSL `bosun run` wrapper and its child command inherit the session without the repository argument. In a synthetic process tree with a foreign `bosun.exe acquire --repo /other/repo --guest-pid 82001`, the sibling command still counted as `background task (pid 82003)`. Assess how to associate wrapper descendants with their checkout while preserving unrelated work in the same session.
+
+- `include/impossible/base.h:40,54,60`, `include/impossible/window.h:186` (2026-12-21, the fork's report CD-3): the text API is UTF-8, but `im_has_argument` and `im_instance_acquire` take UTF-16 names and the window options' `title` is `const wchar_t *`. Making them UTF-8 `const char *`, converted in `src/`, changes the API, so it belongs in a minor release before 1.0.0, with the 20 callers in samples and tests. Deliberately UTF-16 and kept: `im_wide` and `im_utf8` (the conversions themselves), `im_command_line` (it borrows the process's own buffer, and `im_args` is its UTF-8 form) and `im_win_fonts_*` (Windows font-folder paths).

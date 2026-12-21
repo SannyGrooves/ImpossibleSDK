@@ -31,6 +31,8 @@ Turn the Impossible SDK fork into a solid, maintainable development kit for Impo
 
 Sizes: S is days, M is weeks, L is a month or more of focused work. Phases 4, 5 and 6 can overlap once Phase 1 is green; Phase 3 runs alongside them in the OS fork.
 
+Decision (2026-12-21, after Phase 2): upstream's own runner builds the roadmap sections Phases 4 to 7 and 9 name, so the fork builds what is its own (SDK Studio, the bridge to Impossible OS, fixes for faults found here) and tracks, verifies and proposes the rest. Where each phase stands: [progress.md](progress.md).
+
 ## Phase 0: Workspace and fork hygiene
 
 **Goal:** both repositories build on this machine without stepping on each other, and the fork's CI runs.

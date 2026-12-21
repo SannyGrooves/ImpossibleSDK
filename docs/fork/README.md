@@ -1,6 +1,6 @@
 # This fork
 
-`SannyGrooves/ImpossibleSDK` is a fork of `rizonesoft/ImpossibleSDK`. It tracks upstream `main` and adds only fork-specific notes and tools. This folder records how the fork differs from upstream and how it is kept in step. It is outside `docs/guide/`, so the site build does not publish it. The analysis is [report.md](report.md), the plan [development.md](development.md), the Phase 1 baseline [baseline.md](baseline.md), and the fork's own tool is SDK Studio ([studio.md](studio.md)).
+`SannyGrooves/ImpossibleSDK` is a fork of `rizonesoft/ImpossibleSDK`. It tracks upstream `main` and adds only fork-specific notes and tools. This folder records how the fork differs from upstream and how it is kept in step. It is outside `docs/guide/`, so the site build does not publish it. The analysis is [report.md](report.md), the plan [development.md](development.md), the Phase 1 baseline [baseline.md](baseline.md), where each phase stands [progress.md](progress.md), and the fork's own tool is SDK Studio ([studio.md](studio.md)).
 
 ## Remotes
 
