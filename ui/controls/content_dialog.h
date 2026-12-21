@@ -1,5 +1,5 @@
-#ifndef IMPOSSIBLE_UI_CONTROL_CONTENT_DIALOG_H
-#define IMPOSSIBLE_UI_CONTROL_CONTENT_DIALOG_H
+/* ContentDialog shows a modal question and delivers one result per window. */
+#pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -16,8 +16,10 @@ extern "C" {
 #define IM_CONTENT_DIALOG_TEMPLATE_KEY "DefaultContentDialogStyle"
 #define IM_CONTENT_DIALOG_STATES "DialogHidden,DialogShowing,DialogShowingWithoutSmokeLayer,DefaultDialogSizing,FullDialogSizing,AllVisible,NoneVisible,PrimaryVisible,SecondaryVisible,CloseVisible,PrimaryAndSecondaryVisible,PrimaryAndCloseVisible,SecondaryAndCloseVisible,NoDefaultButton,PrimaryAsDefaultButton,SecondaryAsDefaultButton,CloseAsDefaultButton,NoBorder,AccentColorBorder"
 #ifndef IM_TOUCH_MIN_DIP
+/* Minimum height of each touch target in DIPs. */
 #define IM_TOUCH_MIN_DIP 40
 #endif
+/* Palette index for system contrast colours. */
 #define IM_THEME_HIGH_CONTRAST 2
 
 /* One slot per window. Its storage outlives the active show and callbacks. */
@@ -26,6 +28,7 @@ typedef struct im_dialog_window {
     struct im_popup_manager *manager;
 } im_dialog_window;
 
+/* Focus targets, default action, show status and notification contract. */
 typedef enum im_dialog_button { IM_DIALOG_PRIMARY, IM_DIALOG_SECONDARY, IM_DIALOG_CLOSE, IM_DIALOG_CONTENT, IM_DIALOG_ROOT } im_dialog_button;
 typedef enum im_dialog_default {
     IM_DIALOG_DEFAULT_NONE, IM_DIALOG_DEFAULT_PRIMARY, IM_DIALOG_DEFAULT_SECONDARY, IM_DIALOG_DEFAULT_CLOSE
@@ -65,6 +68,7 @@ typedef struct im_dialog_measure {
     bool density_compact;
 } im_dialog_measure;
 
+/* Arranged rectangles in owner DIPs and the largest content scroll offset. */
 typedef struct im_dialog_layout {
     im_rect bounds, title, content, commands, buttons[3];
     im_fixed scale, limit;
@@ -138,5 +142,4 @@ void im_content_dialog_destroy(im_content_dialog *dialog);
 
 #ifdef __cplusplus
 }
-#endif
 #endif

@@ -54,6 +54,9 @@ def check_dialog_dump(spec, data, record):
     name = data[:256].split(b"\0", 1)[0].decode()
     boxes = list(struct.iter_unpack("<4i", data[256:368]))
     enabled, = struct.unpack_from("<I", data, 368)
+    names = data[372:].split(b"\0", 3)
+    if len(names) != 4:
+        raise AssertionError(f"{cid} truncated SDK action names")
     peer = record["automation"]
     if not record["modal"] or peer["ControlType"] != "Window" or not peer["IsEnabled"] or peer["Name"] != name:
         raise AssertionError(f"{cid} expected modal Window {name!r}, got {peer}")
@@ -63,13 +66,16 @@ def check_dialog_dump(spec, data, record):
         raise AssertionError(f"{cid} incorrect visible actions {buttons}")
     for i, part in enumerate(("BackgroundElement", "Title", "Content", "CommandSpace",
                               "PrimaryButton", "SecondaryButton", "CloseButton")):
+        if i >= 4:
+            label = names[i-4].decode()
+            if label != spec["properties"].get(part + "Text", "") or bool(label) != bool(boxes[i][2]):
+                raise AssertionError(f"{cid} SDK action {part} has unexpected name {label!r} or visibility")
         if not boxes[i][2]:
             if part in parts and parts[part]["Rect"]["Width"] > 0:
                 raise AssertionError(f"{cid} WinUI exposes {part}")
             continue
         check_rect(f"{cid} {part}", boxes[i], parts[part]["Rect"])
         if i >= 4:
-            label = spec["properties"][part + "Text"]
             matches = [b for b in buttons if b["Name"] == label]
             if (len(matches) != 1 or "Invoke" not in matches[0]["Patterns"] or
                     matches[0]["IsEnabled"] != bool(enabled & (1 << (i-4)))):
@@ -78,4 +84,4 @@ def check_dialog_dump(spec, data, record):
             if len(inline) != 1:
                 raise AssertionError(f"{cid} missing in-place provider for {label}")
             check_rect(f"{cid} {label} provider", boxes[i], inline[0]["Rect"])
-    check_trace(data[372:], record["script_log"])
+    check_trace(names[3], record["script_log"])

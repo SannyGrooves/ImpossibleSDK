@@ -14,13 +14,13 @@
       },
       "state": "DialogHidden",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "None"
       }
     },
@@ -37,13 +37,13 @@
       },
       "state": "DialogShowing",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "None"
       }
     },
@@ -60,13 +60,13 @@
       },
       "state": "DialogShowingWithoutSmokeLayer",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "None"
       }
     },
@@ -83,13 +83,13 @@
       },
       "state": "DefaultDialogSizing",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "None"
       }
     },
@@ -106,13 +106,13 @@
       },
       "state": "FullDialogSizing",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "Grid shows a preview of each file.\nList shows file names and sizes.\n\nYou can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": true,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "None"
       }
     },
@@ -129,13 +129,13 @@
       },
       "state": "AllVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "None"
       }
     },
@@ -152,8 +152,8 @@
       },
       "state": "NoneVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Loading views",
+        "Content": "Press Escape to cancel.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
         "DefaultButton": "None"
@@ -172,11 +172,11 @@
       },
       "state": "PrimaryVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "View saved",
+        "Content": "Your layout is ready.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
+        "PrimaryButtonText": "OK",
         "DefaultButton": "None"
       }
     },
@@ -193,11 +193,11 @@
       },
       "state": "SecondaryVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "View saved",
+        "Content": "Your layout is ready.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "SecondaryButtonText": "Discard",
+        "SecondaryButtonText": "OK",
         "DefaultButton": "None"
       }
     },
@@ -214,11 +214,11 @@
       },
       "state": "CloseVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "View saved",
+        "Content": "Your layout is ready.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "CloseButtonText": "Back",
+        "CloseButtonText": "OK",
         "DefaultButton": "None"
       }
     },
@@ -235,12 +235,12 @@
       },
       "state": "PrimaryAndSecondaryVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
         "DefaultButton": "None"
       }
     },
@@ -257,12 +257,12 @@
       },
       "state": "PrimaryAndCloseVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Switch to grid?",
+        "Content": "Files will appear as tiles.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "None"
       }
     },
@@ -279,12 +279,12 @@
       },
       "state": "SecondaryAndCloseVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Switch to list?",
+        "Content": "Files will appear in rows.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "None"
       }
     },
@@ -301,13 +301,13 @@
       },
       "state": "NoDefaultButton",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "None"
       }
     },
@@ -324,13 +324,13 @@
       },
       "state": "PrimaryAsDefaultButton",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "Primary"
       }
     },
@@ -347,13 +347,13 @@
       },
       "state": "SecondaryAsDefaultButton",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "Secondary"
       }
     },
@@ -370,13 +370,13 @@
       },
       "state": "CloseAsDefaultButton",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "Cancel keeps your current view.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "Close"
       }
     },
@@ -393,12 +393,12 @@
       },
       "state": "NoBorder",
       "properties": {
-        "Content": "Keep the changes?",
+        "Content": "Choose a view.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "None"
       }
     },
@@ -415,12 +415,12 @@
       },
       "state": "AccentColorBorder",
       "properties": {
-        "Content": "Keep the changes?\nReview them.",
+        "Content": "Choose a view.\nYou can change it later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "None"
       }
     },
@@ -437,13 +437,13 @@
       },
       "state": "AllVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "Primary",
         "IsSecondaryButtonEnabled": true
       },
@@ -467,13 +467,13 @@
       },
       "state": "AllVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "Secondary",
         "IsSecondaryButtonEnabled": true
       },
@@ -497,16 +497,16 @@
       },
       "state": "AllVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "Primary",
         "IsSecondaryButtonEnabled": true,
-        "Name": "Actions"
+        "Name": "View options"
       },
       "script": [
         {
@@ -528,13 +528,13 @@
       },
       "state": "AllVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "Primary",
         "IsSecondaryButtonEnabled": true
       },
@@ -562,13 +562,13 @@
       },
       "state": "AllVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "Primary",
         "IsSecondaryButtonEnabled": true
       },
@@ -599,13 +599,13 @@
       },
       "state": "AllVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "Primary",
         "IsSecondaryButtonEnabled": false
       },
@@ -633,13 +633,13 @@
       },
       "state": "AllVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "Primary",
         "IsSecondaryButtonEnabled": true
       },
@@ -671,13 +671,13 @@
       },
       "state": "AllVisible",
       "properties": {
-        "Title": "Project",
-        "Content": "Keep the changes?",
+        "Title": "Choose a view",
+        "Content": "You can change the view later.",
         "FontFamily": "Selawik",
         "FullSizeDesired": false,
-        "PrimaryButtonText": "Keep",
-        "SecondaryButtonText": "Discard",
-        "CloseButtonText": "Back",
+        "PrimaryButtonText": "Grid",
+        "SecondaryButtonText": "List",
+        "CloseButtonText": "Cancel",
         "DefaultButton": "Primary",
         "IsSecondaryButtonEnabled": true
       },

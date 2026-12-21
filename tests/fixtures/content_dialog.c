@@ -411,6 +411,22 @@ static int render(char **paths) {
     memset(pixels,0,sizeof(pixels));
     CHECK(im_content_dialog_draw(&dialog,&surface,&paint,1000));
     CHECK(pixels[sample]!=accent);
+    /* Only the focused button gains an outline when keyboard visuals turn on. */
+    static uint32_t resting[420*360];
+    memcpy(resting,pixels,sizeof(pixels));
+    paint.keyboard_focus=true;
+    memset(pixels,0,sizeof(pixels));
+    CHECK(im_content_dialog_draw(&dialog,&surface,&paint,1000));
+    im_rect focused=dialog.layout.buttons[IM_DIALOG_SECONDARY];
+    unsigned changes=0;
+    for (int y=0;y<360;++y) for (int x=0;x<420;++x) {
+        if (pixels[y*420+x]==resting[y*420+x]) continue;
+        CHECK(D(x+5)>=focused.left && D(x-5)<=focused.right);
+        CHECK(D(y+5)>=focused.top && D(y-5)<=focused.bottom);
+        ++changes;
+    }
+    CHECK(changes>100);
+    paint.keyboard_focus=false;
     tab.mods=IM_INPUT_MOD_SHIFT;
     CHECK(im_content_dialog_input(&dialog,&tab,false) && dialog.focus==IM_DIALOG_PRIMARY);
     memset(pixels,0,sizeof(pixels));
@@ -419,6 +435,13 @@ static int render(char **paths) {
     im_input_event key={.kind=IM_INPUT_KEY_DOWN,.key=27};
     pixels[0]=0xabcdef;
     options.reduced_motion=false;
+    options.in_place=true;
+    for (size_t i=0;i<420*360;++i) pixels[i]=0xabcdef;
+    CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,0,NULL,NULL));
+    CHECK(pixels[0]==0xabcdef && pixels[180*420+210]==0xabcdef);
+    CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,1000,NULL,NULL));
+    CHECK(pixels[0]==0xabcdef && pixels[180*420+210]!=0xabcdef);
+    options.in_place=false;
     CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,0,NULL,NULL));
     CHECK(pixels[0]==0xabcdef);
     CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,40,NULL,NULL));
@@ -428,9 +451,9 @@ static int render(char **paths) {
     options.reduced_motion=true;
     CHECK(gallery_page_content_dialog(&surface,&options,&paint,NULL,0,0,NULL,NULL));
     CHECK(pixels[0]!=0xabcdef && pixels[0]!=intermediate);
-    pixels[0]=0xabcdef;
+    for (size_t i=0;i<420*360;++i) pixels[i]=0xabcdef;
     CHECK(gallery_page_content_dialog(&surface,&options,&paint,&key,1,1000,NULL,NULL));
-    CHECK(pixels[0]==0xabcdef);
+    for (size_t i=0;i<420*360;++i) CHECK(pixels[i]==0xabcdef);
     im_layer_destroy(&layers);
     CHECK(!fail.live);
     return 0;

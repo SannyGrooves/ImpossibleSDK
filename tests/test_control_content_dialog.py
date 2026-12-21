@@ -56,6 +56,13 @@ class DialogTemplates(unittest.TestCase):
                             resource.write_generated(output, "next")
                 self.assertEqual(output.read_text(encoding="utf-8"), "previous")
                 self.assertEqual(list(output.parent.iterdir()), [output])
+            if os.name == "nt":
+                # A Windows reader that denies delete sharing blocks atomic replacement.
+                with output.open("rb") as reader:
+                    with self.assertRaises(PermissionError):
+                        resource.write_generated(output, "locked")
+                    self.assertEqual(reader.read(), b"previous")
+                self.assertEqual(list(output.parent.iterdir()), [output])
             resource.write_generated(output, "next")
             self.assertTrue(resource.generated_matches(output, "next"))
 

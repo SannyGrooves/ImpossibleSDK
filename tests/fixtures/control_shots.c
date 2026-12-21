@@ -828,15 +828,19 @@ static bool inspect_dialog(im_content_dialog *d) {
     im_peer_info info;
     if (im_peer_get_info(d->tree,d->peer,&info)!=IM_PEER_OK || info.role!=IM_ROLE_WINDOW ||
         !(info.effective_state_flags & IM_PEER_STATE_MODAL)) return false;
-    char name[256]={0};
+    if (!info.inventory_id || !str_eq_c(info.inventory_id,IM_CONTENT_DIALOG_INVENTORY_ID)) return false;
+    char name[256]={0}, actions[3][256]={0};
     size_t n;
-    if (im_peer_compute_name(d->tree,d->peer,name,sizeof(name),&n)!=IM_PEER_OK) return false;
+    if (im_peer_compute_name(d->tree,d->peer,name,sizeof(name),&n)!=IM_PEER_OK || n>=sizeof(name)) return false;
     im_rect rects[]={info.bounds,d->layout.title,d->layout.content,d->layout.commands,{0},{0},{0}};
     uint32_t enabled=0;
     for (unsigned i=0;i<3;++i) {
         if (!d->actions[i]) continue;
         if (im_peer_get_info(d->tree,d->actions[i],&info)!=IM_PEER_OK || info.role!=IM_ROLE_BUTTON ||
             !(info.pattern_mask & IM_PAT_INVOKE)) return false;
+        if (info.parent!=d->peer || !info.inventory_id || !str_eq_c(info.inventory_id,"controls:Button") ||
+            im_peer_compute_name(d->tree,d->actions[i],actions[i],sizeof(actions[i]),&n)!=IM_PEER_OK ||
+            n>=sizeof(actions[i])) return false;
         rects[i+4]=info.bounds;
         if (info.effective_state_flags & IM_PEER_STATE_ENABLED) enabled |= 1u<<i;
     }
@@ -855,6 +859,9 @@ static bool inspect_dialog(im_content_dialog *d) {
     return !shot->overflow && (!shot->count || !d->owner) &&
         write_all(shot->out,name,sizeof(name)) && write_all(shot->out,rects,sizeof(rects)) &&
         write_all(shot->out,&enabled,sizeof(enabled)) &&
+        write_all(shot->out,actions[0],str_len_c(actions[0])+1) &&
+        write_all(shot->out,actions[1],str_len_c(actions[1])+1) &&
+        write_all(shot->out,actions[2],str_len_c(actions[2])+1) &&
         write_all(shot->out,shot->log,(size_t)shot->length*sizeof(int32_t));
 }
 

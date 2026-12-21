@@ -97,8 +97,11 @@ class LiveTestBinaryLookup(unittest.TestCase):
         root = dict(Name="Project", ControlType="Window", IsEnabled=True, Children=[button])
         record = dict(modal=True, layout=frame, automation=root, inlinePeers=root, script_log=["opened"])
         spec = dict(id="dialog", state="PrimaryVisible", properties={"PrimaryButtonText": "Save"})
-        data = b"Project".ljust(256, b"\0") + box*5 + bytes(32) + struct.pack("<Ii", 1, 1)
+        data = b"Project".ljust(256, b"\0") + box*5 + bytes(32) + struct.pack("<I", 1)
+        data += b"Save\0\0\0" + struct.pack("<i", 1)
         check_dialog_dump(spec, data, record)
+        with self.assertRaisesRegex(AssertionError, "SDK action"):
+            check_dialog_dump(spec, data.replace(b"Save", b"Lost"), record)
         for change in (dict(modal=False), dict(automation=dict(root, Name="Wrong")),
                        dict(automation=dict(root, ControlType="Pane")), dict(automation=dict(root, Children=[])),
                        dict(layout=dict(frame, Rect=dict(rect, X=10))),

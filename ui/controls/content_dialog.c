@@ -305,7 +305,7 @@ static bool im_state_content_dialog(const im_content_dialog *d, im_engine_state 
     im_engine_states_init(sm,IM_ENGINE_TEMPLATE_CONTENT_DIALOG,p);
     im_engine_states_set_reduced_motion(sm,d->options.reduced_motion,0);
     return im_engine_states_go_to(sm,!d->owner ? "DialogHidden" :
-        d->options.in_place ? "DialogShowingWithoutSmokeLayer" : "DialogShowing",0) &&
+        d->options.in_place ? "DialogShowing" : "DialogShowingWithoutSmokeLayer",0) &&
         im_engine_states_go_to(sm,d->layout.full ? "FullDialogSizing" : "DefaultDialogSizing",0) &&
         im_engine_states_go_to(sm,masks[mask],0) &&
         im_engine_states_go_to(sm,defaults[visual_default(d)],0) &&
@@ -400,9 +400,18 @@ bool im_content_dialog_draw(im_content_dialog *d, im_surface *s, const im_dialog
     if (l->scale!=s->scale || s->scale<=0 || s->scale>8*IM_ONE || !s->layers ||
         !paint->body || !paint->semibold || paint->text_scale<100 || paint->text_scale>300 ||
         !paint->alloc.alloc || !paint->alloc.free || !paint->alloc.realloc) return false;
-    im_fixed opacity=im_engine_states_sample_fixed(&sm,"LayoutRoot","Opacity",elapsed,IM_ONE);
+    /* ContentDialog_Partial.cpp removes smoke from the in-place template.
+       A popup animates its panel and smoke together outside that template. */
+    im_engine_state popup;
+    const im_engine_state *motion=&sm;
+    if (!d->options.in_place && !d->options.reduced_motion) {
+        im_engine_states_init(&popup,IM_ENGINE_TEMPLATE_CONTENT_DIALOG,&s->palette);
+        if (!im_engine_states_go_to(&popup,"DialogShowing",0)) return false;
+        motion=&popup;
+    }
+    im_fixed opacity=im_engine_states_sample_fixed(motion,"LayoutRoot","Opacity",elapsed,IM_ONE);
     if (opacity<=0) return true;
-    im_fixed zoom=im_engine_states_sample_fixed(&sm,"ScaleTransform","ScaleX",elapsed,IM_ONE);
+    im_fixed zoom=im_engine_states_sample_fixed(motion,"ScaleTransform","ScaleX",elapsed,IM_ONE);
     im_rect box=pixels(l->bounds,s->scale);
     im_rect canvas={0,0,s->width*IM_ONE,s->height*IM_ONE};
     const im_transform *saved=s->transform;
