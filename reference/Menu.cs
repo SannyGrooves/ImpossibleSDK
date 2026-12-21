@@ -35,12 +35,7 @@ public partial class App
             _ => throw new InvalidOperationException(row.Control)
         };
         if (properties.TryGetValue("AccessKey", out var access))
-        {
             item.AccessKey = access.GetString() ?? "";
-            if (item.AccessKey == "N")
-                item.KeyboardAccelerators.Add(new KeyboardAccelerator {
-                    Key = Windows.System.VirtualKey.N, Modifiers = Windows.System.VirtualKeyModifiers.Menu });
-        }
         item.FontFamily = new FontFamily("Selawik");
         if (properties.TryGetValue("IsEnabled", out var enabled)) item.IsEnabled = enabled.GetBoolean();
         if (properties.TryGetValue("KeyboardAcceleratorTextOverride", out var hint) && item is MenuFlyoutItem command)
@@ -120,8 +115,13 @@ public partial class App
         {
             if (!closed.IsCompleted && step.Action == "menu_access_n")
             {
-                Script.InvokeMenuAccessN(window, menu.Items.OfType<MenuFlyoutItem>().Single(item => item.AccessKey == "N"));
+                var item = menu.Items.OfType<MenuFlyoutItem>().Single(item => item.AccessKey == "N");
+                int invocations = 0;
+                item.AccessKeyInvoked += (_, _) => ++invocations;
+                Script.InvokeMenuAccessN(window, item);
                 await WaitForDismissal();
+                if (invocations != 1 || events.Clicks != 1)
+                    throw new InvalidOperationException($"{spec.Id} observed {invocations} access invocations and {events.Clicks} clicks");
                 Sample();
                 continue;
             }
@@ -158,6 +158,14 @@ public partial class App
             var item = await MenuRow(row, spec.Scale, anchor.ActualTheme == ElementTheme.Dark);
             item.FlowDirection = flow;
             menu.Items.Add(item);
+        }
+        // A programmatic flyout lives outside the owner's visual tree. Assign
+        // the focused row and its siblings to the same native access-key scope.
+        if (menu.Items.Any(item => !string.IsNullOrEmpty(item.AccessKey)))
+        {
+            anchor.IsAccessKeyScope = true;
+            anchor.Flyout = menu;
+            foreach (var item in menu.Items) item.AccessKeyScopeOwner = anchor;
         }
         if (menu.Items.Count == 0) throw new InvalidOperationException("Empty menu");
         var opened = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -53,8 +53,8 @@ typedef struct im_menu_options {
     unsigned text_scale;
     im_menu_density density;
     bool rtl, touch, reduced_motion;
-    /* Add mirrored submenu arrows, Home, End and matching-letter cycling to WinUI's arrow and access keys. */
-    bool extended_navigation;
+    /* Use WinUI's fixed submenu arrows and leave Home, End and bare letters to the host. */
+    bool winui_navigation;
     /* Pointer focus on a split item stays on the container until a button takes focus. */
     bool pointer_open;
 } im_menu_options;

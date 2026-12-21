@@ -188,7 +188,9 @@ int main(int argc, char **argv) {
         im_menu_close(&held);
     }
     /* MenuFlyoutKeyPressProcess does not bind bare Home/End or typeahead. */
-    CHECK(im_menu_show(&held,&o,items,5,rows,handle,NULL));
+    im_menu_options native=o;
+    native.winui_navigation=true;
+    CHECK(im_menu_show(&held,&native,items,5,rows,handle,NULL));
     im_input_event bare={.kind=IM_INPUT_KEY_DOWN,.key=0x23};
     (void)im_menu_input(&held,&bare,IM_ONE);
     CHECK(held.focus==0);
@@ -196,7 +198,15 @@ int main(int argc, char **argv) {
     (void)im_menu_input(&held,&bare,IM_ONE);
     CHECK(held.focus==0);
     im_menu_close(&held);
-    o.extended_navigation=true;
+    /* Zero-initialized callers keep their complete keyboard navigation. */
+    CHECK(im_menu_show(&held,&o,items,5,rows,handle,NULL));
+    bare=(im_input_event){.kind=IM_INPUT_KEY_DOWN,.key=0x23};
+    CHECK(im_menu_input(&held,&bare,IM_ONE) && held.focus==4);
+    bare.key=0x24;
+    CHECK(im_menu_input(&held,&bare,IM_ONE) && held.focus==0);
+    bare=(im_input_event){.kind=IM_INPUT_TEXT,.codepoint='q'};
+    CHECK(im_menu_input(&held,&bare,IM_ONE) && held.focus==4);
+    im_menu_close(&held);
     items[0].access_key=0xd800;
     CHECK(!im_menu_measure(&o,items,5,&l,rows));
     items[0].access_key=0x110000;
@@ -567,7 +577,7 @@ int main(int argc, char **argv) {
     anchor=(im_rect){D(300),D(90),D(300),D(90)};
     /* WinUI mirrors the popup but CascadingMenuHelper still opens on Right. */
     f.options.rtl=true;
-    f.options.extended_navigation=false;
+    f.options.winui_navigation=true;
     CHECK(im_menu_flyout_open(&f,anchor,100));
     key=(im_input_event){.kind=IM_INPUT_KEY_DOWN,.key=IM_VK_LEFT};
     (void)im_menu_flyout_input(&f,&key,IM_ONE);
@@ -578,7 +588,7 @@ int main(int argc, char **argv) {
     key.key=IM_VK_LEFT;
     CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==1);
     im_menu_flyout_close(&f);
-    f.options.extended_navigation=true;
+    f.options.winui_navigation=false;
     for (int rtl=0; rtl<=1; ++rtl) {
         f.options.rtl=rtl!=0;
         CHECK(im_menu_flyout_open(&f,anchor,100));

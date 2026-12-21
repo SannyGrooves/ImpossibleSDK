@@ -15,6 +15,12 @@ import private_desktop
 
 
 class MenuTemplates(unittest.TestCase):
+    def test_native_access_key_has_no_second_binding(self):
+        source = (ROOT / "reference/Menu.cs").read_text(encoding="utf-8")
+        self.assertNotIn("KeyboardAccelerators.Add", source)
+        self.assertIn("AccessKeyInvoked +=", source)
+        self.assertIn("AccessKeyScopeOwner", source)
+
     def test_control_spacing_replaces_older_themed_defaults(self):
         import io
         resources = templates.res_mod.Dictionary()

@@ -356,7 +356,7 @@ static bool on_key(im_menu *m, const im_input_event *e) {
     if (key == IM_VK_TAB) return true;
     if (key == IM_VK_ESCAPE || key == IM_VK_MENU)
         return m->handler(m,IM_MENU_DISMISS,m->focus,m->ctx);
-    if (key == IM_VK_UP || key == IM_VK_DOWN || (m->options.extended_navigation && (key == 0x23 || key == 0x24))) {
+    if (key == IM_VK_UP || key == IM_VK_DOWN || (!m->options.winui_navigation && (key == 0x23 || key == 0x24))) {
         int direction = key == IM_VK_UP || key == 0x23 ? -1 : 1;
         return focus(m,selectable(m,key == 0x23 || key == 0x24 ? SIZE_MAX : m->focus,direction),true);
     }
@@ -368,13 +368,13 @@ static bool on_key(im_menu *m, const im_input_event *e) {
         return true;
     }
     if (key == IM_VK_LEFT || key == IM_VK_RIGHT) {
-        if ((key == IM_VK_RIGHT) != (m->options.rtl && m->options.extended_navigation)) return im_menu_activate(m,m->focus,true);
+        if ((key == IM_VK_RIGHT) != (m->options.rtl && !m->options.winui_navigation)) return im_menu_activate(m,m->focus,true);
         return m->handler(m,IM_MENU_COLLAPSE,m->focus,m->ctx);
     }
     uint32_t cp = e->kind == IM_INPUT_TEXT ? e->codepoint : (uint32_t)key;
     if (cp < 32 || (e->mods & IM_INPUT_MOD_CTRL)) return false;
     bool access = (e->mods & IM_INPUT_MOD_ALT) != 0;
-    if (!access && (!m->options.extended_navigation || e->kind != IM_INPUT_TEXT)) return false;
+    if (!access && (m->options.winui_navigation || e->kind != IM_INPUT_TEXT)) return false;
     size_t index = m->focus;
     for (size_t i = 0; i < m->count; ++i) {
         index = index >= m->count-1 ? 0 : index+1;
