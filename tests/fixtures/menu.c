@@ -322,7 +322,13 @@ int main(int argc, char **argv) {
     key.key=IM_VK_ESCAPE;
     CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==1);
     CHECK(tree.focused_peer==view->rows[2].peer);
-    CHECK(im_menu_activate(view,0,false) && runs==1);
+    key.key=IM_VK_RIGHT;
+    CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==2);
+    im_input_event click={.kind=IM_INPUT_POINTER_DOWN,.device=IM_DEVICE_MOUSE,
+        .dev_x=f.levels[0].bounds.left+D(24),.dev_y=f.levels[0].bounds.top+view->rows[0].bounds.top+D(8)};
+    CHECK(im_menu_flyout_input(&f,&click,IM_ONE) && f.depth==1 && view->captured);
+    click.kind=IM_INPUT_POINTER_UP;
+    CHECK(im_menu_flyout_input(&f,&click,IM_ONE) && runs==1);
     CHECK(!f.depth && !manager.count && !command.observer_count && tree.focused_peer==root);
     f.options.reduced_motion=true;
     CHECK(im_menu_flyout_open(&f,anchor,200));
@@ -635,7 +641,20 @@ int main(int argc, char **argv) {
     im_rect work=f.work;
     f.work=(im_rect){0,D(32000),D(700),D(32767)};
     im_rect bottom={D(200),D(32760),D(200),D(32760)};
+    for (size_t k=0; k<10; ++k) long_list[k].disabled=true;
+    CHECK(im_menu_flyout_open(&f,bottom,3290));
+    CHECK(view->focus==10 && view->offset>0 && tree.focused_peer==view->rows[10].peer);
+    CHECK(im_peer_get_info(&tree,view->rows[10].peer,&info)==IM_PEER_OK &&
+          !(info.state_flags&IM_PEER_STATE_OFFSCREEN));
+    im_menu_flyout_close(&f);
+    for (size_t k=0; k<10; ++k) long_list[k].disabled=false;
     CHECK(im_menu_flyout_open(&f,bottom,3300));
+    view->offset=view->rows[0].bounds.bottom-view->layout.viewport.top-D(12);
+    CHECK(im_menu_sync_peers(view,0,0)==IM_PEER_OK);
+    CHECK(im_peer_get_info(&tree,view->rows[0].peer,&info)==IM_PEER_OK && (info.state_flags&IM_PEER_STATE_OFFSCREEN));
+    CHECK(im_peer_get_info(&tree,view->rows[1].peer,&info)==IM_PEER_OK && info.bounds.top==view->layout.viewport.top+D(16));
+    view->offset=0;
+    CHECK(im_menu_sync_peers(view,f.levels[0].bounds.left,f.levels[0].bounds.top)==IM_PEER_OK);
     CHECK(im_peer_get_info(&tree,view->rows[11].peer,&info)==IM_PEER_OK && (info.state_flags&IM_PEER_STATE_OFFSCREEN));
     CHECK(im_peer_expand(&tree,view->rows[11].peer)==IM_PEER_OK && f.depth==2);
     CHECK(view->offset>0 && view->focus==11 && f.levels[1].bounds.top>=f.levels[0].bounds.top);

@@ -177,17 +177,28 @@ static void scroll(im_menu *m, int64_t offset) {
     m->offset = offset <= 0 ? 0 : offset >= limit(m) ? limit(m) : (im_fixed)offset;
 }
 
+static im_rect visible_viewport(const im_menu *m) {
+    im_rect v = m->layout.viewport;
+    if (limit(m) && v.bottom-v.top > DIP(32)) {
+        if (m->offset > 0) v.top += DIP(16);
+        if (m->offset < limit(m)) v.bottom -= DIP(16);
+    }
+    return v;
+}
+
+static void reveal(im_menu *m, size_t index) {
+    im_rect r = m->rows[index].bounds;
+    im_rect v = visible_viewport(m);
+    im_fixed edge = m->layout.viewport.bottom-m->layout.viewport.top > DIP(32) ? DIP(16) : 0;
+    if (r.top-m->offset < v.top) scroll(m,r.top-m->layout.viewport.top-edge);
+    else if (r.bottom-m->offset > v.bottom) scroll(m,(int64_t)r.bottom-m->layout.viewport.bottom+edge);
+}
+
 static bool focus(im_menu *m, size_t index, bool keyboard) {
     if (!enabled(m,index)) return false;
     m->keyboard = keyboard;
     im_fixed previous = m->offset;
-    im_rect r = m->rows[index].bounds;
-    im_rect v = m->layout.viewport;
-    if (keyboard) {
-        im_fixed edge = limit(m) && v.bottom-v.top >= r.bottom-r.top+DIP(32) ? DIP(16) : 0;
-        if (r.top - m->offset < v.top+edge) scroll(m,r.top-v.top-edge);
-        else if (r.bottom - m->offset > v.bottom-edge) scroll(m,(int64_t)r.bottom-v.bottom+edge);
-    }
+    if (keyboard) reveal(m,index);
     if (previous != m->offset && m->tree && im_menu_sync_peers(m,m->peer_left,m->peer_top) != IM_PEER_OK) return false;
     if (m->focus == index) return true;
     m->focus = index;
@@ -216,6 +227,7 @@ bool im_menu_show(im_menu *m, const im_menu_options *o, const im_menu_item *item
                    .generation=m->generation+1,.open=true,.focus=SIZE_MAX,.hover=SIZE_MAX,.pressed=SIZE_MAX,
                    .expanded=SIZE_MAX,.pending=SIZE_MAX,.delay_ms=400};
     m->focus = selectable(m,SIZE_MAX,1);
+    if (m->focus != SIZE_MAX) reveal(m,m->focus);
     return true;
 }
 
@@ -241,7 +253,7 @@ bool im_menu_activate(im_menu *ctl, size_t index, bool secondary) {
         uint64_t generation = ctl->generation;
         /* Automation can expand a row outside the visible viewport. Reveal
            it before the popup owner translates the anchor to screen space. */
-        im_rect row = ctl->rows[index].bounds, v = ctl->layout.viewport;
+        im_rect row = ctl->rows[index].bounds, v = visible_viewport(ctl);
         if (row.top-ctl->offset < v.top || row.bottom-ctl->offset > v.bottom) {
             if (!focus(ctl,index,true) || generation != ctl->generation || !enabled(ctl,index)) return false;
         }
@@ -370,11 +382,8 @@ static bool on_pointer(im_menu *m, const im_input_event *e, im_fixed x, im_fixed
         if (e->kind == IM_INPUT_POINTER_UP) cancel_pointer(m);
         return false;
     }
-    int edge = 0;
-    if (limit(m) && v.bottom-v.top > DIP(32)) {
-        if (m->offset > 0 && y < v.top+DIP(16)) edge = -1;
-        if (m->offset < limit(m) && y >= v.bottom-DIP(16)) edge = 1;
-    }
+    im_rect visible = visible_viewport(m);
+    int edge = y < visible.top ? -1 : y >= visible.bottom ? 1 : 0;
     if (edge != m->edge) {
         m->edge = edge;
         m->due = e->timestamp_ms + 80;
@@ -440,7 +449,8 @@ bool im_menu_input(im_menu *m, const im_input_event *event, im_fixed scale) {
     im_fixed before = m->offset;
     uint64_t generation = m->generation;
     bool handled = dispatch(m,event,scale);
-    if (m->generation==generation && m->offset!=before && !publish(m)) return false;
+    /* Keyboard focus publishes before notifying its handler. */
+    if (event && event->kind <= IM_INPUT_POINTER_WHEEL && m->generation==generation && m->offset!=before && !publish(m)) return false;
     return handled;
 }
 
@@ -531,13 +541,14 @@ im_peer_result im_menu_sync_peers(im_menu *m, im_fixed left, im_fixed top) {
     m->peer_left = left;
     m->peer_top = top;
     im_rect bounds = {left,top,left+m->layout.width,top+m->layout.height};
+    im_rect visible = visible_viewport(m);
     im_peer_result result = im_peer_set_bounds(tree,m->peer,bounds);
     for (size_t i=0; result==IM_PEER_OK && i<m->count; ++i) {
         if (m->generation != generation || m->tree != tree) return IM_PEER_ERR_REMOVED;
         im_peer_id id = m->rows[i].peer;
         im_rect r = m->rows[i].bounds;
-        r.top = larger(m->layout.viewport.top,r.top-m->offset);
-        r.bottom = smaller(m->layout.viewport.bottom,r.bottom-m->offset);
+        r.top = larger(visible.top,r.top-m->offset);
+        r.bottom = smaller(visible.bottom,r.bottom-m->offset);
         uint32_t flags = row_flags(m,i);
         if (r.bottom <= r.top) {
             flags |= IM_PEER_STATE_OFFSCREEN;

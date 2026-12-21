@@ -377,7 +377,7 @@ static bool open_level(im_menu_flyout *f, const im_menu_item *source, size_t cou
             im_menu_sync_peers(m,level->bounds.left,level->bounds.top)!=IM_PEER_OK) goto fail;
     }
     im_popup_desc desc = {
-        .parent_popup=d ? f->levels[d-1].popup : IM_POPUP_NONE,.light_dismiss=IM_LIGHT_DISMISS_SWALLOW,
+        .parent_popup=d ? f->levels[d-1].popup : IM_POPUP_NONE,.light_dismiss=d ? IM_LIGHT_DISMISS_PASS_THROUGH : IM_LIGHT_DISMISS_SWALLOW,
         .dismiss_on_escape=true,.dismiss_on_focus_loss=true,.move_focus_in=true,.use_acrylic=true,
         .bounds=level->bounds,.initial_focus_peer=m->focus<count ? m->rows[m->focus].peer : IM_PEER_NONE,
         .reduced_motion=options.reduced_motion,.paint_content=paint_level,.on_closed=closed,.user_ctx=level
@@ -460,8 +460,11 @@ bool im_menu_flyout_input(im_menu_flyout *f, const im_input_event *e, im_fixed s
         if (x < INT32_MIN || x > INT32_MAX || y < INT32_MIN || y > INT32_MAX) return false;
         if (e->kind == IM_INPUT_POINTER_DOWN) {
             bool swallow = false;
+            im_popup_id root = f->levels[0].popup;
             (void)im_popup_handle_pointer_down(f->manager,(im_fixed)x,(im_fixed)y,&swallow);
             if (swallow || !f->depth) return swallow;
+            if (f->levels[0].popup != root) return true;
+            level = &f->levels[f->depth-1];
         }
         for (size_t i=f->depth; i>0; --i) {
             im_menu_level *p = &f->levels[i-1];
