@@ -90,7 +90,11 @@ def check_menu_dump(spec, data, record):
         label = f"{cid}.{i}"
         check_rect(label, boxes[0], row["Rect"])
         check_rect(label + ".peer", boxes[8], peer["Rect"])
-        props = {node["Name"]: node["Rect"] for node in walk(row) if node["Visibility"] == "Visible"}
+        visible = {node["Name"]: node for node in walk(row) if node["Visibility"] == "Visible"}
+        shortcut = visible.get("KeyboardAcceleratorTextBlock")
+        if shortcut and shortcut.get("FontFamily") != "Selawik":
+            raise AssertionError(f"{label} shortcut font {shortcut.get('FontFamily')!r} differs from the SDK fixture")
+        props = {name: node["Rect"] for name, node in visible.items()}
         split = item["control"] == "SplitMenuFlyoutItem"
         parts = [("TextBlock", 5), ("KeyboardAcceleratorTextBlock", 6), ("IconRoot", 4),
                  ("CheckGlyph", 3), ("FlyoutButtonChevron" if split else "SubItemChevron", 7)]

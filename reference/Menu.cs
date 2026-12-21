@@ -44,7 +44,13 @@ public partial class App
         item.FontFamily = new FontFamily("Selawik");
         if (properties.TryGetValue("IsEnabled", out var enabled)) item.IsEnabled = enabled.GetBoolean();
         if (properties.TryGetValue("KeyboardAcceleratorTextOverride", out var hint) && item is MenuFlyoutItem command)
+        {
             command.KeyboardAcceleratorTextOverride = hint.GetString();
+            // The presenter measures the shortcut to establish a shared minimum
+            // before Opened. Apply the case font before that first measurement.
+            command.ApplyTemplate();
+            ApplyCaptionFont(command, command.FontFamily);
+        }
         return item;
     }
 

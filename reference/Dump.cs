@@ -36,6 +36,8 @@ public sealed class LayoutNode
     public string Type { get; set; } = "";
     public string Name { get; set; } = "";
     public string Visibility { get; set; } = "Visible";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FontFamily { get; set; }
     public bool IsText { get; set; }
     public bool IsIcon { get; set; }
     public RectDto Rect { get; set; } = new();
@@ -222,6 +224,8 @@ public static class Dump
             node.Name = fe.Name ?? "";
             node.Visibility = fe.Visibility.ToString();
             node.IsText = fe is TextBlock or RichTextBlock;
+            if (fe is TextBlock { Name: "KeyboardAcceleratorTextBlock" } shortcut)
+                node.FontFamily = shortcut.FontFamily.Source;
             node.IsIcon = fe is FontIcon or SymbolIcon or PathIcon;
             try
             {

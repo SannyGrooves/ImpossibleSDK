@@ -168,9 +168,13 @@ class LiveTestBinaryLookup(unittest.TestCase):
         for name, index in (("TextBlock", 5), ("KeyboardAcceleratorTextBlock", 6)):
             baseline = boxes.copy()
             baseline[index] = box
-            layout = dict(row, Children=[text] if index == 5 else [text, dict(text, Name=name)])
+            layout = dict(row, Children=[text] if index == 5 else [text, dict(text, Name=name, FontFamily="Selawik")])
             proof = dict(record, layout=layout)
             check_menu_dump(spec, encode(baseline), proof)
+            if index == 6:
+                wrong = dict(row, Children=[text, dict(text, Name=name, FontFamily="XamlAutoFontFamily")])
+                with self.assertRaisesRegex(AssertionError, "shortcut font"):
+                    check_menu_dump(spec, encode(baseline), dict(record, layout=wrong))
             for bad in ((0, 0, 110 << 16, 32 << 16), (0, 4 << 16, 120 << 16, 28 << 16)):
                 damaged = baseline.copy()
                 damaged[index] = bad
