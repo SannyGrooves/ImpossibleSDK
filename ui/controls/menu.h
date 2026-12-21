@@ -97,6 +97,9 @@ struct im_menu {
     bool open, captured, secondary, panning, keyboard;
 };
 
+/* Initialize a new presenter before its first use. */
+void im_menu_init(im_menu *ctl);
+
 /* Show a measured level and choose the first enabled item. A failed open preserves the current view. */
 bool im_menu_show(im_menu *menu, const im_menu_options *options, const im_menu_item *items,
                   size_t count, im_menu_row *rows, im_menu_handler handler, IM_CONTEXT void *ctx);

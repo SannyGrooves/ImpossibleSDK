@@ -1,5 +1,6 @@
 #include "menu_flyout.h"
 #include "material.h"
+#include "template_data.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,6 +36,8 @@ static void execute(im_command *cmd, void *parameter, void *ctx) {
 
 int main(int argc, char **argv) {
     CHECK(argc == 2);
+    CHECK(!strcmp(im_template_menu(),IM_MENU_TEMPLATE_KEY));
+    CHECK(!strcmp(im_template_menu(),im_templates[IM_TEMPLATE_MENU_PRESENTER].key));
     FILE *file = fopen(argv[1],"rb");
     CHECK(file && !fseek(file,0,SEEK_END));
     long bytes = ftell(file);
@@ -74,7 +77,8 @@ int main(int argc, char **argv) {
     o.density=IM_MENU_STANDARD;
     o.text_scale=300;
     CHECK(im_menu_measure(&o,items,5,&l,rows) && l.width>width);
-    im_menu menu={0};
+    im_menu menu;
+    im_menu_init(&menu);
     items[1].disabled=true;
     o.rtl=false; o.touch=false; o.text_scale=100;
     CHECK(im_menu_show(&menu,&o,items,5,rows,handle,NULL));

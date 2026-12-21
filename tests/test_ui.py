@@ -3704,6 +3704,16 @@ class Drawing(unittest.TestCase):
         def _esc(val):
             return str(val).replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n")
 
+        if ctrl_kind == "MenuFlyout":
+            kinds = ("MenuFlyoutItem", "ToggleMenuFlyoutItem", "RadioMenuFlyoutItem", "MenuFlyoutSubItem",
+                     "SplitMenuFlyoutItem", "MenuFlyoutSeparator")
+            for item in spec["children"]:
+                fields = item.get("properties", {})
+                kv.extend([f"menu_kind={kinds.index(item['control'])}", f"item={_esc(fields.get('Text', ''))}",
+                           f"menu_icon={int(bool(fields.get('Icon')))}",
+                           f"menu_checked={int(bool(fields.get('IsChecked')))}",
+                           f"menu_disabled={int(not fields.get('IsEnabled', True))}",
+                           f"menu_hint={_esc(fields.get('KeyboardAcceleratorTextOverride', ''))}"])
         if ctrl_kind == "TitleBar":
             for field, key in (("back", "IsBackButtonVisible"), ("pane", "IsPaneToggleButtonVisible"),
                                ("left_header", "LeftHeader"), ("right_header", "RightHeader"), ("icon", "IconSource")):

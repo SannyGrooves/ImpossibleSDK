@@ -192,6 +192,10 @@ static bool focus(im_menu *m, size_t index, bool keyboard) {
     return m->handler(m,IM_MENU_FOCUS,index,m->ctx);
 }
 
+void im_menu_init(im_menu *ctl) {
+    if (ctl) *ctl = (im_menu){0};
+}
+
 bool im_menu_show(im_menu *m, const im_menu_options *o, const im_menu_item *items,
                   size_t count, im_menu_row *rows, im_menu_handler handler, IM_CONTEXT void *ctx) {
     im_menu_layout layout;
@@ -211,19 +215,19 @@ void im_menu_close(im_menu *m) {
     if (tree) (void)im_peer_remove(tree,peer);
 }
 
-bool im_menu_activate(im_menu *m, size_t index, bool secondary) {
-    if (!m || !m->open || !enabled(m,index)) return false;
-    im_menu_kind kind = m->items[index].kind;
+bool im_menu_activate(im_menu *ctl, size_t index, bool secondary) {
+    if (!ctl || !ctl->open || !enabled(ctl,index)) return false;
+    im_menu_kind kind = ctl->items[index].kind;
     bool expand = kind == IM_MENU_SUBMENU || (secondary && kind == IM_MENU_SPLIT);
     if (secondary && !expand) return false;
-    m->pending = SIZE_MAX;
+    ctl->pending = SIZE_MAX;
     if (expand) {
-        uint64_t generation = m->generation;
-        if (!m->handler(m,IM_MENU_EXPAND,index,m->ctx)) return false;
-        if (m->generation == generation) m->expanded = index;
+        uint64_t generation = ctl->generation;
+        if (!ctl->handler(ctl,IM_MENU_EXPAND,index,ctl->ctx)) return false;
+        if (ctl->generation == generation) ctl->expanded = index;
         return true;
     }
-    return m->handler(m,IM_MENU_EXECUTE,index,m->ctx);
+    return ctl->handler(ctl,IM_MENU_EXECUTE,index,ctl->ctx);
 }
 
 static uint32_t fold(uint32_t c) {

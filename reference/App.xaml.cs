@@ -2167,6 +2167,11 @@ public partial class App : Application
             }
             string flowDirName = string.IsNullOrEmpty(spec.FlowDirection) ? "LeftToRight" : spec.FlowDirection;
             var flowDir = ParseEnum<FlowDirection>(spec.Id, "flow_direction", flowDirName);
+            if (spec.Control == "MenuFlyout")
+            {
+                results.Add(await CaptureMenu(window, canvas, folder, spec, theme, flowDir));
+                continue;
+            }
             // Measure caption parts from the physical left edge. CreateElement
             // applies the requested flow to the bar itself.
             var frameFlow = spec.Control == "TitleBar" ? FlowDirection.LeftToRight : flowDir;
