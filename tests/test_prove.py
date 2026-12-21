@@ -87,6 +87,57 @@ class WindowsLocalStage(unittest.TestCase):
         self.assertEqual(prove._git_safe_dir(r"\\wsl.localhost\Ubuntu\home\u\SDK"), "%(prefix)///wsl.localhost/Ubuntu/home/u/SDK")
 
 
+class HostCompiler(unittest.TestCase):
+    """Tests that compile a host program get the pinned clang only on a Windows machine with no compiler."""
+
+    llvm = Path("C:/tools/llvm-mingw")
+
+    def test_a_windows_machine_without_a_compiler_gets_the_pinned_clang(self):
+        env = sdk_build._host_compiler_env({"PATH": "C:/Windows"}, self.llvm, which=lambda *a, **k: None, os_name="nt")
+        self.assertEqual(env["CC"], str(self.llvm / "bin" / "clang.exe"))
+
+    def test_a_compiler_of_your_own_wins(self):
+        for found in ("cc", "clang", "gcc"):
+            with self.subTest(found=found):
+                which = lambda name, path=None, found=found: f"C:/bin/{name}.exe" if name == found else None
+                env = sdk_build._host_compiler_env({"PATH": "C:/bin"}, self.llvm, which=which, os_name="nt")
+                self.assertNotIn("CC", env)
+        env = sdk_build._host_compiler_env({"CC": "C:/mine/cc.exe"}, self.llvm, which=lambda *a, **k: None, os_name="nt")
+        self.assertEqual(env["CC"], "C:/mine/cc.exe")
+
+    def test_other_systems_are_left_alone(self):
+        env = sdk_build._host_compiler_env({"PATH": "/usr/bin"}, self.llvm, which=lambda *a, **k: None, os_name="posix")
+        self.assertNotIn("CC", env)
+
+    def test_the_search_uses_the_environment_the_tests_get(self):
+        seen = []
+        sdk_build._host_compiler_env({"PATH": "D:/only/here"}, self.llvm,
+                                     which=lambda name, path=None: seen.append(path), os_name="nt")
+        self.assertEqual(set(seen), {"D:/only/here"})
+
+
+class ChosenTests(unittest.TestCase):
+    """build.py --tests runs named modules only, and refuses a name that is not a test module."""
+
+    def run_main(self, *argv):
+        calls = []
+        with mock.patch.object(sys, "argv", ["build.py", *argv]), \
+                mock.patch.object(sdk_build, "build", lambda *a, **k: calls.append(k)):
+            sdk_build.main()
+        return calls
+
+    def test_named_modules_reach_the_build(self):
+        self.assertEqual(self.run_main("--tests", "test_prove, test_seed")[0]["modules"], ["test_prove", "test_seed"])
+        self.assertIsNone(self.run_main()[0]["modules"])
+
+    def test_an_unknown_module_or_a_shard_with_tests_is_refused(self):
+        with mock.patch("sys.stderr"):
+            with self.assertRaises(SystemExit):
+                self.run_main("--tests", "test_nothing_like_this")
+            with self.assertRaises(SystemExit):
+                self.run_main("--tests", "test_prove", "--shard", "1/2")
+
+
 class CiSharding(unittest.TestCase):
     def test_build_sharding_partitions_every_module_once_and_matches_workflow(self):
         root = Path(__file__).resolve().parents[1]

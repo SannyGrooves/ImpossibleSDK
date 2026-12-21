@@ -6,6 +6,7 @@ build/linux. Both build Windows programs.
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import uuid
@@ -57,6 +58,20 @@ _MODULE_WEIGHTS = {
 }
 
 
+def _host_compiler_env(env, llvm_home, which=shutil.which, os_name=os.name):
+    """Give tests that compile a host program a compiler when the machine has none.
+
+    Those tests use CC, else cc, clang or gcc from PATH. CI images carry one; a fresh Windows desktop
+    usually carries none, and the tests then fail rather than skip. There the pinned clang, which
+    targets this machine and brings its own headers, is named as CC. A compiler of your own wins.
+    """
+    if os_name != "nt" or env.get("CC"):
+        return env
+    if any(which(name, path=env.get("PATH")) for name in ("cc", "clang", "gcc")):
+        return env
+    return {**env, "CC": str(Path(llvm_home) / "bin" / "clang.exe")}
+
+
 def _shard_modules(tests_dir, shard):
     """Return sorted test module names belonging to 1-based shard 'K/N', balanced by measured time."""
     parts = shard.split("/")
@@ -76,7 +91,8 @@ def _shard_modules(tests_dir, shard):
     return sorted(bins[idx - 1])
 
 
-def build(source, out, test=True, definitions=None, check_headers=None, shard=None, visual_dump=False, targets=None):
+def build(source, out, test=True, definitions=None, check_headers=None, shard=None, visual_dump=False, targets=None,
+          modules=None):
     """Configure, build and test one source folder with the pinned toolchain."""
     src_path = Path(source).resolve()
     is_sdk = src_path == ROOT.resolve()
@@ -136,6 +152,7 @@ def build(source, out, test=True, definitions=None, check_headers=None, shard=No
             pass
     if test:
         test_env = {**os.environ, "IMPOSSIBLE_BUILD": str(out), "IMPOSSIBLE_SDK_DIR": str(ROOT)}
+        test_env = _host_compiler_env(test_env, bootstrap.home(part["llvm-mingw"]))
         if visual_dump:
             test_env["IMPOSSIBLE_VISUAL_DUMP"] = "1"
         want_visual = visual_dump or str(test_env.get("IMPOSSIBLE_VISUAL_DUMP", "")).strip().lower() in ("1", "true", "yes", "on")
@@ -146,9 +163,9 @@ def build(source, out, test=True, definitions=None, check_headers=None, shard=No
                 vdefault.is_symlink() or (vdefault / ".impossible-visual-published").is_file()
             ):
                 test_env["IMPOSSIBLE_VISUAL_DIR"] = str(Path(out) / "visual-manual")
-        if shard:
-            mods = _shard_modules(source / "tests", shard)
-            print(f"shard {shard}: {', '.join(mods)}", flush=True)
+        if shard or modules:
+            mods = _shard_modules(source / "tests", shard) if shard else list(modules)
+            print(f"{'shard ' + shard if shard else 'tests'}: {', '.join(mods)}", flush=True)
             if mods:
                 ut_cmd = [sys.executable, "-B", "-m", "unittest", "-v", *mods]
                 if os.name == "nt" and private_desktop.should_use_private_desktop(test_env):
@@ -173,14 +190,24 @@ def main():
     parser.add_argument("--no-test", action="store_true")
     parser.add_argument("--out", type=Path, help="build folder (default build/<host>)")
     parser.add_argument("--shard", help="run 1-based test shard K/N (e.g. 1/2)")
+    parser.add_argument("--tests", help="run only these comma-separated test modules (e.g. test_ui,test_apps)")
     parser.add_argument("--visual-dump", action="store_true", help="dump compared visual-test PNGs and index.html into <out>/visual/")
     args = parser.parse_args()
+    modules = [m.strip() for m in args.tests.split(",") if m.strip()] if args.tests else None
+    if args.shard and modules:
+        parser.error("--shard and --tests cannot be combined")
+    if modules:
+        known = {p.stem for p in (ROOT / "tests").glob("test_*.py")}
+        unknown = sorted(set(modules) - known)
+        if unknown:
+            parser.error(f"no such test module: {', '.join(unknown)}")
     build(
         ROOT,
         (args.out or ROOT / "build" / bootstrap.host()).resolve(),
         test=not args.no_test,
         shard=args.shard,
         visual_dump=args.visual_dump,
+        modules=modules,
     )
     return 0
 
