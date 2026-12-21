@@ -226,7 +226,14 @@ public static class Script
         return pt;
     }
 
-    internal static async Task HoverSubmenuAsync(Window window, MenuFlyoutSubItem owner)
+    internal static void InvokeMenuAccessN(Window window, MenuFlyoutItem item)
+    {
+        if (!item.IsLoaded || !item.IsEnabled || item.AccessKey != "N")
+            throw new InvalidOperationException("Expected the visible N command");
+        SendKeyChord(WindowNative.GetWindowHandle(window), (ushort)VirtualKey.N, false, "menu_access_n", menuAccess: true);
+    }
+
+    internal static async Task OpenSubmenuAsync(Window window, MenuFlyoutSubItem owner, bool click)
     {
         var hwnd = WindowNative.GetWindowHandle(window);
         var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(owner);
@@ -237,8 +244,16 @@ public static class Script
         if (!GetCursorPos(out POINT saved)) throw new InvalidOperationException("Cannot save pointer position");
         try
         {
-            EnsureForeground(hwnd, "submenu_hover");
+            EnsureForeground(hwnd, click ? "submenu_click" : "submenu_hover");
             SendMouse(point, MOUSEEVENTF_MOVE);
+            if (click)
+            {
+                SendMouse(point, MOUSEEVENTF_LEFTDOWN);
+                SendMouse(point, MOUSEEVENTF_LEFTUP);
+                await WaitSettleAsync(owner.DispatcherQueue, 250);
+                if (!owner.Items[0].IsLoaded) throw new InvalidOperationException("Click did not open submenu");
+                return;
+            }
             await WaitSettleAsync(owner.DispatcherQueue, 120);
             if (owner.Items[0].IsLoaded) throw new InvalidOperationException("Submenu opened without its delay");
             await WaitSettleAsync(owner.DispatcherQueue, 630);
@@ -303,7 +318,7 @@ public static class Script
         }
     }
 
-    internal static void SendKeyChord(IntPtr hwnd, ushort vk, bool ctrl, string step, bool shift = false, bool caption = false)
+    internal static void SendKeyChord(IntPtr hwnd, ushort vk, bool ctrl, string step, bool shift = false, bool caption = false, bool menuAccess = false)
     {
         const ushort VK_SHIFT = 0x10;
         const ushort VK_CONTROL = 0x11;
@@ -321,6 +336,12 @@ public static class Script
             }
         };
         var downKeys = new System.Collections.Generic.List<ushort>(3);
+        if (menuAccess)
+        {
+            if (caption || ctrl || shift || vk != (ushort)VirtualKey.N || step != "menu_access_n")
+                throw new InvalidOperationException("Unexpected menu chord");
+            downKeys.Add((ushort)VirtualKey.Menu);
+        }
         if (caption)
         {
             if (ctrl || shift || (vk != (ushort)VirtualKey.Left && vk != (ushort)VirtualKey.Space))

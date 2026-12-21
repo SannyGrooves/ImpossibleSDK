@@ -4315,7 +4315,7 @@ class LiveReference(unittest.TestCase):
 
         inputs = ref_run.load_case_specs(ROOT / "reference/cases/menu.json")
         specs = {k: v for k, v in inputs.items() if v.get("script")}
-        self.assertEqual(set(specs), {"menu-keys-" + k for k in ("enter", "space", "escape", "submenu", "rtl", "bounds", "hover", "child", "child-second")})
+        self.assertEqual(set(specs), {"menu-keys-" + k for k in ("enter", "space", "escape", "submenu", "rtl", "bounds", "hover", "child", "child-second", "click", "letters", "access")})
         with tempfile.TemporaryDirectory(dir=ref_run.host_temp_root(), prefix="menu-keys-") as tmp:
             out = Path(tmp) / "out"
             ref_run.run_reference(self._ref_exe, out, snapshotted_specs=specs, work_dir=tmp)

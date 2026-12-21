@@ -34,6 +34,7 @@ public partial class App
             "MenuFlyoutSeparator" => new MenuFlyoutSeparator(),
             _ => throw new InvalidOperationException(row.Control)
         };
+        if (properties.TryGetValue("AccessKey", out var access)) item.AccessKey = access.GetString() ?? "";
         item.FontFamily = new FontFamily("Selawik");
         if (properties.TryGetValue("IsEnabled", out var enabled)) item.IsEnabled = enabled.GetBoolean();
         if (properties.TryGetValue("KeyboardAcceleratorTextOverride", out var hint) && item is MenuFlyoutItem command)
@@ -76,9 +77,17 @@ public partial class App
         Sample();
         foreach (var step in steps)
         {
-            if (!closed.IsCompleted && step.Action == "submenu_hover" && menu.Items.Last() is MenuFlyoutSubItem sub)
+            if (!closed.IsCompleted && step.Action == "menu_access_n")
             {
-                await Script.HoverSubmenuAsync(window, sub);
+                Script.InvokeMenuAccessN(window, menu.Items.OfType<MenuFlyoutItem>().Single(item => item.AccessKey == "N"));
+                await closed.WaitAsync(TimeSpan.FromSeconds(5));
+                Sample();
+                continue;
+            }
+            if (!closed.IsCompleted && (step.Action == "submenu_hover" || step.Action == "submenu_click") &&
+                menu.Items.Last() is MenuFlyoutSubItem sub)
+            {
+                await Script.OpenSubmenuAsync(window, sub, step.Action == "submenu_click");
                 Sample();
                 continue;
             }

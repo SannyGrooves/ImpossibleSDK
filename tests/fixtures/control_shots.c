@@ -642,6 +642,13 @@ static bool menu_selected(im_menu *menu, im_menu_action action, size_t index, IM
     return true;
 }
 
+static void menu_command_selected(im_command *command, IM_CONTEXT void *parameter, IM_CONTEXT void *ctx) {
+    (void)command;
+    menu_actions *actions=ctx;
+    ++actions->clicks;
+    actions->last=*(int32_t *)parameter;
+}
+
 static bool menu_script(HANDLE out, im_menu_options options, im_menu_item *items, unsigned count,
                         const int *keys, unsigned length) {
     im_peer_tree tree;
@@ -655,16 +662,43 @@ static bool menu_script(HANDLE out, im_menu_options options, im_menu_item *items
     menu_actions actions={0};
     im_menu_flyout flyout={.manager=&manager,.source=items,.count=count,.options=options,
         .fallback=menu_selected,.ctx=&actions,.work={0,0,900*IM_ONE,700*IM_ONE}};
-    ok=im_menu_flyout_open(&flyout,(im_rect){0},0);
+    im_command command;
+    im_command_init(&command,options.alloc);
+    im_menu_binding binding={0};
+    int32_t slot=0;
+    for (unsigned i=0; i<count; ++i) {
+        if (!items[i].access_key) continue;
+        if (slot || !im_command_set_access_key(&command,"N")) { ok=false; break; }
+        slot=(int32_t)i+1;
+        im_command_set_handlers(&command,menu_command_selected,&actions,NULL,NULL);
+        binding=(im_menu_binding){.item=&items[i],.command=&command,.parameter=&slot};
+        flyout.bindings=&binding;
+        flyout.binding_count=1;
+    }
+    ok=ok && im_menu_flyout_open(&flyout,(im_rect){0},0);
     for (unsigned i=0; ok && i<=length; ++i) {
-        if (i && !keys[i-1]) {
+        if (i && keys[i-1]==-2) {
+            im_input_event chord={.kind=IM_INPUT_KEY_DOWN,.mods=IM_INPUT_MOD_ALT,.key=IM_VK_MENU};
+            if (!slot || !im_menu_flyout_input(&flyout,&chord,IM_ONE)) { ok=false; break; }
+            chord.key='N';
+            if (!im_menu_flyout_input(&flyout,&chord,IM_ONE)) { ok=false; break; }
+            chord.kind=IM_INPUT_KEY_UP;
+            (void)im_menu_flyout_input(&flyout,&chord,IM_ONE);
+            chord.key=IM_VK_MENU;
+            (void)im_menu_flyout_input(&flyout,&chord,IM_ONE);
+        } else if (i && keys[i-1]<=0) {
             im_menu_level *parent=flyout.levels[0];
             if (flyout.depth!=1 || !count || items[count-1].kind!=IM_MENU_SUBMENU) { ok=false; break; }
             im_rect row=parent->rows[count-1].bounds;
             im_input_event move={.kind=IM_INPUT_POINTER_MOVE,.device=IM_DEVICE_MOUSE,.timestamp_ms=i*1000,
                 .dev_x=parent->bounds.left+(row.left+row.right)/2,.dev_y=parent->bounds.top+(row.top+row.bottom)/2};
-            if (!im_menu_flyout_input(&flyout,&move,IM_ONE) ||
-                im_menu_flyout_tick(&flyout,parent->popup,move.timestamp_ms+120) || flyout.depth!=1 ||
+            if (!im_menu_flyout_input(&flyout,&move,IM_ONE)) { ok=false; break; }
+            if (keys[i-1]==-1) {
+                move.kind=IM_INPUT_POINTER_DOWN;
+                if (!im_menu_flyout_input(&flyout,&move,IM_ONE)) { ok=false; break; }
+                move.kind=IM_INPUT_POINTER_UP;
+                if (!im_menu_flyout_input(&flyout,&move,IM_ONE) || flyout.depth!=2) { ok=false; break; }
+            } else if (im_menu_flyout_tick(&flyout,parent->popup,move.timestamp_ms+120) || flyout.depth!=1 ||
                 !im_menu_flyout_tick(&flyout,parent->popup,move.timestamp_ms+750) || flyout.depth!=2) {
                 ok=false;
                 break;
@@ -672,6 +706,10 @@ static bool menu_script(HANDLE out, im_menu_options options, im_menu_item *items
         } else if (i) {
             im_input_event e={.kind=IM_INPUT_KEY_DOWN,.key=keys[i-1],.timestamp_ms=i*1000};
             (void)im_menu_flyout_input(&flyout,&e,IM_ONE);
+            if (e.key=='N') {
+                im_input_event text={.kind=IM_INPUT_TEXT,.codepoint='n',.timestamp_ms=e.timestamp_ms};
+                (void)im_menu_flyout_input(&flyout,&text,IM_ONE);
+            }
             e.kind=IM_INPUT_KEY_UP;
             (void)im_menu_flyout_input(&flyout,&e,IM_ONE);
         }
@@ -686,6 +724,7 @@ static bool menu_script(HANDLE out, im_menu_options options, im_menu_item *items
     }
     ok=ok && !flyout.depth && tree.focused_peer==anchor;
     im_menu_flyout_close(&flyout);
+    im_command_destroy(&command);
     im_popup_manager_destroy(&manager);
     im_peer_tree_destroy(&tree);
     return ok;
@@ -831,6 +870,10 @@ static int emit_control_file(HANDLE out) {
         else if (str_eq_c(k, "placeholder")) { if (!copy_str_unescaped_checked(placeholder, sizeof(placeholder), v)) return 3; }
         else if (str_eq_c(k, "font")) { if (!copy_str_checked(font_path, sizeof(font_path), v)) return 3; }
         else if (str_eq_c(k,"menu_dump")) { if (!str_eq_c(v,"1")) return 3; menu_dump=true; }
+        else if (str_eq_c(k,"menu_click") || str_eq_c(k,"menu_access_n")) {
+            if (key_count>=32 || !str_eq_c(v,"1")) return 3;
+            menu_keys[key_count++]=str_eq_c(k,"menu_click") ? -1 : -2;
+        }
         else if (str_eq_c(k,"menu_hover")) {
             if (key_count>=32 || !str_eq_c(v,"1")) return 3;
             menu_keys[key_count++]=0;
@@ -846,6 +889,9 @@ static int emit_control_file(HANDLE out) {
             im_menu_item *m = &menu[menu_count++];
             m->kind = (im_menu_kind)item;
             if (item==IM_MENU_SUBMENU || item==IM_MENU_SPLIT) { m->children=child; m->count=2; }
+        } else if (menu_count && str_eq_c(k,"menu_access")) {
+            if (*v && !str_eq_c(v,"N")) return 3;
+            menu[menu_count-1].access_key=*v ? 'N' : 0;
         } else if (menu_count && str_eq_c(k,"menu_hint")) {
             if (!copy_str_unescaped_checked(hints[menu_count-1],sizeof(hints[0]),v)) return 3;
             menu[menu_count-1].hint=hints[menu_count-1];

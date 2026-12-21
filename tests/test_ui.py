@@ -3715,8 +3715,14 @@ class Drawing(unittest.TestCase):
 
         if ctrl_kind == "MenuFlyout":
             keycodes = {"Tab": 9, "Enter": 13, "Escape": 27, "Space": 32, "Left": 37, "Up": 38,
-                        "Right": 39, "Down": 40, "Home": 36, "End": 35}
+                        "Right": 39, "Down": 40, "Home": 36, "End": 35, "N": 78}
             for step in spec.get("script", []):
+                if step == {"action": "submenu_click"}:
+                    kv.append("menu_click=1")
+                    continue
+                if step == {"action": "menu_access_n"}:
+                    kv.append("menu_access_n=1")
+                    continue
                 if step == {"action": "submenu_hover"}:
                     kv.append("menu_hover=1")
                     continue
@@ -3728,6 +3734,7 @@ class Drawing(unittest.TestCase):
             for item in spec["children"]:
                 fields = item.get("properties", {})
                 kv.extend([f"menu_kind={kinds.index(item['control'])}", f"item={_esc(fields.get('Text', ''))}",
+                           f"menu_access={_esc(fields.get('AccessKey', ''))}",
                            f"menu_icon={int(bool(fields.get('Icon')))}",
                            f"menu_checked={int(bool(fields.get('IsChecked')))}",
                            f"menu_disabled={int(not fields.get('IsEnabled', True))}",
