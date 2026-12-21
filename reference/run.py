@@ -90,10 +90,10 @@ def _kill_process_tree(proc):
             pass
 
 
-def run_cmd(*command, cwd=None, capture_output=False, text=False, timeout=1200, check=True):
+def run_cmd(*command, cwd=None, capture_output=False, text=False, timeout=1200, check=True, input_data=None):
     kwargs = {
         "cwd": cwd,
-        "stdin": subprocess.DEVNULL,
+        "stdin": subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
         "text": text,
     }
     passed_on = [name for name in ("IMPOSSIBLE_REFERENCE_MONITOR", "IMPOSSIBLE_DISPLAY") if name in os.environ]
@@ -110,7 +110,7 @@ def run_cmd(*command, cwd=None, capture_output=False, text=False, timeout=1200, 
         kwargs["start_new_session"] = True
     proc = subprocess.Popen(command, **kwargs)
     try:
-        out, err = proc.communicate(timeout=timeout)
+        out, err = proc.communicate(input=input_data, timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill_process_tree(proc)
         proc.communicate()

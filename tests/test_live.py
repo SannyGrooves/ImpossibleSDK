@@ -4548,8 +4548,17 @@ class LiveReference(unittest.TestCase):
 
             colors = [caption_color(key) for key in ("window_sys_color", "text_sys_color", "button_face",
                                                        "button_text", "highlight", "highlight_text", "gray_text")]
+            # Keep the native window, caption and host alive across the eight changes.
+            # Feed only system colors. Activation and setting notifications drive the app.
+            steps = ("active", "inactive", "reactivated", "accent", "plain", "dark", "contrast", "restored")
+            source_colors = struct.pack("<8I", *(int(value, 16) for value in [hc_info["caption_accent"], *colors]))
+            host = ref_run.run_cmd(str(_test_binary("test-caption-host.exe")), input_data=source_colors,
+                                   capture_output=True, timeout=60, check=False)
+            self.assertEqual(host.returncode, 0, f"native caption stopped after {len(host.stdout)//61440} frames")
+            frame_bytes = 480 * 32 * 4
+            self.assertEqual(len(host.stdout), len(steps)*frame_bytes)
             appearance = {}
-            for name in ("active", "inactive", "reactivated", "accent", "plain", "dark", "contrast", "restored"):
+            for index, name in enumerate(steps):
                 theme = {"dark": "Dark", "contrast": "Contrast"}.get(name, "Light")
                 spec = {"control": "TitleBar", "theme": theme, "properties": {"Width": 480, "Title": "Calculator"}}
                 if name == "inactive":
@@ -4557,8 +4566,10 @@ class LiveReference(unittest.TestCase):
                 palette = colors if theme == "Contrast" else [hc_info["caption_accent"]] * 7
                 pixels = (hc_dir / (name + ".bgra")).read_bytes()
                 rendered = self.compare_caption(tmp, name, spec, pixels, 480, 32, palette, accent=name == "accent")
-                appearance[name] = pixels, rendered
-            for i, source in enumerate(("WinUI", "SDK")):
+                hosted = host.stdout[index*frame_bytes:(index+1)*frame_bytes]
+                self.compare_bgra_buffers("hosted " + name, pixels, hosted)
+                appearance[name] = pixels, rendered, hosted
+            for i, source in enumerate(("WinUI", "SDK", "hosted SDK")):
                 active = appearance["active"][i]
                 for name in ("reactivated", "plain", "restored"):
                     self.assertEqual(appearance[name][i], active, f"{source} failed to restore {name}")
