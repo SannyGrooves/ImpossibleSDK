@@ -3776,6 +3776,7 @@ class CxxLifecycle(unittest.TestCase):
             ("kernel32.dll", "ReadFile"),
             ("kernel32.dll", "VirtualAlloc"),
             ("kernel32.dll", "VirtualFree"),
+            ("user32.dll", "AdjustWindowRectExForDpi"),
             ("user32.dll", "BeginPaint"),
             ("user32.dll", "ClientToScreen"),
             ("user32.dll", "CreateWindowExW"),

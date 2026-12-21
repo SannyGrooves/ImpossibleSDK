@@ -81,6 +81,7 @@
       "name": "Window",
       "functions": {
         "user32.dll": [
+          "AdjustWindowRectExForDpi",
           "BeginPaint",
           "ClientToScreen",
           "CreateIconIndirect",

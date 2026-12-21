@@ -451,19 +451,20 @@ static void sync_logical_size_from_client(im_window *window, HWND handle, int dp
     }
 }
 
-static int window_min_outer_px(const im_window *window, HWND handle, int dpi, bool horizontal) {
-    if (!window || !handle) return 0;
-    int min_dip = horizontal ? window->min_width : window->min_height;
+/* A maximized caption has a top resize inset and a minimized window has
+   no useful client rectangle. Neither describes the restored frame. */
+static SIZE restored_frame(const im_window *window, HWND handle, int dpi) {
+    DWORD style = (DWORD)GetWindowLongPtrW(handle, GWL_STYLE) & ~(WS_MAXIMIZE | WS_MINIMIZE);
+    DWORD ex = (DWORD)GetWindowLongPtrW(handle, GWL_EXSTYLE);
+    RECT frame = {0};
+    if (!AdjustWindowRectExForDpi(&frame, style, FALSE, ex, (UINT)dpi)) return (SIZE){0};
+    if (window->state && window->state->caption_test && !window->state->caption_fullscreen) frame.top = 0;
+    return (SIZE){frame.right - frame.left, frame.bottom - frame.top};
+}
+
+static int window_min_outer_px(int min_dip, int dpi, int frame) {
     if (min_dip <= 0) return 0;
     int min_client = dip_to_px(min_dip, dpi);
-    RECT wr = {0}, cr = {0};
-    int frame = 0;
-    if (GetWindowRect(handle, &wr) && GetClientRect(handle, &cr)) {
-        frame = horizontal
-            ? (int)((wr.right - wr.left) - (cr.right - cr.left))
-            : (int)((wr.bottom - wr.top) - (cr.bottom - cr.top));
-        if (frame < 0) frame = 0;
-    }
     int64_t total = (int64_t)min_client + (int64_t)frame;
     return total > 32767 ? 32767 : (int)total;
 }
@@ -518,8 +519,9 @@ static bool apply_clamped_placement_to_hwnd(im_window *window, HWND handle, cons
         target_dpi = (int)GetDpiForWindow(handle);
     }
     if (target_dpi <= 0) target_dpi = 96;
-    int min_ow = window_min_outer_px(window, handle, target_dpi, true);
-    int min_oh = window_min_outer_px(window, handle, target_dpi, false);
+    SIZE frame = restored_frame(window, handle, target_dpi);
+    int min_ow = window_min_outer_px(window->min_width, target_dpi, frame.cx);
+    int min_oh = window_min_outer_px(window->min_height, target_dpi, frame.cy);
     im_window_placement clamped = {0};
     if (!im_win_clamp_placement_to_work(req, &work, target_dpi, min_ow, min_oh, &clamped)) {
         st->placement_work_active = false;
@@ -1837,13 +1839,9 @@ dispatch:
         MINMAXINFO *mmi = (MINMAXINFO *)longer;
         if (mmi && (window->min_width > 0 || window->min_height > 0)) {
             int dpi = effective_window_dpi(window, handle);
-            RECT outer = {0, 0, 0, 0}, inner = {0, 0, 0, 0};
-            int fw = 0, fh = 0;
-            if (GetWindowRect(handle, &outer) && GetClientRect(handle, &inner) &&
-                (outer.right - outer.left) >= inner.right && (outer.bottom - outer.top) >= inner.bottom) {
-                fw = (outer.right - outer.left) - inner.right;
-                fh = (outer.bottom - outer.top) - inner.bottom;
-            }
+            /* Windows owns the physical frame even during a logical DPI transition. */
+            int frame_dpi = (int)GetDpiForWindow(handle);
+            SIZE frame = restored_frame(window, handle, frame_dpi > 0 ? frame_dpi : dpi);
             int cap_w = 0, cap_h = 0;
             if (window->state && window->state->placement_work_active) {
                 cap_w = (int)(window->state->placement_active_work.right - window->state->placement_active_work.left);
@@ -1857,12 +1855,12 @@ dispatch:
                 }
             }
             if (window->min_width > 0) {
-                int mw = dip_to_px(window->min_width, dpi) + fw;
+                int mw = dip_to_px(window->min_width, dpi) + frame.cx;
                 if (cap_w > 0 && mw > cap_w) mw = cap_w;
                 mmi->ptMinTrackSize.x = mw;
             }
             if (window->min_height > 0) {
-                int mh = dip_to_px(window->min_height, dpi) + fh;
+                int mh = dip_to_px(window->min_height, dpi) + frame.cy;
                 if (cap_h > 0 && mh > cap_h) mh = cap_h;
                 mmi->ptMinTrackSize.y = mh;
             }
