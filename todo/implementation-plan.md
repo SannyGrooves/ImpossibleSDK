@@ -99,7 +99,7 @@ Sections: 123 | Checklist items: 1166
 | [ ]    | D05 T01 §24 | Calendar view                                         | windows-host, display-session | 13    |
 | [ ]    | D05 T01 §25 | Colour picker                                         | windows-host, display-session | 14    |
 | [ ]    | D05 T01 §26 | Rating control                                        | windows-host, display-session | 12    |
-| [ ]    | D05 T01 §27 | Title bar                                             | windows-host, display-session | 21    |
+| [x]    | D05 T01 §27 | Title bar                                             | windows-host, display-session | 21    |
 | [ ]    | D05 T01 §28 | Media transport controls                              | windows-host, display-session | 13    |
 | [ ]    | D05 T01 §29 | Classic controls with no modern form                  | windows-host, display-session | 10    |
 | [ ]    | D05 T01 §31 | Scroll bars                                           | windows-host, display-session | 12    |
@@ -340,6 +340,6 @@ Sections: 4 | Checklist items: 12
 | [ ]    | D07 T01 §21 | Clipboard fixture P3 polish       | windows-host                            | 4     |
 | [ ]    | D08 T01 §13 | First public release              | operator                                | 3     |
 
-Progress: 99/278 verified sections, 57 ready to run now.
+Progress: 100/278 verified sections, 56 ready to run now.
 
-Checklist: 559/1987 items completed (includes Commit items).
+Checklist: 560/1987 items completed (includes Commit items).

@@ -58,7 +58,7 @@ title: "TODO-01 -- Controls"
 | 24 | §24 | Calendar view | §2, §5, D06 T01 §5 | [ ] |
 | 25 | §25 | Colour picker | §8, §10, §11, D01 T01 §13 | [ ] |
 | 26 | §26 | Rating control | §5 | [ ] |
-| 27 | §27 | Title bar | §5, D01 T01 §7, D07 T01 §1 | [ ] |
+| 27 | §27 | Title bar | §5, D01 T01 §7, D07 T01 §1 | [x] |
 | 28 | §28 | Media transport controls | §6, §8, §12 | [ ] |
 | 29 | §29 | Classic controls with no modern form | §6, §9, §10, §13, §20 | [ ] |
 | 30 | §30 | Controls gallery | §9, §18, §20, §55 | [ ] |
@@ -1076,9 +1076,12 @@ The top of a window, drawn by the program.
 - [x] Consume window appearance changes in `src/window.c` per roadmap §22. Done when: the visible backdrop and accent-on-title-bars setting track live activation, theme and contrast changes. Cheaper substitute: static theme colours.
 - [x] Exercise input and layout in `tests/test_control_title_bar.py` per the control contract. Done when: mutations fail for touch boundaries and actions, pen tip and barrel, cancellation, Tab and reverse traversal, RTL geometry and navigation, density, independent text and DPI scaling and reduced-motion timing. Cheaper substitute: capability macros.
 - [x] Exercise reentrant lifetimes in `tests/test_control_title_bar.py` per the threat model. Done when: hosted tests destroy a window in its callback and interrupt presses by capture loss, focus transfer, activation or DPI changes with no stale, duplicate or cross-window action. Cheaper substitute: one uninterrupted click.
-- [ ] Commit: `controls: title bar`
+- [x] Commit: `controls: title bar`
 
 **Test checkpoint:** Run `python3 tools/check_control.py title_bar` and `python3 -m unittest tests.test_control_title_bar tests.test_boundary -v` against rebuilt archives. Planted template, geometry, routing and peer faults must fail. Verify real WinUI frames, input, hit testing and accessibility through live CI. The full Build must pass. Send Calculator and Minesweeper adoption requests with the green commit and public API.
+
+> **Verified:** 2026-12-21 | §27 | 5912b91d2dadcc748605a8e4f7c42f89224e5e8a
+> **Review:** `docs/reviews/d05-t01-s27.json`
 
 ## 28. Media transport controls
 
