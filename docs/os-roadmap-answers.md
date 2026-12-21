@@ -1,8 +1,8 @@
 # OS Roadmap Answers and Section Mapping
 
-Every checklist item in `docs/os-roadmap/` is mapped below by stable item identity (`<file>::S<section>::<index>::<hash8>`) to its owning SDK section in `todo/`, and every item of `08-graphics-ui-TODO-19-fluent-component-library.md` §1, §3 and §22 plus `08-graphics-ui-TODO-05-widget-library-core.md` §7 and §8 and `08-graphics-ui-TODO-06-widget-dialogs.md` §7 carries an explicit answer (`test`, `need`, or `reason`). Verified by `python3 tools/check_roadmap.py`.
+Every checklist item in `docs/os-roadmap/` is mapped below by stable item identity (`<file>::S<section>::<index>::<hash8>`) to its owning SDK section in `todo/`, and every item of `08-graphics-ui-TODO-19-fluent-component-library.md` §1, §3, §12 and §22 plus `08-graphics-ui-TODO-05-widget-library-core.md` §7 and §8 and `08-graphics-ui-TODO-06-widget-dialogs.md` §7 carries an explicit answer (`test`, `need`, or `reason`). Verified by `python3 tools/check_roadmap.py`.
 
-## Detailed Answers (TODO-19 §1, §3, §22 and TODO-05 §7, §8 and TODO-06 §7)
+## Detailed Answers (TODO-19 §1, §3, §12, §22 and TODO-05 §7, §8 and TODO-06 §7)
 
 - `08-graphics-ui-TODO-05-widget-library-core.md::S7::1::93158be3` -> `D01 T01 §14` [test]: tools/check_control.py rejects raw hex colour literals in ui/controls/*.c; tested by planted fault in tests/test_ui.py.
 - `08-graphics-ui-TODO-05-widget-library-core.md::S7::2::6418bfa5` -> `D01 T01 §14` [reason]: CTRL_COLOR_* belonged to the legacy OS widget header; SDK controls use compiled WinUI theme tokens from D01 T01 §2/§14.
@@ -33,6 +33,15 @@ Every checklist item in `docs/os-roadmap/` is mapped below by stable item identi
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S3::5::7a946772` -> `D01 T01 §7` [test]: Header slot automation name binding delivered in D05 T01 §5 (ui/peer_name.c, ui/controls/toggle.c); tested in tests/test_ui.py.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S3::6::20d36d78` -> `D01 T01 §7` [test]: ui/controls/toggle.c exposes is_on state and raises the toggle callback once per change; tested in tests/test_ui.py.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S3::7::3fd35df4` -> `D01 T01 §7` [test]: Delivered in D01 T01 §7 (ui/controls/toggle.c).
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S12::1::3d2f4eee` -> `D05 T01 §12` [test]: tests/test_ui.py covers popup placement, light dismissal, nested content and focus restoration in PopupAndFlyoutTests.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S12::2::8cb762d6` -> `D05 T01 §12` [test]: tests/fixtures/menu.c verifies command changes, toggle and radio groups, separators and independent split actions.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S12::3::65e80bc2` -> `D05 T01 §12` [test]: tests/fixtures/menu.c checks shared check, icon, text and shortcut columns and mirrored chevrons.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S12::4::b8d8e904` -> `D05 T01 §12` [test]: tests/fixtures/menu.c covers navigation, access keys and matching letters. tests/test_live.py compares focus and invocation after each key.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S12::5::42d7089b` -> `D05 T01 §12` [test]: tests/fixtures/menu.c times submenu entry and checks that moving into a child cancels a pending dismissal in both directions.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S12::6::c13de42a` -> `D05 T01 §12` [test]: tests/fixtures/menu.c checks edge scrolling to both limits and cancellation on departure and close.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S12::7::7d4954c3` -> `D05 T01 §12` [test]: tests/fixtures/menu.c checks the context key, Shift-F10, right click and touch hold with their request counts and positions.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S12::8::ba5688f9` -> `D05 T01 §12` [reason]: The existing TODO-09 §1 context menu entry point belongs to Impossible OS. Its owner can keep that call and supply its command tree to im_menu_flyout_open.
+- `08-graphics-ui-TODO-19-fluent-component-library.md::S12::9::f732015b` -> `D05 T01 §12` [test]: tests/test_control_menu.py compiles the pinned styles and runs the menu implementation for D05 T01 §12.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S22::1::2b22d84e` -> `D05 T01 §27` [test]: tests/test_control_title_bar.py exercises both buttons, the icon, labels, slots and physical caption insets.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S22::2::95a908a0` -> `D05 T01 §27` [test]: tests/test_control_title_bar.py verifies the 32 and 48 DIP heights independently of compact label layout.
 - `08-graphics-ui-TODO-19-fluent-component-library.md::S22::3::16f2eaca` -> `D05 T01 §27` [test]: tests/fixtures/test_windows.c checks native caption hit testing and tests/test_live.py exercises the system menu.

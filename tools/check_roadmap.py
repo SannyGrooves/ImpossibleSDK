@@ -15,6 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 ANSWER_REQUIRED_SECTIONS: set[tuple[str, int]] = {
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 1),
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 3),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 12),
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 22),
     ("08-graphics-ui-TODO-05-widget-library-core.md", 7),
     ("08-graphics-ui-TODO-05-widget-library-core.md", 8),
@@ -77,7 +78,7 @@ ROADMAP_SECTION_MAP: dict[tuple[str, int], str] = {
     ("10-platform-services-TODO-01-audio-system.md", 6): "D06 T01 §7",
 }
 
-# Detailed item-level answers for TODO-19 S1, S3 & S22 and TODO-05 S7 & S8 and TODO-06 S7.
+# Detailed item-level answers for TODO-19 S1, S3, S12 & S22 and TODO-05 S7 & S8 and TODO-06 S7.
 DETAILED_ANSWERS: dict[tuple[str, int, int], tuple[str, str]] = {
     # TODO-19 §1 (Control Authoring Contract)
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 1, 1): (
@@ -132,6 +133,43 @@ DETAILED_ANSWERS: dict[tuple[str, int, int], tuple[str, str]] = {
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 3, 7): (
         "test",
         "Delivered in D01 T01 §7 (ui/controls/toggle.c).",
+    ),
+    # TODO-19 §12 (Flyout and Menu Flyout)
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 12, 1): (
+        "test",
+        "tests/test_ui.py covers popup placement, light dismissal, nested content and focus restoration in PopupAndFlyoutTests.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 12, 2): (
+        "test",
+        "tests/fixtures/menu.c verifies command changes, toggle and radio groups, separators and independent split actions.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 12, 3): (
+        "test",
+        "tests/fixtures/menu.c checks shared check, icon, text and shortcut columns and mirrored chevrons.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 12, 4): (
+        "test",
+        "tests/fixtures/menu.c covers navigation, access keys and matching letters. tests/test_live.py compares focus and invocation after each key.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 12, 5): (
+        "test",
+        "tests/fixtures/menu.c times submenu entry and checks that moving into a child cancels a pending dismissal in both directions.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 12, 6): (
+        "test",
+        "tests/fixtures/menu.c checks edge scrolling to both limits and cancellation on departure and close.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 12, 7): (
+        "test",
+        "tests/fixtures/menu.c checks the context key, Shift-F10, right click and touch hold with their request counts and positions.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 12, 8): (
+        "reason",
+        "The existing TODO-09 §1 context menu entry point belongs to Impossible OS. Its owner can keep that call and supply its command tree to im_menu_flyout_open.",
+    ),
+    ("08-graphics-ui-TODO-19-fluent-component-library.md", 12, 9): (
+        "test",
+        "tests/test_control_menu.py compiles the pinned styles and runs the menu implementation for D05 T01 §12.",
     ),
     # TODO-19 §22 (Title Bar Control)
     ("08-graphics-ui-TODO-19-fluent-component-library.md", 22, 1): (
@@ -292,9 +330,9 @@ def generate_answers_doc(root: pathlib.Path) -> str:
     lines: list[str] = [
         "# OS Roadmap Answers and Section Mapping",
         "",
-        "Every checklist item in `docs/os-roadmap/` is mapped below by stable item identity (`<file>::S<section>::<index>::<hash8>`) to its owning SDK section in `todo/`, and every item of `08-graphics-ui-TODO-19-fluent-component-library.md` §1, §3 and §22 plus `08-graphics-ui-TODO-05-widget-library-core.md` §7 and §8 and `08-graphics-ui-TODO-06-widget-dialogs.md` §7 carries an explicit answer (`test`, `need`, or `reason`). Verified by `python3 tools/check_roadmap.py`.",
+        "Every checklist item in `docs/os-roadmap/` is mapped below by stable item identity (`<file>::S<section>::<index>::<hash8>`) to its owning SDK section in `todo/`, and every item of `08-graphics-ui-TODO-19-fluent-component-library.md` §1, §3, §12 and §22 plus `08-graphics-ui-TODO-05-widget-library-core.md` §7 and §8 and `08-graphics-ui-TODO-06-widget-dialogs.md` §7 carries an explicit answer (`test`, `need`, or `reason`). Verified by `python3 tools/check_roadmap.py`.",
         "",
-        "## Detailed Answers (TODO-19 §1, §3, §22 and TODO-05 §7, §8 and TODO-06 §7)",
+        "## Detailed Answers (TODO-19 §1, §3, §12, §22 and TODO-05 §7, §8 and TODO-06 §7)",
         "",
     ]
 

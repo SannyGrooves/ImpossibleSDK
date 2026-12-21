@@ -11045,7 +11045,7 @@ class ControlsContractTests(unittest.TestCase):
             cwd=str(ROOT), capture_output=True, text=True, timeout=30,
         )
         self.assertEqual(rc.returncode, 0, rc.stdout + rc.stderr)
-        self.assertIn("391 items mapped, 37 required items answered", rc.stdout)
+        self.assertIn("391 items mapped, 46 required items answered", rc.stdout)
         import check_roadmap
         self.assertEqual(check_roadmap.generate_answers_doc(ROOT),
                          (ROOT / "docs/os-roadmap-answers.md").read_text(encoding="utf-8"))
@@ -11061,6 +11061,7 @@ class ControlsContractTests(unittest.TestCase):
                 "ui/template_data.c", "samples/gallery/tooltip.c", "reference/cases/tooltip.json",
                 "tests/test_control_tooltip.py",
                 "tests/test_control_title_bar.py", "tests/test_live.py", "tests/fixtures/test_windows.c",
+                "tests/fixtures/menu.c", "tests/test_control_menu.py",
             ):
                 dst = tr / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
