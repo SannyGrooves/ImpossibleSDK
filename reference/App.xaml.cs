@@ -300,6 +300,8 @@ public partial class App : Application
         {
             throw new InvalidOperationException("SPI_GETHIGHCONTRAST failed");
         }
+        bool initialContrast = (origHc.dwFlags & HCF_HIGHCONTRASTON) != 0;
+        uint initialWindow = GetSysColor(5), initialText = GetSysColor(8);
         // Change the same visible title bar throughout the probe. Only the
         // existing contrast transaction changes a system preference.
         var title = new TitleBar { Title = "Calculator", Width = 480, FontFamily = new FontFamily("Selawik") };
@@ -416,10 +418,21 @@ public partial class App : Application
         {
             origHc.cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<HIGHCONTRASTW>();
             restored = SystemParametersInfoW(SPI_SETHIGHCONTRAST, origHc.cbSize, ref origHc, SPIF_SENDCHANGE);
-            results["restored"] = restored;
             canvas.Children.Clear();
             canvas.Children.Add(frame);
+            window.Activate();
+            // SPI can return while the window is still using the outgoing theme.
+            // Wait for the system change and foreground activation before sampling the title.
+            bool Ready() => new AccessibilitySettings().HighContrast == initialContrast &&
+                GetSysColor(5) == initialWindow && GetSysColor(8) == initialText &&
+                GetForegroundWindow() == WinRT.Interop.WindowNative.GetWindowHandle(window);
+            for (int n = 0; n < 100 && !Ready(); ++n) await Task.Delay(50);
+            if (!restored || !Ready()) throw new InvalidOperationException("Caption contrast or activation did not restore");
+            results["restored"] = restored;
             await SaveTitle("restored", ElementTheme.Light, light);
+            results["initial_contrast"] = initialContrast;
+            results["restored_contrast"] = new AccessibilitySettings().HighContrast;
+            results["restored_active"] = GetForegroundWindow() == WinRT.Interop.WindowNative.GetWindowHandle(window);
             File.WriteAllText(Path.Combine(folder, "contrast_four.json"), JsonSerializer.Serialize(results));
         }
     }

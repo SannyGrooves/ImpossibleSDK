@@ -245,6 +245,15 @@ public static class Script
         public void Dispose() => SetCursorPos(saved.X, saved.Y);
     }
 
+    internal static void SendMenuKey(Window window, string? key)
+    {
+        var vk = ParseNamedVirtualKey(key ?? "", 0, "key");
+        if (vk is not (VirtualKey.Tab or VirtualKey.Enter or VirtualKey.Space or VirtualKey.Escape or
+            VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down or VirtualKey.Home or VirtualKey.End or VirtualKey.N))
+            throw new InvalidOperationException($"Unsupported menu key {key}");
+        SendKeyChord(WindowNative.GetWindowHandle(window), (ushort)vk, false, "menu_key");
+    }
+
     internal static void InvokeMenuAccessN(Window window, MenuFlyoutItem item)
     {
         if (!item.IsLoaded || !item.IsEnabled || item.AccessKey != "N")
@@ -252,11 +261,22 @@ public static class Script
         SendKeyChord(WindowNative.GetWindowHandle(window), (ushort)VirtualKey.N, false, "menu_access_n", menuAccess: true);
     }
 
-    internal static async Task OpenSubmenuAsync(Window window, MenuFlyoutSubItem owner, MenuFlyoutItemBase neighbour, bool click)
+    internal static async Task OpenSubmenuAsync(Window window, Button anchor, MenuFlyoutSubItem owner, MenuFlyoutItemBase neighbour, bool click)
     {
         var hwnd = WindowNative.GetWindowHandle(window);
-        var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(owner);
-        var rect = peer.GetBoundingRectangle();
+        var origin = TargetScreenPoint(window, anchor, null, null, true, "menu_anchor");
+        Rect Screen(FrameworkElement item)
+        {
+            var centre = TargetScreenPoint(window, item, null, null, true, "menu_target");
+            var scale = item.XamlRoot.RasterizationScale;
+            var width = item.ActualWidth * scale;
+            var height = item.ActualHeight * scale;
+            return new Rect(centre.X - width / 2, centre.Y - height / 2, width, height);
+        }
+        var rect = Screen(owner);
+        bool entered = false;
+        owner.AddHandler(UIElement.PointerEnteredEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => entered = true), true);
+        owner.AddHandler(UIElement.PointerMovedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => entered = true), true);
         if (rect.IsEmpty || !double.IsFinite(rect.X) || !double.IsFinite(rect.Y) || rect.Width <= 0 || rect.Height <= 0)
             throw new InvalidOperationException("Submenu has no on-screen rectangle");
         var point = new POINT { X = checked((int)(rect.X + rect.Width / 2)), Y = checked((int)(rect.Y + rect.Height / 2)) };
@@ -264,21 +284,30 @@ public static class Script
         try
         {
             EnsureForeground(hwnd, click ? "submenu_click" : "submenu_hover");
+            SendMouse(new POINT { X = point.X - 8, Y = point.Y }, MOUSEEVENTF_MOVE);
+            await Task.Delay(40);
             SendMouse(point, MOUSEEVENTF_MOVE);
+            await Task.Delay(60);
+            GetCursorPos(out var actual);
+            if (!entered) throw new InvalidOperationException($"Pointer {actual.X},{actual.Y} missed submenu at {point.X},{point.Y}, anchor {origin.X},{origin.Y}, anchor box {Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(anchor).GetBoundingRectangle()}, peer {Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(owner).GetBoundingRectangle()}");
             if (click)
             {
                 SendMouse(point, MOUSEEVENTF_LEFTDOWN);
                 SendMouse(point, MOUSEEVENTF_LEFTUP);
                 await WaitSettleAsync(owner.DispatcherQueue, 250);
                 if (!owner.Items[0].IsLoaded) throw new InvalidOperationException("Click did not open submenu");
+                // Observe immediate click activation before the hover deadline, then
+                // let the outstanding hover timer expire before sending the return key.
+                await WaitSettleAsync(owner.DispatcherQueue, 500);
+                if (!owner.Items[0].IsLoaded) throw new InvalidOperationException("Click did not keep the submenu open");
                 return;
             }
             await WaitSettleAsync(owner.DispatcherQueue, 120);
             if (owner.Items[0].IsLoaded) throw new InvalidOperationException("Submenu opened without its delay");
             await WaitSettleAsync(owner.DispatcherQueue, 630);
             if (!owner.Items[0].IsLoaded) throw new InvalidOperationException("Hover did not open submenu");
-            var adjacent = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(neighbour).GetBoundingRectangle();
-            var child = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(owner.Items[0]).GetBoundingRectangle();
+            var adjacent = Screen(neighbour);
+            var child = Screen(owner.Items[0]);
             bool rtl = owner.FlowDirection == FlowDirection.RightToLeft;
             if (adjacent.IsEmpty || child.IsEmpty || (child.X < rect.X) != rtl)
                 throw new InvalidOperationException("Missing or flipped submenu travel target");

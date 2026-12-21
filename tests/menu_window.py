@@ -104,10 +104,6 @@ def check_menu_dump(spec, data, record):
                 continue
             if not shown or box[2] <= box[0] or box[3] <= box[1]:
                 raise AssertionError(f"{label}.{key}: SDK {box}, WinUI {expected}")
-            # TransformToVisual reports logical coordinates relative to the RTL
-            # presenter. UI Automation and the SDK report physical left edges.
-            if spec["flow_direction"] == "RightToLeft":
-                box = (w-box[2], box[1], w-box[0], box[3])
             check_rect(label + "." + key, box, expected)
         patterns = {0: [], 1: ["Invoke"], 2: ["Toggle"], 16: ["ExpandCollapse"],
                     17: ["ExpandCollapse", "Invoke"]}.get(mask)

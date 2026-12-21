@@ -156,6 +156,15 @@ class LiveTestBinaryLookup(unittest.TestCase):
             with self.subTest(missing=name), self.assertRaises(AssertionError):
                 check_menu_dump(mutated, encode(damaged), dict(record, layout=dict(row, Type=kind)))
         check_menu_dump(spec, dump, record)
+        # The presenter stays in physical coordinates while its template mirrors.
+        rtl = dict(spec, flow_direction="RightToLeft")
+        physical = dict(record, layout=dict(row, Children=[dict(text, Rect=dict(rect, X=80, Width=32))]))
+        parts = boxes.copy()
+        parts[5] = (80 << 16, 0, 112 << 16, 32 << 16)
+        check_menu_dump(rtl, encode(parts), physical)
+        parts[5] = (8 << 16, 0, 40 << 16, 32 << 16)
+        with self.assertRaisesRegex(AssertionError, "TextBlock.X"):
+            check_menu_dump(rtl, encode(parts), physical)
         for name, index in (("TextBlock", 5), ("KeyboardAcceleratorTextBlock", 6)):
             baseline = boxes.copy()
             baseline[index] = box
@@ -4780,6 +4789,8 @@ class LiveReference(unittest.TestCase):
             self.assertEqual(hc_res.returncode, 0, hc_res.stdout + hc_res.stderr)
             hc_info = json.loads((hc_dir / "contrast_four.json").read_text(encoding="utf-8"))
             self.assertTrue(hc_info.get("restored"), f"HighContrast was not restored: {hc_info}")
+            self.assertIs(hc_info["restored_contrast"], hc_info["initial_contrast"])
+            self.assertIs(hc_info["restored_active"], True)
             hc_win_buffers = {}
             for hcid in ("hc-btn", "hc-ts", "hc-tb", "hc-lv"):
                 self.assertIn(hcid, hc_info.get("captures", {}), f"missing HighContrast capture {hcid}")

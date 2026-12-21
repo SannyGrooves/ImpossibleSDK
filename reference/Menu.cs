@@ -34,7 +34,13 @@ public partial class App
             "MenuFlyoutSeparator" => new MenuFlyoutSeparator(),
             _ => throw new InvalidOperationException(row.Control)
         };
-        if (properties.TryGetValue("AccessKey", out var access)) item.AccessKey = access.GetString() ?? "";
+        if (properties.TryGetValue("AccessKey", out var access))
+        {
+            item.AccessKey = access.GetString() ?? "";
+            if (item.AccessKey == "N")
+                item.KeyboardAccelerators.Add(new KeyboardAccelerator {
+                    Key = Windows.System.VirtualKey.N, Modifiers = Windows.System.VirtualKeyModifiers.Menu });
+        }
         item.FontFamily = new FontFamily("Selawik");
         if (properties.TryGetValue("IsEnabled", out var enabled)) item.IsEnabled = enabled.GetBoolean();
         if (properties.TryGetValue("KeyboardAcceleratorTextOverride", out var hint) && item is MenuFlyoutItem command)
@@ -46,6 +52,7 @@ public partial class App
     {
         internal readonly List<int[]> Trace = new();
         internal int Step, Clicks, Last;
+        internal readonly TaskCompletionSource<bool> Returned = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         internal void Observe(MenuFlyoutItemBase item, int slot)
         {
@@ -56,7 +63,11 @@ public partial class App
 
         internal MenuEvents(Button anchor, MenuFlyout menu)
         {
-            anchor.GotFocus += (_, _) => Trace.Add(new[] { -1, 0, Step });
+            anchor.GotFocus += (_, _) =>
+            {
+                Trace.Add(new[] { -1, 0, Step });
+                if (Step > 0) Returned.TrySetResult(true);
+            };
             for (int i = 0; i < menu.Items.Count; ++i)
             {
                 Observe(menu.Items[i], i + 1);
@@ -72,11 +83,11 @@ public partial class App
     {
         async Task WaitForDismissal()
         {
-            try { await closed.WaitAsync(TimeSpan.FromSeconds(5)); }
+            try { await Task.WhenAll(closed, events.Returned.Task).WaitAsync(TimeSpan.FromSeconds(5)); }
             catch (TimeoutException ex)
             {
                 string trace = System.Text.Json.JsonSerializer.Serialize(events.Trace);
-                throw new TimeoutException($"{spec.Id} still open at step {events.Step}, events {trace}", ex);
+                throw new TimeoutException($"{spec.Id} dismissal incomplete (closed={closed.IsCompleted}, focus={events.Returned.Task.IsCompleted}) at step {events.Step}, events {trace}", ex);
             }
         }
 
@@ -108,14 +119,15 @@ public partial class App
             if (!closed.IsCompleted && (step.Action == "submenu_hover" || step.Action == "submenu_click") &&
                 menu.Items.Last() is MenuFlyoutSubItem sub)
             {
-                await Script.OpenSubmenuAsync(window, sub, menu.Items[menu.Items.Count - 2], step.Action == "submenu_click");
+                await Script.OpenSubmenuAsync(window, anchor, sub, menu.Items[menu.Items.Count - 2], step.Action == "submenu_click");
                 Sample();
                 continue;
             }
             if (closed.IsCompleted || !step.UseFocused || step.Action != "key_press")
                 throw new InvalidOperationException("Menu script requires an open popup and focused key presses");
-            await Script.RunAsync(window, anchor, new[] { step });
+            Script.SendMenuKey(window, step.Key);
             await Task.Delay(250);
+            if (closed.IsCompleted) await WaitForDismissal();
             Sample();
         }
         await WaitForDismissal();
@@ -133,12 +145,19 @@ public partial class App
         canvas.UpdateLayout();
         var menu = new MenuFlyout();
         foreach (var row in spec.Children ?? throw new InvalidOperationException("Menu rows required"))
-            menu.Items.Add(await MenuRow(row, spec.Scale, anchor.ActualTheme == ElementTheme.Dark));
+        {
+            var item = await MenuRow(row, spec.Scale, anchor.ActualTheme == ElementTheme.Dark);
+            item.FlowDirection = flow;
+            menu.Items.Add(item);
+        }
         if (menu.Items.Count == 0) throw new InvalidOperationException("Empty menu");
         var opened = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         menu.Opened += (_, _) => opened.TrySetResult(true);
         menu.Closed += (_, _) => closed.TrySetResult(true);
+        var previousFlow = canvas.FlowDirection;
+        canvas.FlowDirection = flow;
+        canvas.UpdateLayout();
         using var pointer = new Script.MenuPointer(window, canvas);
         await Task.Delay(80);
         anchor.Focus(FocusState.Keyboard);
@@ -154,6 +173,7 @@ public partial class App
                 anchor.ContextFlyout = menu;
                 await Script.HoldMenuAsync(window, anchor);
             }
+            else if (events != null) menu.ShowAt(anchor, new FlyoutShowOptions { Placement = FlyoutPlacementMode.Bottom });
             else menu.ShowAt(anchor);
             await opened.Task.WaitAsync(TimeSpan.FromSeconds(5));
             if (touch && requests != 1) throw new InvalidOperationException($"Expected one hold request, got {requests}");
@@ -161,7 +181,14 @@ public partial class App
             while (parent != null && parent is not MenuFlyoutPresenter) parent = VisualTreeHelper.GetParent(parent);
             if (parent is not MenuFlyoutPresenter presenter) throw new InvalidOperationException("Missing open presenter");
             presenter.RequestedTheme = theme;
-            presenter.FlowDirection = flow;
+            // WORKAROUND: RenderTargetBitmap clips a scaled RTL capture root
+            // at its unscaled right edge. Keep the capture coordinate system
+            // physical and apply flow to the entire pinned Border template.
+            presenter.FlowDirection = FlowDirection.LeftToRight;
+            presenter.ApplyTemplate();
+            if (VisualTreeHelper.GetChild(presenter, 0) is not Border chrome)
+                throw new InvalidOperationException("Expected the WinUI menu presenter Border");
+            chrome.FlowDirection = flow;
             presenter.MaxWidth = spec.Frame.Width;
             presenter.MaxHeight = spec.Frame.Height;
             presenter.UpdateLayout();
@@ -208,6 +235,7 @@ public partial class App
         {
             menu.Hide();
             if (opened.Task.IsCompleted) await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            canvas.FlowDirection = previousFlow;
             canvas.Children.Clear();
         }
     }
