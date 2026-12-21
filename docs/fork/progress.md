@@ -1,16 +1,16 @@
 # Progress on the development plan
 
-Where each phase of [development.md](development.md) stands, what was done, and what is left. Updated 2026-12-21.
+Where each phase of [development.md](development.md) stands, what was done, and what is left. Updated 2026-12-22.
 
 | Phase | State | Done | Left |
 | :-: | --- | --- | --- |
 | 0 | Done here | clones, remotes, toolchain, fork notes | enable Actions on the fork (owner) |
 | 1 | Local half done | full suite run, every failure traced and fixed | three green Builds on the fork |
 | 2 | Done | SDK Studio, 12 commands, 46 tests | none |
-| 3 | Import done | SDK imported on an OS branch, roadmap corrected, needs filed | OS build, PE path, smoke leg |
+| 3 | Import built | imported, OS builds and boots, parts build with OS flags | PE path, smoke leg |
 | 4 | Partly done | CD-1 fixed, CD-4 started, CD-3 decided | CD-5, CD-6 are upstream sections |
 | 5 to 7, 9 | Tracked | upstream builds them; the fork verifies | native Studio (Phase 5), deferred |
-| 8 | Waiting | none | needs Phase 3 and the OS toolchain |
+| 8 | Waiting | toolchain installed | needs the PE path of Phase 3 |
 
 ## Decision: what the fork builds and what it tracks
 
@@ -45,7 +45,15 @@ In the OS fork, branch `claude/sdk-bridge` (pushed to `SannyGrooves/impossible-o
 
 The OS checks pass on the branch (`imports.py --check`, `todo-plan.py --check`, the staged TODO check, the site check, the roadmap graph); `lint.sh` leaves the two errors `main` also has, which need `scripts/setup.sh`. By the OS's rules an import lands on `main` only after its review passes (a Claude read plus the pinned Astra passes), which this session cannot run, so it stays on the branch.
 
-Left: building the SDK's parts in the OS build and running its tests here (TODO-15 §1 and §2), the PE loader sections of OS TODO-07 (§5 relocations, §6 imports, §7 execution), and the OS smoke leg with the console sample. All of it needs `clang-19`, `ld.lld-19`, `nasm` and the LLVM tools in WSL, which `bash scripts/setup.sh` installs with `sudo`.
+With the OS toolchain installed (`scripts/setup.sh`, 2026-12-22), the branch gained:
+
+- `fa1acccb` keeps the SDK out of the kernel's source list: the first OS build after the import tried to compile the SDK's Windows samples. With it, `scripts/build.sh` passes, `scripts/test.sh` passes 98,147 kernel and 17 user-mode tests, and `scripts/test-smoke.sh` boots in 3.75 s.
+- `b533a608` stops three mtools calls in the smoke scripts from asking a question on `/dev/tty`. Started from a terminal, the boot matrix hung on them twice, with the question hidden and uutils `timeout` not stopping it.
+- `758c6774` adds `scripts/sdk_parts.py` (`make sdk-parts`): all 11 portable parts of the SDK, Impossible UI's 65 sources among them, compile with clang-19 under the SDK's, the kernel's and user programs' flags, and call nothing outside themselves but `memcpy`, `memmove`, `memset` and `memcmp`.
+
+Boot matrix, run detached from the terminal as CI runs it: the branch fails 2 of 53 legs, `main` 2 of 53. Both fail `map:tcg-96M` (at 96 MB the wallpaper decoder cannot get 14.7 MB of contiguous memory). The second failure is a crash leg that races a second CPU, and a different one on each run (`crash:strings` on `main`, `crash:double-split` on the branch, four of them in a run beside the SDK's full suite), with the same kernel code: timing on a loaded machine, not the import.
+
+Left before an SDK program runs on the OS: the kernel loads and starts a PE with no imports today (`test_loader_pe.exe`); `hello-console.exe` imports five kernel32 functions. That takes import resolution (OS TODO-07 §6), a user-mode kernel32 for the console calls (TODO-08 §2), and process start with TEB and PEB (TODO-07 §7), each a kernel section with the OS's reviews. Then the smoke leg with the console sample.
 
 ## Phase 4
 
