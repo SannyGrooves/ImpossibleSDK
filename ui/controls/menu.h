@@ -53,7 +53,7 @@ typedef struct im_menu_options {
     unsigned text_scale;
     im_menu_density density;
     bool rtl, touch, reduced_motion;
-    /* Add Home, End and matching-letter cycling to WinUI's arrow and access keys. */
+    /* Add mirrored submenu arrows, Home, End and matching-letter cycling to WinUI's arrow and access keys. */
     bool extended_navigation;
 } im_menu_options;
 

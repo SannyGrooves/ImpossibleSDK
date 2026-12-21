@@ -1715,6 +1715,11 @@
         },
         {
           "action": "key_press",
+          "key": "Left",
+          "use_focused": true
+        },
+        {
+          "action": "key_press",
           "key": "Escape",
           "use_focused": true
         }
@@ -1875,6 +1880,11 @@
         {
           "action": "key_press",
           "key": "Right",
+          "use_focused": true
+        },
+        {
+          "action": "key_press",
+          "key": "Left",
           "use_focused": true
         },
         {

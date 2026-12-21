@@ -860,7 +860,7 @@ static bool render_menu(im_surface *surface, im_menu_options *options, im_menu_i
         .dev_y=(im_fixed)(((int64_t)box.top+box.bottom)*surface->scale/(2*IM_ONE))
     };
     bool hover = str_eq_c(state,"PointerOver") || str_eq_c(state,"PrimaryPointerOver") || secondary;
-    if (expand) event = (im_input_event){.kind=IM_INPUT_KEY_DOWN,.key=options->rtl ? IM_VK_LEFT : IM_VK_RIGHT};
+    if (expand) event = (im_input_event){.kind=IM_INPUT_KEY_DOWN,.key=options->rtl && options->extended_navigation ? IM_VK_LEFT : IM_VK_RIGHT};
     return gallery_page_menu(surface,options,items,count,&event,press || hover || expand, dump ? inspect_menu : NULL);
 }
 

@@ -554,6 +554,20 @@ int main(int argc, char **argv) {
                         {.label="Close",.access_key='C'}, {.label="Copy"}};
     f.bindings=NULL; f.binding_count=0; f.source=top; f.count=3;
     anchor=(im_rect){D(300),D(90),D(300),D(90)};
+    /* WinUI mirrors the popup but CascadingMenuHelper still opens on Right. */
+    f.options.rtl=true;
+    f.options.extended_navigation=false;
+    CHECK(im_menu_flyout_open(&f,anchor,100));
+    key=(im_input_event){.kind=IM_INPUT_KEY_DOWN,.key=IM_VK_LEFT};
+    (void)im_menu_flyout_input(&f,&key,IM_ONE);
+    CHECK(f.depth==1);
+    key.key=IM_VK_RIGHT;
+    CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==2);
+    CHECK(f.levels[1]->bounds.left<f.levels[0]->bounds.left);
+    key.key=IM_VK_LEFT;
+    CHECK(im_menu_flyout_input(&f,&key,IM_ONE) && f.depth==1);
+    im_menu_flyout_close(&f);
+    f.options.extended_navigation=true;
     for (int rtl=0; rtl<=1; ++rtl) {
         f.options.rtl=rtl!=0;
         CHECK(im_menu_flyout_open(&f,anchor,100));

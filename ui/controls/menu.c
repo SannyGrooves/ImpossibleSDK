@@ -364,7 +364,7 @@ static bool on_key(im_menu *m, const im_input_event *e) {
         return true;
     }
     if (key == IM_VK_LEFT || key == IM_VK_RIGHT) {
-        if ((key == IM_VK_RIGHT) != m->options.rtl) return im_menu_activate(m,m->focus,true);
+        if ((key == IM_VK_RIGHT) != (m->options.rtl && m->options.extended_navigation)) return im_menu_activate(m,m->focus,true);
         return m->handler(m,IM_MENU_COLLAPSE,m->focus,m->ctx);
     }
     uint32_t cp = e->kind == IM_INPUT_TEXT ? e->codepoint : (uint32_t)key;
